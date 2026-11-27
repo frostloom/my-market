@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -72,6 +73,14 @@ func TestSetActivityOnlineAndStatus(t *testing.T) {
 	row, err = s.GetActivity(ctx, id)
 	if err != nil || row.Status != 3 {
 		t.Fatalf("ended: %+v %v", row, err)
+	}
+	// Contract change (Task3 fix1): an ended row must never be moved back online.
+	if err := s.SetActivityOnline(ctx, id, "seckill:test:stock"); !errors.Is(err, store.ErrEndBlocked) {
+		t.Fatalf("online over ended err=%v", err)
+	}
+	row, err = s.GetActivity(ctx, id)
+	if err != nil || row.Status != 3 || row.RedisKey != "seckill:test:stock" {
+		t.Fatalf("ended row mutated: %+v %v", row, err)
 	}
 	if err := s.SetActivityOnline(ctx, 999999, "missing"); err == nil {
 		t.Fatal("missing activity update succeeded")

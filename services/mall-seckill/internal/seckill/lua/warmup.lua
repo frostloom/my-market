@@ -1,6 +1,6 @@
 -- warmup.lua — idempotent activity warmup that never deletes and never resets.
 --
--- KEYS: 1 stock, 2 buyer(hash), 3 meta(hash), 4 pending(hash)
+-- KEYS: 1 stock, 2 buyer(hash), 3 meta(hash), 4 pending(hash), 5 closed(marker)
 -- ARGV: 1 remain, 2 status, 3 start_at_ms, 4 end_at_ms, 5 goods_id,
 --       6 price_cent, 7 face_cent, 8 bonus_cent, 9 item_type
 --
@@ -8,6 +8,12 @@
 -- Existing keys are refreshed only while no buyer/pending state exists; once a
 -- reservation is in flight the price/window/inventory snapshot is immutable.
 -- A missing stock key with live buyer/pending state is corruption, not a reset.
+--
+-- Two fences keep a warmup from undoing End (ruling 4):
+--   - the closed marker is permanent and written by drop.lua, so a warmup that
+--     resumes after End cannot recreate the snapshot;
+--   - an existing meta whose status is not 2 (closing/ended) is never rewritten,
+--     so a warmup retry cannot reopen a gate that MarkClosing closed.
 
 local MAX_EXACT = 9007199254740991
 local MAX_CENT = 99999999999999
@@ -30,9 +36,12 @@ local function int(v, lo, hi)
 end
 
 if not expect(KEYS[1], 'string') or not expect(KEYS[2], 'hash')
-  or not expect(KEYS[3], 'hash') or not expect(KEYS[4], 'hash') then
+  or not expect(KEYS[3], 'hash') or not expect(KEYS[4], 'hash')
+  or not expect(KEYS[5], 'string') then
   return -2
 end
+
+if redis.call('EXISTS', KEYS[5]) == 1 then return -3 end  -- ended: never rewarm
 
 local remain = int(ARGV[1], 0, MAX_EXACT)
 local status = int(ARGV[2], 0, 255)
@@ -54,6 +63,20 @@ local function writeMeta()
              'goods_id', goods, 'price_cent', price, 'face_cent', face,
              'bonus_cent', bonus, 'item_type', item)
 end
+
+-- currentStatus returns the stored status, nil when meta/status is absent and
+-- false when it is present but not a valid status byte.
+local function currentStatus()
+  local raw = redis.call('HGET', KEYS[3], 'status')
+  if not raw then return nil end
+  local n = int(raw, 0, 255)
+  if n == nil then return false end
+  return n
+end
+
+local current = currentStatus()
+if current == false then return -2 end
+if current ~= nil and current ~= 2 then return -4 end  -- closing/ended: never reopen
 
 if redis.call('EXISTS', KEYS[1]) == 1 then
   if redis.call('HLEN', KEYS[2]) == 0 and redis.call('HLEN', KEYS[4]) == 0 then

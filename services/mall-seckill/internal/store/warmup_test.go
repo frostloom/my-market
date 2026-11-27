@@ -365,6 +365,9 @@ func TestEndSucceedsOnlyWhenCleanAndDropsEveryKey(t *testing.T) {
 			t.Fatalf("key %s survived end: n=%d err=%v", key, n, err)
 		}
 	}
+	if n, err := rdb.Exists(ctx, seckill.ClosedKey(id)).Result(); err != nil || n != 1 {
+		t.Fatalf("closed marker missing after end: n=%d err=%v", n, err)
+	}
 	if err := s.End(ctx, rdb, id, time.Now()); !errors.Is(err, store.ErrEndBlocked) {
 		t.Fatalf("second end err=%v", err)
 	}
@@ -542,5 +545,139 @@ func TestCountPendingOutboxCountsUnfinishedRows(t *testing.T) {
 	}
 	if n != 3 {
 		t.Fatalf("unfinished outbox count=%d", n)
+	}
+}
+
+// assertNotLive checks an activity is ended in DB and has no usable Redis
+// snapshot: no stock/meta/buyer, and the permanent closed marker present.
+func assertNotLive(t *testing.T, s *store.Store, rdb *redis.Client, id uint64) {
+	t.Helper()
+	ctx := context.Background()
+	row, err := s.GetActivity(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != 3 {
+		t.Fatalf("db status=%d", row.Status)
+	}
+	for _, key := range []string{seckill.StockKey(id), seckill.MetaKey(id), seckill.BuyerKey(id)} {
+		if n, err := rdb.Exists(ctx, key).Result(); err != nil || n != 0 {
+			t.Fatalf("%s recreated: n=%d err=%v", key, n, err)
+		}
+	}
+	if n, err := rdb.Exists(ctx, seckill.ClosedKey(id)).Result(); err != nil || n != 1 {
+		t.Fatalf("closed marker missing: n=%d err=%v", n, err)
+	}
+	if _, code, _ := seckill.Reserve(ctx, rdb, id, 920001, "M20261128123456", time.Now()); code == seckill.ReserveOK {
+		t.Fatal("ended activity accepted a reservation")
+	}
+}
+
+// TestWarmupAfterEndNeverReopens pins review Critical 1 end-to-end: a warmup that
+// read metadata before End finished must not revive the ended activity in DB or
+// Redis. Both orders are covered because the loser must always stay dead.
+func TestWarmupAfterEndNeverReopens(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("warmup-after-end", func(t *testing.T) {
+		s, rdb, cleanup := storetest.New(t)
+		defer cleanup()
+		id := storetest.SeedWarmActivity(t, s, rdb, 10)
+		if err := s.End(ctx, rdb, id, time.Now()); err != nil {
+			t.Fatalf("end: %v", err)
+		}
+		created, err := s.Warmup(ctx, rdb, id, time.Now())
+		if !errors.Is(err, store.ErrWarmupState) || created {
+			t.Fatalf("warmup after end: created=%v err=%v", created, err)
+		}
+		assertNotLive(t, s, rdb, id)
+	})
+
+	t.Run("warmup-retry-after-end", func(t *testing.T) {
+		s, rdb, cleanup := storetest.New(t)
+		defer cleanup()
+		id := seedDraft(t, s, 10, 0)
+		// First warmup succeeds and goes online, mirroring a caller that already
+		// holds a resolved row; End then wins the race.
+		if _, err := s.Warmup(ctx, rdb, id, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.End(ctx, rdb, id, time.Now()); err != nil {
+			t.Fatalf("end: %v", err)
+		}
+		if _, err := s.Warmup(ctx, rdb, id, time.Now()); !errors.Is(err, store.ErrWarmupState) {
+			t.Fatalf("warmup retry after end err=%v", err)
+		}
+		assertNotLive(t, s, rdb, id)
+	})
+
+	t.Run("warmup-db-write-after-end", func(t *testing.T) {
+		s, rdb, cleanup := storetest.New(t)
+		defer cleanup()
+		id := seedDraft(t, s, 10, 0)
+		// Force the exact losing interleaving: Lua warms, then End ends the row and
+		// drops state, then Warmup's SetActivityOnline runs. It must be refused.
+		if _, err := s.Warmup(ctx, rdb, id, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.End(ctx, rdb, id, time.Now()); err != nil {
+			t.Fatalf("end: %v", err)
+		}
+		if err := s.SetActivityOnline(ctx, id, seckill.StockKey(id)); !errors.Is(err, store.ErrEndBlocked) {
+			t.Fatalf("online over ended err=%v", err)
+		}
+		assertNotLive(t, s, rdb, id)
+	})
+}
+
+// TestWarmupConcurrentWithEndLeavesSafeState pins that concurrent lifecycle
+// callers never leave a live Redis snapshot behind: after any interleaving the
+// activity is either fully live (DB 2, snapshot present, no closed marker) or
+// fully ended (DB 3, no snapshot, closed marker).
+func TestWarmupConcurrentWithEndLeavesSafeState(t *testing.T) {
+	s, rdb, cleanup := storetest.New(t)
+	defer cleanup()
+	ctx := context.Background()
+	const rounds = 12
+	for i := 0; i < rounds; i++ {
+		id := seedDraft(t, s, 10, 0)
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		var warmErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, warmErr = s.Warmup(ctx, rdb, id, time.Now())
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			// End may legitimately fail if the warmup has not gone online yet.
+			_ = s.End(ctx, rdb, id, time.Now())
+		}()
+		close(start)
+		wg.Wait()
+
+		row, err := s.GetActivity(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch row.Status {
+		case 2:
+			if _, ok := stockValue(t, rdb, id); !ok {
+				t.Fatalf("round %d: db online without snapshot", i)
+			}
+			if n, _ := rdb.Exists(ctx, seckill.ClosedKey(id)).Result(); n != 0 {
+				t.Fatalf("round %d: live activity has a closed marker", i)
+			}
+		case 3:
+			if warmErr != nil && !errors.Is(warmErr, store.ErrWarmupState) {
+				t.Fatalf("round %d: unexpected warmup error %v", i, warmErr)
+			}
+			assertNotLive(t, s, rdb, id)
+		default:
+			t.Fatalf("round %d: unexpected db status %d", i, row.Status)
+		}
 	}
 }

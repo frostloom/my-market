@@ -10,6 +10,7 @@ const (
 	metaPrefix    = "seckill:meta:"
 	pendingPrefix = "seckill:pending:"
 	restockPrefix = "seckill:restocked:"
+	closedPrefix  = "seckill:closed:"
 	seqPrefix     = "seckill:voucher_seq:"
 )
 
@@ -27,6 +28,11 @@ func PendingKey(activityID uint64) string { return pendingPrefix + strconv.Forma
 
 // RestockKey is the Set of vouchers already restocked (exactly-once anchor).
 func RestockKey(activityID uint64) string { return restockPrefix + strconv.FormatUint(activityID, 10) }
+
+// ClosedKey is the permanent marker written when an activity's Redis state is
+// dropped. It is what stops a warmup that resumes after End from recreating the
+// snapshot (Warmup refuses, Reserve sees no meta). It has no TTL by design.
+func ClosedKey(activityID uint64) string { return closedPrefix + strconv.FormatUint(activityID, 10) }
 
 // VoucherSeqKey is the voucher sequence counter scoped to one 15-char prefix
 // (M + 14 timestamp digits). Prefix scoping is what makes the 6-digit suffix

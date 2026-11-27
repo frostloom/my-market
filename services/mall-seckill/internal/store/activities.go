@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -38,9 +39,32 @@ func (s *Store) GetActivity(ctx context.Context, id uint64) (*ActivityRow, error
 }
 
 // SetActivityOnline atomically persists both the online status and warmed key.
+// It only applies while the row is still a draft or already online, so a warmup
+// that resumes after End cannot move an ended activity back to status 2. An
+// ended/closing row reports ErrEndBlocked.
 func (s *Store) SetActivityOnline(ctx context.Context, id uint64, redisKey string) error {
-	result := s.db.WithContext(ctx).Model(&ActivityRow{}).Where("id = ?", id).Updates(map[string]any{"status": int8(2), "redis_key": redisKey})
-	return s.activityUpdateResult(ctx, id, result)
+	result := s.db.WithContext(ctx).Model(&ActivityRow{}).Where("id = ? AND status IN ?", id, []int8{1, 2}).
+		Updates(map[string]any{"status": int8(2), "redis_key": redisKey})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected > 0 {
+		return nil
+	}
+	// MySQL reports changed, not matched, rows: an already-online row with the
+	// same key is an idempotent success. Any other surviving state (ended or
+	// closing) is refused so a late warmup cannot reopen it.
+	row, err := s.GetActivity(ctx, id)
+	if err != nil {
+		return err
+	}
+	if row == nil {
+		return ErrNotFound
+	}
+	if row.Status == 2 && row.RedisKey == redisKey {
+		return nil
+	}
+	return fmt.Errorf("%w: activity %d status=%d", ErrEndBlocked, id, row.Status)
 }
 
 func (s *Store) SetActivityStatus(ctx context.Context, id uint64, status int8) error {

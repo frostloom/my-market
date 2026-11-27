@@ -661,4 +661,142 @@ func TestDropStateRefusesWithPendingAndDeletesAllKeys(t *testing.T) {
 			t.Fatalf("key %s survived drop: n=%d err=%v", key, n, err)
 		}
 	}
+	if n, err := rdb.Exists(ctx, seckill.ClosedKey(id)).Result(); err != nil || n != 1 {
+		t.Fatalf("closed marker missing after drop: n=%d err=%v", n, err)
+	}
+}
+
+// TestWarmupNeverRevivesClosingOrClosedState pins review Critical 1: a warmup
+// that resumes after End gated the activity, or after End dropped its state,
+// must not reopen the gate nor recreate the snapshot.
+func TestWarmupNeverRevivesClosingOrClosedState(t *testing.T) {
+	rdb, cleanup := newRedis(t)
+	defer cleanup()
+	ctx := context.Background()
+	now := time.Now()
+	meta := func(id uint64) seckill.Meta {
+		return seckill.Meta{ActivityID: id, GoodsID: 9113, PriceCent: 6900, ItemType: 1,
+			StartAtMs: now.Add(-time.Minute).UnixMilli(), EndAtMs: now.Add(time.Hour).UnixMilli(), Status: 2}
+	}
+
+	t.Run("closing", func(t *testing.T) {
+		const id = 710
+		warmRedis(t, rdb, id, 5)
+		if err := seckill.MarkClosing(ctx, rdb, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := seckill.Warmup(ctx, rdb, meta(id), 5); !errors.Is(err, seckill.ErrClosing) {
+			t.Fatalf("warmup over closing err=%v", err)
+		}
+		if status, err := rdb.HGet(ctx, seckill.MetaKey(id), "status").Result(); err != nil || status != "3" {
+			t.Fatalf("warmup reopened closing meta: %q %v", status, err)
+		}
+		if _, code, _ := seckill.Reserve(ctx, rdb, id, 920001, testPrefix, now); code == seckill.ReserveOK {
+			t.Fatal("warmup made a closing activity reservable")
+		}
+	})
+
+	t.Run("closed", func(t *testing.T) {
+		const id = 711
+		warmRedis(t, rdb, id, 5)
+		mustReserve(t, rdb, id, 920001, now)
+		if err := rdb.Del(ctx, seckill.PendingKey(id)).Err(); err != nil {
+			t.Fatal(err)
+		}
+		if dropped, err := seckill.DropState(ctx, rdb, id); err != nil || !dropped {
+			t.Fatalf("drop: %v %v", dropped, err)
+		}
+		if _, err := seckill.Warmup(ctx, rdb, meta(id), 5); !errors.Is(err, seckill.ErrClosed) {
+			t.Fatalf("warmup over closed err=%v", err)
+		}
+		for _, key := range []string{seckill.StockKey(id), seckill.MetaKey(id), seckill.BuyerKey(id)} {
+			if n, err := rdb.Exists(ctx, key).Result(); err != nil || n != 0 {
+				t.Fatalf("closed warmup recreated %s: n=%d err=%v", key, n, err)
+			}
+		}
+		if n, err := rdb.Exists(ctx, seckill.ClosedKey(id)).Result(); err != nil || n != 1 {
+			t.Fatalf("closed marker lost: n=%d err=%v", n, err)
+		}
+	})
+}
+
+// TestWarmupRefreshesStatusOnlyWhenStillOpen pins the second half of Critical 1:
+// the refresh path must never rewrite a status it did not itself verify as 2.
+func TestWarmupRefreshesStatusOnlyWhenStillOpen(t *testing.T) {
+	rdb, cleanup := newRedis(t)
+	defer cleanup()
+	ctx := context.Background()
+	now := time.Now()
+	const id = 712
+	warmRedis(t, rdb, id, 5)
+	if err := rdb.HSet(ctx, seckill.MetaKey(id), "status", "3").Err(); err != nil {
+		t.Fatal(err)
+	}
+	m := seckill.Meta{ActivityID: id, GoodsID: 9113, PriceCent: 6900, ItemType: 1,
+		StartAtMs: now.Add(-time.Minute).UnixMilli(), EndAtMs: now.Add(time.Hour).UnixMilli(), Status: 2}
+	if _, err := seckill.Warmup(ctx, rdb, m, 5); !errors.Is(err, seckill.ErrClosing) {
+		t.Fatalf("warmup over ended meta err=%v", err)
+	}
+	if status, _ := rdb.HGet(ctx, seckill.MetaKey(id), "status").Result(); status != "3" {
+		t.Fatalf("status rewritten to %q", status)
+	}
+	if stockOf(t, rdb, id) != 5 {
+		t.Fatal("rejected warmup changed stock")
+	}
+}
+
+// TestReleaseRejectsCorruptStockBeforeWrites pins review Important 2: a corrupt
+// stock value must not cost the buyer mark, pending event or restock anchor.
+func TestReleaseRejectsCorruptStockBeforeWrites(t *testing.T) {
+	rdb, cleanup := newRedis(t)
+	defer cleanup()
+	ctx := context.Background()
+	const id = 720
+	warmRedis(t, rdb, id, 5)
+	res := mustReserve(t, rdb, id, 920001, time.Now())
+	if err := rdb.Set(ctx, seckill.StockKey(id), "12abc", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	released, err := seckill.Release(ctx, rdb, id, 920001, res.Voucher)
+	if released || !errors.Is(err, seckill.ErrCorruptState) {
+		t.Fatalf("corrupt release: %v %v", released, err)
+	}
+	if got, err := rdb.HGet(ctx, seckill.BuyerKey(id), "920001").Result(); err != nil || got != res.Voucher {
+		t.Fatalf("corrupt release lost buyer mark: %q %v", got, err)
+	}
+	if n, err := rdb.HExists(ctx, seckill.PendingKey(id), res.Voucher).Result(); err != nil || !n {
+		t.Fatalf("corrupt release lost pending event: %v %v", n, err)
+	}
+	if got, err := rdb.Get(ctx, seckill.StockKey(id)).Result(); err != nil || got != "12abc" {
+		t.Fatalf("corrupt release changed stock: %q %v", got, err)
+	}
+}
+
+// TestRestockRejectsCorruptStockBeforeAnchor pins the restock half of Important 2:
+// a corrupt value must not poison the idempotency anchor.
+func TestRestockRejectsCorruptStockBeforeAnchor(t *testing.T) {
+	rdb, cleanup := newRedis(t)
+	defer cleanup()
+	ctx := context.Background()
+	const id = 721
+	warmRedis(t, rdb, id, 5)
+	res := mustReserve(t, rdb, id, 920001, time.Now())
+	if err := rdb.Set(ctx, seckill.StockKey(id), "99999999999999999999", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	applied, err := seckill.Restock(ctx, rdb, id, res.Voucher)
+	if applied || !errors.Is(err, seckill.ErrCorruptState) {
+		t.Fatalf("corrupt restock: %v %v", applied, err)
+	}
+	if n, err := rdb.SIsMember(ctx, seckill.RestockKey(id), res.Voucher).Result(); err != nil || n {
+		t.Fatalf("corrupt restock poisoned the anchor: %v %v", n, err)
+	}
+	if got, err := rdb.Get(ctx, seckill.StockKey(id)).Result(); err != nil || got != "99999999999999999999" {
+		t.Fatalf("corrupt restock changed stock: %q %v", got, err)
+	}
+	if got, err := rdb.HGet(ctx, seckill.BuyerKey(id), "920001").Result(); err != nil || got != res.Voucher {
+		t.Fatalf("corrupt restock lost buyer mark: %q %v", got, err)
+	}
 }

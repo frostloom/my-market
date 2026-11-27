@@ -40,6 +40,12 @@ var (
 	// ErrPendingGone reports a Release whose pending event no longer exists. The
 	// reservation was already settled, so the caller must not compensate again.
 	ErrPendingGone = errors.New("seckill: pending reservation already settled")
+	// ErrClosed reports a warmup for an activity whose Redis state was dropped.
+	// The closed marker is permanent, so the activity can never be re-warmed.
+	ErrClosed = errors.New("seckill: activity is closed")
+	// ErrClosing reports a warmup that found the activity closing or already
+	// ended. It is not an error to retry blindly: the caller must not reopen it.
+	ErrClosing = errors.New("seckill: activity is closing")
 )
 
 // Meta is the warmup input snapshot written to MetaKey and read back by buy.lua.
@@ -100,7 +106,7 @@ func Warmup(ctx context.Context, rdb redis.Cmdable, m Meta, remain int) (created
 	if remain < 0 {
 		return false, fmt.Errorf("seckill: warmup remain %d is negative", remain)
 	}
-	keys := []string{StockKey(m.ActivityID), BuyerKey(m.ActivityID), MetaKey(m.ActivityID), PendingKey(m.ActivityID)}
+	keys := []string{StockKey(m.ActivityID), BuyerKey(m.ActivityID), MetaKey(m.ActivityID), PendingKey(m.ActivityID), ClosedKey(m.ActivityID)}
 	vals, err := warmupScript.Run(ctx, rdb, keys, remain, m.Status, m.StartAtMs, m.EndAtMs,
 		m.GoodsID, m.PriceCent, m.FaceCent, m.BonusCent, m.ItemType).Result()
 	if err != nil {
@@ -117,6 +123,10 @@ func Warmup(ctx context.Context, rdb redis.Cmdable, m Meta, remain int) (created
 		return false, nil
 	case -1:
 		return false, fmt.Errorf("%w: reservations exist without a stock key for activity %d", ErrCorruptState, m.ActivityID)
+	case -3:
+		return false, fmt.Errorf("%w: activity %d", ErrClosed, m.ActivityID)
+	case -4:
+		return false, fmt.Errorf("%w: activity %d", ErrClosing, m.ActivityID)
 	default:
 		return false, fmt.Errorf("%w: warmup rejected snapshot for activity %d", ErrCorruptState, m.ActivityID)
 	}
@@ -216,6 +226,8 @@ func Release(ctx context.Context, rdb redis.Cmdable, activityID, tenantID uint64
 	case -2:
 		return false, ErrPendingGone
 	default:
+		// -3 and anything unexpected: the stock value could not be validated, so
+		// nothing was written; the caller must not retry blindly.
 		return false, fmt.Errorf("%w: release rejected activity %d", ErrCorruptState, activityID)
 	}
 }
@@ -244,6 +256,8 @@ func Restock(ctx context.Context, rdb redis.Cmdable, activityID uint64, voucher 
 	case -1:
 		return false, ErrStockGone
 	default:
+		// -2 and anything unexpected: unreadable stock, so the idempotency anchor
+		// was left untouched and the unit is still recoverable after repair.
 		return false, fmt.Errorf("%w: restock rejected activity %d", ErrCorruptState, activityID)
 	}
 }
@@ -282,7 +296,7 @@ func DropState(ctx context.Context, rdb redis.Cmdable, activityID uint64) (dropp
 	if activityID == 0 {
 		return false, errors.New("seckill: drop requires an activity id")
 	}
-	keys := []string{StockKey(activityID), BuyerKey(activityID), MetaKey(activityID), PendingKey(activityID), RestockKey(activityID)}
+	keys := []string{StockKey(activityID), BuyerKey(activityID), MetaKey(activityID), PendingKey(activityID), RestockKey(activityID), ClosedKey(activityID)}
 	vals, err := dropScript.Run(ctx, rdb, keys).Result()
 	if err != nil {
 		return false, err

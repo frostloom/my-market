@@ -71,8 +71,15 @@ func (s *Store) Warmup(ctx context.Context, rdb redis.Cmdable, id uint64, now ti
 		return false, err
 	}
 	if err := s.SetActivityOnline(ctx, id, seckill.StockKey(id)); err != nil {
-		// The Redis snapshot is already idempotent, so the caller can retry
-		// safely; never report success for a half-applied warmup.
+		// Never report success for a half-applied warmup. The DB refused to go
+		// online (typically because End won the race), so this warmup must not
+		// leave a live snapshot behind for an ended activity. DropState writes the
+		// permanent closed marker and is a no-op on an already-dropped activity.
+		if errors.Is(err, ErrEndBlocked) {
+			if dropped, dropErr := seckill.DropState(ctx, rdb, id); dropErr != nil || !dropped {
+				return false, fmt.Errorf("%w (rollback redis snapshot failed: dropped=%v err=%v)", err, dropped, dropErr)
+			}
+		}
 		return false, err
 	}
 	return created, nil
