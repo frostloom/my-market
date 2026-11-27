@@ -18,10 +18,40 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/frostloom/my-market/services/mall-gen/mallv1"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/redis/go-redis/v9"
+	"google.golang.org/grpc"
 )
+
+// FakeOrderState implements the existing authority boundary without live RPCs.
+type FakeOrderState struct {
+	ExpireFn func(context.Context, *mallv1.ExpireSeckillOrderReq) (*mallv1.ExpireSeckillOrderReply, error)
+	StateFn  func(context.Context, *mallv1.GetSeckillOrderStateReq) (*mallv1.SeckillOrderStateReply, error)
+	CreateFn func(context.Context, *mallv1.CreateSeckillOrderReq) (*mallv1.OrderReply, error)
+}
+
+func (f *FakeOrderState) ExpireSeckillOrder(ctx context.Context, req *mallv1.ExpireSeckillOrderReq, _ ...grpc.CallOption) (*mallv1.ExpireSeckillOrderReply, error) {
+	if f.ExpireFn != nil {
+		return f.ExpireFn(ctx, req)
+	}
+	return &mallv1.ExpireSeckillOrderReply{Expired: true, Status: "closed", ClosedReason: "timeout"}, nil
+}
+func (f *FakeOrderState) GetSeckillOrderState(ctx context.Context, req *mallv1.GetSeckillOrderStateReq, _ ...grpc.CallOption) (*mallv1.SeckillOrderStateReply, error) {
+	if f.StateFn != nil {
+		return f.StateFn(ctx, req)
+	}
+	return &mallv1.SeckillOrderStateReply{Exists: true, Kind: 3, Status: "created"}, nil
+}
+func (f *FakeOrderState) CreateSeckillOrder(ctx context.Context, req *mallv1.CreateSeckillOrderReq, _ ...grpc.CallOption) (*mallv1.OrderReply, error) {
+	if f.CreateFn != nil {
+		return f.CreateFn(ctx, req)
+	}
+	return &mallv1.OrderReply{OrderNo: req.Voucher}, nil
+}
+
+var _ store.OrderStateClient = (*FakeOrderState)(nil)
 
 type fixture struct {
 	redis  *miniredis.Miniredis

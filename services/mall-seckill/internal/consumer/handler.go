@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 
-	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
 	"github.com/redis/go-redis/v9"
 	"github.com/segmentio/kafka-go"
@@ -25,6 +25,11 @@ type Stats struct {
 	OutboxErrors         uint64 `json:"outbox_errors"`
 }
 type Handler struct {
+	// Incremental SCAN/HSCAN state bounds republish work without retaining keyspace.
+	republishMu                                                                                                            sync.Mutex
+	pendingScan                                                                                                            uint64
+	pendingKeys                                                                                                            []string
+	pendingHash                                                                                                            uint64
 	st                                                                                                                     *store.Store
 	rdb                                                                                                                    redis.Cmdable
 	log                                                                                                                    *slog.Logger
@@ -88,7 +93,7 @@ func (h *Handler) Handle(ctx context.Context, msg kafka.Message) error {
 	}
 	// The SQL transaction has committed durably. HDEL failure is recoverable and
 	// observable, but must not hold this offset forever or release uncertain stock.
-	if err := h.rdb.HDel(ctx, seckill.PendingKey(ev.ActivityID), ev.Voucher).Err(); err != nil {
+	if err := h.clearPersistedPending(ctx, ev); err != nil {
 		h.pendingErrors.Add(1)
 		h.log.Error("seckill pending cleanup failed", "category", "pending_cleanup", "voucher", ev.Voucher, "activity_id", ev.ActivityID, "error", err)
 	}

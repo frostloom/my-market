@@ -86,6 +86,31 @@ func DecodeOrderEvent(payload []byte) (seckill.OrderEvent, error) {
 	return ev, ValidateOrderEvent(ev)
 }
 
+// MatchesPersistedEvent checks all immutable snapshot fields, not just voucher
+// existence. It is read-only: republishing must never persist/increment stock.
+func (s *Store) MatchesPersistedEvent(ctx context.Context, ev seckill.OrderEvent) (bool, error) {
+	if err := ValidateOrderEvent(ev); err != nil {
+		return false, err
+	}
+	ticket, err := s.GetTicket(ctx, ev.Voucher)
+	if err != nil || ticket == nil {
+		return false, err
+	}
+	var intent OutboxRow
+	err = s.db.WithContext(ctx).Where("voucher_no=? AND kind=?", ev.Voucher, OutboxCreateOrder).First(&intent).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, ErrVoucherConflict
+	}
+	if err != nil {
+		return false, err
+	}
+	original, decodeErr := DecodeOrderEvent(intent.Payload)
+	if decodeErr != nil || original != ev || ticket.ActivityID != ev.ActivityID || ticket.TenantID != ev.TenantID || ticket.CreatedAt.UnixMilli() != ev.CreatedAtMs {
+		return false, ErrVoucherConflict
+	}
+	return true, nil
+}
+
 // PersistOrder is SQL-only. Any failed statement rolls back ticket, counter and
 // outbox together. Redis pending removal belongs to the post-commit handler.
 func (s *Store) PersistOrder(ctx context.Context, ev seckill.OrderEvent) (PersistResult, error) {
@@ -125,16 +150,11 @@ func (s *Store) PersistOrder(ctx context.Context, ev seckill.OrderEvent) (Persis
 		return 0, readErr
 	}
 	if ticket != nil {
-		var intent OutboxRow
-		readErr = s.db.WithContext(ctx).Where("voucher_no=? AND kind=?", ev.Voucher, OutboxCreateOrder).First(&intent).Error
-		if errors.Is(readErr, gorm.ErrRecordNotFound) {
-			return 0, ErrVoucherConflict
-		}
+		matches, readErr := s.MatchesPersistedEvent(ctx, ev)
 		if readErr != nil {
 			return 0, readErr
 		}
-		original, decodeErr := DecodeOrderEvent(intent.Payload)
-		if decodeErr != nil || original != ev || ticket.ActivityID != ev.ActivityID || ticket.TenantID != ev.TenantID || ticket.CreatedAt.UnixMilli() != ev.CreatedAtMs {
+		if !matches {
 			return 0, ErrVoucherConflict
 		}
 		return AlreadyPersisted, nil

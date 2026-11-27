@@ -1,4 +1,4 @@
-// mall-seckill-consumer: durable SQL persistence and dedicated create-order outbox.
+// mall-seckill-consumer: persistence, authority arbitration and durable recovery.
 package main
 
 import (
@@ -21,6 +21,7 @@ import (
 	"github.com/frostloom/my-market/pkg/controlplane"
 	"github.com/frostloom/my-market/services/mall-gen/mallv1"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/consumer"
+	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
 	"github.com/go-sql-driver/mysql"
 	"github.com/redis/go-redis/v9"
@@ -69,6 +70,8 @@ func run() (result error) {
 		return err
 	}
 	closers = append(closers, fetcher.Close)
+	producer := seckill.NewKafkaProducer(strings.Split(os.Getenv("KAFKA_BROKERS"), ","), envOr("SECKILL_TOPIC", "seckill.orders"), slog.Default())
+	closers = append(closers, producer.Close)
 	conn, err := dialOrders(envOr("ORDER_ADDR", "127.0.0.1:9112"), token)
 	if err != nil {
 		return errors.New("consumer order client initialization failed")
@@ -80,7 +83,7 @@ func run() (result error) {
 		}
 		_, err := st.CountUnfinishedOutbox(ctx, store.OutboxCreateOrder)
 		return err
-	}, func(ctx context.Context) error { return rdb.Ping(ctx).Err() }, fetcher.Ping, func(ctx context.Context) error {
+	}, func(ctx context.Context) error { return rdb.Ping(ctx).Err() }, fetcher.Ping, producer.Ping, func(ctx context.Context) error {
 		reply, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{})
 		if err != nil {
 			return err
@@ -105,19 +108,22 @@ func run() (result error) {
 	mux.Handle("/healthz", ready)
 	mux.Handle("/status", statusHandler(st, handler, ready))
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
-	errs := make(chan error, 3)
-	var wg sync.WaitGroup
+	errs := make(chan error, 7) // six workers plus the HTTP server can all exit together
+	var wg, httpWG sync.WaitGroup
+	wg.Add(6)
 	start := func(work func() error) {
-		wg.Add(1)
 		go func() { defer wg.Done(); err := work(); ready.ready.Store(false); cancel(); errs <- err }()
 	}
 	ready.ready.Store(true)
+	orders := mallv1.NewOrderServiceClient(conn)
 	start(func() error { return handler.Run(ctx, fetcher) })
-	start(func() error {
-		handler.RunOutboxLoop(ctx, mallv1.NewOrderServiceClient(conn), time.Second)
-		return ctx.Err()
-	})
-	start(func() error { return srv.Serve(ln) })
+	start(func() error { handler.RunOutboxLoop(ctx, orders, time.Second); return ctx.Err() })
+	start(func() error { handler.RunRestockLoop(ctx, orders, time.Second); return ctx.Err() })
+	start(func() error { handler.RunSyncLoop(ctx, orders, 10*time.Second); return ctx.Err() })
+	start(func() error { handler.RunRepublishLoop(ctx, producer, 30*time.Second); return ctx.Err() })
+	start(func() error { handler.RunTimeoutLoop(ctx, orders, 60*time.Second); return ctx.Err() })
+	httpWG.Add(1)
+	go func() { defer httpWG.Done(); err := srv.Serve(ln); ready.ready.Store(false); cancel(); errs <- err }()
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	serving := true
@@ -142,7 +148,7 @@ func run() (result error) {
 		result = errors.Join(result, err, srv.Close())
 	}
 	stopped := make(chan struct{})
-	go func() { wg.Wait(); close(stopped) }()
+	go func() { wg.Wait(); httpWG.Wait(); close(stopped) }()
 	select {
 	case <-stopped:
 	case <-shutdownCtx.Done():

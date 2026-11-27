@@ -26,6 +26,11 @@ func MetaKey(activityID uint64) string { return metaPrefix + strconv.FormatUint(
 // PendingKey is the Hash voucher→event-JSON of reservations not yet persisted.
 func PendingKey(activityID uint64) string { return pendingPrefix + strconv.FormatUint(activityID, 10) }
 
+// PendingTriesKey counts background sends separately from immutable pending JSON.
+func PendingTriesKey(activityID uint64) string {
+	return "seckill:pending_tries:" + strconv.FormatUint(activityID, 10)
+}
+
 // RestockKey is the Set of vouchers already restocked (exactly-once anchor).
 func RestockKey(activityID uint64) string { return restockPrefix + strconv.FormatUint(activityID, 10) }
 

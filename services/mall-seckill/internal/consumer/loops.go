@@ -2,9 +2,15 @@ package consumer
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
+
+	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/frostloom/my-market/services/mall-gen/mallv1"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
@@ -71,6 +77,9 @@ func (h *Handler) Run(ctx context.Context, f Fetcher) error {
 // creation is idempotent, and every local done/backoff/failure transition is guarded.
 // Reservation age never decides expiry: mall-order CreatedAt+15min is authority.
 func (h *Handler) ProcessOutbox(ctx context.Context, orders store.OrderStateClient, now time.Time) error {
+	if store.NilClient(orders) {
+		return errors.New("seckill outbox: order client required")
+	}
 	rows, err := h.st.PullOutbox(ctx, store.OutboxCreateOrder, now, 100)
 	if err != nil {
 		h.outboxErrors.Add(1)
@@ -112,6 +121,232 @@ func (h *Handler) ProcessOutbox(ctx context.Context, orders store.OrderStateClie
 	}
 	return result
 }
+
+// decodeRestock validates numeric fields and ties the durable intent back to the
+// timeout ticket before Redis is touched. Corrupt intents remain failed/auditable.
+func (h *Handler) decodeRestock(ctx context.Context, row store.OutboxRow) (store.RestockIntent, error) {
+	var intent store.RestockIntent
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(row.Payload, &fields); err != nil {
+		return intent, err
+	}
+	for _, key := range []string{"activity_id", "tenant_id", "voucher"} {
+		if b, ok := fields[key]; !ok || string(b) == "null" {
+			return intent, errors.New("restock missing field " + key)
+		}
+	}
+	if err := json.Unmarshal(row.Payload, &intent); err != nil {
+		return intent, err
+	}
+	if intent.ActivityID == 0 || intent.ActivityID > 1<<53-1 || intent.TenantID == 0 || intent.TenantID > 1<<53-1 || intent.Voucher != row.VoucherNo {
+		return intent, errors.New("restock invalid identity")
+	}
+	ticket, err := h.st.GetTicket(ctx, intent.Voucher)
+	if err != nil {
+		return intent, err
+	}
+	if ticket == nil || ticket.ActivityID != intent.ActivityID || ticket.TenantID != intent.TenantID || ticket.Status != store.SeckillTimeout {
+		return intent, errors.New("restock not authorized by timeout ticket")
+	}
+	return intent, nil
+}
+
+// ProcessRestock is a deterministic pass. Redis' stable voucher Set is the
+// exactly-once anchor when applying Redis succeeds but SQL MarkDone fails.
+func (h *Handler) ProcessRestock(ctx context.Context, now time.Time) error {
+	rows, err := h.st.PullOutbox(ctx, store.OutboxRestock, now, 100)
+	if err != nil {
+		return err
+	}
+	var result error
+	for _, row := range rows {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(result, err)
+		}
+		intent, err := h.decodeRestock(ctx, row)
+		if err != nil {
+			// Payload/authorization and SQL read failures all remain visible in
+			// backoff, eventually failed; no error may authorize Redis mutation.
+			err = errors.Join(err, h.st.BackoffOutbox(ctx, row, err))
+		} else {
+			_, err = seckill.Restock(ctx, h.rdb, intent.ActivityID, intent.Voucher)
+			if err != nil {
+				err = errors.Join(err, h.st.BackoffOutbox(ctx, row, err))
+			} else {
+				err = h.st.MarkOutboxDone(ctx, row.ID)
+			}
+		}
+		if err != nil {
+			h.outboxErrors.Add(1)
+			h.log.Error("seckill restock failed", "id", row.ID, "voucher", row.VoucherNo, "error", err)
+			result = errors.Join(result, err)
+		}
+	}
+	return result
+}
+
+// Atomic compare-and-delete prevents post-commit cleanup from erasing a
+// colliding/replaced pending snapshot. Attempts live in their own Hash.
+var cleanupPending = redis.NewScript(`
+ if redis.call('TYPE',KEYS[1]).ok ~= 'hash' then return 0 end
+ local t=redis.call('TYPE',KEYS[2]).ok
+ if t ~= 'none' and t ~= 'hash' then return redis.error_reply('pending tries wrong type') end
+ if redis.call('HGET',KEYS[1],ARGV[1]) ~= ARGV[2] then return 0 end
+ redis.call('HDEL',KEYS[1],ARGV[1]);redis.call('HDEL',KEYS[2],ARGV[1]);return 1
+`)
+
+func (h *Handler) clearPersistedPending(ctx context.Context, ev seckill.OrderEvent) error {
+	payload, err := h.rdb.HGet(ctx, seckill.PendingKey(ev.ActivityID), ev.Voucher).Result()
+	if errors.Is(err, redis.Nil) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	pending, err := store.DecodeOrderEvent([]byte(payload))
+	if err != nil {
+		return err
+	}
+	if pending != ev {
+		return store.ErrVoucherConflict
+	}
+	_, err = cleanupPending.Run(ctx, h.rdb, []string{seckill.PendingKey(ev.ActivityID), seckill.PendingTriesKey(ev.ActivityID)}, ev.Voucher, payload).Result()
+	return err
+}
+
+// The claim verifies ownership, exact snapshot, key types and a bounded attempt
+// counter BEFORE Publish. Concurrent workers collectively make at most 3 sends.
+var claimPending = redis.NewScript(`
+ if redis.call('TYPE',KEYS[1]).ok ~= 'hash' then return 0 end
+ if redis.call('HGET',KEYS[1],ARGV[1]) ~= ARGV[2] then return 0 end
+ local t=redis.call('TYPE',KEYS[2]).ok
+ if t ~= 'none' and t ~= 'hash' then return redis.error_reply('pending tries wrong type') end
+ if redis.call('TYPE',KEYS[3]).ok ~= 'hash' or redis.call('HGET',KEYS[3],ARGV[3]) ~= ARGV[1] then return redis.error_reply('pending buyer owner mismatch') end
+ local raw=redis.call('HGET',KEYS[2],ARGV[1]);local n=0
+ if raw then n=tonumber(raw);if not n or n<0 or n~=math.floor(n) then return redis.error_reply('pending tries corrupt') end end
+ if n>=3 then return 0 end
+ return redis.call('HINCRBY',KEYS[2],ARGV[1],1)
+`)
+
+// ProcessRepublish visits one SCAN page (COUNT 100) and at most 10 pending Hash
+// pages (COUNT 100) per pass. Redis COUNT is a hint; a returned page is handled
+// whole so cursor progress never drops entries. No KEYS, HGETALL, blind release,
+// regenerated timestamps or reservation-age expiry decisions are used.
+func (h *Handler) ProcessRepublish(ctx context.Context, prod seckill.Producer, now time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if store.NilClient(prod) {
+		return errors.New("seckill republish: producer required")
+	}
+	h.republishMu.Lock()
+	defer h.republishMu.Unlock()
+	if len(h.pendingKeys) == 0 {
+		keys, next, err := h.rdb.Scan(ctx, h.pendingScan, "seckill:pending:*", 100).Result()
+		if err != nil {
+			return err
+		}
+		h.pendingScan = next
+		h.pendingKeys = keys
+	}
+	var result error
+	for page := 0; page < 10 && len(h.pendingKeys) > 0; page++ {
+		key := h.pendingKeys[0]
+		id, err := strconv.ParseUint(strings.TrimPrefix(key, "seckill:pending:"), 10, 64)
+		if err != nil || id == 0 || key != seckill.PendingKey(id) {
+			h.pendingKeys = h.pendingKeys[1:]
+			h.pendingHash = 0
+			result = errors.Join(result, errors.New("invalid pending activity key"))
+			continue
+		}
+		values, next, err := h.rdb.HScan(ctx, key, h.pendingHash, "*", 100).Result()
+		if err != nil {
+			h.pendingKeys = h.pendingKeys[1:]
+			h.pendingHash = 0
+			result = errors.Join(result, err)
+			continue
+		}
+		h.pendingHash = next
+		for i := 0; i+1 < len(values); i += 2 {
+			if err := ctx.Err(); err != nil {
+				return errors.Join(result, err)
+			}
+			voucher, payload := values[i], values[i+1]
+			ev, err := store.DecodeOrderEvent([]byte(payload))
+			if err == nil && (ev.ActivityID != id || ev.Voucher != voucher) {
+				err = errors.New("pending key does not match snapshot")
+			}
+			if err != nil {
+				h.quarantined.Add(1)
+				h.log.Error("seckill pending retained", "voucher", voucher, "payload", payload, "error", err)
+				result = errors.Join(result, err)
+				continue
+			}
+			persisted, err := h.st.MatchesPersistedEvent(ctx, ev)
+			if err == nil && persisted {
+				_, err = cleanupPending.Run(ctx, h.rdb, []string{key, seckill.PendingTriesKey(id)}, voucher, payload).Result()
+			} else if err == nil && ev.CreatedAtMs <= now.Add(-60*time.Second).UnixMilli() {
+				var attempt int64
+				attempt, err = claimPending.Run(ctx, h.rdb, []string{key, seckill.PendingTriesKey(id), seckill.BuyerKey(id)}, voucher, payload, strconv.FormatUint(ev.TenantID, 10)).Int64()
+				if err == nil && attempt > 0 {
+					publishCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+					err = prod.Publish(publishCtx, strconv.FormatUint(id, 10), []byte(payload))
+					cancel()
+				}
+			}
+			if err != nil {
+				h.processingErrors.Add(1)
+				h.log.Error("seckill republish failed", "voucher", voucher, "error", err)
+				result = errors.Join(result, err)
+			}
+		}
+		if next == 0 {
+			h.pendingKeys = h.pendingKeys[1:]
+			h.pendingHash = 0
+		}
+	}
+	return result
+}
+
+func (h *Handler) runTaskLoop(ctx context.Context, interval, fallback time.Duration, name string, pass func(context.Context, time.Time) error) {
+	if interval <= 0 {
+		interval = fallback
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := pass(ctx, time.Now()); err != nil {
+			h.log.Error(name, "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+func (h *Handler) RunRestockLoop(ctx context.Context, _ store.OrderStateClient, interval time.Duration) {
+	h.runTaskLoop(ctx, interval, time.Second, "seckill restock pass failed", h.ProcessRestock)
+}
+func (h *Handler) RunSyncLoop(ctx context.Context, orders store.OrderStateClient, interval time.Duration) {
+	h.runTaskLoop(ctx, interval, 10*time.Second, "seckill sync pass failed", func(ctx context.Context, now time.Time) error {
+		_, err := h.st.SyncTicketStates(ctx, orders, now, 100)
+		return err
+	})
+}
+func (h *Handler) RunTimeoutLoop(ctx context.Context, orders store.OrderStateClient, interval time.Duration) {
+	h.runTaskLoop(ctx, interval, 60*time.Second, "seckill timeout pass failed", func(ctx context.Context, now time.Time) error {
+		_, err := h.st.CloseTimedOutSeckill(ctx, orders, now, 100)
+		return err
+	})
+}
+func (h *Handler) RunRepublishLoop(ctx context.Context, prod seckill.Producer, interval time.Duration) {
+	h.runTaskLoop(ctx, interval, 30*time.Second, "seckill republish pass failed", func(ctx context.Context, now time.Time) error { return h.ProcessRepublish(ctx, prod, now) })
+}
+
 func (h *Handler) RunOutboxLoop(ctx context.Context, orders store.OrderStateClient, interval time.Duration) {
 	if interval <= 0 {
 		interval = time.Second

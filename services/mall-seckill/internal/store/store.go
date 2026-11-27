@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"sync"
 
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -9,7 +10,17 @@ import (
 )
 
 // Store is the seckill MySQL persistence boundary.
-type Store struct{ db *gorm.DB }
+type Store struct {
+	db                    *gorm.DB
+	timeoutScan, syncScan ticketScan
+}
+
+// Separate cursors serialize each local scan, not the independent authority loops.
+// SQL old-state guards remain the cross-process concurrency boundary.
+type ticketScan struct {
+	mu    sync.Mutex
+	after uint64
+}
 
 // OpenStore connects without altering the authoritative schema.
 func OpenStore(dsn string) (*Store, error) {
