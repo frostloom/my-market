@@ -30,7 +30,8 @@ const maxExactID uint64 = 1<<53 - 1
 const maxCent int64 = 99999999999999
 
 // ValidateOrderEvent validates the immutable producer contract without consulting
-// mutable goods/activity snapshots. Zero-price orders are quarantined until final review.
+// mutable goods/activity snapshots. Price >= 1 matches warmup, reservation and
+// authority: free seckill is unsupported by the existing payment contract.
 func ValidateOrderEvent(ev seckill.OrderEvent) error {
 	invalid := func(field string) error { return fmt.Errorf("%w: %s", ErrInvalidEvent, field) }
 	if len(ev.Voucher) != 21 || ev.Voucher[0] != 'M' {
@@ -49,7 +50,7 @@ func ValidateOrderEvent(ev seckill.OrderEvent) error {
 			return invalid("id")
 		}
 	}
-	if ev.PriceCent <= 0 || ev.PriceCent > maxCent || ev.FaceCent < 0 || ev.FaceCent > maxCent || ev.BonusCent < 0 || ev.BonusCent > maxCent {
+	if ev.PriceCent < 1 || ev.PriceCent > maxCent || ev.FaceCent < 0 || ev.FaceCent > maxCent || ev.BonusCent < 0 || ev.BonusCent > maxCent {
 		return invalid("cents")
 	}
 	if ev.ItemType != 1 && ev.ItemType != 2 {

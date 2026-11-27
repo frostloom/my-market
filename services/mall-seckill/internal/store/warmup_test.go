@@ -62,6 +62,30 @@ func failOn(t *testing.T, s *store.Store, table string) func() {
 	}
 }
 
+func TestWarmupRejectsZeroPriceBeforeRedisAndOnline(t *testing.T) {
+	s, rdb, cleanup := storetest.New(t)
+	defer cleanup()
+	ctx := context.Background()
+	id := seedDraft(t, s, 3, 0)
+	if err := s.DB().Exec("UPDATE seckill_activities SET seckill_price_cent=0 WHERE id=?", id).Error; err != nil {
+		t.Fatal(err)
+	}
+	created, err := s.Warmup(ctx, rdb, id, time.Now())
+	if err == nil || created {
+		t.Errorf("zero warmup created=%v err=%v", created, err)
+	}
+	row, err := s.GetActivity(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != 1 || row.SoldStock != 0 || row.RedisKey != "" {
+		t.Errorf("zero activity changed: %+v", row)
+	}
+	if n, err := rdb.Exists(ctx, seckill.StockKey(id), seckill.MetaKey(id), seckill.BuyerKey(id), seckill.PendingKey(id)).Result(); err != nil || n != 0 {
+		t.Errorf("zero activity wrote keys n=%d err=%v", n, err)
+	}
+}
+
 func TestWarmupSeedsStockFromUnsoldAndGoesOnline(t *testing.T) {
 	s, rdb, cleanup := storetest.New(t)
 	defer cleanup()

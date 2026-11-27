@@ -208,6 +208,52 @@ func TestBuyReleaseRefusalsKeepReservation(t *testing.T) {
 		})
 	}
 }
+func TestBuyZeroPriceNeverPublishesOrMutates(t *testing.T) {
+	for _, mode := range []string{"uninitialized", "injected-zero", "corrupted-warm"} {
+		t.Run(mode, func(t *testing.T) {
+			rdb := redisFixture(t)
+			ctx := context.Background()
+			src := &countingSource{}
+			p := &fakeProducer{}
+			if mode != "uninitialized" {
+				if mode == "corrupted-warm" {
+					warm(t, rdb, activity, 3)
+				} else {
+					if err := rdb.HSet(ctx, seckill.MetaKey(activity), "status", 2, "goods_id", 9113, "item_type", 1, "face_cent", 0, "bonus_cent", 0, "start_at_ms", testNow.Add(-time.Minute).UnixMilli(), "end_at_ms", testNow.Add(time.Hour).UnixMilli()).Err(); err != nil {
+						t.Fatal(err)
+					}
+					if err := rdb.Set(ctx, seckill.StockKey(activity), 3, 0).Err(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := rdb.HSet(ctx, seckill.MetaKey(activity), "price_cent", 0).Err(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			v, err := service(src, rdb, p, nil).Buy(ctx, activity, tenant)
+			if err == nil || v != "" || p.calls != 0 {
+				t.Errorf("zero Buy voucher=%q err=%v publish=%d", v, err, p.calls)
+			}
+			if mode == "uninitialized" {
+				checkCode(t, err, mallerr.CodeSeckillNotOpen)
+			} else {
+				checkCode(t, err, mallerr.CodeInternal)
+			}
+			if mode != "uninitialized" {
+				checkReservation(t, rdb, activity, 3, false)
+			} else if n, err := rdb.Exists(ctx, seckill.StockKey(activity), seckill.BuyerKey(activity), seckill.PendingKey(activity)).Result(); err != nil || n != 0 {
+				t.Fatalf("uninitialized state mutated n=%d err=%v", n, err)
+			}
+			if n, err := rdb.Exists(ctx, seckill.VoucherSeqKey("M"+testNow.Format("20060102150405"))).Result(); err != nil || n != 0 {
+				t.Fatalf("sequence mutated n=%d err=%v", n, err)
+			}
+			if src.lists+src.gets+src.tickets != 0 {
+				t.Fatal("Buy touched SQL")
+			}
+		})
+	}
+}
+
 func TestBuyReturnsVoucherAndPublishesSnapshot(t *testing.T) {
 	rdb := redisFixture(t)
 	warm(t, rdb, activity, 10)

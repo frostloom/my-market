@@ -37,6 +37,11 @@ func (s *Store) Warmup(ctx context.Context, rdb redis.Cmdable, id uint64, now ti
 	if (row.Status != 1 && row.Status != 2) || !row.EndAt.After(now) {
 		return false, fmt.Errorf("%w: id=%d status=%d end_at=%s", ErrWarmupState, id, row.Status, row.EndAt.Format(time.RFC3339))
 	}
+	// Existing payments require amount > 0: reject free activities before Redis
+	// materialization or online transition, rather than accepting unpayable tickets.
+	if row.PriceCent < 1 {
+		return false, fmt.Errorf("%w: seckill price must be at least one cent", ErrWarmupState)
+	}
 	remain := int(row.TotalStock) - int(row.SoldStock)
 	if remain < 0 {
 		remain = 0

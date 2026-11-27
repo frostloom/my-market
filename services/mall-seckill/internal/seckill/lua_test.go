@@ -3,6 +3,8 @@ package seckill_test
 import (
 	"context"
 	"errors"
+	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -216,6 +218,7 @@ func TestReserveRejectsInvalidMetaWithoutMutation(t *testing.T) {
 	defer cleanup()
 	now := time.Now()
 	cases := map[string]map[string]string{
+		"zero-price":          {"price_cent": "0"},
 		"non-numeric-price":   {"price_cent": "69x0"},
 		"missing-bonus":       {"bonus_cent": ""},
 		"money-over-ceiling":  {"price_cent": "100000000000000"},
@@ -549,6 +552,125 @@ func TestRestockMissingStockKeyDoesNotRebuild(t *testing.T) {
 	}
 	if n, err := rdb.Exists(ctx, seckill.StockKey(id)).Result(); err != nil || n != 0 {
 		t.Fatalf("stock key rebuilt: n=%d err=%v", n, err)
+	}
+}
+
+func TestWarmupLuaRejectsZeroPriceWithoutMutation(t *testing.T) {
+	rdb, cleanup := newRedis(t)
+	defer cleanup()
+	ctx := context.Background()
+	now := time.Now()
+	id := uint64(790)
+	// Exercise the script's own guard, not the Go preflight, using its exact source.
+	script, err := os.ReadFile("lua/warmup.lua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := rdb.Eval(ctx, string(script), []string{seckill.StockKey(id), seckill.BuyerKey(id), seckill.MetaKey(id), seckill.PendingKey(id), seckill.ClosedKey(id)}, 3, 2, now.Add(-time.Minute).UnixMilli(), now.Add(time.Hour).UnixMilli(), 9113, 0, 0, 0, 1).Int()
+	if err != nil || code != -2 {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	if n, err := rdb.Exists(ctx, seckill.StockKey(id), seckill.MetaKey(id), seckill.BuyerKey(id), seckill.PendingKey(id)).Result(); err != nil || n != 0 {
+		t.Fatalf("zero Lua warmup wrote keys n=%d err=%v", n, err)
+	}
+}
+
+func TestWarmupRejectsZeroPriceBeforeRedis(t *testing.T) {
+	m := seckill.Meta{ActivityID: 760, GoodsID: 9113, PriceCent: 0, ItemType: 1, Status: 2, StartAtMs: 1795860000000, EndAtMs: 1795863600000}
+	// A nil Redis boundary proves Go validation happens before any script/send.
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("zero warmup reached Redis: %v", r)
+		}
+	}()
+	if created, err := seckill.Warmup(context.Background(), nil, m, 3); created || err == nil {
+		t.Fatalf("created=%v err=%v", created, err)
+	}
+}
+
+func TestZeroPriceWarmupAndInjectedMetaNeverMutate(t *testing.T) {
+	rdb, cleanup := newRedis(t)
+	defer cleanup()
+	ctx := context.Background()
+	now := time.Now()
+	for i, mode := range []string{"fresh", "idle", "reserved"} {
+		t.Run(mode, func(t *testing.T) {
+			id := uint64(770 + i)
+			if mode != "fresh" {
+				warmRedis(t, rdb, id, 3)
+			}
+			if mode == "reserved" {
+				mustReserve(t, rdb, id, 920601, now)
+			}
+			before, err := rdb.HGetAll(ctx, seckill.MetaKey(id)).Result()
+			if err != nil && !errors.Is(err, redis.Nil) {
+				t.Fatal(err)
+			}
+			m := seckill.Meta{ActivityID: id, GoodsID: 9113, PriceCent: 0, ItemType: 1, Status: 2, StartAtMs: now.Add(-time.Minute).UnixMilli(), EndAtMs: now.Add(time.Hour).UnixMilli()}
+			created, err := seckill.Warmup(ctx, rdb, m, 3)
+			if created || err == nil {
+				t.Errorf("zero warmup created=%v err=%v", created, err)
+			}
+			after, err := rdb.HGetAll(ctx, seckill.MetaKey(id)).Result()
+			if err != nil && !errors.Is(err, redis.Nil) {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(after, before) {
+				t.Error("zero warmup altered immutable meta")
+			}
+			wantStock := 3
+			wantMarks := int64(0)
+			if mode == "fresh" {
+				if n, err := rdb.Exists(ctx, seckill.StockKey(id), seckill.MetaKey(id), seckill.BuyerKey(id), seckill.PendingKey(id)).Result(); err != nil || n != 0 {
+					t.Errorf("fresh zero warmup wrote keys: n=%d err=%v", n, err)
+				}
+			} else {
+				if mode == "reserved" {
+					wantStock = 2
+					wantMarks = 1
+				}
+				if stockOf(t, rdb, id) != wantStock || hashLen(t, rdb, seckill.BuyerKey(id)) != wantMarks || hashLen(t, rdb, seckill.PendingKey(id)) != wantMarks {
+					t.Error("zero warmup changed inventory/marks")
+				}
+			}
+		})
+	}
+	for i, withStock := range []bool{false, true} {
+		t.Run("injected-zero-stock-"+strconv.FormatBool(withStock), func(t *testing.T) {
+			id := uint64(780 + i)
+			putMeta(t, rdb, id, map[string]string{"price_cent": "0"})
+			if withStock {
+				if err := rdb.Set(ctx, seckill.StockKey(id), 3, 0).Err(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := rdb.HGetAll(ctx, seckill.MetaKey(id)).Result()
+			if err != nil {
+				t.Fatal(err)
+			}
+			prefix := "M20261128123457"
+			_, code, err := seckill.Reserve(ctx, rdb, id, 920602, prefix, now)
+			if code != seckill.ReserveCorrupt || !errors.Is(err, seckill.ErrCorruptState) {
+				t.Errorf("code=%d err=%v", code, err)
+			}
+			after, err := rdb.HGetAll(ctx, seckill.MetaKey(id)).Result()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before, after) || hashLen(t, rdb, seckill.BuyerKey(id)) != 0 || hashLen(t, rdb, seckill.PendingKey(id)) != 0 {
+				t.Error("zero reserve changed snapshot/marks")
+			}
+			if withStock {
+				if stockOf(t, rdb, id) != 3 {
+					t.Error("zero reserve deducted stock")
+				}
+			} else if n, err := rdb.Exists(ctx, seckill.StockKey(id)).Result(); err != nil || n != 0 {
+				t.Errorf("zero reserve seeded stock n=%d err=%v", n, err)
+			}
+			if n, err := rdb.Exists(ctx, seckill.VoucherSeqKey(prefix)).Result(); err != nil || n != 0 {
+				t.Fatalf("sequence mutated: presence=%d err=%v", n, err)
+			}
+		})
 	}
 }
 

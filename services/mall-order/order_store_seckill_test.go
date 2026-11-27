@@ -83,11 +83,11 @@ func TestCreateSeckillOrderWritesKind3WithoutTouchingGoodsStock(t *testing.T) {
 		face, bonus int64
 		item        int8
 	}{
-		{"zero-ship", 0, 0, 1}, {"max-credit", 99999999999998, 1, 2},
+		{"zero-face-bonus-ship", 0, 0, 1}, {"max-credit", 99999999999998, 1, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			o, err := s.CreateSeckillOrder(context.Background(), seckillTestTenant, ownedSeckillVoucher(t, s), g, 0, tc.face, tc.bonus, tc.item)
-			if err != nil || o.AmountCent != 0 || o.Items[0].Type != tc.item {
+			o, err := s.CreateSeckillOrder(context.Background(), seckillTestTenant, ownedSeckillVoucher(t, s), g, 1, tc.face, tc.bonus, tc.item)
+			if err != nil || o.AmountCent != 1 || o.Items[0].Type != tc.item || o.Items[0].FaceValueCent != tc.face || o.Items[0].BonusCent != tc.bonus {
 				t.Fatalf("boundary=%+v %v", o, err)
 			}
 		})
@@ -160,6 +160,32 @@ func TestCreateSeckillOrderRejectsChangedImmutableSnapshot(t *testing.T) {
 	}
 	if got := stockOf(t, s, g); got != 17 {
 		t.Fatalf("stock=%d", got)
+	}
+}
+
+func TestSeckillPriceBoundaryPreservesZeroFaceBonus(t *testing.T) {
+	for _, tc := range []struct {
+		face, bonus int64
+		item        int8
+	}{{0, 0, typeGeneral}, {99999999999998, 1, typeCredit}} {
+		if err := validateSeckillSnapshot(seckillTestTenant, "M20261127120000000001", 9113, 1, tc.face, tc.bonus, tc.item); err != nil {
+			t.Fatalf("one-cent valid snapshot rejected: %v", err)
+		}
+	}
+}
+
+func TestCreateSeckillOrderZeroPriceRejectedBeforeSQL(t *testing.T) {
+	// No SQL handle: zero must be rejected before lookup/INSERT, never mint an
+	// unpayable order. Recover only turns the RED nil-DB path into an explicit failure.
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("zero-price reached SQL: %v", r)
+		}
+	}()
+	order, err := (&Store{}).CreateSeckillOrder(context.Background(), seckillTestTenant, "M20261127120000000001", 9113, 0, 0, 0, typeGeneral)
+	assertMallCode(t, err, mallerr.CodeInvalidParam)
+	if order != nil {
+		t.Fatalf("zero-price created order: %+v", order)
 	}
 }
 

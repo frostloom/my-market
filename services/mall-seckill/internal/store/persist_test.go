@@ -178,6 +178,55 @@ func TestPersistOrderConcurrentDuplicateWinner(t *testing.T) {
 	}
 	counts(t, s, ev.ActivityID, 1, 1, 1)
 }
+func TestOneCentReservationSnapshotPersistsUnchanged(t *testing.T) {
+	s, rdb, _ := storetest.New(t)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 27, 12, 0, 0, 123000000, time.UTC)
+	activity := storetest.SeedActivity(t, s, 3, 0)
+	if err := s.DB().Exec("UPDATE seckill_activities SET seckill_price_cent=1, start_at=?, end_at=? WHERE id=?", now.Add(-time.Minute), now.Add(time.Hour), activity).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Warmup(ctx, rdb, activity, now); err != nil {
+		t.Fatal(err)
+	}
+	res, code, err := seckill.Reserve(ctx, rdb, activity, 920601, "M"+now.Format("20060102150405"), now)
+	if err != nil || code != seckill.ReserveOK {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	payload, err := rdb.HGet(ctx, seckill.PendingKey(activity), res.Voucher).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := seckill.OrderEvent{Voucher: res.Voucher, ActivityID: activity, TenantID: 920601, GoodsID: 9113, PriceCent: 1, FaceCent: 0, BonusCent: 0, ItemType: 1, CreatedAtMs: now.UnixMilli()}
+	decoded, err := store.DecodeOrderEvent([]byte(payload))
+	if err != nil || decoded != want || res.Event != want {
+		t.Fatalf("decoded=%+v reserve=%+v want=%+v err=%v", decoded, res.Event, want, err)
+	}
+	if err := store.ValidateOrderEvent(decoded); err != nil {
+		t.Fatal(err)
+	}
+	// Changes after acceptance cannot enrich/reprice the immutable event.
+	if err := s.DB().Exec("UPDATE goods SET price_cent=99, face_value_cent=88, bonus_cent=77 WHERE id=9113").Error; err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.PersistOrder(ctx, decoded)
+	if err != nil || result != store.Persisted {
+		t.Fatalf("result=%v err=%v", result, err)
+	}
+	counts(t, s, activity, 1, 1, 1)
+	rows, err := s.PullOutbox(ctx, store.OutboxCreateOrder, time.Now().Add(time.Hour), 1)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows=%+v err=%v", rows, err)
+	}
+	committed, err := store.DecodeOrderEvent(rows[0].Payload)
+	if err != nil || committed != want {
+		t.Fatalf("committed=%+v want=%+v err=%v", committed, want, err)
+	}
+	if pending, err := rdb.HGet(ctx, seckill.PendingKey(activity), res.Voucher).Result(); err != nil || pending != payload {
+		t.Fatalf("SQL persistence changed pending: %q err=%v", pending, err)
+	}
+}
+
 func TestPersistOrderSemanticValidationBeforeSQL(t *testing.T) {
 	ev := persistEvent(1)
 	cases := map[string]func(*seckill.OrderEvent){

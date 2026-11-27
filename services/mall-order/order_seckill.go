@@ -40,7 +40,8 @@ func validateSeckillSnapshot(tenantID uint64, voucher string, goodsID uint64, pr
 	if !validSeckillVoucher(voucher) || tenantID == 0 || tenantID > seckillMaxExactID || goodsID == 0 || goodsID > seckillMaxExactID {
 		return mallerr.E(mallerr.CodeInvalidParam, false, "秒杀凭证或 ID 无效")
 	}
-	if priceCent < 0 || priceCent > seckillMaxCent || faceCent < 0 || faceCent > seckillMaxCent || bonusCent < 0 || bonusCent > seckillMaxCent || (itemType != typeGeneral && itemType != typeCredit) {
+	// Free seckill is unsupported because the existing payment contract requires amount > 0.
+	if priceCent < 1 || priceCent > seckillMaxCent || faceCent < 0 || faceCent > seckillMaxCent || bonusCent < 0 || bonusCent > seckillMaxCent || (itemType != typeGeneral && itemType != typeCredit) {
 		return mallerr.E(mallerr.CodeInvalidParam, false, "秒杀金额或履约类型无效")
 	}
 	// Subtraction validates the credit total without overflowing signed arithmetic.
