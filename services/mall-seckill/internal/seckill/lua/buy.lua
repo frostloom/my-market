@@ -65,6 +65,9 @@ if status == nil or start_at == nil or end_at == nil or goods == nil
   or price == nil or face == nil or bonus == nil or item == nil then
   return {-6, 0}  -- corrupt: missing or malformed snapshot field
 end
+-- Injected meta must obey the same credit total ceiling as warmup/consumer.
+-- Subtraction stays exact and rejects BEFORE sequence, inventory or ticket writes.
+if item == 2 and face > MAX_CENT - bonus then return {-6, 0} end
 if end_at <= start_at then return {-6, 0} end
 if status ~= 2 or now < start_at or now > end_at then return {-4, 0} end
 

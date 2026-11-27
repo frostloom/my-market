@@ -56,6 +56,8 @@ if remain == nil or status == nil or start_at == nil or end_at == nil or goods =
   or price == nil or face == nil or bonus == nil or item == nil then
   return -2
 end
+-- Match consumer/authority total credit ceiling before stock/meta writes.
+if item == 2 and face > MAX_CENT - bonus then return -2 end
 if end_at <= start_at or status ~= 2 then return -2 end
 
 local function writeMeta()

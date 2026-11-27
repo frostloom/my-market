@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/frostloom/my-market/pkg/quota"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store/storetest"
@@ -84,6 +85,66 @@ func TestWarmupRejectsZeroPriceBeforeRedisAndOnline(t *testing.T) {
 	}
 	if n, err := rdb.Exists(ctx, seckill.StockKey(id), seckill.MetaKey(id), seckill.BuyerKey(id), seckill.PendingKey(id)).Result(); err != nil || n != 0 {
 		t.Errorf("zero activity wrote keys n=%d err=%v", n, err)
+	}
+}
+
+func TestWarmupCreditTotalRejectsBeforeRedisAndOnline(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		face, bonus int64
+		valid       bool
+	}{
+		{"max_plus_one", quota.MaxCashLua, 1, false}, {"equal_max", quota.MaxCashLua - 1, 1, true}, {"normal_5300", 5000, 300, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, rdb, cleanup := storetest.New(t)
+			defer cleanup()
+			ctx := context.Background()
+			id := seedDraft(t, s, 3, 0)
+			if err := s.DB().Exec("UPDATE goods SET type=2,face_value_cent=?,bonus_cent=? WHERE id=9113", tc.face, tc.bonus).Error; err != nil {
+				t.Fatal(err)
+			}
+			// A nil Redis proves the store rejects the SQL snapshot before sending Lua.
+			client := rdb
+			if !tc.valid {
+				client = nil
+			}
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("invalid credit reached Redis: %v", r)
+				}
+			}()
+			created, err := s.Warmup(ctx, client, id, time.Now())
+			if !tc.valid {
+				if created || !errors.Is(err, store.ErrWarmupState) {
+					t.Fatalf("created=%v err=%v", created, err)
+				}
+				row, e := s.GetActivity(ctx, id)
+				if e != nil {
+					t.Fatal(e)
+				}
+				if row.Status != 1 || row.SoldStock != 0 || row.RedisKey != "" {
+					t.Fatal("invalid warmup went online", row)
+				}
+				if n, e := rdb.Exists(ctx, seckill.StockKey(id), seckill.MetaKey(id), seckill.BuyerKey(id), seckill.PendingKey(id)).Result(); e != nil || n != 0 {
+					t.Fatalf("keys=%d err=%v", n, e)
+				}
+			} else {
+				if err != nil || !created {
+					t.Fatalf("valid warmup created=%v err=%v", created, err)
+				}
+				res, code, e := seckill.Reserve(ctx, rdb, id, 920798, "M20261128123458", time.Now())
+				if e != nil || code != seckill.ReserveOK {
+					t.Fatalf("code=%d err=%v", code, e)
+				}
+				if e := store.ValidateOrderEvent(res.Event); e != nil {
+					t.Fatal(e)
+				}
+				if res.Event.FaceCent != tc.face || res.Event.BonusCent != tc.bonus {
+					t.Fatal("snapshot drift", res.Event)
+				}
+			}
+		})
 	}
 }
 

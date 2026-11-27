@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/frostloom/my-market/pkg/quota"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -105,6 +106,11 @@ func Warmup(ctx context.Context, rdb redis.Cmdable, m Meta, remain int) (created
 	}
 	if m.PriceCent < 1 {
 		return false, fmt.Errorf("%w: seckill price must be at least one cent", ErrCorruptState)
+	}
+	// Match the consumer/authority total ceiling before even invoking Redis.
+	// Validate components first so subtraction never overflows signed arithmetic.
+	if m.ItemType == 2 && (m.FaceCent < 0 || m.FaceCent > quota.MaxCashLua || m.BonusCent < 0 || m.BonusCent > quota.MaxCashLua || m.FaceCent > quota.MaxCashLua-m.BonusCent) {
+		return false, fmt.Errorf("%w: seckill credit total exceeds cash ceiling", ErrCorruptState)
 	}
 	if remain < 0 {
 		return false, fmt.Errorf("seckill: warmup remain %d is negative", remain)

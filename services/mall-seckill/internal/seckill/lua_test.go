@@ -3,6 +3,7 @@ package seckill_test
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"reflect"
 	"strconv"
@@ -10,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/frostloom/my-market/pkg/quota"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
+	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store/storetest"
 	"github.com/redis/go-redis/v9"
 )
@@ -552,6 +555,145 @@ func TestRestockMissingStockKeyDoesNotRebuild(t *testing.T) {
 	}
 	if n, err := rdb.Exists(ctx, seckill.StockKey(id)).Result(); err != nil || n != 0 {
 		t.Fatalf("stock key rebuilt: n=%d err=%v", n, err)
+	}
+}
+
+// Task9 controller follow-up: a type2 combined total must agree with the
+// consumer/authority ceiling BEFORE any Redis mutation, including raw Lua calls.
+func TestWarmupCreditTotalGoRejectsBeforeRedis(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		face, bonus int64
+	}{
+		{"max_plus_one", quota.MaxCashLua, 1}, {"large_bonus", 0, quota.MaxCashLua + 1},
+		{"negative_bonus", 1, -1}, {"signed_overflow", math.MaxInt64, math.MaxInt64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := seckill.Meta{ActivityID: 7901, GoodsID: 9113, PriceCent: 1, ItemType: 2, FaceCent: tc.face, BonusCent: tc.bonus, Status: 2}
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("invalid credit reached Redis: %v", r)
+				}
+			}()
+			if created, err := seckill.Warmup(context.Background(), nil, m, 3); created || !errors.Is(err, seckill.ErrCorruptState) {
+				t.Fatalf("created=%v err=%v", created, err)
+			}
+		})
+	}
+}
+
+func creditRedisSnapshot(t *testing.T, rdb *redis.Client, keys []string) []any {
+	t.Helper()
+	ctx := context.Background()
+	out := make([]any, 0, len(keys))
+	for _, key := range keys {
+		typ, err := rdb.Type(ctx, key).Result()
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch typ {
+		case "none":
+			out = append(out, nil)
+		case "string":
+			v, err := rdb.Get(ctx, key).Result()
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, v)
+		case "hash":
+			v, err := rdb.HGetAll(ctx, key).Result()
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, v)
+		default:
+			t.Fatalf("unexpected fixture type %s", typ)
+		}
+	}
+	return out
+}
+
+func TestCreditTotalWarmupAndReserveBoundaries(t *testing.T) {
+	rdb, cleanup := newRedis(t)
+	defer cleanup()
+	ctx := context.Background()
+	now := time.Now()
+	warmScript, err := os.ReadFile("lua/warmup.lua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	buyScript, err := os.ReadFile("lua/buy.lua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range []struct {
+		name        string
+		item        int8
+		face, bonus int64
+		valid       bool
+	}{
+		{"equal_max", 2, quota.MaxCashLua - 1, 1, true}, {"max_plus_one", 2, quota.MaxCashLua, 1, false},
+		{"normal_5300", 2, 5000, 300, true}, {"general_zero", 1, 0, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := uint64(7902 + i)
+			prefix := "M20261128123458"
+			keys := []string{seckill.StockKey(id), seckill.BuyerKey(id), seckill.MetaKey(id), seckill.PendingKey(id), seckill.VoucherSeqKey(prefix), seckill.ClosedKey(id)}
+			m := seckill.Meta{ActivityID: id, GoodsID: 9113, PriceCent: 1, FaceCent: tc.face, BonusCent: tc.bonus, ItemType: tc.item, Status: 2, StartAtMs: now.Add(-time.Minute).UnixMilli(), EndAtMs: now.Add(time.Hour).UnixMilli()}
+			before := creditRedisSnapshot(t, rdb, keys)
+			created, werr := seckill.Warmup(ctx, rdb, m, 3)
+			if created != tc.valid || (werr == nil) != tc.valid {
+				t.Errorf("Go warmup created=%v err=%v", created, werr)
+			}
+			if !tc.valid && !reflect.DeepEqual(before, creditRedisSnapshot(t, rdb, keys)) {
+				t.Error("Go invalid warmup mutated keys")
+			}
+			luaKeys := []string{keys[0], keys[1], keys[2], keys[3], keys[5]}
+			before = creditRedisSnapshot(t, rdb, keys)
+			code, e := rdb.Eval(ctx, string(warmScript), luaKeys, 3, 2, m.StartAtMs, m.EndAtMs, m.GoodsID, m.PriceCent, m.FaceCent, m.BonusCent, m.ItemType).Int()
+			if e != nil || (!tc.valid && code != -2) || (tc.valid && code != 0) {
+				t.Errorf("raw warmup code=%d err=%v", code, e)
+			}
+			if !tc.valid && !reflect.DeepEqual(before, creditRedisSnapshot(t, rdb, keys)) {
+				t.Error("raw invalid warmup mutated keys")
+			}
+			// Inject invalid meta directly, bypassing both warmup guards. Keep unrelated
+			// buyer/pending/sequence entries to prove byte-for-byte preservation.
+			putMeta(t, rdb, id, map[string]string{"item_type": strconv.Itoa(int(tc.item)), "face_cent": strconv.FormatInt(tc.face, 10), "bonus_cent": strconv.FormatInt(tc.bonus, 10), "price_cent": "1"})
+			if err := rdb.Set(ctx, keys[0], 3, 0).Err(); err != nil {
+				t.Fatal(err)
+			}
+			if err := rdb.Set(ctx, keys[4], 7, 0).Err(); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.valid {
+				rdb.HSet(ctx, keys[1], "920799", "existing-owner")
+				rdb.HSet(ctx, keys[3], "existing-voucher", "existing-snapshot")
+				before = creditRedisSnapshot(t, rdb, keys)
+				_, reserveCode, e := seckill.Reserve(ctx, rdb, id, 920798, prefix, now)
+				if reserveCode != seckill.ReserveCorrupt || !errors.Is(e, seckill.ErrCorruptState) {
+					t.Errorf("Go reserve code=%d err=%v", reserveCode, e)
+				}
+				if !reflect.DeepEqual(before, creditRedisSnapshot(t, rdb, keys)) {
+					t.Error("invalid reserve mutated keys or sequence")
+				}
+				vals, e := rdb.Eval(ctx, string(buyScript), keys[:5], 920798, now.UnixMilli(), id, prefix).Slice()
+				if e != nil || len(vals) < 1 || vals[0] != int64(seckill.ReserveCorrupt) {
+					t.Errorf("raw reserve=%v err=%v", vals, e)
+				}
+				if !reflect.DeepEqual(before, creditRedisSnapshot(t, rdb, keys)) {
+					t.Error("raw invalid reserve mutated keys or sequence")
+				}
+			} else {
+				res, code, e := seckill.Reserve(ctx, rdb, id, 920798, prefix, now)
+				if e != nil || code != seckill.ReserveOK || res.Event.FaceCent != tc.face || res.Event.BonusCent != tc.bonus {
+					t.Fatalf("valid reserve code=%d err=%v event=%+v", code, e, res.Event)
+				}
+				if e := store.ValidateOrderEvent(res.Event); e != nil {
+					t.Fatal("consumer rejected valid boundary snapshot", e)
+				}
+			}
+		})
 	}
 }
 

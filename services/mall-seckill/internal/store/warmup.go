@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/frostloom/my-market/pkg/quota"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
@@ -59,6 +60,11 @@ func (s *Store) Warmup(ctx context.Context, rdb redis.Cmdable, id uint64, now ti
 			return false, fmt.Errorf("%w: goods %d for activity %d", ErrNotFound, row.GoodsID, id)
 		}
 		return false, err
+	}
+	// Refuse an invalid SQL credit snapshot before Lua or the online transition.
+	// Components are bounded before subtraction; never add potentially huge cents.
+	if goods.ItemType == 2 && (goods.FaceCent < 0 || goods.FaceCent > quota.MaxCashLua || goods.BonusCent < 0 || goods.BonusCent > quota.MaxCashLua || goods.FaceCent > quota.MaxCashLua-goods.BonusCent) {
+		return false, fmt.Errorf("%w: seckill credit total exceeds cash ceiling", ErrWarmupState)
 	}
 	meta := seckill.Meta{
 		ActivityID: id,

@@ -12,6 +12,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/frostloom/my-market/pkg/mallerr"
+	"github.com/frostloom/my-market/pkg/quota"
 	"github.com/frostloom/my-market/services/mall-gen/mallv1"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/app"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
@@ -246,6 +247,54 @@ func TestBuyZeroPriceNeverPublishesOrMutates(t *testing.T) {
 			}
 			if n, err := rdb.Exists(ctx, seckill.VoucherSeqKey("M"+testNow.Format("20060102150405"))).Result(); err != nil || n != 0 {
 				t.Fatalf("sequence mutated n=%d err=%v", n, err)
+			}
+			if src.lists+src.gets+src.tickets != 0 {
+				t.Fatal("Buy touched SQL")
+			}
+		})
+	}
+}
+
+func TestBuyCreditTotalNeverPublishesInvalidSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		face, bonus int64
+		valid       bool
+	}{
+		{"max_plus_one", quota.MaxCashLua, 1, false}, {"equal_max", quota.MaxCashLua - 1, 1, true}, {"normal_5300", 5000, 300, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rdb := redisFixture(t)
+			ctx := context.Background()
+			warm(t, rdb, activity, 3)
+			if err := rdb.HSet(ctx, seckill.MetaKey(activity), "face_cent", tc.face, "bonus_cent", tc.bonus).Err(); err != nil {
+				t.Fatal(err)
+			}
+			prefix := "M" + testNow.Format("20060102150405")
+			if err := rdb.Set(ctx, seckill.VoucherSeqKey(prefix), 7, 0).Err(); err != nil {
+				t.Fatal(err)
+			}
+			src := &countingSource{}
+			p := &fakeProducer{}
+			v, err := service(src, rdb, p, nil).Buy(ctx, activity, tenant)
+			if !tc.valid {
+				if err == nil || v != "" || p.calls != 0 {
+					t.Errorf("invalid credit accepted voucher=%q err=%v publish=%d", v, err, p.calls)
+				}
+				checkCode(t, err, mallerr.CodeInternal)
+				checkReservation(t, rdb, activity, 3, false)
+				if seq := rdb.Get(ctx, seckill.VoucherSeqKey(prefix)).Val(); seq != "7" {
+					t.Errorf("sequence changed %s", seq)
+				}
+			} else {
+				if err != nil || v == "" || p.calls != 1 {
+					t.Fatalf("valid Buy voucher=%q err=%v publish=%d", v, err, p.calls)
+				}
+				ev, err := store.DecodeOrderEvent(p.body)
+				if err != nil || ev.FaceCent != tc.face || ev.BonusCent != tc.bonus {
+					t.Fatalf("consumer snapshot %+v err=%v", ev, err)
+				}
+				checkReservation(t, rdb, activity, 2, true)
 			}
 			if src.lists+src.gets+src.tickets != 0 {
 				t.Fatal("Buy touched SQL")
