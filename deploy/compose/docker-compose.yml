@@ -377,7 +377,7 @@ services:
       timeout: 3s
       retries: 12
 
-  # 独立消费者入口；T1 只提供 /healthz，尚未连接 Kafka 或落库。
+  # R4-T6 独立消费者：SQL 落库、建单 outbox、依赖 readiness 与 /status。
   mall-seckill-consumer:
     profiles: [mall]
     build:
@@ -393,6 +393,7 @@ services:
       SECKILL_TOPIC: seckill.orders
       GOODS_ADDR: mall-goods:9111
       ORDER_ADDR: mall-order:9112
+      CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?CONTROL_PLANE_TOKEN is required - see deploy/compose/.env.example}
       SECKILL_CONSUMER_HTTP_ADDR: ":9115"
     ports:
       - "9115:9115" # 消费者 HTTP 健康口

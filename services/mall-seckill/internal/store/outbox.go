@@ -99,6 +99,34 @@ func (s *Store) MarkOutboxDone(ctx context.Context, id uint64) error {
 	return ErrOutboxState
 }
 
+// FailOutbox quarantines invalid payloads immediately, without reviving a done
+// row or overwriting a concurrent retry. The caller must observe guard/SQL errors.
+func (s *Store) FailOutbox(ctx context.Context, row OutboxRow, cause error) error {
+	if cause == nil {
+		return errors.New("seckill outbox: failure cause is required")
+	}
+	message := []rune(cause.Error())
+	if len(message) > 512 {
+		message = message[:512]
+	}
+	result := s.db.WithContext(ctx).Model(&OutboxRow{}).Where("id = ? AND status = 1 AND retry_count = ?", row.ID, row.RetryCount).
+		Updates(map[string]any{"status": int8(3), "last_error": string(message)})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrOutboxState
+	}
+	return nil
+}
+
+// CountUnfinishedOutbox includes pending and quarantined create-order intents.
+func (s *Store) CountUnfinishedOutbox(ctx context.Context, kind OutboxKind) (int64, error) {
+	var count int64
+	err := s.db.WithContext(ctx).Model(&OutboxRow{}).Where("kind = ? AND status IN ?", kind, []int8{1, 3}).Count(&count).Error
+	return count, err
+}
+
 // BackoffOutbox uses the observed retry count as an optimistic guard. Stale
 // failures cannot overwrite another retry, reopen done rows, or revive failures.
 func (s *Store) BackoffOutbox(ctx context.Context, row OutboxRow, cause error) error {
