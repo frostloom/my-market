@@ -15,6 +15,7 @@ import (
 	"github.com/frostloom/my-market/services/mall-seckill/internal/consumer"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store/storetest"
+	"gorm.io/gorm"
 )
 
 type republisher struct {
@@ -161,6 +162,109 @@ func TestRestockTimeoutSweepAndSyncKeepBuyerExactlyOnce(t *testing.T) {
 		})
 	}
 }
+func TestRestockTransientTicketReadPreservesRetryBudget(t *testing.T) {
+	for _, mode := range []string{"sql", "context"} {
+		t.Run(mode, func(t *testing.T) {
+			s, rdb, _ := storetest.New(t)
+			ctx := context.Background()
+			ev := event(storetest.SeedWarmActivity(t, s, rdb, 1), '1')
+			ev.CreatedAtMs = time.Now().Add(-16 * time.Minute).UnixMilli()
+			if _, err := s.PersistOrder(ctx, ev); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.CloseTimedOutSeckill(ctx, &storetest.FakeOrderState{}, time.Now(), 100); err != nil {
+				t.Fatal(err)
+			}
+			if err := rdb.Set(ctx, seckill.StockKey(ev.ActivityID), 0, 0).Err(); err != nil {
+				t.Fatal(err)
+			}
+			var before struct {
+				Status     int8
+				RetryCount int
+				LastError  string
+				NextRunAt  time.Time
+			}
+			if err := s.DB().Table("seckill_outbox").Where("kind=2").Take(&before).Error; err != nil {
+				t.Fatal(err)
+			}
+			assertUnchanged := func() {
+				t.Helper()
+				after := before
+				if err := s.DB().Table("seckill_outbox").Where("kind=2").Take(&after).Error; err != nil {
+					t.Fatal(err)
+				}
+				if after.Status != 1 || after != before {
+					t.Fatalf("transient consumed intent: before=%+v after=%+v", before, after)
+				}
+				if stock, err := rdb.Get(ctx, seckill.StockKey(ev.ActivityID)).Result(); err != nil || stock != "0" {
+					t.Fatalf("stock=%s err=%v", stock, err)
+				}
+				if n, err := rdb.SCard(ctx, seckill.RestockKey(ev.ActivityID)).Result(); err != nil || n != 0 {
+					t.Fatalf("anchor=%d err=%v", n, err)
+				}
+			}
+			injected := errors.New("task7 transient ticket SQL read")
+			if mode == "context" {
+				injected = context.Canceled
+			}
+			calls := 0
+			name := "test:task7-ticket-read"
+			if err := s.DB().Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
+				if tx.Statement.Table == "seckill_orders" {
+					calls++
+					tx.AddError(injected)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := s.DB().Callback().Query().Remove(name); err != nil {
+					t.Error(err)
+				}
+			})
+			h := consumer.NewHandler(s, rdb, logger(io.Discard))
+			// Future pass time ensures even the old backoff would run every time,
+			// rather than accidentally hiding its five-retry exhaustion.
+			for i := 0; i < 7; i++ {
+				if err := h.ProcessRestock(ctx, time.Now().Add(time.Hour)); !errors.Is(err, injected) {
+					t.Fatalf("pass %d: %v", i, err)
+				}
+				assertUnchanged()
+			}
+			if calls != 7 || h.Stats().OutboxErrors != 7 {
+				t.Fatalf("calls=%d stats=%+v", calls, h.Stats())
+			}
+			if err := s.DB().Callback().Query().Remove(name); err != nil {
+				t.Fatal(err)
+			}
+			cancelled, cancel := context.WithCancel(ctx)
+			cancel()
+			if err := h.ProcessRestock(cancelled, time.Now()); !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			assertUnchanged()
+			for i := 0; i < 2; i++ {
+				if err := h.ProcessRestock(ctx, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			after := before
+			if err := s.DB().Table("seckill_outbox").Where("kind=2").Take(&after).Error; err != nil {
+				t.Fatal(err)
+			}
+			if after.Status != 2 || after.RetryCount != before.RetryCount || after.LastError != before.LastError {
+				t.Fatalf("recovery=%+v", after)
+			}
+			if stock, err := rdb.Get(ctx, seckill.StockKey(ev.ActivityID)).Result(); err != nil || stock != "1" {
+				t.Fatalf("recovered stock=%s err=%v", stock, err)
+			}
+			if n, err := rdb.SCard(ctx, seckill.RestockKey(ev.ActivityID)).Result(); err != nil || n != 1 {
+				t.Fatalf("recovered anchor=%d err=%v", n, err)
+			}
+		})
+	}
+}
+
 func TestRestockFailureRecoveryAndValidation(t *testing.T) {
 	for _, kind := range []string{"missing", "corrupt", "markdone", "invalid", "unauthorized"} {
 		t.Run(kind, func(t *testing.T) {

@@ -122,31 +122,34 @@ func (h *Handler) ProcessOutbox(ctx context.Context, orders store.OrderStateClie
 	return result
 }
 
+var errInvalidRestock = errors.New("seckill restock: invalid payload or authorization")
+
 // decodeRestock validates numeric fields and ties the durable intent back to the
-// timeout ticket before Redis is touched. Corrupt intents remain failed/auditable.
+// timeout ticket before Redis is touched. Only corruption spends the retry budget;
+// operational GetTicket errors propagate unchanged for recovery next pass.
 func (h *Handler) decodeRestock(ctx context.Context, row store.OutboxRow) (store.RestockIntent, error) {
 	var intent store.RestockIntent
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(row.Payload, &fields); err != nil {
-		return intent, err
+		return intent, fmt.Errorf("%w: %v", errInvalidRestock, err)
 	}
 	for _, key := range []string{"activity_id", "tenant_id", "voucher"} {
 		if b, ok := fields[key]; !ok || string(b) == "null" {
-			return intent, errors.New("restock missing field " + key)
+			return intent, fmt.Errorf("%w: missing field %s", errInvalidRestock, key)
 		}
 	}
 	if err := json.Unmarshal(row.Payload, &intent); err != nil {
-		return intent, err
+		return intent, fmt.Errorf("%w: %v", errInvalidRestock, err)
 	}
 	if intent.ActivityID == 0 || intent.ActivityID > 1<<53-1 || intent.TenantID == 0 || intent.TenantID > 1<<53-1 || intent.Voucher != row.VoucherNo {
-		return intent, errors.New("restock invalid identity")
+		return intent, fmt.Errorf("%w: invalid identity", errInvalidRestock)
 	}
 	ticket, err := h.st.GetTicket(ctx, intent.Voucher)
 	if err != nil {
 		return intent, err
 	}
 	if ticket == nil || ticket.ActivityID != intent.ActivityID || ticket.TenantID != intent.TenantID || ticket.Status != store.SeckillTimeout {
-		return intent, errors.New("restock not authorized by timeout ticket")
+		return intent, fmt.Errorf("%w: not authorized by timeout ticket", errInvalidRestock)
 	}
 	return intent, nil
 }
@@ -164,14 +167,21 @@ func (h *Handler) ProcessRestock(ctx context.Context, now time.Time) error {
 			return errors.Join(result, err)
 		}
 		intent, err := h.decodeRestock(ctx, row)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return errors.Join(result, err, ctxErr)
+		}
 		if err != nil {
-			// Payload/authorization and SQL read failures all remain visible in
-			// backoff, eventually failed; no error may authorize Redis mutation.
-			err = errors.Join(err, h.st.BackoffOutbox(ctx, row, err))
+			// Only invalid payload/authorization spends the poison budget. DB and
+			// context read errors stay observable below, leaving this intent due.
+			if errors.Is(err, errInvalidRestock) {
+				err = errors.Join(err, h.st.BackoffOutbox(ctx, row, err))
+			}
 		} else {
 			_, err = seckill.Restock(ctx, h.rdb, intent.ActivityID, intent.Voucher)
 			if err != nil {
-				err = errors.Join(err, h.st.BackoffOutbox(ctx, row, err))
+				if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+					err = errors.Join(err, h.st.BackoffOutbox(ctx, row, err))
+				}
 			} else {
 				err = h.st.MarkOutboxDone(ctx, row.ID)
 			}
