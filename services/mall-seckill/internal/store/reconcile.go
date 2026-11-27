@@ -224,7 +224,7 @@ func (s *Store) Reconcile(ctx context.Context, rdb redis.Cmdable, now time.Time,
 			if a.Status == 2 && state.meta["status"] != "" && state.meta["status"] != "2" {
 				add(a.ID, "closing_state", "online SQL activity has Redis status="+state.meta["status"])
 			}
-			if a.Status == 2 && state.closed != "" {
+			if a.Status == 2 && state.types[seckill.ClosedKey(a.ID)] != "none" {
 				add(a.ID, "closed_online", "online SQL activity has permanent closed marker")
 			}
 			if state.stockPresent && !state.stockValid {
@@ -389,6 +389,15 @@ func validMeta(m map[string]string) bool {
 	for key, bounds := range ranges {
 		v, err := strconv.ParseInt(m[key], 10, 64)
 		if err != nil || v < bounds[0] || v > bounds[1] {
+			return false
+		}
+	}
+	itemType, _ := strconv.ParseInt(m["item_type"], 10, 64)
+	if itemType == 2 {
+		// Individual bounds above make maxCent-bonus safe; match ValidateOrderEvent.
+		face, _ := strconv.ParseInt(m["face_cent"], 10, 64)
+		bonus, _ := strconv.ParseInt(m["bonus_cent"], 10, 64)
+		if face > maxCent-bonus {
 			return false
 		}
 	}

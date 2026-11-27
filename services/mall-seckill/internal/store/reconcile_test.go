@@ -46,6 +46,34 @@ func kinds(d []store.Discrepancy) map[string]int {
 	}
 	return m
 }
+func TestReconcileReviewedPermanentMarkerAndCreditCeiling(t *testing.T) {
+	for _, tc := range []struct{ name, kind string }{{"empty_closed_marker", "closed_online"}, {"type2_combined_credit", "malformed_meta"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, rdb, _ := storetest.New(t)
+			ctx := context.Background()
+			now := time.Now()
+			id := storetest.SeedWarmActivity(t, s, rdb, 10)
+			if tc.name == "empty_closed_marker" {
+				if err := rdb.Set(ctx, seckill.ClosedKey(id), "", 0).Err(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := rdb.HSet(ctx, seckill.MetaKey(id), "item_type", 2, "face_cent", int64(99999999999999), "bonus_cent", 1).Err(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := readSnapshot(t, s, rdb)
+			d := reconcile(t, s, rdb, now)
+			if after := readSnapshot(t, s, rdb); after != before {
+				t.Fatal("reconcile mutated quiescent state")
+			}
+			if len(d) != 1 || d[0].ActivityID != id || d[0].Kind != tc.kind {
+				t.Fatalf("quiescent contradictory state reported %+v; want %s", d, tc.kind)
+			}
+		})
+	}
+}
+
 func TestReconcileDetectsStockMismatch(t *testing.T) {
 	s, rdb, _ := storetest.New(t)
 	id := storetest.SeedWarmActivity(t, s, rdb, 10)

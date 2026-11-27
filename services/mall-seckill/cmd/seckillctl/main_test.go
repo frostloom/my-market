@@ -156,6 +156,71 @@ type failWriter struct{}
 
 func (failWriter) Write([]byte) (int, error) { return 0, errors.New("injected output failure") }
 
+func TestCLIReconcileReviewedCorruptionExitsOneWithoutMutation(t *testing.T) {
+	for _, tc := range []struct{ name, kind string }{{"empty_closed_marker", "closed_online"}, {"type2_combined_credit", "malformed_meta"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, rdb, _ := storetest.New(t)
+			ctx := context.Background()
+			id := storetest.SeedWarmActivity(t, s, rdb, 10)
+			stockKey := "seckill:stock:" + jsonNumber(id)
+			metaKey := "seckill:meta:" + jsonNumber(id)
+			closedKey := "seckill:closed:" + jsonNumber(id)
+			if tc.name == "empty_closed_marker" {
+				if err := rdb.Set(ctx, closedKey, "", 0).Err(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := rdb.HSet(ctx, metaKey, "item_type", 2, "face_cent", int64(99999999999999), "bonus_cent", 1).Err(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			snapshot := func() map[string]any {
+				t.Helper()
+				result := map[string]any{}
+				meta, err := rdb.HGetAll(ctx, metaKey).Result()
+				if err != nil {
+					t.Fatal(err)
+				}
+				result["meta"] = meta
+				stock, err := rdb.Get(ctx, stockKey).Result()
+				if err != nil {
+					t.Fatal(err)
+				}
+				result["stock"] = stock
+				marker, err := rdb.Get(ctx, closedKey).Result()
+				if err != nil && !errors.Is(err, redis.Nil) {
+					t.Fatal(err)
+				}
+				result["marker"] = []any{marker, errors.Is(err, redis.Nil)}
+				for _, table := range []string{"seckill_activities", "seckill_orders", "seckill_outbox"} {
+					var rows []map[string]any
+					if err := s.DB().Table(table).Order("id").Find(&rows).Error; err != nil {
+						t.Fatal(err)
+					}
+					result[table] = rows
+				}
+				return result
+			}
+			before := snapshot()
+			var out, errOut bytes.Buffer
+			open := func(context.Context) (operations, redis.Cmdable, func() error, error) {
+				return s, rdb, func() error { return nil }, nil
+			}
+			code := runCLI(ctx, []string{"reconcile", "-json"}, func(string) string { return "" }, open, &out, &errOut)
+			if !reflect.DeepEqual(before, snapshot()) {
+				t.Fatal("CLI reconcile mutated quiescent state")
+			}
+			var differences []store.Discrepancy
+			if err := json.Unmarshal(out.Bytes(), &differences); err != nil {
+				t.Fatal(err)
+			}
+			if code != 1 || errOut.Len() != 0 || len(differences) != 1 || differences[0].Kind != tc.kind || differences[0].ActivityID != id {
+				t.Fatalf("code=%d output=%s stderr=%s", code, out.String(), errOut.String())
+			}
+		})
+	}
+}
+
 func TestCLIStatusPrivateResourcesExactJSON(t *testing.T) {
 	s, rdb, _ := storetest.New(t)
 	id := storetest.SeedActivity(t, s, 10, 0)
