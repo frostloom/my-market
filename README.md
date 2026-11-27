@@ -162,7 +162,7 @@ bash tools/verify/ci-gotest-baseline.sh tools/verify/ci-baseline-ai-gateway.txt
 | 服务流转八图（时序） | [docs/architecture.md](docs/architecture.md) |
 | 产品需求与全部决策（D1-D18） | [docs/PRD.md](docs/PRD.md) |
 | REST 契约 + 27 错误码全表 | [docs/spec/api-contract.md](docs/spec/api-contract.md) |
-| 数据库 DDL（9 表） | [docs/spec/db-schema.sql](docs/spec/db-schema.sql) |
+| 数据库 DDL（10 表） | [docs/spec/db-schema.sql](docs/spec/db-schema.sql) |
 | 架构决策记录（11 篇 ADR） | [docs/spec/adr/](docs/spec/adr/) |
 | 各里程碑审查台账 | [docs/plans/sdd-archive-*/](docs/plans/) |
 | 评测资产规约 | [eval/README.md](eval/README.md) |

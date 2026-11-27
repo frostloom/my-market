@@ -1,0 +1,117 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"gorm.io/gorm"
+)
+
+type OutboxKind int8
+
+const (
+	OutboxCreateOrder OutboxKind = 1
+	OutboxRestock     OutboxKind = 2
+)
+
+type OutboxRow struct {
+	ID         uint64
+	VoucherNo  string
+	Kind       OutboxKind
+	Payload    []byte
+	Status     int8
+	RetryCount int
+	NextRunAt  time.Time
+}
+
+func (OutboxRow) TableName() string { return "seckill_outbox" }
+
+// EnqueueOutboxTx participates in the caller's transaction. The no-op duplicate
+// write locks the intent; JSON comparison uses MySQL's normalized JSON equality,
+// preserving object-order/whitespace idempotency without losing numeric precision.
+// Callers must propagate its error so a conflicting transaction is rolled back.
+func (s *Store) EnqueueOutboxTx(ctx context.Context, tx *gorm.DB, voucher string, kind OutboxKind, payload []byte, now time.Time) error {
+	if tx == nil {
+		return errors.New("seckill outbox: transaction is required")
+	}
+	if kind != OutboxCreateOrder && kind != OutboxRestock {
+		return fmt.Errorf("seckill outbox: invalid kind %d", kind)
+	}
+	db := tx.WithContext(ctx)
+	if err := db.Exec(`INSERT INTO seckill_outbox (voucher_no,kind,payload,next_run_at) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE id=id`, voucher, kind, string(payload), now).Error; err != nil {
+		return err
+	}
+	var matches int
+	// The INSERT holds the row lock until caller commit/rollback, including duplicates.
+	if err := db.Raw(`SELECT payload = CAST(? AS JSON) FROM seckill_outbox WHERE voucher_no=? AND kind=? FOR UPDATE`, string(payload), voucher, kind).Scan(&matches).Error; err != nil {
+		return err
+	}
+	if matches != 1 {
+		return ErrOutboxPayloadConflict
+	}
+	return nil
+}
+
+func (s *Store) PullOutbox(ctx context.Context, kind OutboxKind, now time.Time, limit int) ([]OutboxRow, error) {
+	if limit <= 0 {
+		return nil, errors.New("seckill outbox: limit must be positive")
+	}
+	rows := make([]OutboxRow, 0)
+	err := s.db.WithContext(ctx).Where("kind = ? AND status = 1 AND next_run_at <= ?", kind, now).Order("id ASC").Limit(limit).Find(&rows).Error
+	return rows, err
+}
+
+// MarkOutboxDone is idempotent for already done rows, but never promotes failures.
+func (s *Store) MarkOutboxDone(ctx context.Context, id uint64) error {
+	result := s.db.WithContext(ctx).Model(&OutboxRow{}).Where("id = ? AND status = 1", id).Update("status", int8(2))
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected > 0 {
+		return nil
+	}
+	var row OutboxRow
+	err := s.db.WithContext(ctx).First(&row, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if row.Status == 2 {
+		return nil
+	}
+	return ErrOutboxState
+}
+
+// BackoffOutbox uses the observed retry count as an optimistic guard. Stale
+// failures cannot overwrite another retry, reopen done rows, or revive failures.
+func (s *Store) BackoffOutbox(ctx context.Context, row OutboxRow, cause error) error {
+	if cause == nil {
+		return errors.New("seckill outbox: backoff cause is required")
+	}
+	if row.RetryCount < 0 || row.RetryCount >= 5 {
+		return ErrOutboxState
+	}
+	retry := row.RetryCount + 1
+	status := int8(1)
+	if retry >= 5 {
+		status = 3
+	}
+	message := []rune(cause.Error())
+	if len(message) > 512 {
+		message = message[:512]
+	}
+	result := s.db.WithContext(ctx).Model(&OutboxRow{}).Where("id = ? AND status = 1 AND retry_count = ?", row.ID, row.RetryCount).Updates(map[string]any{
+		"retry_count": retry, "status": status, "last_error": string(message), "next_run_at": time.Now().Add(time.Duration(1<<retry) * time.Second),
+	})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrOutboxState
+	}
+	return nil
+}

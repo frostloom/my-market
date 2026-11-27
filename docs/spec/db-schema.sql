@@ -165,6 +165,23 @@ CREATE TABLE `seckill_orders` (
   KEY `idx_status_created` (`status`, `created_at`) COMMENT '超时扫描（15 分钟）与对账'
 ) ENGINE=InnoDB COMMENT='秒杀订单（Kafka 消费者落库）';
 
+-- ---------- 秒杀专用 outbox ----------
+CREATE TABLE `seckill_outbox` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `voucher_no` CHAR(21) NOT NULL,
+  `kind` TINYINT NOT NULL COMMENT '1 create_order 2 restock',
+  `payload` JSON NOT NULL,
+  `status` TINYINT NOT NULL DEFAULT 1 COMMENT '1 pending 2 done 3 failed',
+  `retry_count` INT NOT NULL DEFAULT 0,
+  `last_error` VARCHAR(512) NOT NULL DEFAULT '',
+  `next_run_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_voucher_kind` (`voucher_no`,`kind`),
+  KEY `idx_status_next` (`status`,`next_run_at`)
+) ENGINE=InnoDB COMMENT='秒杀专用 outbox（建单/回补），不复用 fulfillment_tasks';
+
 -- ---------- 初始品类数据 ----------
 INSERT INTO `categories` (`name`, `sort`) VALUES
   ('精选', 1), ('手机', 2), ('服饰', 3), ('穿搭', 4), ('家居', 5), ('福利', 6);
