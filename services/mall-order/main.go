@@ -56,7 +56,7 @@ func main() {
 	// gRPC：下单域服务 + 标准 grpc_health_v1（探活语义，compose 用 HTTP 探活，
 	// gRPC 健康检查供服务网格/运维工具使用）。
 	gs := grpc.NewServer()
-	mallv1.RegisterOrderServiceServer(gs, newOrderServer(store))
+	mallv1.RegisterOrderServiceServer(gs, newOrderServer(store, os.Getenv(billingTokenEnv)))
 	healthSrv := health.NewServer()
 	healthpb.RegisterHealthServer(gs, healthSrv)
 	// gRPC reflection：供 grpcurl 等开发工具按契约自省（生产网关侧可关）。

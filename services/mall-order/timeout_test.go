@@ -7,11 +7,86 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/frostloom/my-market/pkg/mallerr"
 )
+
+func TestCloseTimedOutSkipsKind3(t *testing.T) {
+	s, g := seckillFixture(t)
+	o := createSeckillFixtureOrder(t, s, g)
+	ageSeckillOrder(t, s, o.OrderNo, 31*time.Minute)
+	// Scope the sweep to this owned row rather than closing unrelated development orders.
+	scoped := &Store{db: s.db.Where("order_no = ?", o.OrderNo)}
+	n, err := scoped.CloseTimedOut(context.Background(), 30*time.Minute)
+	if err != nil || n != 0 {
+		t.Fatalf("sweep=%d %v", n, err)
+	}
+	status, _ := orderStatusOf(t, s, context.Background(), seckillTestTenant, o.OrderNo)
+	if status != "created" || stockOf(t, s, g) != 17 {
+		t.Fatal("kind3 swept or restocked")
+	}
+}
+
+func TestRestockOrderSkipsKind3(t *testing.T) {
+	s, g := seckillFixture(t)
+	o := createSeckillFixtureOrder(t, s, g)
+	if err := restockOrder(s.db, o.OrderNo); err != nil {
+		t.Fatal(err)
+	}
+	if stockOf(t, s, g) != 17 {
+		t.Fatal("kind3 restocked goods")
+	}
+}
+
+func TestSeckillRefundPathsDoNotRestockGoods(t *testing.T) {
+	s, g := seckillFixture(t)
+	ctx := context.Background()
+	for _, fulfilled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fulfilled=%v", fulfilled), func(t *testing.T) {
+			o := createSeckillFixtureOrder(t, s, g)
+			if err := s.MarkPaidTx(ctx, Callback{OrderNo: o.OrderNo, Provider: "mock", TradeNo: "task5-refund", Paid: true, AmountCent: 123}); err != nil {
+				t.Fatal(err)
+			}
+			if fulfilled {
+				if err := s.db.Exec("UPDATE mall_orders SET status = ? WHERE order_no = ?", orderStatusFulfilled, o.OrderNo).Error; err != nil {
+					t.Fatal(err)
+				}
+				amount, err := s.RefundFulfilled(ctx, seckillTestTenant, o.OrderNo)
+				if err != nil || amount != 123 {
+					t.Fatalf("refund=%d %v", amount, err)
+				}
+			} else if err := s.RefundPaid(ctx, seckillTestTenant, o.OrderNo); err != nil {
+				t.Fatal(err)
+			}
+			status, _ := orderStatusOf(t, s, ctx, seckillTestTenant, o.OrderNo)
+			if status != "refunded" || stockOf(t, s, g) != 17 {
+				t.Fatalf("refund status=%s stock=%d", status, stockOf(t, s, g))
+			}
+		})
+	}
+}
+
+func TestCancelOrderRejectsSeckill(t *testing.T) {
+	s, g := seckillFixture(t)
+	o := createSeckillFixtureOrder(t, s, g)
+	ctx := context.Background()
+	assertMallCode(t, s.CancelOrder(ctx, seckillTestTenant, o.OrderNo), mallerr.CodeOrderStateInvalid)
+	for _, reason := range []int8{closedReasonUser, closedReasonTimeout} {
+		_, _, err := s.closeOrder(ctx, o.OrderNo, reason)
+		assertMallCode(t, err, mallerr.CodeOrderStateInvalid)
+	}
+	ageSeckillOrder(t, s, o.OrderNo, 16*time.Minute)
+	if _, _, _, err := s.ExpireSeckillOrder(ctx, o.OrderNo); err != nil {
+		t.Fatal(err)
+	}
+	assertMallCode(t, s.CancelOrder(ctx, seckillTestTenant, o.OrderNo), mallerr.CodeOrderStateInvalid)
+	if stockOf(t, s, g) != 17 {
+		t.Fatal("cancel touched goods")
+	}
+}
 
 // ---------------------------------------------------------------------------
 // 6. TestCloseTimedOut_ClosesAndRestocks
@@ -40,7 +115,8 @@ func TestCloseTimedOut_ClosesAndRestocks(t *testing.T) {
 		t.Fatalf("回拨 15 分钟订单: %v", err)
 	}
 
-	n, err := s.CloseTimedOut(ctx, 30*time.Minute)
+	scoped := &Store{db: s.db.Where("order_no IN ?", []string{o31.OrderNo, o15.OrderNo})}
+	n, err := scoped.CloseTimedOut(ctx, 30*time.Minute)
 	if err != nil {
 		t.Fatalf("CloseTimedOut: %v", err)
 	}
@@ -63,7 +139,7 @@ func TestCloseTimedOut_ClosesAndRestocks(t *testing.T) {
 	}
 
 	// 再扫一轮：无新超时 → n=0
-	if n, err := s.CloseTimedOut(ctx, 30*time.Minute); err != nil || n != 0 {
+	if n, err := scoped.CloseTimedOut(ctx, 30*time.Minute); err != nil || n != 0 {
 		t.Fatalf("重复扫描 = (%d, %v)，want (0, nil)", n, err)
 	}
 }

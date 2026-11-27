@@ -17,11 +17,18 @@ import (
 // orderServer mallv1.OrderService 实现（无状态，全部走 Store）。
 type orderServer struct {
 	mallv1.UnimplementedOrderServiceServer
-	store *Store
+	store         *Store
+	internalToken string // used by the three seckill authority handlers only
 }
 
-func newOrderServer(store *Store) *orderServer {
-	return &orderServer{store: store}
+// Optional token preserves all existing call sites; absent token fails closed
+// only for new internal RPCs. Production explicitly injects the configured token.
+func newOrderServer(store *Store, internalToken ...string) *orderServer {
+	token := ""
+	if len(internalToken) > 0 {
+		token = internalToken[0]
+	}
+	return &orderServer{store: store, internalToken: token}
 }
 
 // CreateCartOrder 建单（契约 POST /orders，cart 结算分支）。

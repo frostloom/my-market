@@ -37,7 +37,7 @@ func (s *Store) CloseTimedOut(ctx context.Context, olderThan time.Duration) (int
 	cutoff := time.Now().Add(-olderThan)
 	var rows []orderRow
 	if err := s.db.WithContext(ctx).
-		Where("status = ? AND created_at <= ?", orderStatusCreated, cutoff).
+		Where("status = ? AND created_at <= ? AND kind <> ?", orderStatusCreated, cutoff, orderKindSeckill).
 		Order("id ASC").Limit(timeoutScanBatch).Find(&rows).Error; err != nil {
 		return 0, fmt.Errorf("mall-order: scan timed-out orders: %w", err)
 	}
@@ -68,6 +68,9 @@ func (s *Store) CancelOrder(ctx context.Context, tenantID uint64, orderNo string
 	}
 	if err != nil {
 		return fmt.Errorf("mall-order: load order %s: %w", orderNo, err)
+	}
+	if row.Kind == orderKindSeckill {
+		return mallerr.E(mallerr.CodeOrderStateInvalid, false, "秒杀订单不支持用户取消/关单")
 	}
 	switch {
 	case row.Status == orderStatusClosed:
@@ -106,6 +109,11 @@ func (s *Store) closeOrder(ctx context.Context, orderNo string, reason int8) (bo
 		if err != nil {
 			return fmt.Errorf("mall-order: lock order %s: %w", orderNo, err)
 		}
+		// Kind guard precedes terminal idempotency: no legacy close path may
+		// authorize cancelling/expiring a seckill order, including closed rows.
+		if row.Kind == orderKindSeckill {
+			return mallerr.E(mallerr.CodeOrderStateInvalid, false, "秒杀订单不支持用户取消/关单")
+		}
 		// 锁下复查（快照拉取后有并发迁移的可能）
 		if row.Status != orderStatusCreated {
 			finalStatus = row.Status // 已非 created：幂等 no-op（不回补库存）
@@ -140,8 +148,7 @@ func (s *Store) closeOrder(ctx context.Context, orderNo string, reason int8) (bo
 //   - kind=1（recharge 直购，R2-T2）：仅 limited=1 商品建单时条件扣减，
 //     无限量档（limited=0）建单不碰库存 → 取消/超时同样不得回补
 //     （否则 stock 虚增、污染种子锚点——TestCancelRechargeOrder_RestockMatchesDeduction）；
-//   - 其他 kind（如未来的 seckill）：按 limited=1 行保守回补；接入时若扣减
-//     口径不同，需同步此处。
+//   - kind=3 seckill：Redis reservation 扣减，与 goods.stock 无关，所有回补路径跳过。
 //
 // 注意：对称依据是 goods.limited 的**当前值**而非建单时快照；若 recharge
 // 商品在单据存续期内翻转 limited，存在少补/多补一枚的理论窗口（已记台账）。
@@ -151,7 +158,7 @@ func restockOrder(tx *gorm.DB, orderNo string) error {
 			"JOIN mall_order_items i ON i.goods_id = g.id "+
 			"JOIN mall_orders o ON o.order_no = i.order_no "+
 			"SET g.stock = g.stock + i.qty "+
-			"WHERE i.order_no = ? AND (o.kind = 2 OR g.limited = 1)", orderNo)
+			"WHERE i.order_no = ? AND o.kind <> 3 AND (o.kind = 2 OR g.limited = 1)", orderNo)
 	if res.Error != nil {
 		return fmt.Errorf("mall-order: restock %s: %w", orderNo, res.Error)
 	}

@@ -1,0 +1,468 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/frostloom/my-market/pkg/mallerr"
+	"gorm.io/gorm"
+)
+
+const seckillTestTenant uint64 = 920501
+
+// Only owned goods/orders are inserted; no activities or seeded goods are mutated.
+func seckillFixture(t *testing.T) (*Store, uint64) {
+	t.Helper()
+	s := openOrderTestStore(t)
+	g := goodsRow{Type: typeGeneral, CategoryID: 1, Name: "task5-owned", Stock: 17, Limited: 1, OnSale: 1}
+	if err := s.db.Create(&g).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.db.Exec("DELETE FROM goods WHERE id = ?", g.ID).Error; err != nil {
+			t.Error(err)
+		}
+	})
+	return s, g.ID
+}
+
+func ownedSeckillVoucher(t *testing.T, s *Store) string {
+	t.Helper()
+	v := genOrderNo()
+	t.Cleanup(func() {
+		for _, table := range []string{"fulfillment_tasks", "payment_records", "mall_order_items", "mall_orders"} {
+			if err := s.db.Exec("DELETE FROM "+table+" WHERE order_no = ?", v).Error; err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	return v
+}
+
+func createSeckillFixtureOrder(t *testing.T, s *Store, g uint64) *Order {
+	t.Helper()
+	o, err := s.CreateSeckillOrder(context.Background(), seckillTestTenant, ownedSeckillVoucher(t, s), g, 123, 456, 7, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o
+}
+
+func ageSeckillOrder(t *testing.T, s *Store, no string, age time.Duration) {
+	t.Helper()
+	if err := s.db.Exec("UPDATE mall_orders SET created_at = ? WHERE order_no = ?", time.Now().Add(-age), no).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCreateSeckillOrderWritesKind3WithoutTouchingGoodsStock(t *testing.T) {
+	s, g := seckillFixture(t)
+	before := stockOf(t, s, g)
+	o := createSeckillFixtureOrder(t, s, g)
+	if o.Kind != 3 || o.AmountCent != 123 || o.IdemKey != "seckill:"+o.OrderNo || o.Status != "created" {
+		t.Fatalf("order=%+v", o)
+	}
+	var items []orderItemRow
+	if err := s.db.Where("order_no = ?", o.OrderNo).Find(&items).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("items=%+v", items)
+	}
+	i := items[0]
+	if i.OrderID != o.ID || i.LineNo != 1 || i.Type != 1 || i.GoodsID != g || i.Qty != 1 || i.PriceSnapshotCent != 123 || i.FaceValueCent != 456 || i.BonusCent != 7 || i.RefPlanID != 0 {
+		t.Fatalf("snapshot=%+v", i)
+	}
+	for _, tc := range []struct {
+		name        string
+		face, bonus int64
+		item        int8
+	}{
+		{"zero-ship", 0, 0, 1}, {"max-credit", 99999999999998, 1, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, err := s.CreateSeckillOrder(context.Background(), seckillTestTenant, ownedSeckillVoucher(t, s), g, 0, tc.face, tc.bonus, tc.item)
+			if err != nil || o.AmountCent != 0 || o.Items[0].Type != tc.item {
+				t.Fatalf("boundary=%+v %v", o, err)
+			}
+		})
+	}
+	if got := stockOf(t, s, g); got != before {
+		t.Fatalf("stock=%d want %d", got, before)
+	}
+}
+
+func TestCreateSeckillOrderIsIdempotentByVoucher(t *testing.T) {
+	s, g := seckillFixture(t)
+	o := createSeckillFixtureOrder(t, s, g)
+	replay, err := s.CreateSeckillOrder(context.Background(), seckillTestTenant, o.OrderNo, g, 123, 456, 7, 1)
+	if err != nil || replay.OrderNo != o.OrderNo || replay.ID != o.ID || !replay.CreatedAt.Equal(o.CreatedAt) {
+		t.Fatalf("replay=%+v err=%v", replay, err)
+	}
+	for _, table := range []string{"mall_orders", "mall_order_items"} {
+		var n int64
+		if err := s.db.Table(table).Where("order_no = ?", o.OrderNo).Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 {
+			t.Fatalf("%s count=%d", table, n)
+		}
+	}
+}
+
+func TestCreateSeckillOrderRejectsChangedImmutableSnapshot(t *testing.T) {
+	s, g := seckillFixture(t)
+	o := createSeckillFixtureOrder(t, s, g)
+	for _, tc := range []struct {
+		name               string
+		tenant, goods      uint64
+		price, face, bonus int64
+		item               int8
+	}{
+		{"owner", seckillTestTenant + 1, g, 123, 456, 7, 1}, {"goods", seckillTestTenant, g + 1, 123, 456, 7, 1},
+		{"price", seckillTestTenant, g, 124, 456, 7, 1}, {"face", seckillTestTenant, g, 123, 457, 7, 1},
+		{"bonus", seckillTestTenant, g, 123, 456, 8, 1}, {"type", seckillTestTenant, g, 123, 456, 7, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := s.CreateSeckillOrder(context.Background(), tc.tenant, o.OrderNo, tc.goods, tc.price, tc.face, tc.bonus, tc.item)
+			assertMallCode(t, err, mallerr.CodeIdempotencyConflict)
+		})
+	}
+	for _, tc := range []struct {
+		name, query string
+		value       any
+		restore     any
+	}{
+		{"kind", "UPDATE mall_orders SET kind = ? WHERE order_no = ?", 1, 3},
+		{"amount", "UPDATE mall_orders SET amount_cent = ? WHERE order_no = ?", 124, 123},
+		{"idem", "UPDATE mall_orders SET idem_key = ? WHERE order_no = ?", "other", "seckill:" + o.OrderNo},
+		{"qty", "UPDATE mall_order_items SET qty = ? WHERE order_no = ?", 2, 1},
+		{"line", "UPDATE mall_order_items SET line_no = ? WHERE order_no = ?", 2, 1},
+		{"plan", "UPDATE mall_order_items SET ref_plan_id = ? WHERE order_no = ?", 9, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := s.db.Exec(tc.query, tc.value, o.OrderNo).Error; err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := s.db.Exec(tc.query, tc.restore, o.OrderNo).Error; err != nil {
+					t.Error(err)
+				}
+			}()
+			_, err := s.CreateSeckillOrder(context.Background(), seckillTestTenant, o.OrderNo, g, 123, 456, 7, 1)
+			assertMallCode(t, err, mallerr.CodeIdempotencyConflict)
+		})
+	}
+	if got := stockOf(t, s, g); got != 17 {
+		t.Fatalf("stock=%d", got)
+	}
+}
+
+func TestCreateSeckillOrderInvalidBeforeSQL(t *testing.T) {
+	valid := "M20261128123456000001"
+	for _, tc := range []struct {
+		name, v            string
+		tenant, goods      uint64
+		price, face, bonus int64
+		item               int8
+	}{
+		{"empty", "", 1, 1, 1, 1, 1, 1}, {"shape", strings.Repeat("x", 21), 1, 1, 1, 1, 1, 1},
+		{"date", "M20261328123456000001", 1, 1, 1, 1, 1, 1}, {"sequence", "M20261128123456000000", 1, 1, 1, 1, 1, 1},
+		{"tenant", valid, 0, 1, 1, 1, 1, 1}, {"goods", valid, 1, 0, 1, 1, 1, 1},
+		{"unsafe-id", valid, math.MaxUint64, 1, 1, 1, 1, 1}, {"unsafe-goods", valid, 1, 1 << 53, 1, 1, 1, 1},
+		{"negative-price", valid, 1, 1, -1, 1, 1, 1}, {"negative-face", valid, 1, 1, 1, -1, 1, 2}, {"negative-bonus", valid, 1, 1, 1, 1, -1, 2},
+		{"unsafe-price", valid, 1, 1, math.MaxInt64, 1, 1, 1}, {"credit-overflow", valid, 1, 1, 1, math.MaxInt64, 1, 2},
+		{"credit-sum", valid, 1, 1, 1, 99999999999999, 1, 2},
+		{"zero-type", valid, 1, 1, 1, 1, 1, 0}, {"subscription", valid, 1, 1, 1, 1, 1, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := (&Store{}).CreateSeckillOrder(context.Background(), tc.tenant, tc.v, tc.goods, tc.price, tc.face, tc.bonus, tc.item)
+			assertMallCode(t, err, mallerr.CodeInvalidParam)
+		})
+	}
+}
+
+func TestCreateSeckillOrderConcurrentWinnerValidated(t *testing.T) {
+	for _, different := range []bool{false, true} {
+		t.Run(fmt.Sprint(different), func(t *testing.T) {
+			s, g := seckillFixture(t)
+			v := ownedSeckillVoucher(t, s)
+			// Both transactions reach INSERT only after reading absence: exercise duplicate-key reread.
+			arrived := make(chan struct{}, 2)
+			release := make(chan struct{})
+			if err := s.db.Callback().Create().Before("gorm:create").Register("task5-insert-gate", func(tx *gorm.DB) {
+				if tx.Statement.Table == "mall_orders" {
+					arrived <- struct{}{}
+					<-release
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { s.db.Callback().Create().Remove("task5-insert-gate") })
+			var wg sync.WaitGroup
+			results := make([]*Order, 2)
+			errs := make([]error, 2)
+			for n := 0; n < 2; n++ {
+				wg.Add(1)
+				go func(n int) {
+					defer wg.Done()
+					tenant := seckillTestTenant
+					if different && n == 1 {
+						tenant++
+					}
+					results[n], errs[n] = s.CreateSeckillOrder(context.Background(), tenant, v, g, 123, 456, 7, 1)
+				}(n)
+			}
+			for n := 0; n < 2; n++ {
+				select {
+				case <-arrived:
+				case <-time.After(5 * time.Second):
+					close(release)
+					wg.Wait()
+					t.Fatal("insert barrier timeout")
+				}
+			}
+			close(release)
+			wg.Wait()
+			successes := 0
+			for n, err := range errs {
+				if err == nil {
+					successes++
+					if results[n].OrderNo != v {
+						t.Fatal(results[n])
+					}
+				} else {
+					assertMallCode(t, err, mallerr.CodeIdempotencyConflict)
+				}
+			}
+			want := 2
+			if different {
+				want = 1
+			}
+			if successes != want {
+				t.Fatalf("successes=%d errs=%v", successes, errs)
+			}
+			var orders, items int64
+			if err := s.db.Model(&orderRow{}).Where("order_no = ?", v).Count(&orders).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := s.db.Model(&orderItemRow{}).Where("order_no = ?", v).Count(&items).Error; err != nil {
+				t.Fatal(err)
+			}
+			if orders != 1 || items != 1 || stockOf(t, s, g) != 17 {
+				t.Fatalf("orders=%d items=%d", orders, items)
+			}
+		})
+	}
+}
+
+func TestExpireSeckillOrder(t *testing.T) {
+	s, g := seckillFixture(t)
+	ctx := context.Background()
+	o := createSeckillFixtureOrder(t, s, g)
+	if expired, state, reason, err := s.ExpireSeckillOrder(ctx, o.OrderNo); err != nil || expired || state != "created" || reason != "" {
+		t.Fatalf("fresh=%v %s %s %v", expired, state, reason, err)
+	}
+	ageSeckillOrder(t, s, o.OrderNo, 14*time.Minute+59*time.Second)
+	if expired, _, _, err := s.ExpireSeckillOrder(ctx, o.OrderNo); err != nil || expired {
+		t.Fatalf("before deadline=%v %v", expired, err)
+	}
+	ageSeckillOrder(t, s, o.OrderNo, 16*time.Minute)
+	for n := 0; n < 2; n++ {
+		if expired, state, reason, err := s.ExpireSeckillOrder(ctx, o.OrderNo); err != nil || !expired || state != "closed" || reason != "timeout" {
+			t.Fatalf("expire=%v %s %s %v", expired, state, reason, err)
+		}
+	}
+	var first orderRow
+	if err := s.db.Where("order_no = ?", o.OrderNo).First(&first).Error; err != nil {
+		t.Fatal(err)
+	}
+	if first.ClosedAt == nil {
+		t.Fatal("closed_at absent")
+	}
+	for _, st := range []int8{orderStatusPaid, orderStatusFulfilled, orderStatusRefunded} {
+		ord := createSeckillFixtureOrder(t, s, g)
+		ageSeckillOrder(t, s, ord.OrderNo, 16*time.Minute)
+		if err := s.db.Exec("UPDATE mall_orders SET status = ? WHERE order_no = ?", st, ord.OrderNo).Error; err != nil {
+			t.Fatal(err)
+		}
+		if expired, state, _, err := s.ExpireSeckillOrder(ctx, ord.OrderNo); err != nil || expired || state != statusName(st) {
+			t.Fatalf("terminal=%v %s %v", expired, state, err)
+		}
+	}
+	missing := ownedSeckillVoucher(t, s)
+	if expired, state, reason, err := s.ExpireSeckillOrder(ctx, missing); err != nil || expired || state != "" || reason != "" {
+		t.Fatalf("missing=%v %s %s %v", expired, state, reason, err)
+	}
+	if stockOf(t, s, g) != 17 {
+		t.Fatal("expiry touched goods.stock")
+	}
+}
+
+func TestExpireSeckillOrderRejectsKind1(t *testing.T) {
+	s, g := seckillFixture(t)
+	o := createSeckillFixtureOrder(t, s, g)
+	ageSeckillOrder(t, s, o.OrderNo, 31*time.Minute)
+	if err := s.db.Exec("UPDATE mall_orders SET kind = 1 WHERE order_no = ?", o.OrderNo).Error; err != nil {
+		t.Fatal(err)
+	}
+	expired, _, _, err := s.ExpireSeckillOrder(context.Background(), o.OrderNo)
+	assertMallCode(t, err, mallerr.CodeOrderStateInvalid)
+	if expired {
+		t.Fatal("kind1 expired")
+	}
+	state, _ := orderStatusOf(t, s, context.Background(), seckillTestTenant, o.OrderNo)
+	if state != "created" || stockOf(t, s, g) != 17 {
+		t.Fatal("kind1 mutated")
+	}
+}
+
+func TestGetSeckillOrderStateMapsStatuses(t *testing.T) {
+	s, g := seckillFixture(t)
+	ctx := context.Background()
+	o := createSeckillFixtureOrder(t, s, g)
+	for _, st := range []int8{1, 2, 3, 4, 5} {
+		reason := int8(0)
+		if st == 5 {
+			reason = closedReasonTimeout
+		}
+		if err := s.db.Exec("UPDATE mall_orders SET status = ?, closed_reason = ? WHERE order_no = ?", st, reason, o.OrderNo).Error; err != nil {
+			t.Fatal(err)
+		}
+		exists, status, closed, kind, err := s.SeckillOrderState(ctx, o.OrderNo)
+		if err != nil || !exists || status != statusName(st) || closed != closedReasonName(reason) || kind != 3 {
+			t.Fatalf("state=%v %s %s %d %v", exists, status, closed, kind, err)
+		}
+	}
+	if exists, _, _, _, err := s.SeckillOrderState(ctx, ownedSeckillVoucher(t, s)); err != nil || exists {
+		t.Fatalf("missing=%v %v", exists, err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, _, _, _, err := s.SeckillOrderState(canceled, o.OrderNo); err == nil {
+		t.Fatal("SQL failure hidden as missing")
+	}
+}
+
+func TestMarkPaidAfterExpiryDoesNotReviveOrder(t *testing.T) {
+	s, g := seckillFixture(t)
+	ctx := context.Background()
+	o := createSeckillFixtureOrder(t, s, g)
+	ageSeckillOrder(t, s, o.OrderNo, 16*time.Minute)
+	if expired, _, _, err := s.ExpireSeckillOrder(ctx, o.OrderNo); err != nil || !expired {
+		t.Fatalf("expire=%v %v", expired, err)
+	}
+	cb := Callback{OrderNo: o.OrderNo, Provider: "mock", TradeNo: "task5-late", Paid: true, AmountCent: 123}
+	for n := 0; n < 2; n++ {
+		if err := s.MarkPaidTx(ctx, cb); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertSeckillPaymentOutcome(t, s, o.OrderNo, false)
+	if stockOf(t, s, g) != 17 {
+		t.Fatal("late callback touched stock")
+	}
+}
+
+func assertSeckillPaymentOutcome(t *testing.T, s *Store, no string, paid bool) {
+	t.Helper()
+	var row orderRow
+	var rec paymentRecordRow
+	var tasks int64
+	if err := s.db.Where("order_no = ?", no).First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Where("order_no = ?", no).First(&rec).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Model(&fulfillmentTaskRow{}).Where("order_no = ?", no).Count(&tasks).Error; err != nil {
+		t.Fatal(err)
+	}
+	if paid {
+		if row.Status != orderStatusPaid || rec.Status != paymentStatusPaid || tasks != 1 {
+			t.Fatalf("paid outcome=%+v %+v tasks=%d", row, rec, tasks)
+		}
+	} else {
+		if row.Status != orderStatusClosed || row.ClosedReason != closedReasonTimeout || rec.Status != paymentStatusRefunded || tasks != 0 {
+			t.Fatalf("expired outcome=%+v %+v tasks=%d", row, rec, tasks)
+		}
+	}
+}
+
+func TestSeckillCallbackVsExpiryRowLock(t *testing.T) {
+	for _, paidWins := range []bool{true, false} {
+		t.Run(fmt.Sprintf("paidWins=%v", paidWins), func(t *testing.T) {
+			s, g := seckillFixture(t)
+			o := createSeckillFixtureOrder(t, s, g)
+			ageSeckillOrder(t, s, o.OrderNo, 16*time.Minute)
+			winner := openOrderTestStore(t)
+			loser := openOrderTestStore(t)
+			locked := make(chan struct{})
+			release := make(chan struct{})
+			attempted := make(chan struct{})
+			var once sync.Once
+			winner.db.Callback().Query().After("gorm:query").Register("task5-lock-gate", func(tx *gorm.DB) {
+				if tx.Statement.Table == "mall_orders" && strings.Contains(tx.Statement.SQL.String(), "FOR UPDATE") {
+					once.Do(func() { close(locked); <-release })
+				}
+			})
+			var attemptOnce sync.Once
+			loser.db.Callback().Query().Before("gorm:query").Register("task5-lock-attempt", func(tx *gorm.DB) {
+				if tx.Statement.Table == "mall_orders" {
+					attemptOnce.Do(func() { close(attempted) })
+				}
+			})
+			callback := func(st *Store) error {
+				return st.MarkPaidTx(context.Background(), Callback{OrderNo: o.OrderNo, Provider: "mock", TradeNo: "task5-race", Paid: true, AmountCent: 123})
+			}
+			expire := func(st *Store) error {
+				expired, _, _, err := st.ExpireSeckillOrder(context.Background(), o.OrderNo)
+				if err == nil && expired == paidWins {
+					return fmt.Errorf("expired=%v paidWins=%v", expired, paidWins)
+				}
+				return err
+			}
+			first, second := callback, expire
+			if !paidWins {
+				first, second = expire, callback
+			}
+			done := make(chan error, 2)
+			go func() { done <- first(winner) }()
+			select {
+			case <-locked:
+			case err := <-done:
+				t.Fatalf("winner failed before lock: %v", err)
+			case <-time.After(5 * time.Second):
+				close(release)
+				t.Fatal("lock timeout")
+			}
+			go func() { done <- second(loser) }()
+			select {
+			case <-attempted:
+			case <-time.After(5 * time.Second):
+				close(release)
+				t.Fatal("loser query timeout")
+			}
+			close(release)
+			for n := 0; n < 2; n++ {
+				select {
+				case err := <-done:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("operation timeout")
+				}
+			}
+			assertSeckillPaymentOutcome(t, s, o.OrderNo, paidWins)
+			if stockOf(t, s, g) != 17 {
+				t.Fatal("race touched stock")
+			}
+		})
+	}
+}

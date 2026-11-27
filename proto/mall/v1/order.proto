@@ -17,6 +17,11 @@ service OrderService {
   // 契约 POST /orders kind=recharge 分支。
   rpc CreateRechargeOrder(CreateRechargeOrderReq) returns (OrderReply);
 
+  // Internal seckill authority RPCs: require CONTROL_PLANE_TOKEN metadata.
+  rpc CreateSeckillOrder(CreateSeckillOrderReq) returns (OrderReply);
+  rpc GetSeckillOrderState(GetSeckillOrderStateReq) returns (SeckillOrderStateReply);
+  rpc ExpireSeckillOrder(ExpireSeckillOrderReq) returns (ExpireSeckillOrderReply);
+
   // 单笔订单；契约 GET /orders/{no}（App 轮询履约结果用）。
   rpc GetOrder(GetOrderReq) returns (OrderReply);
 
@@ -70,6 +75,40 @@ message CreateRechargeOrderReq {
   uint64 tenant_id = 1;
   uint64 goods_id = 2;
   string idem_key = 3;
+}
+
+// Immutable trusted reservation snapshot. order_no = voucher; kind=3, qty=1.
+// Expiry uses persisted order creation + 15 minutes, not caller/reservation time.
+// OrderEvent.face_cent maps to face_value_cent; item_type only 1 ship / 2 credit.
+message CreateSeckillOrderReq {
+  uint64 tenant_id = 1;
+  string voucher = 2;
+  uint64 goods_id = 3;
+  int64 price_cent = 4;
+  int64 face_value_cent = 5;
+  int64 bonus_cent = 6;
+  int32 item_type = 7;
+}
+
+message GetSeckillOrderStateReq {
+  string order_no = 1;
+}
+
+message SeckillOrderStateReply {
+  bool exists = 1;
+  string status = 2;
+  string closed_reason = 3;
+  int32 kind = 4;
+}
+
+message ExpireSeckillOrderReq {
+  string order_no = 1;
+}
+
+message ExpireSeckillOrderReply {
+  bool expired = 1;
+  string status = 2;
+  string closed_reason = 3;
 }
 
 // GetOrderReq 订单号 + 调用方 tenant（服务端校验隔离）。
