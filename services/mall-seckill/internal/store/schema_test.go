@@ -2,6 +2,9 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -166,6 +169,143 @@ func TestStoretestIsolationAndClean(t *testing.T) {
 	}
 	if n, err := rb.Get(ctx, "seckill:voucher:seq").Int(); err != nil || n != 2 {
 		t.Fatalf("other Redis modified: %d %v", n, err)
+	}
+}
+
+// TestSchemaDockerSQLHelper is a fake docker transport, not a real docker call.
+// Its subprocess executes script SQL only inside the parent test's owned schema.
+func TestSchemaDockerSQLHelper(t *testing.T) {
+	name := os.Getenv("TASK2_SCHEMA_SQL_NAME")
+	if name == "" {
+		return
+	}
+	if !strings.HasPrefix(name, "market_test_") || strings.Trim(name[len("market_test_"):], "0123456789abcdef") != "" || len(name) != 44 {
+		t.Fatal("unowned schema")
+	}
+	db, err := sql.Open("mysql", "root:root@tcp(127.0.0.1:3307)/"+name+"?charset=utf8mb4&multiStatements=true&timeout=2s&readTimeout=5s&writeTimeout=5s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	query := ""
+	for i, arg := range os.Args {
+		if arg == "-e" && i+1 < len(os.Args) && !strings.HasPrefix(os.Args[i+1], "MYSQL_PWD=") {
+			query = os.Args[i+1]
+		}
+	}
+	rewrite := strings.NewReplacer("'market'", "'"+name+"'", "`market`", "`"+name+"`", "market.categories", "`"+name+"`.categories")
+	if query != "" {
+		rows, err := db.Query(rewrite.Replace(query))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var value string
+			if err := rows.Scan(&value); err != nil {
+				t.Fatal(err)
+			}
+			fmt.Println(value)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		ddl, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(os.Getenv("TASK2_SCHEMA_SQL_WRITES"), []byte("DDL attempted\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(rewrite.Replace(string(ddl))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Do not add the test harness's PASS marker to mysql's bare query output.
+	os.Exit(0)
+}
+
+func TestSchemaApplyRejectsIncompatibleDatabaseDefaultsBeforeDDL(t *testing.T) {
+	for _, count := range []int{0, 9} {
+		t.Run(fmt.Sprintf("existing_%d_tables", count), func(t *testing.T) {
+			s, _, cleanup := storetest.New(t)
+			defer cleanup()
+			var name string
+			if err := s.DB().Raw("SELECT DATABASE()").Scan(&name).Error; err != nil {
+				t.Fatal(err)
+			}
+			if count == 0 {
+				for _, table := range []string{"seckill_outbox", "seckill_orders", "seckill_activities", "fulfillment_tasks", "payment_records", "mall_order_items", "mall_orders", "cart_items", "goods", "categories"} {
+					if err := s.DB().Exec("DROP TABLE `" + table + "`").Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+			} else {
+				if err := s.DB().Exec("DROP TABLE seckill_outbox").Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			// ALTER is fixture setup only; the script must reject rather than repair it.
+			if err := s.DB().Exec("ALTER DATABASE `" + name + "` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci").Error; err != nil {
+				t.Fatal(err)
+			}
+			root := t.TempDir()
+			for _, dir := range []string{"scripts", "docs/spec", "deploy/compose", "bin"} {
+				if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, file := range []string{"scripts/schema-apply.sh", "scripts/alter-004-seckill-outbox.sql", "docs/spec/db-schema.sql"} {
+				data, err := os.ReadFile(filepath.Join(repository(t), file))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, file), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(root, "deploy/compose/.env"), []byte("MYSQL_ROOT_PASSWORD=fake-test-only\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			shim := `#!/usr/bin/env bash
+exec "$TASK2_SCHEMA_TEST_BINARY" -test.run='^TestSchemaDockerSQLHelper$' -- "$@"
+`
+			if err := os.WriteFile(filepath.Join(root, "bin/docker"), []byte(shim), 0700); err != nil {
+				t.Fatal(err)
+			}
+			binary, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			writes := filepath.Join(root, "writes")
+			cmd := exec.Command("bash", filepath.Join(root, "scripts/schema-apply.sh"))
+			cmd.Env = append(os.Environ(), "PATH="+filepath.Join(root, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"), "TASK2_SCHEMA_TEST_BINARY="+binary, "TASK2_SCHEMA_SQL_NAME="+name, "TASK2_SCHEMA_SQL_WRITES="+writes)
+			output, runErr := cmd.CombinedOutput()
+			if runErr == nil || !strings.Contains(string(output), "不兼容的 market 数据库默认字符集/排序规则") {
+				t.Errorf("expected pre-DDL default rejection: err=%v output=%s", runErr, output)
+			}
+			if _, err := os.Stat(writes); !os.IsNotExist(err) {
+				t.Errorf("DDL attempted on incompatible defaults: %v", err)
+			}
+			var actual, outbox int64
+			if err := s.DB().Raw("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()").Scan(&actual).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := s.DB().Raw("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='seckill_outbox'").Scan(&outbox).Error; err != nil {
+				t.Fatal(err)
+			}
+			if actual != int64(count) || outbox != 0 {
+				t.Errorf("rejection wrote tables: total=%d want=%d outbox=%d", actual, count, outbox)
+			}
+			var defaults string
+			if err := s.DB().Raw("SELECT CONCAT(default_character_set_name,':',default_collation_name) FROM information_schema.schemata WHERE schema_name=DATABASE()").Scan(&defaults).Error; err != nil {
+				t.Fatal(err)
+			}
+			if defaults != "utf8mb4:utf8mb4_general_ci" {
+				t.Errorf("implicit default repair: %s", defaults)
+			}
+		})
 	}
 }
 

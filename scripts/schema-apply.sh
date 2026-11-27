@@ -65,14 +65,26 @@ LAYOUT
   [ "$valid" = 1 ] || fail '不兼容的 cart_items.chk_qty'
 }
 
+# CREATE DATABASE IF NOT EXISTS leaves existing defaults untouched, and new
+# tables inherit them. Reject incompatible defaults before either write route;
+# an absent schema is safe because the authoritative preamble establishes them.
+# Do not implicitly ALTER an existing database to repair its defaults.
+verify_database_defaults() {
+  local valid
+  valid="$(sql "SELECT NOT EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name='market' AND (default_character_set_name<>'utf8mb4' OR default_collation_name<>'utf8mb4_0900_ai_ci'))")" || fail '读取数据库默认字符集/排序规则失败'
+  [ "$valid" = 1 ] || fail '不兼容的 market 数据库默认字符集/排序规则；未执行任何 DDL'
+}
+
 # Nine means precisely the baseline, not any arbitrary nine tables.
 tables_now="$(sql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='market'")" || fail '读取表数失败'
 case "$tables_now" in
   0)
+    verify_database_defaults
     info '空库：逐字应用 docs/spec/db-schema.sql'
     mcysql < "$SCHEMA_FILE" || fail 'db-schema.sql 执行失败'
     ;;
   9)
+    verify_database_defaults
     verify_layout 9
     info '九表基线：只应用 additive alter-004-seckill-outbox.sql'
     mcysql market < "$ALTER_FILE" || fail 'alter-004 执行失败'
