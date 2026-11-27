@@ -40,6 +40,7 @@ type App struct {
 	engine   *gin.Engine
 	sessions *sessionCache
 	goods    GoodsClient
+	seckill  SeckillClient
 	orders   OrderClient
 	billing  BillingClient // billing gRPC（/me/overview 余额；handler_me.go）
 	topups   TopupsSource  // billing admin 流水（/me/overview 最近 10 条）
@@ -62,7 +63,8 @@ func (a *App) Close() error {
 // NewApp 装配路由。goods/orders/billing 为接口（gclient.go / handler_me.go）：
 // 生产传 gRPC client / admin HTTP client，测试传桩。rdb 为 nil 时限流
 // fail-open 全放行（无 Redis 的最小运行）。
-func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingClient, topups TopupsSource, rdb *redis.Client) *App {
+// optionalSeckill preserves pre-R4 callers; omitted or nil returns shaped 503.
+func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingClient, topups TopupsSource, rdb *redis.Client, optionalSeckill ...SeckillClient) *App {
 	log := slog.Default()
 	if cfg.RateLimitPerMin <= 0 {
 		cfg.RateLimitPerMin = 120
@@ -84,6 +86,9 @@ func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingCl
 		billing:  billing,
 		topups:   topups,
 		rdb:      rdb,
+	}
+	if len(optionalSeckill) > 0 {
+		a.seckill = optionalSeckill[0]
 	}
 	// 不信任任何代理头：gin 默认信任所有代理，X-Forwarded-For 可伪造——
 	// IP 限流键（ClientIP）轮换 XFF 即每请求新桶，限流形同虚设。置 nil 后
@@ -145,7 +150,12 @@ func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingCl
 	// 我的信息（§7）：余额 + 最近 10 条流水；subscription R2.5 前恒 null。
 	authed.GET("/me/overview", handleMeOverview(billing, topups))
 
-	// 未注册路径（含 §6 秒杀 R4——后续轮交付）：
+	// 秒杀（§6）：独立租户令牌桶仅作用于 buy。
+	authed.GET("/seckill/activities", a.handleSeckillActivities())
+	authed.POST("/seckill/:id/buy", seckillRateLimitMiddleware(rdb, 5, 10), a.handleSeckillBuy())
+	authed.GET("/seckill/orders/:voucher", a.handleSeckillVoucher())
+
+	// 未注册路径：
 	// 保持统一错误形状（gin 默认 404 空体会破坏契约 §0.2）。
 	a.engine.NoRoute(func(c *gin.Context) {
 		// 契约错误表无"路由不存在"码；取参数校验码 + 404（前端不应打到此处）。

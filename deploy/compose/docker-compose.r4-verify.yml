@@ -1,0 +1,232 @@
+# Task9 private verification only. Never apply this file to project my-market.
+name: my-market-r4-verify
+x-owned: &owned
+  labels:
+    r4.verification.owner: task9-020a775-r4-seckill
+x-market: &market
+  MARKET_MYSQL_DSN: root:${MYSQL_ROOT_PASSWORD:?private password required}@tcp(mysql:3306)/market?charset=utf8mb4&parseTime=true
+  REDIS_ADDR: redis:6379
+  KAFKA_BROKERS: kafka:9092
+  GOODS_ADDR: mall-goods:9111
+  ORDER_ADDR: mall-order:9112
+  SECKILL_TOPIC: seckill.orders
+  CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?private token required}
+services:
+  mysql:
+    <<: *owned
+    image: docker.m.daocloud.io/library/mysql:8.0.40
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?private password required}
+      MYSQL_DATABASE: ai_gateway
+    ports: ["127.0.0.1:${R4_SQL_PORT:-23307}:3306"]
+    volumes:
+      - sql-private:/var/lib/mysql
+      - ../../scripts/r4-verification-init.sh:/docker-entrypoint-initdb.d/01-r4.sh:ro
+      - ../../services/billing/scripts/schema.sql:/r4-init/billing.sql:ro
+      - ../../docs/spec/db-schema.sql:/r4-init/market.sql:ro
+      - ../../scripts/r4-verification-bootstrap.sql:/r4-init/owner.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, 'MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysql -uroot -N -e "SELECT owner FROM ai_gateway.r4_verification_ownership" >/dev/null']
+      interval: 5s
+      timeout: 3s
+      retries: 60
+  redis:
+    <<: *owned
+    image: docker.m.daocloud.io/library/redis:7-alpine
+    command: [redis-server, --appendonly, 'yes']
+    ports: ["127.0.0.1:${R4_REDIS_PORT:-26381}:6379"]
+    volumes: [redis-private:/data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  kafka:
+    <<: *owned
+    image: docker.m.daocloud.io/apache/kafka:3.7.0
+    environment:
+      KAFKA_NODE_ID: '1'
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: CONTROLLER://:9093,PLAINTEXT://:9092,PLAINTEXT_HOST://:39092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://127.0.0.1:${R4_KAFKA_PORT:-39092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: '1'
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: '1'
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: '1'
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: '0'
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    ports: ["127.0.0.1:${R4_KAFKA_PORT:-39092}:39092"]
+    volumes: [kafka-private:/var/lib/kafka/data]
+    healthcheck:
+      test: [CMD-SHELL, '/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list >/dev/null 2>&1']
+      interval: 15s
+      timeout: 30s
+      retries: 30
+  kafka-init:
+    <<: *owned
+    image: docker.m.daocloud.io/apache/kafka:3.7.0
+    depends_on:
+      kafka: {condition: service_healthy}
+    entrypoint: [/bin/bash, -c]
+    command: ['for topic in billing.events billing.events.dlq seckill.orders; do /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$topic --partitions 3 --replication-factor 1 --config min.insync.replicas=1 || exit 1; done']
+  billing:
+    <<: *owned
+    build:
+      context: ../..
+      dockerfile: deploy/docker/go-service.Dockerfile
+      args: {SVC: services/billing/cmd/billing}
+    image: my-market-r4-verify/billing:${R4_IMAGE_TAG:-020a775-task9}
+    environment:
+      LISTEN_HOST: 0.0.0.0
+      CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?private token required}
+      MYSQL_DSN: root:${MYSQL_ROOT_PASSWORD}@tcp(mysql:3306)/ai_gateway?charset=utf8mb4&parseTime=true
+      REDIS_ADDR: redis:6379
+      KAFKA_BROKERS: kafka:9092
+      BILLING_LEDGER_BATCH_SECONDS: '0'
+      SUB_RENEW_INTERVAL_SEC: '3600'
+      LOG_LEVEL: warn
+    depends_on:
+      mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, wget, -q, -O-, 'http://127.0.0.1:9103/healthz']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  gateway:
+    <<: *owned
+    build:
+      context: ../..
+      dockerfile: deploy/docker/go-service.Dockerfile
+      args: {SVC: services/gateway/cmd/gateway}
+    image: my-market-r4-verify/gateway:${R4_IMAGE_TAG:-020a775-task9}
+    environment:
+      LISTEN_HOST: 0.0.0.0
+      CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?private token required}
+      GATEWAY_PORT: '18080'
+      BILLING_ADDR: billing:9101
+      BILLING_ADMIN_ADDR: http://billing:9103
+      REDIS_ADDR: redis:6379
+      AGENT_LLM_API_KEY: ''
+      LOG_LEVEL: warn
+    ports: ["127.0.0.1:${R4_GATEWAY_PORT:-28080}:18080"]
+    depends_on:
+      billing: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -q, -O-, 'http://127.0.0.1:18080/']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  mall-goods:
+    <<: *owned
+    build:
+      context: ../..
+      dockerfile: deploy/docker/mall-service.Dockerfile
+      args: {SVC: mall-goods}
+    image: my-market-r4-verify/mall-goods:${R4_IMAGE_TAG:-020a775-task9}
+    environment: *market
+    depends_on:
+      mysql: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -q, -O-, 'http://127.0.0.1:9110/healthz']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  mall-order:
+    <<: *owned
+    build:
+      context: ../..
+      dockerfile: deploy/docker/mall-service.Dockerfile
+      args: {SVC: mall-order}
+    image: my-market-r4-verify/mall-order:${R4_IMAGE_TAG:-020a775-task9}
+    environment:
+      <<: *market
+      BILLING_ADDR: billing:9101
+    depends_on:
+      mysql: {condition: service_healthy}
+      billing: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -q, -O-, 'http://127.0.0.1:9120/healthz']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  mall-seckill:
+    <<: *owned
+    build:
+      context: ../..
+      dockerfile: deploy/docker/mall-service.Dockerfile
+      args: {SVC: mall-seckill}
+    image: my-market-r4-verify/mall-seckill:${R4_IMAGE_TAG:-020a775-task9}
+    environment: *market
+    depends_on:
+      mall-goods: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, wget, -q, -O-, 'http://127.0.0.1:9114/healthz']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  mall-seckill-consumer:
+    <<: *owned
+    build:
+      context: ../..
+      dockerfile: deploy/docker/mall-service.Dockerfile
+      args: {SVC: mall-seckill, CMD: consumer}
+    image: my-market-r4-verify/mall-seckill-consumer:${R4_IMAGE_TAG:-020a775-task9}
+    environment: *market
+    depends_on:
+      mall-order: {condition: service_healthy}
+      mall-seckill: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -q, -O-, 'http://127.0.0.1:9115/healthz']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  seckillctl:
+    <<: *owned
+    profiles: [tools]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/mall-service.Dockerfile
+      args: {SVC: mall-seckill, CMD: seckillctl}
+    image: my-market-r4-verify/seckillctl:${R4_IMAGE_TAG:-020a775-task9}
+    environment: *market
+  mall-bff:
+    <<: *owned
+    build:
+      context: ../..
+      dockerfile: deploy/docker/mall-service.Dockerfile
+      args: {SVC: mall-bff}
+    image: my-market-r4-verify/mall-bff:${R4_IMAGE_TAG:-020a775-task9}
+    environment:
+      <<: *market
+      BFF_ADDR: ':18090'
+      SECKILL_ADDR: mall-seckill:9113
+      GATEWAY_ADDR: http://gateway:18080
+      BILLING_ADDR: billing:9101
+      BILLING_ADMIN_ADDR: http://billing:9103
+      PAY_CALLBACK_URL: http://mall-bff:18090
+      PAY_CALLBACK_SECRET: ${PAY_CALLBACK_SECRET:?private secret required}
+    ports: ["127.0.0.1:${R4_BFF_PORT:-28090}:18090"]
+    depends_on:
+      gateway: {condition: service_healthy}
+      mall-order: {condition: service_healthy}
+      mall-seckill: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -q, -O-, 'http://127.0.0.1:18090/healthz']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+volumes:
+  sql-private:
+    labels: {r4.verification.owner: task9-020a775-r4-seckill}
+  redis-private:
+    labels: {r4.verification.owner: task9-020a775-r4-seckill}
+  kafka-private:
+    labels: {r4.verification.owner: task9-020a775-r4-seckill}

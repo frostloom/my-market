@@ -75,9 +75,9 @@
 ## R4 秒杀+压测
 
 - [ ] 活动预热脚本：Redis 库存键 = total - sold；DB 计数一致
-- [ ] 正确性：**10000 并发 × N 用户抢 100 件** → Redis 余量=0、DB 订单数=100、无重复（唯一索引零冲突确认无超卖）；压测客户端须复用连接，服务端 `kern.ipc.somaxconn` 调至 ≥1024（见 R4 设计文档 §10.3）；若本机跑不动，可降级为「10000 请求总量、1000 并发」并在报告写明实际参数
+- [ ] 正确性：**10000 个互不相同的真实已鉴权买家、配置并发 10000、同一 barrier 释放抢 100 件** → 202=100、409/MALL_40002=9900、其余（含网络错误/429/5xx）=0；Redis stock=0、DB kind=3 订单=100、distinct tenant=100、sold_stock=100、outbox quarantine=0。须记录实际峰值在飞、请求写出未响应峰值与 start spread；HTTP/1.1 真 10000 在飞需 10000 连接，keep-alive 不提供多路复用。宿主设置禁止修改；未达 gate 标 BLOCKED/environment，不降级总量/并发（Task9 rulings §4/8/9）。
 - [ ] 失败分支：售罄 MALL_40002、重复 MALL_40003、令牌桶 MALL_40004、未开始/结束 MALL_40001
-- [ ] 超时回补：15 分钟未支付 → Redis INCR 回补幂等（回补一次）
+- [ ] 超时回补：mall-order 权威订单创建时间 +15 分钟且未支付才可过期；ticket age 不代替权威 deadline，支付/超时行锁裁决；耐久 restock outbox 回补一次且不释放 buyer。秒杀价格至少 1 分（Task9 rulings §9；Task5/7 已落地）。
 - [ ] 对账 job：人为造滞留（停消费者）→ 差异记录 + 保留待核查（不自动回补）
 - [ ] 压测报告：秒杀热路径 QPS/P99、商品列表 P99、下单 P99、HPA 扩容曲线（R3 就绪后补测）落 docs/plans/ 或 docs/ 报告
 

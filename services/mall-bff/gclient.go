@@ -41,10 +41,26 @@ type OrderClient interface {
 	RemoveCart(ctx context.Context, in *mallv1.RemoveCartReq, opts ...grpc.CallOption) (*mallv1.CartReply, error)
 }
 
+// SeckillClient 秒杀域下游（mall-seckill :9113）。
+type SeckillClient interface {
+	ListActivities(context.Context, *mallv1.ListActivitiesReq, ...grpc.CallOption) (*mallv1.ListActivitiesReply, error)
+	Buy(context.Context, *mallv1.BuyReq, ...grpc.CallOption) (*mallv1.BuyReply, error)
+	GetVoucher(context.Context, *mallv1.VoucherReq, ...grpc.CallOption) (*mallv1.VoucherReply, error)
+}
+
+func dialSeckill(addr string) (SeckillClient, func(), error) {
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return nil, nil, err
+	}
+	return mallv1.NewSeckillServiceClient(conn), func() { _ = conn.Close() }, nil
+}
+
 // 编译期守卫：生成 client 满足接口（签名漂移在编译期暴露）。
 var (
-	_ GoodsClient = mallv1.NewGoodsServiceClient(nil)
-	_ OrderClient = mallv1.NewOrderServiceClient(nil)
+	_ SeckillClient = mallv1.NewSeckillServiceClient(nil)
+	_ GoodsClient   = mallv1.NewGoodsServiceClient(nil)
+	_ OrderClient   = mallv1.NewOrderServiceClient(nil)
 )
 
 // dialGoods / dialOrder 建立 gRPC 连接（进程内复用单连接；非阻塞握手，

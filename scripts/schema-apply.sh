@@ -99,7 +99,7 @@ esac
 tables="$(sql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='market'")" || fail '复核表数失败'
 [ "$tables" = "$EXPECTED_TABLES" ] || fail "market 表数=$tables（期望 $EXPECTED_TABLES）"
 verify_layout 10
-pass "market 表数=$tables；布局符合权威 DDL"
+pass "market 表数=${tables}；布局符合权威 DDL"
 cats="$(sql 'SELECT COUNT(*) FROM market.categories')" || fail '复核品类失败'
 [ "$cats" = 6 ] || fail "categories=$cats（期望 6）"
 pass 'categories=6'

@@ -437,6 +437,7 @@ services:
       PAY_CALLBACK_URL: http://mall-bff:18090
       GOODS_ADDR: mall-goods:9111
       ORDER_ADDR: mall-order:9112
+      SECKILL_ADDR: mall-seckill:9113
       GATEWAY_ADDR: http://gateway:18080
       # 与 ai 组共用同一 Redis 实例（compose 无密码启动）；mall-bff 现行代码
       # 只读 REDIS_ADDR 不读 REDIS_PASSWORD（本地未设密码，与 ai 侧同变量名预留，

@@ -20,7 +20,7 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/frostloom/my-market/services/mall-gen/mallv1"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 	"github.com/redis/go-redis/v9"
 	"google.golang.org/grpc"
 )
@@ -66,7 +66,23 @@ var schemaName = regexp.MustCompile(`^market_test_[0-9a-f]{32}$`)
 // Only an unreachable MySQL endpoint skips; authentication and all DDL errors fail.
 func New(t *testing.T) (*store.Store, *redis.Client, func()) {
 	t.Helper()
-	admin, err := sql.Open("mysql", "root:root@tcp(127.0.0.1:3307)/?charset=utf8mb4&parseTime=true&multiStatements=true&timeout=2s&readTimeout=5s&writeTimeout=5s")
+	// Task9 private verification override; default fixture behavior is unchanged.
+	endpoint := os.Getenv("SECKILL_TEST_MYSQL_DSN")
+	if endpoint == "" {
+		endpoint = "root:root@tcp(127.0.0.1:3307)/?charset=utf8mb4&parseTime=true"
+	}
+	cfg, err := mysql.ParseDSN(endpoint)
+	if err != nil {
+		t.Fatal("invalid test SQL DSN")
+	}
+	cfg.DBName = ""
+	cfg.MultiStatements = true
+	cfg.ParseTime = true
+	cfg.Loc = time.Local
+	cfg.Timeout = 2 * time.Second
+	cfg.ReadTimeout = 5 * time.Second
+	cfg.WriteTimeout = 5 * time.Second
+	admin, err := sql.Open("mysql", cfg.FormatDSN())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +169,8 @@ func New(t *testing.T) (*store.Store, *redis.Client, func()) {
 	if err != nil {
 		t.Fatalf("bootstrap owned schema: %v", err)
 	}
-	s, err = store.OpenStore("root:root@tcp(127.0.0.1:3307)/" + name + "?charset=utf8mb4&parseTime=true&loc=Local&timeout=2s&readTimeout=5s&writeTimeout=5s")
+	cfg.DBName = name
+	s, err = store.OpenStore(cfg.FormatDSN())
 	if err != nil {
 		t.Fatalf("open bootstrapped store: %v", err)
 	}

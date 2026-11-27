@@ -5,6 +5,7 @@
 //
 //	BFF_ADDR            默认 :18090
 //	GOODS_ADDR          默认 127.0.0.1:9111
+//	SECKILL_ADDR        默认 127.0.0.1:9113
 //	ORDER_ADDR          默认 127.0.0.1:9112
 //	GATEWAY_ADDR        默认 http://127.0.0.1:18080（会话链路 /auth/*，D14）
 //	BILLING_ADDR        默认 127.0.0.1:9101（billing gRPC；/me/overview 余额）
@@ -80,7 +81,12 @@ func main() {
 	}
 	cancelPing()
 
-	app := NewApp(cfg, goods, orders, billing, topups, rdb)
+	seckill, closeSeckill, err := dialSeckill(envOr("SECKILL_ADDR", "127.0.0.1:9113"))
+	if err != nil {
+		log.Fatalf("连接 mall-seckill 失败: %v", err)
+	}
+	defer closeSeckill()
+	app := NewApp(cfg, goods, orders, billing, topups, rdb, seckill)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,

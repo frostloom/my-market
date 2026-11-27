@@ -160,12 +160,14 @@ Provider 异步回调入口（mock/stripe test 均打到此处）。成功 200 `
 200 `{"items":[{"id":..,"goods":Goods,"seckill_price_cent":..,"remain":..,"start_at","end_at","status":"upcoming|ongoing|ended"}]}`
 
 ### POST /seckill/{id}/buy
-成功 202 `{"voucher":"M2026111812345999xyzw","status":"queued"}`（凭证=order_no，21 字符 `M+14+6`，seckill 服务预生成）
+成功 202 `{"voucher":"M20261118123459000001","status":"queued"}`（凭证=order_no，21 字符 `M+14+6`，seckill 服务预生成；成交价格须 ≥1 分）
 错误：MALL_40001/40002/40003/40004（秒杀不占用普通幂等键，防重靠唯一索引）。
 
 ### GET /seckill/orders/{voucher}
-200 `{"voucher","status":"queued|pending_payment|paid|fulfilled|timeout","order_no"}`
-错误：MALL_40005。
+200 `{"voucher","status":"queued|pending_payment|paid|fulfilled|timeout|cancelled","order_no"}`
+错误：MALL_40005（404，租户不匹配隐藏存在性）。三条路由均需要 Bearer 会话；活动号须正整数、凭证须 `M` +20 位数字，非法参数 400/MALL_10005；未配置 client 503/MALL_50003。buy 挂 Redis TIME 真令牌桶，capacity=5、refill=10/min（Task9 rulings §6）；tenant 只取服务端身份，不信任 body/query。
+
+`timeout` 仅在 mall-order 权威订单 `created_at +15min` 过期成功后返回，ticket age 不代替 deadline；重复/迟到回调保留已关闭终态、退款流水幂等（Task9 rulings §9）。
 
 ---
 

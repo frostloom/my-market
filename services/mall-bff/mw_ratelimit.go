@@ -63,6 +63,10 @@ return n
 // rateLimitMiddleware 分钟桶限流。keyFn 产出桶身份；超限 → 429 MALL_10006。
 func rateLimitMiddleware(rdb *redis.Client, scope string, limit int, keyFn rateLimitKeyFn, log *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if rdb == nil {
+			c.Next()
+			return
+		}
 		key, ok := keyFn(c)
 		if !ok {
 			c.Next()

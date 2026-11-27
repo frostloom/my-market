@@ -11,6 +11,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/go-sql-driver/mysql"
 
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store/storetest"
 )
@@ -182,7 +185,20 @@ func TestSchemaDockerSQLHelper(t *testing.T) {
 	if !strings.HasPrefix(name, "market_test_") || strings.Trim(name[len("market_test_"):], "0123456789abcdef") != "" || len(name) != 44 {
 		t.Fatal("unowned schema")
 	}
-	db, err := sql.Open("mysql", "root:root@tcp(127.0.0.1:3307)/"+name+"?charset=utf8mb4&multiStatements=true&timeout=2s&readTimeout=5s&writeTimeout=5s")
+	endpoint := os.Getenv("SECKILL_TEST_MYSQL_DSN")
+	if endpoint == "" {
+		endpoint = "root:root@tcp(127.0.0.1:3307)/?charset=utf8mb4"
+	}
+	cfg, err := mysql.ParseDSN(endpoint)
+	if err != nil {
+		t.Fatal("invalid test SQL endpoint")
+	}
+	cfg.DBName = name
+	cfg.MultiStatements = true
+	cfg.Timeout = 2 * time.Second
+	cfg.ReadTimeout = 5 * time.Second
+	cfg.WriteTimeout = 5 * time.Second
+	db, err := sql.Open("mysql", cfg.FormatDSN())
 	if err != nil {
 		t.Fatal(err)
 	}
