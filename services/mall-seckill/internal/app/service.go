@@ -1,0 +1,271 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/frostloom/my-market/pkg/mallerr"
+	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
+	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
+	"github.com/redis/go-redis/v9"
+)
+
+type ActivitySource interface {
+	ListActivities(context.Context) ([]store.ActivityRow, error)
+	GetActivity(context.Context, uint64) (*store.ActivityRow, error)
+}
+type TicketSource interface {
+	GetTicket(context.Context, string) (*store.SeckillOrderRow, error)
+}
+
+var _ ActivitySource = (*store.Store)(nil)
+var _ TicketSource = (*store.Store)(nil)
+
+// Service keeps Buy strictly Redis + producer only. Store and goods dependencies
+// are read-side only; missing dependencies fail before reserving stock.
+type Service struct {
+	acts    ActivitySource
+	tickets TicketSource
+	rdb     redis.Cmdable
+	prod    seckill.Producer
+	goods   GoodsSource
+	now     func() time.Time
+}
+
+func NewService(acts ActivitySource, tickets TicketSource, rdb redis.Cmdable, prod seckill.Producer, goods GoodsSource, now func() time.Time) *Service {
+	if now == nil {
+		now = time.Now
+	}
+	return &Service{acts: acts, tickets: tickets, rdb: rdb, prod: prod, goods: goods, now: now}
+}
+
+const maxExactID = 1<<53 - 1
+
+func validID(id uint64) bool { return id > 0 && id <= maxExactID }
+func missing(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Ptr, reflect.Interface, reflect.Func, reflect.Map, reflect.Slice, reflect.Chan:
+		return rv.IsNil()
+	}
+	return false
+}
+func unavailable(msg string) error {
+	return mallerr.E(mallerr.CodeUpstreamUnavailable, true, "%s", msg)
+}
+func internal(msg string) error { return mallerr.E(mallerr.CodeInternal, true, "%s", msg) }
+func invalid(msg string) error  { return mallerr.E(mallerr.CodeInvalidParam, false, "%s", msg) }
+func voucherNotFound() error {
+	return mallerr.E(mallerr.CodeVoucherNotFound, false, "抢购凭证不存在")
+}
+
+func (s *Service) Buy(ctx context.Context, activityID, tenantID uint64) (string, error) {
+	if !validID(activityID) || !validID(tenantID) {
+		return "", invalid("活动与租户 ID 无效")
+	}
+	if s == nil || missing(s.rdb) || missing(s.prod) {
+		return "", unavailable("秒杀依赖不可用")
+	}
+	now := s.now()
+	prefix := "M" + now.Format("20060102150405")
+	if now.IsZero() || len(prefix) != 15 {
+		return "", internal("秒杀时钟无效")
+	}
+	res, code, err := seckill.Reserve(ctx, s.rdb, activityID, tenantID, prefix, now)
+	if err != nil {
+		if errors.Is(err, seckill.ErrCorruptState) {
+			return "", internal("秒杀缓存状态损坏")
+		}
+		return "", unavailable("秒杀库存服务不可用")
+	}
+	switch code {
+	case seckill.ReserveOK:
+	case seckill.ReserveNotReady, seckill.ReserveNotOpen:
+		return "", mallerr.E(mallerr.CodeSeckillNotOpen, false, "秒杀活动未开始或已结束")
+	case seckill.ReserveSoldOut:
+		return "", mallerr.E(mallerr.CodeSeckillSoldOut, false, "秒杀已抢完")
+	case seckill.ReserveDuplicate:
+		return "", mallerr.E(mallerr.CodeSeckillDuplicate, false, "不可重复抢购")
+	case seckill.ReserveExhausted, seckill.ReserveCorrupt:
+		return "", internal("秒杀凭证或缓存状态不可用")
+	default:
+		return "", internal("秒杀预留返回未知状态")
+	}
+	body, err := json.Marshal(res.Event)
+	if err != nil {
+		return "", internal("秒杀事件编码失败")
+	}
+	if err := s.prod.Publish(ctx, strconv.FormatUint(activityID, 10), body); err != nil {
+		result := unavailable("秒杀消息发布未确认，请查询凭证状态")
+		if seckill.IsDefinitelyNotSent(err) {
+			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			_, releaseErr := seckill.Release(releaseCtx, s.rdb, activityID, tenantID, res.Voucher)
+			cancel()
+			// Checked refusals are operationally visible; never recreate stock or retry
+			// compensation blindly. All ordinary publish errors retain the reservation.
+			if releaseErr != nil {
+				return "", errors.Join(result, fmt.Errorf("reservation release: %w", releaseErr))
+			}
+		}
+		return "", result
+	}
+	return res.Voucher, nil
+}
+
+func (s *Service) ListActivities(ctx context.Context) ([]*mallv1.ActivityItem, error) {
+	if s == nil || missing(s.acts) || missing(s.rdb) || missing(s.goods) {
+		return nil, unavailable("秒杀列表依赖不可用")
+	}
+	rows, err := s.acts.ListActivities(ctx)
+	if err != nil {
+		return nil, unavailable("秒杀活动存储不可用")
+	}
+	now := s.now()
+	if now.IsZero() {
+		return nil, internal("秒杀时钟无效")
+	}
+	items := make([]*mallv1.ActivityItem, 0, len(rows))
+	for _, row := range rows {
+		if !validID(row.ID) || !validID(row.GoodsID) || row.TotalStock < 0 || row.SoldStock < 0 || row.SoldStock > row.TotalStock || row.PriceCent < 0 || !row.StartAt.Before(row.EndAt) {
+			return nil, internal("秒杀活动状态损坏")
+		}
+		remain := int64(row.TotalStock - row.SoldStock)
+		raw, err := s.rdb.Get(ctx, seckill.StockKey(row.ID)).Result()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return nil, unavailable("秒杀库存查询失败")
+		}
+		if err == nil {
+			remain, err = strconv.ParseInt(raw, 10, 32)
+			if err != nil || remain < 0 || remain > int64(row.TotalStock) {
+				return nil, internal("秒杀库存状态损坏")
+			}
+		}
+		goodsCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		goods, err := s.goods.GetGoods(goodsCtx, &mallv1.GetGoodsReq{Id: row.GoodsID})
+		cancel()
+		if err != nil || goods == nil || goods.Id != row.GoodsID {
+			return nil, unavailable("秒杀商品服务不可用")
+		}
+		status := "ongoing"
+		if now.Before(row.StartAt) {
+			status = "upcoming"
+		} else if now.After(row.EndAt) {
+			status = "ended"
+		}
+		items = append(items, &mallv1.ActivityItem{Id: row.ID, Goods: goods, SeckillPriceCent: row.PriceCent, Remain: int32(remain), StartAt: row.StartAt.Format(time.RFC3339), EndAt: row.EndAt.Format(time.RFC3339), Status: status})
+	}
+	return items, nil
+}
+
+func validVoucher(v string) bool {
+	if len(v) != 21 || v[0] != 'M' {
+		return false
+	}
+	for _, c := range v[1:] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	if _, err := time.Parse("20060102150405", v[1:15]); err != nil {
+		return false
+	}
+	return v[15:] != "000000"
+}
+func (s *Service) GetVoucher(ctx context.Context, voucher string, tenantID uint64) (*mallv1.VoucherReply, error) {
+	if !validVoucher(voucher) || !validID(tenantID) {
+		return nil, invalid("凭证与租户 ID 无效")
+	}
+	if s == nil || missing(s.tickets) {
+		return nil, unavailable("秒杀凭证存储不可用")
+	}
+	row, err := s.tickets.GetTicket(ctx, voucher)
+	if err != nil {
+		return nil, unavailable("秒杀凭证存储查询失败")
+	}
+	if row != nil {
+		// Do not fall through to Redis on mismatch: no disclosure of other tenants.
+		if row.TenantID != tenantID {
+			return nil, voucherNotFound()
+		}
+		if row.VoucherNo != voucher {
+			return nil, internal("秒杀凭证存储状态损坏")
+		}
+		statuses := map[int8]string{store.SeckillQueued: "queued", store.SeckillPendingPayment: "pending_payment", store.SeckillPaid: "paid", store.SeckillFulfilled: "fulfilled", store.SeckillTimeout: "timeout", store.SeckillCancelled: "cancelled"}
+		status, ok := statuses[row.Status]
+		if !ok {
+			return nil, internal("秒杀凭证状态未知")
+		}
+		reply := &mallv1.VoucherReply{Voucher: voucher, Status: status}
+		// SeckillOrderRow.ID is the eventual mall order ID; the order's public
+		// business number is the voucher, not the numeric database ID.
+		if row.Status != store.SeckillQueued {
+			reply.OrderNo = row.VoucherNo
+		}
+		return reply, nil
+	}
+	if missing(s.rdb) {
+		return nil, unavailable("秒杀待处理凭证查询不可用")
+	}
+	return s.pendingVoucher(ctx, voucher, tenantID)
+}
+
+// Task3 has no voucher→activity index. This read-side-only fallback bounds both
+// wall time and work. SCAN is not a snapshot and COUNT is a hint: exhausting the
+// budget yields retryable unavailable, never a false not-found. Large keyspaces
+// require a durable/scoped index in future work; Buy never performs this scan.
+const pendingScanCalls = 100
+const pendingScanKeys = 1000
+
+func (s *Service) pendingVoucher(ctx context.Context, voucher string, tenantID uint64) (*mallv1.VoucherReply, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	prefix := strings.TrimSuffix(seckill.PendingKey(0), "0")
+	var cursor uint64
+	seen := 0
+	for calls := 0; calls < pendingScanCalls; calls++ {
+		keys, next, err := s.rdb.Scan(ctx, cursor, prefix+"*", 100).Result()
+		if err != nil {
+			return nil, unavailable("秒杀待处理凭证扫描失败")
+		}
+		for _, key := range keys {
+			seen++
+			if seen > pendingScanKeys {
+				return nil, unavailable("秒杀待处理凭证扫描超出预算")
+			}
+			id, err := strconv.ParseUint(strings.TrimPrefix(key, prefix), 10, 64)
+			if err != nil || !validID(id) || key != seckill.PendingKey(id) {
+				return nil, internal("秒杀待处理凭证命名空间损坏")
+			}
+			raw, err := s.rdb.HGet(ctx, key, voucher).Result()
+			if errors.Is(err, redis.Nil) {
+				continue
+			}
+			if err != nil {
+				return nil, unavailable("秒杀待处理凭证读取失败")
+			}
+			var ev seckill.OrderEvent
+			if err := json.Unmarshal([]byte(raw), &ev); err != nil || ev.Voucher != voucher || ev.ActivityID != id || !validID(ev.TenantID) || !validID(ev.GoodsID) {
+				return nil, internal("秒杀待处理凭证数据损坏")
+			}
+			if ev.TenantID != tenantID {
+				return nil, voucherNotFound()
+			}
+			return &mallv1.VoucherReply{Voucher: voucher, Status: "queued"}, nil
+		}
+		if next == 0 {
+			return nil, voucherNotFound()
+		}
+		cursor = next
+	}
+	return nil, unavailable("秒杀待处理凭证扫描超出预算")
+}
