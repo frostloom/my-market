@@ -193,30 +193,48 @@ func (s *Service) GetVoucher(ctx context.Context, voucher string, tenantID uint6
 		return nil, unavailable("秒杀凭证存储查询失败")
 	}
 	if row != nil {
-		// Do not fall through to Redis on mismatch: no disclosure of other tenants.
-		if row.TenantID != tenantID {
-			return nil, voucherNotFound()
-		}
-		if row.VoucherNo != voucher {
-			return nil, internal("秒杀凭证存储状态损坏")
-		}
-		statuses := map[int8]string{store.SeckillQueued: "queued", store.SeckillPendingPayment: "pending_payment", store.SeckillPaid: "paid", store.SeckillFulfilled: "fulfilled", store.SeckillTimeout: "timeout", store.SeckillCancelled: "cancelled"}
-		status, ok := statuses[row.Status]
-		if !ok {
-			return nil, internal("秒杀凭证状态未知")
-		}
-		reply := &mallv1.VoucherReply{Voucher: voucher, Status: status}
-		// SeckillOrderRow.ID is the eventual mall order ID; the order's public
-		// business number is the voucher, not the numeric database ID.
-		if row.Status != store.SeckillQueued {
-			reply.OrderNo = row.VoucherNo
-		}
-		return reply, nil
+		return persistedVoucher(row, voucher, tenantID)
 	}
 	if missing(s.rdb) {
 		return nil, unavailable("秒杀待处理凭证查询不可用")
 	}
-	return s.pendingVoucher(ctx, voucher, tenantID)
+	reply, err := s.pendingVoucher(ctx, voucher, tenantID)
+	if reply != nil || err != nil {
+		return reply, err
+	}
+	// A completed Redis miss may follow commit + HDEL after the first SQL
+	// miss. Re-read SQL before returning 404; budget/backend failures above
+	// remain unavailable rather than falling through to this handoff check.
+	row, err = s.tickets.GetTicket(ctx, voucher)
+	if err != nil {
+		return nil, unavailable("秒杀凭证存储查询失败")
+	}
+	if row == nil {
+		return nil, voucherNotFound()
+	}
+	return persistedVoucher(row, voucher, tenantID)
+}
+
+// Both SQL reads share the exact tenant, voucher and status validation.
+func persistedVoucher(row *store.SeckillOrderRow, voucher string, tenantID uint64) (*mallv1.VoucherReply, error) {
+	if row.TenantID != tenantID {
+		return nil, voucherNotFound()
+	}
+	if row.VoucherNo != voucher {
+		return nil, internal("秒杀凭证存储状态损坏")
+	}
+	statuses := map[int8]string{store.SeckillQueued: "queued", store.SeckillPendingPayment: "pending_payment", store.SeckillPaid: "paid", store.SeckillFulfilled: "fulfilled", store.SeckillTimeout: "timeout", store.SeckillCancelled: "cancelled"}
+	status, ok := statuses[row.Status]
+	if !ok {
+		return nil, internal("秒杀凭证状态未知")
+	}
+	reply := &mallv1.VoucherReply{Voucher: voucher, Status: status}
+	// SeckillOrderRow.ID is the eventual mall order ID; the order's public
+	// business number is the voucher, not the numeric database ID.
+	if row.Status != store.SeckillQueued {
+		reply.OrderNo = row.VoucherNo
+	}
+	return reply, nil
 }
 
 // Task3 has no voucher→activity index. This read-side-only fallback bounds both
@@ -263,7 +281,9 @@ func (s *Service) pendingVoucher(ctx context.Context, voucher string, tenantID u
 			return &mallv1.VoucherReply{Voucher: voucher, Status: "queued"}, nil
 		}
 		if next == 0 {
-			return nil, voucherNotFound()
+			// nil/nil denotes only a completed miss, not a tenant mismatch.
+			// GetVoucher must re-read SQL to cover commit-before-pending-delete.
+			return nil, nil
 		}
 		cursor = next
 	}

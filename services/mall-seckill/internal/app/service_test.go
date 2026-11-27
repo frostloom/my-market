@@ -396,6 +396,103 @@ func TestGetVoucherValidationMissingAndMalformed(t *testing.T) {
 	checkCode(t, err, mallerr.CodeInternal)
 }
 
+// handoffRedis commits the fake ticket and removes pending at a deterministic
+// boundary after the initial SQL miss, before SCAN or before HGET.
+type handoffRedis struct {
+	redis.Cmdable
+	phase   string
+	handoff func()
+}
+
+func (r *handoffRedis) Scan(ctx context.Context, cursor uint64, match string, count int64) *redis.ScanCmd {
+	if r.phase == "before scan" && r.handoff != nil {
+		r.handoff()
+		r.handoff = nil
+	}
+	return r.Cmdable.Scan(ctx, cursor, match, count)
+}
+func (r *handoffRedis) HGet(ctx context.Context, key, field string) *redis.StringCmd {
+	if r.phase == "before hget" && r.handoff != nil {
+		r.handoff()
+		r.handoff = nil
+	}
+	return r.Cmdable.HGet(ctx, key, field)
+}
+func TestGetVoucherHandoffRereadsPersistedTicket(t *testing.T) {
+	for _, phase := range []string{"before scan", "before hget"} {
+		for _, tc := range []struct {
+			name   string
+			status int8
+			caller uint64
+			want   mallerr.Code
+		}{
+			{"queued", store.SeckillQueued, tenant, ""},
+			{"pending_payment", store.SeckillPendingPayment, tenant, ""},
+			{"paid", store.SeckillPaid, tenant, ""},
+			{"fulfilled", store.SeckillFulfilled, tenant, ""},
+			{"timeout", store.SeckillTimeout, tenant, ""},
+			{"cancelled", store.SeckillCancelled, tenant, ""},
+			{"other tenant", store.SeckillPaid, tenant + 1, mallerr.CodeVoucherNotFound},
+			{"SQL reread failure", store.SeckillPaid, tenant, mallerr.CodeUpstreamUnavailable},
+			{"invalid status", 99, tenant, mallerr.CodeInternal},
+		} {
+			t.Run(phase+"/"+tc.name, func(t *testing.T) {
+				rdb := redisFixture(t)
+				warm(t, rdb, activity, 10)
+				src := &countingSource{}
+				r := &handoffRedis{Cmdable: rdb, phase: phase}
+				svc := service(src, r, &fakeProducer{}, nil)
+				v, err := svc.Buy(context.Background(), activity, tenant)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.handoff = func() {
+					if src.tickets != 1 {
+						t.Fatalf("initial SQL miss count=%d", src.tickets)
+					}
+					src.ticket = &store.SeckillOrderRow{VoucherNo: v, ActivityID: activity, TenantID: tenant, Status: tc.status}
+					if tc.name == "SQL reread failure" {
+						src.err = errors.New("SQL reread failed")
+					}
+					if err := rdb.HDel(context.Background(), seckill.PendingKey(activity), v).Err(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				reply, err := svc.GetVoucher(context.Background(), v, tc.caller)
+				if tc.want != "" {
+					checkCode(t, err, tc.want)
+					if reply != nil {
+						t.Fatalf("failure exposed reply=%v", reply)
+					}
+				} else {
+					if err != nil || reply == nil || reply.Status != tc.name || reply.Voucher != v {
+						t.Fatalf("handoff reply=%v err=%v", reply, err)
+					}
+					wantOrder := ""
+					if tc.status != store.SeckillQueued {
+						wantOrder = v
+					}
+					if reply.OrderNo != wantOrder {
+						t.Fatalf("order=%s", reply.OrderNo)
+					}
+				}
+				if src.tickets != 2 {
+					t.Fatalf("SQL calls=%d want 2", src.tickets)
+				}
+			})
+		}
+	}
+}
+func TestGetVoucherCompletedMissRereadsSQL(t *testing.T) {
+	rdb := redisFixture(t)
+	src := &countingSource{}
+	_, err := service(src, rdb, nil, nil).GetVoucher(context.Background(), voucher, tenant)
+	checkCode(t, err, mallerr.CodeVoucherNotFound)
+	if src.tickets != 2 {
+		t.Fatalf("SQL calls=%d want 2", src.tickets)
+	}
+}
+
 // scanStub simulates a keyspace too large to finish and forbids production KEYS.
 type scanStub struct {
 	redis.Cmdable
@@ -423,8 +520,8 @@ func TestGetVoucherScanBudget(t *testing.T) {
 			src := &countingSource{}
 			_, err := service(src, r, nil, nil).GetVoucher(context.Background(), voucher, tenant)
 			checkCode(t, err, mallerr.CodeUpstreamUnavailable)
-			if r.calls > 100 || src.lists != 0 || src.gets != 0 {
-				t.Fatalf("scan=%d lists=%d gets=%d", r.calls, src.lists, src.gets)
+			if r.calls > 100 || src.lists != 0 || src.gets != 0 || src.tickets != 1 {
+				t.Fatalf("scan=%d lists=%d gets=%d tickets=%d", r.calls, src.lists, src.gets, src.tickets)
 			}
 		})
 	}
