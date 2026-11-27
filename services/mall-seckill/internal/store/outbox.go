@@ -54,6 +54,19 @@ func (s *Store) EnqueueOutboxTx(ctx context.Context, tx *gorm.DB, voucher string
 	return nil
 }
 
+// CountPendingOutbox counts outbox rows of an activity that still need work:
+// pending retries (1) and quarantined failures (3). Done rows (2) are excluded.
+// The activity id is read from the committed JSON payload, so rows enqueued for
+// other activities never block an End.
+func (s *Store) CountPendingOutbox(ctx context.Context, activityID uint64) (int64, error) {
+	var count int64
+	err := s.db.WithContext(ctx).Model(&OutboxRow{}).
+		Where("status IN ?", []int8{1, 3}).
+		Where("JSON_EXTRACT(payload, '$.activity_id') = ?", activityID).
+		Count(&count).Error
+	return count, err
+}
+
 func (s *Store) PullOutbox(ctx context.Context, kind OutboxKind, now time.Time, limit int) ([]OutboxRow, error) {
 	if limit <= 0 {
 		return nil, errors.New("seckill outbox: limit must be positive")

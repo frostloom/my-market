@@ -145,6 +145,28 @@ func SeedActivity(t *testing.T, s *store.Store, total, sold int32) uint64 {
 	return row.ID
 }
 
+// SeedWarmActivity inserts a draft activity for the shared test goods and warms
+// it, returning its id. SeedActivity inserts status=2 rows that Warmup rejects,
+// so this helper seeds its own draft rather than reusing it.
+func SeedWarmActivity(t *testing.T, s *store.Store, rdb *redis.Client, total int32) uint64 {
+	t.Helper()
+	if err := s.DB().Exec("INSERT INTO goods (id,type,category_id,name,price_cent,on_sale,stock,limited) VALUES (9113,1,0,'seckill test',100,1,1000,0) ON DUPLICATE KEY UPDATE type=1,on_sale=1,stock=1000,limited=0").Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	row := store.ActivityRow{GoodsID: 9113, PriceCent: 100, TotalStock: total, StartAt: now.Add(-time.Minute), EndAt: now.Add(time.Hour), Status: 1}
+	if err := s.DB().Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if rdb == nil {
+		return row.ID
+	}
+	if _, err := s.Warmup(context.Background(), rdb, row.ID, now); err != nil {
+		t.Fatalf("warm seeded activity: %v", err)
+	}
+	return row.ID
+}
+
 // Clean resets only a New-owned schema and its private Redis server.
 func Clean(t *testing.T, s *store.Store, rdb *redis.Client) {
 	t.Helper()

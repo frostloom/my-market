@@ -1,0 +1,71 @@
+-- warmup.lua — idempotent activity warmup that never deletes and never resets.
+--
+-- KEYS: 1 stock, 2 buyer(hash), 3 meta(hash), 4 pending(hash)
+-- ARGV: 1 remain, 2 status, 3 start_at_ms, 4 end_at_ms, 5 goods_id,
+--       6 price_cent, 7 face_cent, 8 bonus_cent, 9 item_type
+--
+-- Returns 1 when fresh keys were created, 0 when the activity was already warm.
+-- Existing keys are refreshed only while no buyer/pending state exists; once a
+-- reservation is in flight the price/window/inventory snapshot is immutable.
+-- A missing stock key with live buyer/pending state is corruption, not a reset.
+
+local MAX_EXACT = 9007199254740991
+local MAX_CENT = 99999999999999
+
+local function ktype(k)
+  return redis.call('TYPE', k)['ok']
+end
+
+local function expect(k, want)
+  local t = ktype(k)
+  return t == 'none' or t == want
+end
+
+local function int(v, lo, hi)
+  if v == nil or v == false then return nil end
+  local n = tonumber(v)
+  if n == nil or n ~= math.floor(n) then return nil end
+  if n < lo or n > hi then return nil end
+  return n
+end
+
+if not expect(KEYS[1], 'string') or not expect(KEYS[2], 'hash')
+  or not expect(KEYS[3], 'hash') or not expect(KEYS[4], 'hash') then
+  return -2
+end
+
+local remain = int(ARGV[1], 0, MAX_EXACT)
+local status = int(ARGV[2], 0, 255)
+local start_at = int(ARGV[3], 0, MAX_EXACT)
+local end_at = int(ARGV[4], 0, MAX_EXACT)
+local goods = int(ARGV[5], 1, MAX_EXACT)
+local price = int(ARGV[6], 0, MAX_CENT)
+local face = int(ARGV[7], 0, MAX_CENT)
+local bonus = int(ARGV[8], 0, MAX_CENT)
+local item = int(ARGV[9], 1, 3)
+if remain == nil or status == nil or start_at == nil or end_at == nil or goods == nil
+  or price == nil or face == nil or bonus == nil or item == nil then
+  return -2
+end
+if end_at <= start_at or status ~= 2 then return -2 end
+
+local function writeMeta()
+  redis.call('HSET', KEYS[3], 'status', status, 'start_at_ms', start_at, 'end_at_ms', end_at,
+             'goods_id', goods, 'price_cent', price, 'face_cent', face,
+             'bonus_cent', bonus, 'item_type', item)
+end
+
+if redis.call('EXISTS', KEYS[1]) == 1 then
+  if redis.call('HLEN', KEYS[2]) == 0 and redis.call('HLEN', KEYS[4]) == 0 then
+    writeMeta()
+  end
+  return 0
+end
+
+if redis.call('HLEN', KEYS[2]) > 0 or redis.call('HLEN', KEYS[4]) > 0 then
+  return -1  -- live reservations without a stock key: refuse to resurrect stock
+end
+
+redis.call('SET', KEYS[1], remain)
+writeMeta()
+return 1
