@@ -94,7 +94,7 @@ AI 售卖沿用 gateway 现状，**只有两种模式**：
 | 评测资产 | eval/ 220M（含 langfuse-workbench） | **随仓迁移**，评测在新仓继续 |
 
 **服务与端口（dev，已核实）**：gateway **代码默认 8080，dev 由 `GATEWAY_PORT=18080` 显式设定（迁移后 compose 必须带）** · billing 9101(gRPC)/9103(admin HTTP，**全端口要求 X-Control-Token**，含 /auth/*) · router 9102 · agent 9105 · mock-provider **9201（dev 单实例；多实例部署可扩至 9202/9203）** · MySQL 3307 · Redis 6381 · Kafka **容器内 9092 / 宿主映射 29092**（宿主进程接入用 29092）。
-**新增分配**：mall-bff 18090 · mall-goods 9111（gRPC）+ 9110（HTTP /healthz 辅助口）· mall-order 9112（gRPC）+ 9120（HTTP /healthz）· seckill 9113（R4）· registry 5000（K8s 期）。
+**新增分配**：mall-bff 18090 · mall-goods 9111（gRPC）+ 9110（HTTP /healthz 辅助口）· mall-order 9112（gRPC）+ 9120（HTTP /healthz）· mall-seckill 9113（gRPC）+ 9114（HTTP /healthz）· mall-seckill-consumer 9115（R4）· registry 5000（K8s 期）。
 
 ---
 
@@ -106,7 +106,7 @@ AI 售卖沿用 gateway 现状，**只有两种模式**：
 |---|---|---|---|
 | 商品域 | mall-goods（新） | 新建 | 商品/品类/分页/普通商品库存 |
 | 交易域 | mall-order（新）、mall-bff（新） | 新建 | 购物车、订单状态机、支付回调、outbox 履约、REST 入口与会话适配 |
-| 营销域 | seckill（新） | 新建 | 秒杀活动、库存预热、Lua 扣减、削峰、回补、对账 |
+| 营销域 | mall-seckill（新，API + cmd/consumer） | R4 骨架 | 秒杀活动、库存预热、Lua 扣减、削峰、回补、对账（后续任务） |
 | 计费域 | billing（已有；reconciler/event-consumer 为**其域内后台工人**，三进程一份 internal，ADR-011） | **加法改造** | 新增 `Credit` 与 `ActivateSubscription` 两个幂等 gRPC；内核语义不动；对账/消费工人同域治理（`ai_gateway` 库唯一 owner=billing） |
 | AI 网关域 | gateway、router、mock-provider（已有） | 不动 | 推理数据面 |
 | 智能域 | agent（已有） | 不动 | AI 客服 |
@@ -152,12 +152,14 @@ created ──支付回调(验签·幂等)──► paid ──outbox worker 按
 
 **ActivateSubscription（billing 加法改造之二，R2.5 全新开发）**：gRPC `ActivateSubscription(tenant_id, plan_id, ref=order_no:line_no)`——幂等 ref + 模拟月费校验（不接真钱）+ 落订阅记录；手动续订 = 立即续一期（与既有自动续费器并存）。
 
-### 5.3 seckill（营销域）
+### 5.3 mall-seckill（营销域）
+
+代码目录 `services/mall-seckill/`，API 入口 `main.go`、消费者入口 `cmd/consumer/main.go`；当前 R4 Task 1 仅可启动骨架，以下业务链路尚待后续任务实现。
 
 活动 = 充值包或普通商品 × 秒杀价 × 独立活动库存 × 每人限购 1。
 
 ```
-请求 → bff 鉴权+令牌桶限流 → seckill:
+请求 → bff 鉴权+令牌桶限流 → mall-seckill:
  ① Redis Lua 原子「判重+判库存+扣库存」→ 失败快速返回
  ② 成功 → 写 Kafka(seckill.orders，order_no 由 seckill 服务预生成并随消息传递) → produce 后同步返回「排队中 + 凭证(=order_no)」
  ③ 消费者：落库 seckill_orders(status=pending) + 创建 mall_order(created)
@@ -280,7 +282,7 @@ fulfillment_tasks(id, order_no, line_no, type[ship|credit|subscribe],
 
 ### 10.1 开发期（R0-R2.5，Mac，docker-compose）
 
-`deploy/compose/docker-compose.yml` 分 profile：`infra`（MySQL/Redis/Kafka）+ `ai`（gateway 全家，**显式 GATEWAY_PORT=18080**；宿主进程接 Kafka 用 **29092**）+ `mall`（新增服务）。按需启动。
+`deploy/compose/docker-compose.yml` 分 profile：`infra`（MySQL/Redis/Kafka）+ `ai`（gateway 全家，**显式 GATEWAY_PORT=18080**；宿主进程接 Kafka 用 **29092**）+ `mall`（mall-bff / mall-goods / mall-order，以及 R4 的 mall-seckill API / mall-seckill-consumer 骨架）。按需启动。
 
 ### 10.2 K8s 期（R3，七项验收即止，不加戏）
 
@@ -310,7 +312,7 @@ my-market/
 ├── services/                  # 全量服务树（单模块；边界=编译器 internal + importguard 白名单）
 │   ├── mall-bff / mall-goods / mall-order   # 商城侧
 │   ├── mall-gen               # mall gRPC 生成物（make proto 输出，勿手改）
-│   ├── seckill                # 秒杀（R4）
+│   ├── mall-seckill           # 秒杀（R4）：main.go API + cmd/consumer，internal/{store,seckill,app,consumer}
 │   ├── gateway                # AI 网关数据面（web/ 前端源随树）
 │   ├── billing                # 计费权威：cmd/{billing,reconciler,event-consumer} 三域工人 + store + admin + scripts/schema.sql
 │   ├── router / agent / mock-provider       # 路由 / 智能客服 / 假上游

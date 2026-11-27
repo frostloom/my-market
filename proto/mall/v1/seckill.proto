@@ -1,0 +1,20 @@
+syntax = "proto3";
+package mall.v1;
+import "common.proto";
+option go_package = "github.com/frostloom/my-market/services/mall-gen/mallv1;mallv1";
+// SeckillService 秒杀域（mall-seckill 实现）。错误以 mallerr 码承载。
+service SeckillService {
+  rpc ListActivities(ListActivitiesReq) returns (ListActivitiesReply); // GET /seckill/activities
+  rpc Buy(BuyReq) returns (BuyReply);                                  // POST /seckill/{id}/buy，202 语义
+  rpc GetVoucher(VoucherReq) returns (VoucherReply);                   // GET /seckill/orders/{voucher}
+}
+message ListActivitiesReq {}
+message ActivityItem {
+  uint64 id = 1; GoodsItem goods = 2; int64 seckill_price_cent = 3; int32 remain = 4;
+  string start_at = 5; string end_at = 6; string status = 7; // upcoming|ongoing|ended
+}
+message ListActivitiesReply { repeated ActivityItem items = 1; }
+message BuyReq { uint64 activity_id = 1; uint64 tenant_id = 2; }
+message BuyReply { string voucher = 1; string status = 2; } // status 恒 "queued"
+message VoucherReq { string voucher = 1; uint64 tenant_id = 2; }
+message VoucherReply { string voucher = 1; string status = 2; string order_no = 3; }

@@ -2,14 +2,16 @@
 # （CGO_ENABLED=0，运行层 alpine 无 libc 依赖）。
 #
 # SVC 由 deploy/compose/docker-compose.yml 的 build.args 传入：
-#   mall-goods | mall-order | mall-bff
+#   mall-goods | mall-order | mall-bff | mall-seckill
+# CMD 可选：空值构建服务顶层入口；consumer 构建 ./services/${SVC}/cmd/consumer
 # 端口约定（见各服务 README / main.go）：
 #   mall-goods  gRPC 9111 + HTTP 健康口 9110（/healthz）
 #   mall-order  gRPC 9112 + HTTP 健康口 9120（/healthz）
 #   mall-bff    HTTP 18090（/api/v1 + /healthz）
+#   mall-seckill gRPC 9113 + HTTP 健康口 9114（/healthz）；CMD=consumer 健康口 9115
 #
 # 与 deploy/docker/go-service.Dockerfile 同源口径，差异两点：
-#   1) SVC 语义：mall 侧为 services/<svc> 顶层包（无 cmd/ 层），ai 侧为
+#   1) SVC 语义：mall 侧为 services/<svc>，CMD 可选择 cmd/<cmd> 子入口；ai 侧为
 #      services/<svc>/cmd/<svc> 全路径；
 #   2) ai 侧曾依赖的 services/ai-gateway replace/COPY（R2.6 跨模块形态）自 R2.7
 #      起随单模块合并消失——billing proto 已在 pkg/proto/billing/v1，整树 COPY
@@ -29,6 +31,7 @@ ENV GOPROXY=https://goproxy.cn,direct \
     GOWORK=off
 WORKDIR /src
 ARG SVC
+ARG CMD=""
 COPY go.mod go.sum ./
 RUN go mod download
 # 根模块构建面：pkg/（mallerr/mallpage 公共库）+ proto/（契约 .proto 源）+
@@ -36,7 +39,7 @@ RUN go mod download
 COPY pkg ./pkg
 COPY proto ./proto
 COPY services ./services
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app ./services/${SVC}
+RUN TARGET="./services/${SVC}"; [ -n "$CMD" ] && TARGET="$TARGET/cmd/$CMD"; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app "$TARGET"
 
 FROM ${RUN_IMAGE}
 # busybox wget 探活需要解析自身；CA 根证书备用（后续接真实支付/上游 https 时免 apk），

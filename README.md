@@ -21,7 +21,7 @@
 - 或者按月订阅**月卡**，每个滚动窗口内推理免费，超额再按量计费；
 - 也可以买手机、衣服——一条标准电商链路。
 
-支撑这个生意的是 **8 个独立部署的应用微服务**：商城域（浏览/下单/支付/履约）+ AI 域（网关/计费/路由/客服），两个域只通过 gRPC 契约通信，账本由计费服务独占，其余任何服务碰不到钱。（另有 MySQL/Redis/Kafka 三个基础设施容器随 compose 一键起，`services/` 下共 10 个目录——其中 mall-gen 是 proto 生成物包、seckill 是 R4 占位。）
+支撑这个生意的是 **8 个已实现业务的应用微服务**：商城域（浏览/下单/支付/履约）+ AI 域（网关/计费/路由/客服），两个域只通过 gRPC 契约通信，账本由计费服务独占，其余任何服务碰不到钱。（另有 MySQL/Redis/Kafka 三个基础设施容器随 compose 一键起，`services/` 下共 10 个目录——其中 mall-gen 是 proto 生成物包、mall-seckill 是 R4 的 API/消费者双入口骨架，秒杀业务尚未实现。）
 
 > 项目由已完成的 [ai-gateway](docs/ai-gateway/README.md)（AI 模型网关计费平台）融合生长而来：计费内核（原子预扣/幂等结算/对账）一行未动，在其上新建商城域并以 [ADR-011](docs/spec/adr/ADR-011-服务拆分与编译器强制边界.md) 完成服务化拆分。
 
@@ -101,6 +101,7 @@ sequenceDiagram
 | **mall-bff** | 18090 | 商城唯一 REST 入口 | 会话鉴权（经 gateway /auth 代理）、per-tenant Redis 限流、`{error,code,retryable}` 统一错误模型、PaymentProvider 支付编排（HMAC 验签回调） |
 | **mall-goods** | 9111/9110 | 商品/品类 | 键集游标分页 `(created_at,id)`、多取一判 has_more |
 | **mall-order** | 9112/9120 | 订单/购物车/履约 | 同库事务扣库存、幂等键 `(tenant,key)`、**outbox 履约**（支付事务内写任务→worker 异步调 billing→指数退避→promote 自愈）、30min 超时关闭回补 |
+| **mall-seckill** | 9113/9114；消费者 9115 | 秒杀 API / 异步消费者 | R4 Task 1 双入口骨架，HTTP 仅 `/healthz`，gRPC 契约已注册但业务 RPC 暂为 Unimplemented；[服务说明](services/mall-seckill/README.md) |
 | **gateway** | 18080 | AI 推理数据面 | OpenAI 兼容 + SSE 流式中继、流式 usage 计数、幂等键、Redis Lua 限流 |
 | **billing** | 9101/9103 | 💰 计费权威 | **Reserve/Settle/Reverse**（Lua 原子预扣·`uk_request_phase` 幂等·reconciler 对账）+ 五个加法 RPC（Credit/Refund/Activate/Cancel + 订阅窗口额度）；Redis 实时余额 + 批量落账；0 元锚订阅幂等 |
 | **router** | 9102 | 上游选路 | 加权随机 + 熔断状态机（CLOSED/OPEN/HALF-OPEN）+ AutoBan 持久化 |
@@ -116,7 +117,7 @@ sequenceDiagram
 # 1. 环境变量（控制面令牌用 openssl rand 生成，见文件内注释）
 cd deploy/compose && cp .env.example .env && $EDITOR .env
 
-# 2. 一键起全家（MySQL 3307 / Redis 6381 / Kafka / 11 个服务容器）
+# 2. 一键起全家（MySQL 3307 / Redis 6381 / Kafka / 10 个应用进程，含 R4 双入口骨架）
 docker compose --profile infra --profile ai --profile mall up -d
 
 # 3. 端到端验证（可重复跑，随机租户零残留）
