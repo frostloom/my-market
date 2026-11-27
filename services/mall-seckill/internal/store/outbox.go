@@ -59,12 +59,26 @@ func (s *Store) EnqueueOutboxTx(ctx context.Context, tx *gorm.DB, voucher string
 // The activity id is read from the committed JSON payload, so rows enqueued for
 // other activities never block an End.
 func (s *Store) CountPendingOutbox(ctx context.Context, activityID uint64) (int64, error) {
+	if activityID == 0 {
+		return 0, errors.New("seckill outbox: activity id must be positive")
+	}
 	var count int64
-	err := s.db.WithContext(ctx).Model(&OutboxRow{}).
-		Where("status IN ?", []int8{1, 3}).
-		Where("JSON_EXTRACT(payload, '$.activity_id') = ?", activityID).
-		Count(&count).Error
-	return count, err
+	err := s.walkOutbox(ctx, true, func(rows []OutboxRow) error {
+		for _, row := range rows {
+			id, err := payloadActivity(row.Payload)
+			if err != nil {
+				return fmt.Errorf("outbox %d: cannot safely attribute unfinished intent: %w", row.ID, err)
+			}
+			if id == activityID {
+				count++
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 func (s *Store) PullOutbox(ctx context.Context, kind OutboxKind, now time.Time, limit int) ([]OutboxRow, error) {

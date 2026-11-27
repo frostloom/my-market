@@ -6,6 +6,7 @@
 |---|---|---|
 | API | `main.go` | `SECKILL_GRPC_ADDR=:9113`、`SECKILL_HTTP_ADDR=:9114`（HTTP 仅 `/healthz`） |
 | 消费者 | `cmd/consumer/main.go` | `SECKILL_CONSUMER_HTTP_ADDR=:9115`（HTTP 仅 `/healthz`） |
+| 运维 CLI | `cmd/seckillctl/main.go` | `warmup/end/status -activity=<id>`、`reconcile [-json]`（差异 exit 1，错误 exit 2）；同 API 的 `MARKET_MYSQL_DSN`、`REDIS_ADDR`、`REDIS_PASSWORD`；`SECKILL_RECONCILE_STALE` 默认 `5m` 且必须为正；status 库存/pending 缺键为 JSON null，outbox_counts 按 create_order/restock、状态 1/2/3 分布；reconcile 只读、跨库快照可能短暂不一致；end 仅验证无活票据/在途/未完成意图后重试清理，永久 closed 标记不清除 |
 
 两个入口都必须由环境注入 `MARKET_MYSQL_DSN`，缺失时 Fatal 退出且不打印 DSN。此阶段只检查注入，不打开数据库，也不连接 Redis/Kafka。SIGINT/SIGTERM 触发优雅停机，5 秒后关闭未完成连接。
 

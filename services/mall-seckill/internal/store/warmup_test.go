@@ -13,6 +13,7 @@ import (
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store/storetest"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 // seedDraft inserts a draft activity with the shared test goods row, without warming it.
@@ -392,7 +393,7 @@ func TestEndSucceedsOnlyWhenCleanAndDropsEveryKey(t *testing.T) {
 	if n, err := rdb.Exists(ctx, seckill.ClosedKey(id)).Result(); err != nil || n != 1 {
 		t.Fatalf("closed marker missing after end: n=%d err=%v", n, err)
 	}
-	if err := s.End(ctx, rdb, id, time.Now()); !errors.Is(err, store.ErrEndBlocked) {
+	if err := s.End(ctx, rdb, id, time.Now()); err != nil {
 		t.Fatalf("second end err=%v", err)
 	}
 }
@@ -549,6 +550,142 @@ func TestEndRacingReserveNeverLosesOrDoubleCounts(t *testing.T) {
 	}
 	if remain+reserved != total {
 		t.Fatalf("remain=%d reserved=%d total=%d", remain, reserved, total)
+	}
+}
+
+func TestWarmupMapsClosedAndClosing(t *testing.T) {
+	for _, closed := range []bool{false, true} {
+		t.Run(fmt.Sprint(closed), func(t *testing.T) {
+			s, rdb, _ := storetest.New(t)
+			ctx := context.Background()
+			id := storetest.SeedWarmActivity(t, s, rdb, 10)
+			want := seckill.ErrClosing
+			if closed {
+				if err := rdb.Set(ctx, seckill.ClosedKey(id), 1, 0).Err(); err != nil {
+					t.Fatal(err)
+				}
+				want = seckill.ErrClosed
+			} else {
+				if err := seckill.MarkClosing(ctx, rdb, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			created, err := s.Warmup(ctx, rdb, id, time.Now())
+			if created || !errors.Is(err, store.ErrWarmupState) || !errors.Is(err, want) {
+				t.Fatalf("created=%v err=%v", created, err)
+			}
+		})
+	}
+}
+
+type failDropRedis struct {
+	redis.Cmdable
+	fail bool
+}
+
+func (r *failDropRedis) EvalSha(ctx context.Context, sha string, keys []string, args ...interface{}) *redis.Cmd {
+	if r.fail && len(keys) == 6 {
+		return redis.NewCmdResult(nil, errors.New("injected drop failure"))
+	}
+	return r.Cmdable.EvalSha(ctx, sha, keys, args...)
+}
+func (r *failDropRedis) Eval(ctx context.Context, script string, keys []string, args ...interface{}) *redis.Cmd {
+	if r.fail && len(keys) == 6 {
+		return redis.NewCmdResult(nil, errors.New("injected drop failure"))
+	}
+	return r.Cmdable.Eval(ctx, script, keys, args...)
+}
+func TestEndRetriesAfterCommittedDropFailure(t *testing.T) {
+	s, rdb, _ := storetest.New(t)
+	ctx := context.Background()
+	id := storetest.SeedWarmActivity(t, s, rdb, 10)
+	wrapped := &failDropRedis{Cmdable: rdb, fail: true}
+	if err := s.End(ctx, wrapped, id, time.Now()); !errors.Is(err, store.ErrEndBlocked) {
+		t.Fatalf("first end %v", err)
+	}
+	row, err := s.GetActivity(ctx, id)
+	if err != nil || row.Status != 3 {
+		t.Fatal(row, err)
+	}
+	if status, err := rdb.HGet(ctx, seckill.MetaKey(id), "status").Result(); err != nil || status != "3" {
+		t.Fatal(status, err)
+	}
+	wrapped.fail = false
+	if err := s.End(ctx, wrapped, id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	assertNotLive(t, s, rdb, id)
+	if err := s.End(ctx, wrapped, id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	assertNotLive(t, s, rdb, id)
+}
+func TestEndRetryPreservesEveryBlocker(t *testing.T) {
+	for _, block := range []string{"queued", "pending_payment", "paid", "fulfilled", "pending", "failed_create", "failed_restock", "malformed_outbox", "query_error"} {
+		t.Run(block, func(t *testing.T) {
+			s, rdb, _ := storetest.New(t)
+			ctx := context.Background()
+			id := storetest.SeedWarmActivity(t, s, rdb, 10)
+			if err := s.SetActivityStatus(ctx, id, 3); err != nil {
+				t.Fatal(err)
+			}
+			switch block {
+			case "queued", "pending_payment", "paid", "fulfilled":
+				status := map[string]int8{"queued": 1, "pending_payment": 2, "paid": 3, "fulfilled": 4}[block]
+				if err := s.DB().Create(&store.SeckillOrderRow{VoucherNo: "M20261128123456000001", ActivityID: id, TenantID: 920001, Status: status}).Error; err != nil {
+					t.Fatal(err)
+				}
+			case "pending":
+				if err := rdb.HSet(ctx, seckill.PendingKey(id), "voucher", "{}").Err(); err != nil {
+					t.Fatal(err)
+				}
+			case "failed_create":
+				insertOutbox(t, s, id, "M20261128123456000001", store.OutboxCreateOrder, 3)
+			case "failed_restock":
+				insertOutbox(t, s, id, "M20261128123456000001", store.OutboxRestock, 3)
+			case "malformed_outbox":
+				if err := s.DB().Exec(`INSERT INTO seckill_outbox (voucher_no,kind,payload,status) VALUES ('bad',1,'{"activity_id":"1"}',3)`).Error; err != nil {
+					t.Fatal(err)
+				}
+			case "query_error":
+				s.DB().Logger = logger.Default.LogMode(logger.Silent)
+				if err := s.DB().Callback().Query().Before("gorm:query").Register("task8-end-read", func(tx *gorm.DB) {
+					if tx.Statement.Table == "seckill_outbox" {
+						tx.AddError(errors.New("injected read failure"))
+					}
+				}); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := s.DB().Callback().Query().Remove("task8-end-read"); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			if err := s.End(ctx, rdb, id, time.Now()); !errors.Is(err, store.ErrEndBlocked) {
+				t.Fatalf("end %v", err)
+			}
+			if _, ok := stockValue(t, rdb, id); !ok {
+				t.Fatal("lost stock")
+			}
+			if status, err := rdb.HGet(ctx, seckill.MetaKey(id), "status").Result(); err != nil || status != "3" {
+				t.Fatal("ended gate reopened", status, err)
+			}
+		})
+	}
+}
+
+func TestCountPendingOutboxRejectsUnattributableIntents(t *testing.T) {
+	for _, payload := range []string{`{}`, `{"activity_id":"1"}`, `{"activity_id":null}`} {
+		t.Run(payload, func(t *testing.T) {
+			s, _, _ := storetest.New(t)
+			if err := s.DB().Exec("INSERT INTO seckill_outbox(voucher_no,kind,payload,status) VALUES ('bad',1,?,1)", payload).Error; err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.CountPendingOutbox(context.Background(), 1); err == nil {
+				t.Fatal("malformed activity id silently ignored")
+			}
+		})
 	}
 }
 

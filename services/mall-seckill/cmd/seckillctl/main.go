@@ -1,0 +1,168 @@
+// seckillctl uses the API's env-injected SQL/Redis resources, never Kafka/RPC.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
+	"github.com/go-sql-driver/mysql"
+	"github.com/redis/go-redis/v9"
+)
+
+type operations interface {
+	Warmup(context.Context, redis.Cmdable, uint64, time.Time) (bool, error)
+	End(context.Context, redis.Cmdable, uint64, time.Time) error
+	Reconcile(context.Context, redis.Cmdable, time.Time, time.Duration) ([]store.Discrepancy, error)
+	Status(context.Context, redis.Cmdable, uint64) (*store.ActivityStatus, error)
+}
+type opener func(context.Context) (operations, redis.Cmdable, func() error, error)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	code := runCLI(ctx, os.Args[1:], os.Getenv, openConfigured, os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
+}
+
+// runCLI is injectable so tests cannot accidentally issue an operator command
+// against configured live resources. Parse/validate before opening anything.
+func runCLI(ctx context.Context, args []string, getenv func(string) string, open opener, out, errOut io.Writer) (code int) {
+	fail := func(message string) int { _, _ = fmt.Fprintln(errOut, message); return 2 }
+	if len(args) == 0 {
+		return fail("usage: seckillctl warmup|end|status -activity=<id> | reconcile [-json]")
+	}
+	command := args[0]
+	if command != "warmup" && command != "end" && command != "status" && command != "reconcile" {
+		return fail("unknown seckillctl subcommand")
+	}
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var activity uint64
+	if command == "reconcile" {
+		fs.Bool("json", false, "JSON output (also the default)")
+	} else {
+		fs.Uint64Var(&activity, "activity", 0, "positive activity id")
+	}
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
+		return fail("invalid subcommand flags")
+	}
+	if command != "reconcile" && (activity == 0 || activity > 1<<53-1) {
+		return fail("activity must be a positive exact integer (<=2^53-1)")
+	}
+	stale := 5 * time.Minute
+	if command == "reconcile" {
+		if raw := getenv("SECKILL_RECONCILE_STALE"); raw != "" {
+			var err error
+			stale, err = time.ParseDuration(raw)
+			if err != nil || stale <= 0 {
+				return fail("SECKILL_RECONCILE_STALE must be a positive duration")
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	ops, rdb, close, err := open(ctx)
+	if err != nil {
+		return fail("seckillctl SQL/Redis initialization failed (check configured resources)")
+	}
+	// Buffer output until all reads, writes and resource closes succeeded. A query
+	// failure cannot emit an empty success result or partially valid JSON counts.
+	closed := false
+	defer func() {
+		if !closed {
+			if err := close(); err != nil {
+				code = fail("seckillctl resource close failed")
+			}
+		}
+	}()
+	now := time.Now()
+	var result any
+	switch command {
+	case "warmup":
+		var created bool
+		created, err = ops.Warmup(ctx, rdb, activity, now)
+		result = struct {
+			ActivityID uint64 `json:"activity_id"`
+			Created    bool   `json:"created"`
+		}{activity, created}
+	case "end":
+		err = ops.End(ctx, rdb, activity, now)
+		result = struct {
+			ActivityID uint64 `json:"activity_id"`
+			Ended      bool   `json:"ended"`
+		}{activity, true}
+	case "status":
+		result, err = ops.Status(ctx, rdb, activity)
+	case "reconcile":
+		var differences []store.Discrepancy
+		differences, err = ops.Reconcile(ctx, rdb, now, stale)
+		if differences == nil {
+			differences = make([]store.Discrepancy, 0)
+		}
+		result = differences
+		if len(differences) > 0 {
+			code = 1
+		}
+	}
+	if err != nil {
+		if errors.Is(err, store.ErrWarmupState) {
+			return fail("activity is not warmable (ended, closing, or invalid warmup state)")
+		}
+		if errors.Is(err, store.ErrEndBlocked) {
+			return fail("activity cannot end safely; recovery keys preserved")
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			return fail("activity not found")
+		}
+		return fail("seckillctl operation failed; no success counts available (check SQL/Redis and activity state)")
+	}
+	closed = true
+	if err := close(); err != nil {
+		return fail("seckillctl resource close failed")
+	}
+	if err := json.NewEncoder(out).Encode(result); err != nil {
+		return fail("seckillctl output write failed")
+	}
+	return code
+}
+
+func openConfigured(ctx context.Context) (operations, redis.Cmdable, func() error, error) {
+	dsn := os.Getenv("MARKET_MYSQL_DSN")
+	if dsn == "" {
+		return nil, nil, nil, errors.New("MARKET_MYSQL_DSN is required")
+	}
+	cfg, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		return nil, nil, nil, errors.New("MARKET_MYSQL_DSN invalid")
+	}
+	for _, d := range []*time.Duration{&cfg.Timeout, &cfg.ReadTimeout, &cfg.WriteTimeout} {
+		if *d <= 0 || *d > 2*time.Second {
+			*d = 2 * time.Second
+		}
+	}
+	s, err := store.OpenStore(cfg.FormatDSN())
+	if err != nil {
+		return nil, nil, nil, errors.New("SQL initialization failed")
+	}
+	addr := os.Getenv("REDIS_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:6379"
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: addr, Password: os.Getenv("REDIS_PASSWORD"), DialTimeout: 2 * time.Second, ReadTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second, MaxRetries: -1, ContextTimeoutEnabled: true})
+	close := func() error { return errors.Join(rdb.Close(), s.Close()) }
+	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := rdb.Ping(pingCtx).Err(); err != nil {
+		return nil, nil, nil, errors.Join(errors.New("Redis initialization failed"), close())
+	}
+	return s, rdb, close, nil
+}

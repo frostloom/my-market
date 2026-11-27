@@ -73,6 +73,9 @@ func (s *Store) Warmup(ctx context.Context, rdb redis.Cmdable, id uint64, now ti
 	}
 	created, err = seckill.Warmup(ctx, rdb, meta, remain)
 	if err != nil {
+		if errors.Is(err, seckill.ErrClosed) || errors.Is(err, seckill.ErrClosing) {
+			return false, fmt.Errorf("%w: %w", ErrWarmupState, err)
+		}
 		return false, err
 	}
 	if err := s.SetActivityOnline(ctx, id, seckill.StockKey(id)); err != nil {
@@ -105,7 +108,8 @@ func (s *Store) End(ctx context.Context, rdb redis.Cmdable, id uint64, now time.
 	if row == nil {
 		return ErrNotFound
 	}
-	if row.Status != 2 {
+	ended := row.Status == 3
+	if row.Status != 2 && !ended {
 		return fmt.Errorf("%w: id=%d status=%d", ErrEndBlocked, id, row.Status)
 	}
 
@@ -118,14 +122,18 @@ func (s *Store) End(ctx context.Context, rdb redis.Cmdable, id uint64, now time.
 	// on every failure keeps the activity closed instead of serving unsafely.
 	gated, err := s.metaStatus(ctx, rdb, id)
 	if err != nil {
-		return fmt.Errorf("%w: inspect meta of activity %d: %v", seckill.ErrCorruptState, id, err)
+		return fmt.Errorf("%w: inspect meta of activity %d: %w", seckill.ErrCorruptState, id, err)
 	}
-	if !gated {
+	if !gated && !ended {
 		return fmt.Errorf("%w: activity %d has no warmup snapshot to gate", ErrEndBlocked, id)
 	}
 
 	// blocker reports a proven reason the activity must stay live.
 	blocker := func(cause error) error {
+		// An ended SQL activity is never reopened, including a failed cleanup retry.
+		if ended {
+			return cause
+		}
 		if openErr := seckill.MarkOpen(ctx, rdb, id); openErr != nil {
 			return fmt.Errorf("%w (reopen failed: %v)", cause, openErr)
 		}
@@ -133,7 +141,7 @@ func (s *Store) End(ctx context.Context, rdb redis.Cmdable, id uint64, now time.
 	}
 	// unsafe reports that safety could not be established: stay closed, retryable.
 	unsafe := func(cause error) error {
-		return fmt.Errorf("%w: activity %d left closing: %v", ErrEndBlocked, id, cause)
+		return fmt.Errorf("%w: activity %d left closing: %w", ErrEndBlocked, id, cause)
 	}
 
 	live, err := s.CountLiveTickets(ctx, id)
@@ -161,8 +169,10 @@ func (s *Store) End(ctx context.Context, rdb redis.Cmdable, id uint64, now time.
 	// Durable state change before destructive Redis removal: a failed SQL write
 	// must not leave the only recovery keys deleted. The DB still says online in
 	// that case, so the gate is reopened to match it and the activity keeps serving.
-	if err := s.SetActivityStatus(ctx, id, 3); err != nil {
-		return blocker(fmt.Errorf("%w: activity %d db transition failed: %v", ErrEndBlocked, id, err))
+	if !ended {
+		if err := s.SetActivityStatus(ctx, id, 3); err != nil {
+			return blocker(fmt.Errorf("%w: activity %d db transition failed: %w", ErrEndBlocked, id, err))
+		}
 	}
 	dropped, err := seckill.DropState(ctx, rdb, id)
 	if err != nil {

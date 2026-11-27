@@ -38,6 +38,51 @@ type SeckillOrderRow struct {
 
 func (SeckillOrderRow) TableName() string { return "seckill_orders" }
 
+// ListTickets reads deterministic bounded keysets; limit<=0 returns all rows.
+func (s *Store) ListTickets(ctx context.Context, activityID uint64, statuses []int8, limit int) ([]SeckillOrderRow, error) {
+	if activityID == 0 {
+		return nil, errors.New("seckill tickets: activity id must be positive")
+	}
+	rows := make([]SeckillOrderRow, 0)
+	var after uint64
+	for {
+		size := 100
+		if limit > 0 && limit-len(rows) < size {
+			size = limit - len(rows)
+		}
+		q := s.db.WithContext(ctx).Where("activity_id=? AND id>?", activityID, after)
+		if len(statuses) > 0 {
+			q = q.Where("status IN ?", statuses)
+		}
+		var batch []SeckillOrderRow
+		if err := q.Order("id ASC").Limit(size).Find(&batch).Error; err != nil {
+			return nil, err
+		}
+		rows = append(rows, batch...)
+		if len(batch) < size || (limit > 0 && len(rows) >= limit) {
+			return rows, nil
+		}
+		after = batch[len(batch)-1].ID
+	}
+}
+
+// ExistingVouchers performs one IN query for the supplied batch. Callers scanning
+// pending hashes bound each batch, rather than issuing per-voucher reads.
+func (s *Store) ExistingVouchers(ctx context.Context, vouchers []string) (map[string]bool, error) {
+	result := make(map[string]bool)
+	if len(vouchers) == 0 {
+		return result, nil
+	}
+	var rows []SeckillOrderRow
+	if err := s.db.WithContext(ctx).Select("voucher_no").Where("voucher_no IN ?", vouchers).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		result[row.VoucherNo] = true
+	}
+	return result, nil
+}
+
 func (s *Store) GetTicket(ctx context.Context, voucher string) (*SeckillOrderRow, error) {
 	var row SeckillOrderRow
 	err := s.db.WithContext(ctx).Where("voucher_no = ?", voucher).First(&row).Error
