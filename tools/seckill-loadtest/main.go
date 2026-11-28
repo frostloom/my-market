@@ -108,8 +108,10 @@ func run() (code int) {
 	}
 	preparation["tcp_preload"] = float64(time.Since(stage).Microseconds()) / 1000
 	preloaded := len(pre)
-	out, peak, wire, duration, spread := burst(ctx, *base, *activity, f.Buyers, *concurrency, pre)
+	out, metrics, duration, spread := burstMeasured(ctx, *base, *activity, f.Buyers, *concurrency, pre)
+	peak, wire := int(metrics.HTTPCallPeak), metrics.WireAttemptPeak
 	rep := summarize(out, *buyers, *concurrency, peak, duration, spread)
+	rep.Metrics = &metrics
 	rep.AuthWarmupCounts = authCounts
 	rep.PreparationWarnings = preparationWarnings
 	rep.Preparation = preparation

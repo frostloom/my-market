@@ -560,6 +560,62 @@ func TestRestockMissingStockKeyDoesNotRebuild(t *testing.T) {
 
 // Task9 controller follow-up: a type2 combined total must agree with the
 // consumer/authority ceiling BEFORE any Redis mutation, including raw Lua calls.
+func TestWarmupRejectsUnsupportedItemTypeBeforeRedis(t *testing.T) {
+	m := seckill.Meta{ActivityID: 7990, GoodsID: 9113, PriceCent: 1, ItemType: 3}
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("unsupported type reached Redis: %v", r)
+		}
+	}()
+	if created, err := seckill.Warmup(context.Background(), nil, m, 3); created || !errors.Is(err, seckill.ErrCorruptState) {
+		t.Fatalf("created=%v err=%v", created, err)
+	}
+}
+
+func TestUnsupportedItemTypeLuaNeverMutates(t *testing.T) {
+	rdb, cleanup := newRedis(t)
+	defer cleanup()
+	ctx := context.Background()
+	now := time.Now()
+	id := uint64(7991)
+	prefix := "M20261128123501"
+	warmScript, err := os.ReadFile("lua/warmup.lua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	buyScript, err := os.ReadFile("lua/buy.lua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{seckill.StockKey(id), seckill.BuyerKey(id), seckill.MetaKey(id), seckill.PendingKey(id), seckill.VoucherSeqKey(prefix), seckill.ClosedKey(id)}
+	before := creditRedisSnapshot(t, rdb, keys)
+	code, err := rdb.Eval(ctx, string(warmScript), []string{keys[0], keys[1], keys[2], keys[3], keys[5]}, 3, 2, now.Add(-time.Minute).UnixMilli(), now.Add(time.Hour).UnixMilli(), 9113, 1, 0, 0, 3).Int()
+	if err != nil || code != -2 {
+		t.Errorf("unsupported raw warmup code=%d err=%v", code, err)
+	}
+	if !reflect.DeepEqual(before, creditRedisSnapshot(t, rdb, keys)) {
+		t.Error("unsupported warmup wrote keys")
+	}
+	putMeta(t, rdb, id, map[string]string{"item_type": "3"})
+	rdb.Set(ctx, keys[0], 3, 0)
+	rdb.Set(ctx, keys[4], 7, 0)
+	before = creditRedisSnapshot(t, rdb, keys)
+	_, codeGo, err := seckill.Reserve(ctx, rdb, id, 920797, prefix, now)
+	if codeGo != seckill.ReserveCorrupt || !errors.Is(err, seckill.ErrCorruptState) {
+		t.Errorf("unsupported reserve code=%d err=%v", codeGo, err)
+	}
+	if !reflect.DeepEqual(before, creditRedisSnapshot(t, rdb, keys)) {
+		t.Error("unsupported reserve changed keys/sequence")
+	}
+	vals, err := rdb.Eval(ctx, string(buyScript), keys[:5], 920797, now.UnixMilli(), id, prefix).Slice()
+	if err != nil || len(vals) < 1 || vals[0] != int64(seckill.ReserveCorrupt) {
+		t.Errorf("unsupported direct buy=%v err=%v", vals, err)
+	}
+	if !reflect.DeepEqual(before, creditRedisSnapshot(t, rdb, keys)) {
+		t.Error("unsupported direct buy changed keys/sequence")
+	}
+}
+
 func TestWarmupCreditTotalGoRejectsBeforeRedis(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

@@ -51,7 +51,7 @@ local goods = int(ARGV[5], 1, MAX_EXACT)
 local price = int(ARGV[6], 1, MAX_CENT)
 local face = int(ARGV[7], 0, MAX_CENT)
 local bonus = int(ARGV[8], 0, MAX_CENT)
-local item = int(ARGV[9], 1, 3)
+local item = int(ARGV[9], 1, 2)
 if remain == nil or status == nil or start_at == nil or end_at == nil or goods == nil
   or price == nil or face == nil or bonus == nil or item == nil then
   return -2

@@ -104,6 +104,9 @@ func Warmup(ctx context.Context, rdb redis.Cmdable, m Meta, remain int) (created
 	if m.ActivityID == 0 {
 		return false, errors.New("seckill: warmup requires an activity id")
 	}
+	if m.ItemType != 1 && m.ItemType != 2 {
+		return false, fmt.Errorf("%w: unsupported seckill item type", ErrCorruptState)
+	}
 	if m.PriceCent < 1 {
 		return false, fmt.Errorf("%w: seckill price must be at least one cent", ErrCorruptState)
 	}

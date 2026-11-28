@@ -129,21 +129,102 @@ func preload(ctx context.Context, base string, n int) (chan net.Conn, error) {
 	}
 	return conns, nil
 }
+func measureRequest(ctx context.Context, hc *http.Client, url string, b Buyer, i int, epoch time.Time, g *wireGauge) Outcome {
+	return measureHTTPCall(ctx, hc, url, b, i, epoch, g, nil, nil)
+}
+func measureHTTPCall(ctx context.Context, hc *http.Client, url string, b Buyer, i int, epoch time.Time, g *wireGauge, calls, peak *atomic.Int64) Outcome {
+	m := newRequestMetrics(g)
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, m.trace()), "POST", url, nil)
+	o := Outcome{Buyer: i, Tenant: b.Tenant}
+	if err != nil {
+		o.NetworkError = err.Error()
+		return o
+	}
+	req.Header.Set("Authorization", "Bearer "+b.Token)
+	now := time.Now()
+	o.Started = true
+	o.StartMS = float64(now.Sub(epoch).Microseconds()) / 1000
+	if calls != nil {
+		updatePeak(peak, calls.Add(1))
+	}
+	res, err := hc.Do(req)
+	if calls != nil {
+		calls.Add(-1)
+	}
+	m.finish()
+	if err != nil {
+		o.NetworkError = err.Error()
+	} else {
+		o.Status = res.StatusCode
+		var v struct{ Code, Voucher string }
+		err = json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&v)
+		io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		o.Code = v.Code
+		o.Voucher = v.Voucher
+		if err != nil {
+			o.NetworkError = "response decode: " + err.Error()
+		}
+	}
+	o.LatencyMS = float64(time.Since(now).Microseconds()) / 1000
+	o.Transport = m.snapshot()
+	return o
+}
+
+type BurstMetrics struct {
+	ScheduledLogicalRequests int              `json:"scheduled_logical_requests"`
+	ConfiguredWorkers        int              `json:"configured_workers"`
+	StartedWorkers           int              `json:"started_workers"`
+	WorkerPeak               int64            `json:"admitted_worker_peak"`
+	LogicalHTTPCalls         int              `json:"logical_http_calls"`
+	HTTPCallPeak             int64            `json:"http_do_inflight_peak"`
+	WireAttemptPeak          int64            `json:"wire_attempt_lifecycle_peak"`
+	DialRequests             int64            `json:"dial_context_calls"`
+	NewConnections           int64            `json:"new_tcp_connections"`
+	PreloadedHandOffs        int64            `json:"preloaded_handoffs"`
+	UnusedPreloaded          int              `json:"unused_preloaded"`
+	RequestsRetried          int              `json:"logical_requests_with_transport_retry"`
+	Transport                TransportMetrics `json:"transport_totals"`
+}
+
+// Keep the small test wrapper; main uses the fully separated measured dimensions.
 func burst(ctx context.Context, base string, activity uint64, b []Buyer, concurrency int, pre chan net.Conn) ([]Outcome, int, int64, time.Duration, float64) {
-	var dialed, reused atomic.Int64
+	out, m, d, s := burstMeasured(ctx, base, activity, b, concurrency, pre)
+	return out, int(m.HTTPCallPeak), m.WireAttemptPeak, d, s
+}
+func burstMeasured(ctx context.Context, base string, activity uint64, b []Buyer, concurrency int, pre chan net.Conn) ([]Outcome, BurstMetrics, time.Duration, float64) {
+	var handed, dialRequests, newConnections atomic.Int64
+	var dialMu sync.Mutex
+	var dialWG sync.WaitGroup
+	dialClosed := false
+	dialLife, cancelDials := context.WithCancel(ctx)
+	defer cancelDials()
 	d := net.Dialer{Timeout: 10 * time.Second}
 	tr := &http.Transport{MaxIdleConns: len(b), MaxIdleConnsPerHost: len(b), MaxConnsPerHost: concurrency, DisableCompression: true, ForceAttemptHTTP2: false, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dialMu.Lock()
+		if dialClosed {
+			dialMu.Unlock()
+			return nil, context.Canceled
+		}
+		dialWG.Add(1)
+		dialMu.Unlock()
+		defer dialWG.Done()
+		child, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := context.AfterFunc(dialLife, cancel)
+		defer stop()
+		dialRequests.Add(1)
 		select {
 		case c := <-pre:
 			if c != nil {
-				dialed.Add(1)
+				handed.Add(1)
 				return c, nil
 			}
 		default:
 		}
-		c, err := d.DialContext(ctx, network, addr)
+		c, err := d.DialContext(child, network, addr)
 		if err == nil {
-			dialed.Add(1)
+			newConnections.Add(1)
 		}
 		return c, err
 	}}
@@ -155,17 +236,10 @@ func burst(ctx context.Context, base string, activity uint64, b []Buyer, concurr
 	}()
 	hc := &http.Client{Transport: tr, Timeout: 30 * time.Second}
 	out := make([]Outcome, len(b))
-	var inflight, peak, wire, wirePeak atomic.Int64
-	max := func(a *atomic.Int64, n int64) {
-		for p := a.Load(); n > p; p = a.Load() {
-			if a.CompareAndSwap(p, n) {
-				break
-			}
-		}
-	}
+	gauge := &wireGauge{}
+	var workers, workerPeak, calls, callPeak atomic.Int64
 	start := make(chan struct{})
-	ready := sync.WaitGroup{}
-	wg := sync.WaitGroup{}
+	var ready, wg sync.WaitGroup
 	sem := make(chan struct{}, concurrency)
 	ready.Add(len(b))
 	wg.Add(len(b))
@@ -175,62 +249,20 @@ func burst(ctx context.Context, base string, activity uint64, b []Buyer, concurr
 			defer wg.Done()
 			ready.Done()
 			<-start
+			if ctx.Err() != nil {
+				out[i] = Outcome{Buyer: i, Tenant: b[i].Tenant, NetworkError: ctx.Err().Error()}
+				return
+			}
 			select {
 			case sem <- struct{}{}:
 			case <-ctx.Done():
-				out[i] = Outcome{Buyer: i, NetworkError: ctx.Err().Error()}
+				out[i] = Outcome{Buyer: i, Tenant: b[i].Tenant, NetworkError: ctx.Err().Error()}
 				return
 			}
 			defer func() { <-sem }()
-			now := time.Now()
-			max(&peak, inflight.Add(1))
-			defer inflight.Add(-1)
-			// Trace callbacks can race response delivery. A per-request lock prevents
-			// late WroteRequest from inventing outstanding work after response/exit.
-			var traceMu sync.Mutex
-			written, responseDone := false, false
-			complete := func() {
-				traceMu.Lock()
-				defer traceMu.Unlock()
-				responseDone = true
-				if written {
-					wire.Add(-1)
-					written = false
-				}
-			}
-			trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
-				if info.Reused {
-					reused.Add(1)
-				}
-			}, GotFirstResponseByte: complete, WroteRequest: func(info httptrace.WroteRequestInfo) {
-				traceMu.Lock()
-				defer traceMu.Unlock()
-				if info.Err == nil && !written && !responseDone {
-					written = true
-					max(&wirePeak, wire.Add(1))
-				}
-			}}
-			req, _ := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), "POST", fmt.Sprintf("%s/api/v1/seckill/%d/buy", base, activity), nil)
-			req.Header.Set("Authorization", "Bearer "+b[i].Token)
-			o := Outcome{Buyer: i, Tenant: b[i].Tenant, StartMS: float64(now.Sub(epoch).Microseconds()) / 1000}
-			res, e := hc.Do(req)
-			complete()
-			if e != nil {
-				o.NetworkError = e.Error()
-			} else {
-				o.Status = res.StatusCode
-				var v struct{ Code, Voucher string }
-				e = json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&v)
-				io.Copy(io.Discard, res.Body)
-				res.Body.Close()
-				o.Code = v.Code
-				o.Voucher = v.Voucher
-				if e != nil {
-					o.NetworkError = "response decode: " + e.Error()
-				}
-			}
-			o.LatencyMS = float64(time.Since(now).Microseconds()) / 1000
-			out[i] = o
+			updatePeak(&workerPeak, workers.Add(1))
+			defer workers.Add(-1)
+			out[i] = measureHTTPCall(ctx, hc, fmt.Sprintf("%s/api/v1/seckill/%d/buy", base, activity), b[i], i, epoch, gauge, &calls, &callPeak)
 		}(i)
 	}
 	ready.Wait()
@@ -238,15 +270,24 @@ func burst(ctx context.Context, base string, activity uint64, b []Buyer, concurr
 	close(start)
 	wg.Wait()
 	duration := time.Since(epoch)
-	min, maxStart := 1e20, 0.0
+	// Wait for Transport's owned dial goroutines to stop before reading handoff totals.
+	dialMu.Lock()
+	dialClosed = true
+	dialMu.Unlock()
+	cancelDials()
+	tr.CloseIdleConnections()
+	dialWG.Wait()
+	m := BurstMetrics{ConfiguredWorkers: concurrency, ScheduledLogicalRequests: len(b), WorkerPeak: workerPeak.Load(), HTTPCallPeak: callPeak.Load(), WireAttemptPeak: gauge.peak.Load(), DialRequests: dialRequests.Load(), NewConnections: newConnections.Load(), PreloadedHandOffs: handed.Load(), UnusedPreloaded: len(pre)}
 	for _, o := range out {
-		if o.StartMS < min {
-			min = o.StartMS
+		if o.Started {
+			m.StartedWorkers++
+			m.LogicalHTTPCalls++
 		}
-		if o.StartMS > maxStart {
-			maxStart = o.StartMS
+		if o.Transport.RetryConnectionRequests > 0 {
+			m.RequestsRetried++
 		}
+		addTransport(&m.Transport, o.Transport)
 	}
-	fmt.Printf("TRANSPORT_OBSERVED assigned_connections=%d reused_request_assignments=%d\n", dialed.Load(), reused.Load())
-	return out, int(peak.Load()), wirePeak.Load(), duration, maxStart - min
+	fmt.Printf("TRANSPORT_OBSERVED logical_calls=%d dial_calls=%d preload_handoffs=%d new_connections=%d connection_assignments=%d reused_assignments=%d additional_assignments=%d writes=%d additional_writes=%d unused_preload=%d\n", m.LogicalHTTPCalls, m.DialRequests, m.PreloadedHandOffs, m.NewConnections, m.Transport.Assignments, m.Transport.ReusedAssignments, m.Transport.Reassignments, m.Transport.WriteAttempts, m.Transport.AdditionalWriteAttempts, m.UnusedPreloaded)
+	return out, m, duration, startSpread(out)
 }

@@ -255,6 +255,29 @@ func TestBuyZeroPriceNeverPublishesOrMutates(t *testing.T) {
 	}
 }
 
+func TestBuyUnsupportedItemTypeNeverPublishes(t *testing.T) {
+	rdb := redisFixture(t)
+	ctx := context.Background()
+	warm(t, rdb, activity, 3)
+	rdb.HSet(ctx, seckill.MetaKey(activity), "item_type", 3)
+	prefix := "M" + testNow.Format("20060102150405")
+	rdb.Set(ctx, seckill.VoucherSeqKey(prefix), 7, 0)
+	p := &fakeProducer{}
+	src := &countingSource{}
+	v, err := service(src, rdb, p, nil).Buy(ctx, activity, tenant)
+	if v != "" || err == nil || p.calls != 0 {
+		t.Fatalf("unsupported Buy=%q err=%v publish=%d", v, err, p.calls)
+	}
+	checkCode(t, err, mallerr.CodeInternal)
+	checkReservation(t, rdb, activity, 3, false)
+	if seq := rdb.Get(ctx, seckill.VoucherSeqKey(prefix)).Val(); seq != "7" {
+		t.Fatal("unsupported type advanced sequence", seq)
+	}
+	if src.lists+src.gets+src.tickets != 0 {
+		t.Fatal("Buy touched SQL")
+	}
+}
+
 func TestBuyCreditTotalNeverPublishesInvalidSnapshot(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

@@ -61,6 +61,9 @@ func (s *Store) Warmup(ctx context.Context, rdb redis.Cmdable, id uint64, now ti
 		}
 		return false, err
 	}
+	if goods.ItemType != 1 && goods.ItemType != 2 {
+		return false, fmt.Errorf("%w: unsupported seckill item type", ErrWarmupState)
+	}
 	// Refuse an invalid SQL credit snapshot before Lua or the online transition.
 	// Components are bounded before subtraction; never add potentially huge cents.
 	if goods.ItemType == 2 && (goods.FaceCent < 0 || goods.FaceCent > quota.MaxCashLua || goods.BonusCent < 0 || goods.BonusCent > quota.MaxCashLua || goods.FaceCent > quota.MaxCashLua-goods.BonusCent) {

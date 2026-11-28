@@ -60,7 +60,7 @@ local goods = int(m[4], 1, MAX_EXACT)
 local price = int(m[5], 1, MAX_CENT)
 local face = int(m[6], 0, MAX_CENT)
 local bonus = int(m[7], 0, MAX_CENT)
-local item = int(m[8], 1, 3)
+local item = int(m[8], 1, 2)
 if status == nil or start_at == nil or end_at == nil or goods == nil
   or price == nil or face == nil or bonus == nil or item == nil then
   return {-6, 0}  -- corrupt: missing or malformed snapshot field

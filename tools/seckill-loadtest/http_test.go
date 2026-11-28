@@ -39,18 +39,22 @@ func TestBurstUsesPreloadedHTTP1ConnectionsAndCountsWire(t *testing.T) {
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	pre, e := preload(ctx, srv.URL, n)
+	pre, e := preload(ctx, srv.URL, n+2)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if len(pre) != n {
+	if len(pre) != n+2 {
 		t.Fatal(len(pre))
 	}
 	b := make([]Buyer, n)
 	for i := range b {
 		b[i] = Buyer{Tenant: uint64(i + 1), Token: fmt.Sprint(i)}
 	}
-	out, peak, wire, _, _ := burst(ctx, srv.URL, 7, b, n, pre)
+	out, metrics, _, _ := burstMeasured(ctx, srv.URL, 7, b, n, pre)
+	peak, wire := metrics.HTTPCallPeak, metrics.WireAttemptPeak
+	if metrics.LogicalHTTPCalls != n || metrics.ConfiguredWorkers != n || metrics.ScheduledLogicalRequests != n || metrics.PreloadedHandOffs != n || metrics.UnusedPreloaded != 2 || metrics.Transport.Assignments != n || metrics.Transport.WriteAttempts != n || metrics.RequestsRetried != 0 {
+		t.Fatalf("separated metrics=%+v", metrics)
+	}
 	if peak != n || wire != n || len(out) != n {
 		t.Fatalf("peak=%d wire=%d results=%d", peak, wire, len(out))
 	}

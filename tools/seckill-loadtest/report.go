@@ -7,19 +7,22 @@ import (
 )
 
 type Outcome struct {
-	Tenant       uint64  `json:"tenant_id"`
-	Buyer        int     `json:"buyer"`
-	Status       int     `json:"status"`
-	Code         string  `json:"code,omitempty"`
-	Voucher      string  `json:"voucher,omitempty"`
-	NetworkError string  `json:"network_error,omitempty"`
-	LatencyMS    float64 `json:"latency_ms"`
-	StartMS      float64 `json:"start_ms"`
+	Tenant       uint64           `json:"tenant_id"`
+	Buyer        int              `json:"buyer"`
+	Status       int              `json:"status"`
+	Code         string           `json:"code,omitempty"`
+	Voucher      string           `json:"voucher,omitempty"`
+	NetworkError string           `json:"network_error,omitempty"`
+	LatencyMS    float64          `json:"latency_ms"`
+	Started      bool             `json:"http_call_started"`
+	Transport    TransportMetrics `json:"transport"`
+	StartMS      float64          `json:"start_ms"`
 }
 type Report struct {
 	Buyers                int                `json:"buyers"`
 	ConfiguredConcurrency int                `json:"configured_concurrency"`
 	ObservedPeak          int                `json:"observed_peak_http_calls"`
+	Metrics               *BurstMetrics      `json:"measured_lifecycles,omitempty"`
 	WirePeak              int64              `json:"observed_peak_written_awaiting_response"`
 	PreloadedConnections  int                `json:"preloaded_tcp_connections"`
 	StartSpreadMS         float64            `json:"start_spread_ms"`

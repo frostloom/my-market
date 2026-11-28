@@ -88,6 +88,35 @@ func TestWarmupRejectsZeroPriceBeforeRedisAndOnline(t *testing.T) {
 	}
 }
 
+func TestWarmupUnsupportedItemTypeRejectsBeforeRedisAndOnline(t *testing.T) {
+	s, rdb, cleanup := storetest.New(t)
+	defer cleanup()
+	ctx := context.Background()
+	id := seedDraft(t, s, 3, 0)
+	if err := s.DB().Exec("UPDATE goods SET type=3 WHERE id=9113").Error; err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("unsupported type reached Redis: %v", r)
+		}
+	}()
+	created, err := s.Warmup(ctx, nil, id, time.Now())
+	if created || !errors.Is(err, store.ErrWarmupState) {
+		t.Fatalf("created=%v err=%v", created, err)
+	}
+	row, err := s.GetActivity(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != 1 || row.RedisKey != "" || row.SoldStock != 0 {
+		t.Fatal("unsupported activity changed", row)
+	}
+	if n, err := rdb.Exists(ctx, seckill.StockKey(id), seckill.MetaKey(id), seckill.BuyerKey(id), seckill.PendingKey(id)).Result(); err != nil || n != 0 {
+		t.Fatalf("keys=%d err=%v", n, err)
+	}
+}
+
 func TestWarmupCreditTotalRejectsBeforeRedisAndOnline(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
