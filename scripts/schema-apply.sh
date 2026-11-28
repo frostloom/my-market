@@ -93,15 +93,15 @@ case "$tables_now" in
     verify_layout 10
     info 'market 库已有 10 张经校验的表（幂等 no-op）'
     ;;
-  *) fail "部分或未知布局：market 表数=$tables_now；未执行任何 DDL";;
+  *) fail "部分或未知布局：market 表数=${tables_now}；未执行任何 DDL";;
 esac
 
 tables="$(sql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='market'")" || fail '复核表数失败'
-[ "$tables" = "$EXPECTED_TABLES" ] || fail "market 表数=$tables（期望 $EXPECTED_TABLES）"
+[ "$tables" = "$EXPECTED_TABLES" ] || fail "market 表数=${tables}（期望 ${EXPECTED_TABLES}）"
 verify_layout 10
 pass "market 表数=${tables}；布局符合权威 DDL"
 cats="$(sql 'SELECT COUNT(*) FROM market.categories')" || fail '复核品类失败'
-[ "$cats" = 6 ] || fail "categories=$cats（期望 6）"
+[ "$cats" = 6 ] || fail "categories=${cats}（期望 6）"
 pass 'categories=6'
 names="$(sql 'SELECT GROUP_CONCAT(name ORDER BY sort) FROM market.categories')" || fail '读取品类名称失败'
 info "品类：$names"

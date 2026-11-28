@@ -42,4 +42,9 @@ func ClosedKey(activityID uint64) string { return closedPrefix + strconv.FormatU
 // VoucherSeqKey is the voucher sequence counter scoped to one 15-char prefix
 // (M + 14 timestamp digits). Prefix scoping is what makes the 6-digit suffix
 // collision-free for a whole second without any modulo wrap.
+//
+// Residual (M3): these keys carry no TTL and drop.lua does not delete them, so
+// at most one key per second accumulates on the shared Redis forever. Deleting
+// them earlier would have to be proven safe against in-flight vouchers for the
+// same second, which is a separate design; operators see them in the keyspace.
 func VoucherSeqKey(prefix string) string { return seqPrefix + prefix }

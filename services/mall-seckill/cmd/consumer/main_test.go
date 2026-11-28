@@ -138,7 +138,7 @@ func TestConsumerStatusCountersAndSQLFailure(t *testing.T) {
 	endpoint := statusHandler(st, h, ready)
 	w := httptest.NewRecorder()
 	endpoint.ServeHTTP(w, httptest.NewRequest("GET", "/status", nil))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"poison":1`) || !strings.Contains(w.Body.String(), `"outbox_pending":0`) {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"poison":1`) || !strings.Contains(w.Body.String(), `"outbox_pending":0`) || !strings.Contains(w.Body.String(), `"compensation_pending":0`) {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
 	if err := st.DB().Exec("DROP TABLE seckill_outbox").Error; err != nil {

@@ -23,6 +23,7 @@ type operations interface {
 	End(context.Context, redis.Cmdable, uint64, time.Time) error
 	Reconcile(context.Context, redis.Cmdable, time.Time, time.Duration) ([]store.Discrepancy, error)
 	Status(context.Context, redis.Cmdable, uint64) (*store.ActivityStatus, error)
+	ResolveConflict(context.Context, redis.Cmdable, uint64, string, time.Time) (*store.ResolveResult, error)
 }
 type opener func(context.Context) (operations, redis.Cmdable, func() error, error)
 
@@ -38,25 +39,32 @@ func main() {
 func runCLI(ctx context.Context, args []string, getenv func(string) string, open opener, out, errOut io.Writer) (code int) {
 	fail := func(message string) int { _, _ = fmt.Fprintln(errOut, message); return 2 }
 	if len(args) == 0 {
-		return fail("usage: seckillctl warmup|end|status -activity=<id> | reconcile [-json]")
+		return fail("usage: seckillctl warmup|end|status|resolve-conflict -activity=<id> [-voucher=<v>] | reconcile [-json]")
 	}
 	command := args[0]
-	if command != "warmup" && command != "end" && command != "status" && command != "reconcile" {
+	if command != "warmup" && command != "end" && command != "status" && command != "reconcile" && command != "resolve-conflict" {
 		return fail("unknown seckillctl subcommand")
 	}
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var activity uint64
+	var voucher string
 	if command == "reconcile" {
 		fs.Bool("json", false, "JSON output (also the default)")
 	} else {
 		fs.Uint64Var(&activity, "activity", 0, "positive activity id")
+		if command == "resolve-conflict" {
+			fs.StringVar(&voucher, "voucher", "", "21-char conflicting reservation voucher")
+		}
 	}
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		return fail("invalid subcommand flags")
 	}
 	if command != "reconcile" && (activity == 0 || activity > 1<<53-1) {
 		return fail("activity must be a positive exact integer (<=2^53-1)")
+	}
+	if command == "resolve-conflict" && !validVoucherShape(voucher) {
+		return fail("voucher must be a 21-char M+timestamp+sequence reservation id")
 	}
 	stale := 5 * time.Minute
 	if command == "reconcile" {
@@ -102,6 +110,8 @@ func runCLI(ctx context.Context, args []string, getenv func(string) string, open
 		}{activity, true}
 	case "status":
 		result, err = ops.Status(ctx, rdb, activity)
+	case "resolve-conflict":
+		result, err = ops.ResolveConflict(ctx, rdb, activity, voucher, now)
 	case "reconcile":
 		var differences []store.Discrepancy
 		differences, err = ops.Reconcile(ctx, rdb, now, stale)
@@ -123,6 +133,15 @@ func runCLI(ctx context.Context, args []string, getenv func(string) string, open
 		if errors.Is(err, store.ErrNotFound) {
 			return fail("activity not found")
 		}
+		if errors.Is(err, store.ErrPendingMissing) {
+			return fail("no pending reservation for that voucher; nothing to compensate")
+		}
+		if errors.Is(err, store.ErrConflictAmbiguous) {
+			return fail("reservation is not a proven deterministic buyer conflict; no mutation performed")
+		}
+		if errors.Is(err, store.ErrOutboxPayloadConflict) {
+			return fail("voucher already has a different compensation intent; no mutation performed")
+		}
 		return fail("seckillctl operation failed; no success counts available (check SQL/Redis and activity state)")
 	}
 	closed = true
@@ -133,6 +152,21 @@ func runCLI(ctx context.Context, args []string, getenv func(string) string, open
 		return fail("seckillctl output write failed")
 	}
 	return code
+}
+
+func validVoucherShape(v string) bool {
+	if len(v) != 21 || v[0] != 'M' {
+		return false
+	}
+	for _, c := range v[1:] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	if _, err := time.Parse("20060102150405", v[1:15]); err != nil {
+		return false
+	}
+	return v[15:] != "000000"
 }
 
 func openConfigured(ctx context.Context) (operations, redis.Cmdable, func() error, error) {

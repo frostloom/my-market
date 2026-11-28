@@ -325,16 +325,36 @@ exec "$TASK2_SCHEMA_TEST_BINARY" -test.run='^TestSchemaDockerSQLHelper$' -- "$@"
 	}
 }
 
+// The authoritative DDL, the additive migration and the committed plan must
+// describe the same outbox kind vocabulary, including the conflict-compensation
+// kind. A silent divergence here would mislead operators about a durable row.
+func TestOutboxKindCommentsStayConsistent(t *testing.T) {
+	const want = "COMMENT '1 create_order 2 restock 3 conflict_compensate'"
+	for _, name := range []string{"docs/spec/db-schema.sql", "scripts/alter-004-seckill-outbox.sql", "docs/superpowers/plans/2026-11-27-R4-秒杀系统.md"} {
+		data, err := os.ReadFile(filepath.Join(repository(t), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), want) {
+			t.Errorf("%s does not document %q", name, want)
+		}
+	}
+}
+
 // These shell tests copy only Task 2 inputs into a disposable root and inject a
 // fake docker executable. They never load deploy/compose/.env or invoke live docker.
 func TestSchemaApplyRoutesAndCheckedFailures(t *testing.T) {
 	cases := []struct {
 		name, mode, route string
 		success           bool
+		utf8              bool
 	}{
-		{"fresh", "fresh", "full", true}, {"upgrade_nine", "nine", "alter", true}, {"verified_ten", "ten", "", true},
-		{"partial", "partial", "", false}, {"incompatible_nine", "badnine", "", false}, {"incompatible_ten", "badten", "", false},
-		{"mysql_failure_without_ERROR_text", "applyfail", "full", false}, {"query_failure", "queryfail", "", false},
+		{"fresh", "fresh", "full", true, false}, {"upgrade_nine", "nine", "alter", true, false}, {"verified_ten", "ten", "", true, false},
+		{"partial", "partial", "", false, false}, {"incompatible_nine", "badnine", "", false, false}, {"incompatible_ten", "badten", "", false, false},
+		{"mysql_failure_without_ERROR_text", "applyfail", "full", false, false}, {"query_failure", "queryfail", "", false, false},
+		// Bash 3.2 + set -u + UTF-8 mis-parses an unbraced $var adjacent to a
+		// full-width character. The diagnostic must survive, not "unbound variable".
+		{"partial_utf8", "partial", "", false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -391,9 +411,17 @@ fi
 			cmd := exec.Command("bash", filepath.Join(root, "scripts/schema-apply.sh"))
 			routes := filepath.Join(root, "routes")
 			cmd.Env = append(os.Environ(), "PATH="+filepath.Join(root, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"), "MODE="+tc.mode, "STATE="+filepath.Join(root, "state"), "ROUTES="+routes)
+			if tc.utf8 {
+				cmd.Env = append(cmd.Env, "LC_ALL=en_US.UTF-8", "LANG=en_US.UTF-8")
+			}
 			output, err := cmd.CombinedOutput()
 			if (err == nil) != tc.success {
 				t.Fatalf("success want=%v err=%v output=%s", tc.success, err, output)
+			}
+			if tc.utf8 {
+				if !strings.Contains(string(output), "部分或未知布局") || strings.Contains(string(output), "unbound variable") {
+					t.Fatalf("UTF-8 diagnostic lost: %s", output)
+				}
 			}
 			got, readErr := os.ReadFile(routes)
 			if readErr != nil && !os.IsNotExist(readErr) {

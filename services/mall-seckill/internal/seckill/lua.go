@@ -87,14 +87,18 @@ var openingLua string
 //go:embed lua/drop.lua
 var dropLua string
 
+//go:embed lua/compensate.lua
+var compensateLua string
+
 var (
-	buyScript     = redis.NewScript(buyLua)
-	releaseScript = redis.NewScript(releaseLua)
-	restockScript = redis.NewScript(restockLua)
-	warmupScript  = redis.NewScript(warmupLua)
-	closingScript = redis.NewScript(closingLua)
-	openingScript = redis.NewScript(openingLua)
-	dropScript    = redis.NewScript(dropLua)
+	buyScript        = redis.NewScript(buyLua)
+	releaseScript    = redis.NewScript(releaseLua)
+	restockScript    = redis.NewScript(restockLua)
+	warmupScript     = redis.NewScript(warmupLua)
+	closingScript    = redis.NewScript(closingLua)
+	openingScript    = redis.NewScript(openingLua)
+	dropScript       = redis.NewScript(dropLua)
+	compensateScript = redis.NewScript(compensateLua)
 )
 
 // Warmup creates the activity snapshot and stock, or refreshes an idle snapshot.
@@ -271,6 +275,43 @@ func Restock(ctx context.Context, rdb redis.Cmdable, activityID uint64, voucher 
 		// -2 and anything unexpected: unreadable stock, so the idempotency anchor
 		// was left untouched and the unit is still recoverable after repair.
 		return false, fmt.Errorf("%w: restock rejected activity %d", ErrCorruptState, activityID)
+	}
+}
+
+// Compensate applies an operator-authorized compensation for a reservation that
+// can never be persisted (a deterministic BuyerConflict). Unlike Restock it
+// requires the exact original pending snapshot and a buyer mark that still
+// points at this voucher; unlike Release it does not remove the buyer mark, so
+// lifetime uniqueness is preserved. The restocked Set is the stable voucher
+// marker: replay after a crash between Redis apply and SQL MarkDone returns
+// applied=false instead of incrementing twice.
+func Compensate(ctx context.Context, rdb redis.Cmdable, activityID, tenantID uint64, voucher string, payload []byte) (applied bool, err error) {
+	if activityID == 0 || tenantID == 0 || voucher == "" || len(payload) == 0 {
+		return false, errors.New("seckill: compensate requires activity, tenant, voucher and payload")
+	}
+	keys := []string{StockKey(activityID), BuyerKey(activityID), PendingKey(activityID), RestockKey(activityID)}
+	vals, err := compensateScript.Run(ctx, rdb, keys, tenantID, voucher, string(payload)).Result()
+	if err != nil {
+		return false, err
+	}
+	code, err := intResult(vals, "compensate")
+	if err != nil {
+		return false, err
+	}
+	switch code {
+	case 1:
+		return true, nil
+	case 0:
+		return false, nil
+	case -1:
+		return false, ErrStockGone
+	case -3:
+		return false, ErrPendingGone
+	case -4:
+		return false, ErrNotOwner
+	default:
+		// -2 and anything unexpected: unreadable key/stock, nothing written.
+		return false, fmt.Errorf("%w: compensate rejected activity %d", ErrCorruptState, activityID)
 	}
 }
 

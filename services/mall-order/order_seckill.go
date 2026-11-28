@@ -56,6 +56,13 @@ func validateSeckillSnapshot(tenantID uint64, voucher string, goodsID uint64, pr
 // concurrent duplicate INSERT winner) must match ownership and the entire snapshot.
 // Conservative time policy: persist order creation time, unchanged on replay.
 // Queue delays therefore extend, never prematurely shorten, the payment window.
+//
+// Residual (M2): voucher numbers and ordinary order numbers share the
+// M+14+6 format, and this lookup is by order_no alone. If a same-second ordinary
+// order happened to take the exact voucher string, the kind guard below would
+// keep reporting a snapshot conflict and the create intent would quarantine with
+// no automatic convergence. Fixing it means changing the reserved voucher format
+// or the global order-number protocol, so it is disclosed, not patched here.
 func (s *Store) CreateSeckillOrder(ctx context.Context, tenantID uint64, voucher string, goodsID uint64, priceCent, faceCent, bonusCent int64, itemType int8) (*Order, error) {
 	if err := validateSeckillSnapshot(tenantID, voucher, goodsID, priceCent, faceCent, bonusCent, itemType); err != nil {
 		return nil, err

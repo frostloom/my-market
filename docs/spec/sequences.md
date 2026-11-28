@@ -155,10 +155,12 @@ sequenceDiagram
         S-->>A: 202 queued + voucher（produce 后同步返回）
     end
     K->>C: 消费（at-least-once）
-    C->>M: 落库 seckill_orders(queued→pending_payment)<br/>+ mall_orders(created)（DB stock>0 兜底 + 唯一索引防重）
-    alt 消费者撞 UNIQUE(activity,tenant)（极小概率重复投递）
-        C->>C: 幂等跳过
+    C->>M: 落库 seckill_orders(queued→pending_payment)<br/>+ 建单 outbox（单事务）
+    alt 消费者撞 UNIQUE(activity,tenant)（确定性 BuyerConflict）
+        C->>C: 保留 pending + quarantine 审计；不自动回补
+        note over C,M: 运维 resolve-conflict 校验原快照/另一张耐久票据/无新订单<br/>→ kind=3 补偿意图 → worker compare-delete 回补 1 件（保留买家标记）
     end
+    C->>M: outbox worker 建 mall_orders(created, kind=3)，done 后 GetVoucher 才返回 pending_payment
     A->>A: 轮询 GET /seckill/orders/{voucher}
     alt 15 分钟内支付
         A->>B: 正常 /orders/{no}/pay → 回调 + outbox 履约

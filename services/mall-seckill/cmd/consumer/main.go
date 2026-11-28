@@ -108,9 +108,9 @@ func run() (result error) {
 	mux.Handle("/healthz", ready)
 	mux.Handle("/status", statusHandler(st, handler, ready))
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
-	errs := make(chan error, 7) // six workers plus the HTTP server can all exit together
+	errs := make(chan error, 8) // seven workers plus the HTTP server can all exit together
 	var wg, httpWG sync.WaitGroup
-	wg.Add(6)
+	wg.Add(7)
 	start := func(work func() error) {
 		go func() { defer wg.Done(); err := work(); ready.ready.Store(false); cancel(); errs <- err }()
 	}
@@ -122,6 +122,7 @@ func run() (result error) {
 	start(func() error { handler.RunSyncLoop(ctx, orders, 10*time.Second); return ctx.Err() })
 	start(func() error { handler.RunRepublishLoop(ctx, producer, 30*time.Second); return ctx.Err() })
 	start(func() error { handler.RunTimeoutLoop(ctx, orders, 60*time.Second); return ctx.Err() })
+	start(func() error { handler.RunCompensateLoop(ctx, time.Second); return ctx.Err() })
 	httpWG.Add(1)
 	go func() { defer httpWG.Done(); err := srv.Serve(ln); ready.ready.Store(false); cancel(); errs <- err }()
 	ticker := time.NewTicker(5 * time.Second)
@@ -209,6 +210,10 @@ func statusHandler(st *store.Store, handler *consumer.Handler, ready *readiness)
 		queryCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		pending, err := st.CountUnfinishedOutbox(queryCtx, store.OutboxCreateOrder)
+		var compensating int64
+		if err == nil {
+			compensating, err = st.CountUnfinishedOutbox(queryCtx, store.OutboxCompensate)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if err != nil {
 			ready.ready.Store(false)
@@ -218,11 +223,14 @@ func statusHandler(st *store.Store, handler *consumer.Handler, ready *readiness)
 			}
 			return
 		}
+		// compensation_pending exposes operator-authorized conflict recoveries that
+		// are not yet applied, so an unresolved End blocker is visible here too.
 		snapshot := struct {
 			consumer.Stats
-			OutboxPending int64 `json:"outbox_pending"`
-			Ready         bool  `json:"ready"`
-		}{handler.Stats(), pending, ready.ready.Load()}
+			OutboxPending       int64 `json:"outbox_pending"`
+			CompensationPending int64 `json:"compensation_pending"`
+			Ready               bool  `json:"ready"`
+		}{handler.Stats(), pending, compensating, ready.ready.Load()}
 		if err := json.NewEncoder(w).Encode(snapshot); err != nil {
 			log.Printf("status write failed: %v", err)
 		}

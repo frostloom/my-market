@@ -2,7 +2,7 @@
 CREATE TABLE IF NOT EXISTS `seckill_outbox` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `voucher_no` CHAR(21) NOT NULL,
-  `kind` TINYINT NOT NULL COMMENT '1 create_order 2 restock',
+  `kind` TINYINT NOT NULL COMMENT '1 create_order 2 restock 3 conflict_compensate',
   `payload` JSON NOT NULL,
   `status` TINYINT NOT NULL DEFAULT 1 COMMENT '1 pending 2 done 3 failed',
   `retry_count` INT NOT NULL DEFAULT 0,

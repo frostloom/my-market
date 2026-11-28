@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Task9 private stack preflight/boot. No parent compose is ever invoked.
+# The repo root is derived from this script, never a committed absolute worktree
+# path, so the same wrapper works from a clone or any worktree. Every write is
+# still gated by the private project name plus the r4.verification.owner labels
+# on containers and volumes, and by the owner-only env file.
 set -euo pipefail
-ROOT=$(git rev-parse --show-toplevel)
-EXPECTED='/Users/bytedance/项目/my-market/.claude/worktrees/r4-seckill'
-[[ "$ROOT" == "$EXPECTED" ]] || { printf 'wrong worktree\n' >&2; exit 2; }
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OWNER=task9-020a775-r4-seckill
 PROJECT=my-market-r4-verify
 ENVFILE="$ROOT/deploy/compose/.env.r4-verify"
 COMPOSE="$ROOT/deploy/compose/docker-compose.r4-verify.yml"
+[[ -f "$COMPOSE" ]] || { printf 'missing private compose file under %s\n' "$ROOT" >&2; exit 2; }
 # Inspect ownership before touching an existing private project or volume.
 ids=$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT")
 for id in $ids; do

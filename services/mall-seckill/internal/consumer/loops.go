@@ -277,11 +277,27 @@ func (h *Handler) ProcessRepublish(ctx context.Context, prod seckill.Producer, n
 			continue
 		}
 		h.pendingHash = next
+		vouchers := make([]string, 0, len(values)/2)
+		for i := 0; i+1 < len(values); i += 2 {
+			vouchers = append(vouchers, values[i])
+		}
+		// A voucher with a durable compensation intent is being unwound by an
+		// operator; republishing would race the compare-delete.
+		compensating, err := h.st.UnfinishedCompensations(ctx, vouchers)
+		if err != nil {
+			h.pendingKeys = h.pendingKeys[1:]
+			h.pendingHash = 0
+			result = errors.Join(result, err)
+			continue
+		}
 		for i := 0; i+1 < len(values); i += 2 {
 			if err := ctx.Err(); err != nil {
 				return errors.Join(result, err)
 			}
 			voucher, payload := values[i], values[i+1]
+			if compensating[voucher] {
+				continue
+			}
 			ev, err := store.DecodeOrderEvent([]byte(payload))
 			if err == nil && (ev.ActivityID != id || ev.Voucher != voucher) {
 				err = errors.New("pending key does not match snapshot")
@@ -313,6 +329,53 @@ func (h *Handler) ProcessRepublish(ctx context.Context, prod seckill.Producer, n
 		if next == 0 {
 			h.pendingKeys = h.pendingKeys[1:]
 			h.pendingHash = 0
+		}
+	}
+	return result
+}
+
+// ProcessCompensate is a deterministic pass over operator-authorized conflict
+// compensation intents. It is deliberately separate from ProcessRestock: a
+// restock is authorized by a timeout ticket, while this path is authorized by
+// the durable intent itself (kind=3) and requires the exact original pending
+// snapshot. The stable restocked Set makes a crash between Redis apply and
+// MarkDone replay-safe, so the unit is returned exactly once.
+func (h *Handler) ProcessCompensate(ctx context.Context, now time.Time) error {
+	rows, err := h.st.PullOutbox(ctx, store.OutboxCompensate, now, 100)
+	if err != nil {
+		return err
+	}
+	var result error
+	for _, row := range rows {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(result, err)
+		}
+		intent, err := store.DecodeCompensation(row)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return errors.Join(result, err, ctxErr)
+		}
+		if err != nil {
+			// Only an unreadable payload spends the retry budget; SQL/context
+			// errors stay observable and leave the intent due.
+			if errors.Is(err, store.ErrInvalidEvent) {
+				err = errors.Join(err, h.st.BackoffOutbox(ctx, row, err))
+			}
+		} else {
+			_, err = seckill.Compensate(ctx, h.rdb, intent.ActivityID, intent.TenantID, intent.Voucher, []byte(intent.PendingEvent))
+			if err != nil {
+				if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+					err = errors.Join(err, h.st.BackoffOutbox(ctx, row, err))
+				}
+			} else {
+				// A replay returns applied=false because the stable voucher marker is
+				// already set; the terminal transition is the same either way.
+				err = h.st.MarkOutboxDone(ctx, row.ID)
+			}
+		}
+		if err != nil {
+			h.outboxErrors.Add(1)
+			h.log.Error("seckill compensation failed", "id", row.ID, "voucher", row.VoucherNo, "error", err)
+			result = errors.Join(result, err)
 		}
 	}
 	return result
@@ -355,6 +418,11 @@ func (h *Handler) RunTimeoutLoop(ctx context.Context, orders store.OrderStateCli
 }
 func (h *Handler) RunRepublishLoop(ctx context.Context, prod seckill.Producer, interval time.Duration) {
 	h.runTaskLoop(ctx, interval, 30*time.Second, "seckill republish pass failed", func(ctx context.Context, now time.Time) error { return h.ProcessRepublish(ctx, prod, now) })
+}
+
+// RunCompensateLoop applies operator-authorized conflict compensation intents.
+func (h *Handler) RunCompensateLoop(ctx context.Context, interval time.Duration) {
+	h.runTaskLoop(ctx, interval, time.Second, "seckill compensation pass failed", h.ProcessCompensate)
 }
 
 func (h *Handler) RunOutboxLoop(ctx context.Context, orders store.OrderStateClient, interval time.Duration) {

@@ -90,7 +90,7 @@ func run() (result error) {
 	}
 	defer httpLn.Close()
 	gs := grpc.NewServer()
-	mallv1.RegisterSeckillServiceServer(gs, app.NewGRPCServer(app.NewService(s, s, rdb, prod, goods, time.Now)))
+	mallv1.RegisterSeckillServiceServer(gs, app.NewGRPCServer(app.NewService(s, s, s, rdb, prod, goods, time.Now)))
 	hs := health.NewServer()
 	healthpb.RegisterHealthServer(gs, hs)
 	ready := newReadiness(hs)

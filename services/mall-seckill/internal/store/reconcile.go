@@ -143,6 +143,8 @@ func (s *Store) Reconcile(ctx context.Context, rdb redis.Cmdable, now time.Time,
 					}
 				case OutboxRestock:
 					_, invalid = restockPayload(row, tickets[row.VoucherNo])
+				case OutboxCompensate:
+					_, invalid = DecodeCompensation(row)
 				default:
 					invalid = errors.New("unknown outbox kind")
 				}
@@ -162,6 +164,12 @@ func (s *Store) Reconcile(ctx context.Context, rdb redis.Cmdable, now time.Time,
 			}
 			if row.Kind == OutboxCreateOrder {
 				add(id, "create_pending", detail)
+				continue
+			}
+			if row.Kind == OutboxCompensate {
+				// Compensation is applied by the worker, not a restock intent; report
+				// it separately so operators can see an unresolved conflict recovery.
+				add(id, "compensate_pending", detail)
 				continue
 			}
 			typ, err := rdb.Type(ctx, seckill.RestockKey(id)).Result()
@@ -214,6 +222,12 @@ func (s *Store) Reconcile(ctx context.Context, rdb redis.Cmdable, now time.Time,
 				if state.types[seckill.MetaKey(a.ID)] == "none" {
 					add(a.ID, "missing_meta", "online SQL activity has no Redis meta")
 				}
+			}
+			// A failed Warmup SQL online transition leaves the materialized Redis
+			// snapshot behind a draft row. Report the intermediate state; retrying
+			// Warmup is the recovery, and reconciliation must never mutate it.
+			if a.Status == 1 && (state.types[seckill.StockKey(a.ID)] != "none" || state.types[seckill.MetaKey(a.ID)] != "none") {
+				add(a.ID, "draft_snapshot", "draft SQL activity already has Redis stock/meta; warmup did not finish")
 			}
 			if a.Status == 3 && (state.types[seckill.StockKey(a.ID)] != "none" || state.types[seckill.MetaKey(a.ID)] != "none") {
 				add(a.ID, "ended_state", "ended SQL activity retains Redis live keys; verified End retry required")
@@ -429,7 +443,7 @@ func (s *Store) Status(ctx context.Context, rdb redis.Cmdable, id uint64) (*Acti
 	if a == nil {
 		return nil, ErrNotFound
 	}
-	result := &ActivityStatus{ActivityID: id, TotalStock: a.TotalStock, SoldStock: a.SoldStock, TicketCounts: map[int8]int64{1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0}, OutboxCounts: map[string]map[int8]int64{"create_order": {1: 0, 2: 0, 3: 0}, "restock": {1: 0, 2: 0, 3: 0}}}
+	result := &ActivityStatus{ActivityID: id, TotalStock: a.TotalStock, SoldStock: a.SoldStock, TicketCounts: map[int8]int64{1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0}, OutboxCounts: map[string]map[int8]int64{"create_order": {1: 0, 2: 0, 3: 0}, "restock": {1: 0, 2: 0, 3: 0}, "compensate": {1: 0, 2: 0, 3: 0}}}
 	var after uint64
 	for {
 		var rows []SeckillOrderRow
@@ -456,6 +470,8 @@ func (s *Store) Status(ctx context.Context, rdb redis.Cmdable, id uint64) (*Acti
 			kind := "create_order"
 			if row.Kind == OutboxRestock {
 				kind = "restock"
+			} else if row.Kind == OutboxCompensate {
+				kind = "compensate"
 			} else if row.Kind != OutboxCreateOrder {
 				return fmt.Errorf("outbox %d: invalid kind", row.ID)
 			}

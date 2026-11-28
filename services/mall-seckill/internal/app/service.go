@@ -25,25 +25,34 @@ type TicketSource interface {
 	GetTicket(context.Context, string) (*store.SeckillOrderRow, error)
 }
 
+// IntentSource reports whether the durable create-order outbox intent has been
+// applied. It is the only proof that mall_orders exists, so a persisted ticket
+// whose intent is still pending must keep reporting queued.
+type IntentSource interface {
+	CreateIntentDone(context.Context, string) (bool, error)
+}
+
 var _ ActivitySource = (*store.Store)(nil)
 var _ TicketSource = (*store.Store)(nil)
+var _ IntentSource = (*store.Store)(nil)
 
 // Service keeps Buy strictly Redis + producer only. Store and goods dependencies
 // are read-side only; missing dependencies fail before reserving stock.
 type Service struct {
 	acts    ActivitySource
 	tickets TicketSource
+	intents IntentSource
 	rdb     redis.Cmdable
 	prod    seckill.Producer
 	goods   GoodsSource
 	now     func() time.Time
 }
 
-func NewService(acts ActivitySource, tickets TicketSource, rdb redis.Cmdable, prod seckill.Producer, goods GoodsSource, now func() time.Time) *Service {
+func NewService(acts ActivitySource, tickets TicketSource, intents IntentSource, rdb redis.Cmdable, prod seckill.Producer, goods GoodsSource, now func() time.Time) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	return &Service{acts: acts, tickets: tickets, rdb: rdb, prod: prod, goods: goods, now: now}
+	return &Service{acts: acts, tickets: tickets, intents: intents, rdb: rdb, prod: prod, goods: goods, now: now}
 }
 
 const maxExactID = 1<<53 - 1
@@ -193,7 +202,7 @@ func (s *Service) GetVoucher(ctx context.Context, voucher string, tenantID uint6
 		return nil, unavailable("秒杀凭证存储查询失败")
 	}
 	if row != nil {
-		return persistedVoucher(row, voucher, tenantID)
+		return s.persistedVoucher(ctx, row, voucher, tenantID)
 	}
 	if missing(s.rdb) {
 		return nil, unavailable("秒杀待处理凭证查询不可用")
@@ -212,11 +221,15 @@ func (s *Service) GetVoucher(ctx context.Context, voucher string, tenantID uint6
 	if row == nil {
 		return nil, voucherNotFound()
 	}
-	return persistedVoucher(row, voucher, tenantID)
+	return s.persistedVoucher(ctx, row, voucher, tenantID)
 }
 
-// Both SQL reads share the exact tenant, voucher and status validation.
-func persistedVoucher(row *store.SeckillOrderRow, voucher string, tenantID uint64) (*mallv1.VoucherReply, error) {
+// persistedVoucher applies the exact tenant/voucher/status validation. A ticket
+// in pending_payment is only payable once its durable create-order intent is
+// done; until then mall_orders does not exist and the API keeps answering
+// queued, so a conforming client cannot hit a payment 404. Statuses beyond
+// pending_payment are already committed outcomes and never consult the intent.
+func (s *Service) persistedVoucher(ctx context.Context, row *store.SeckillOrderRow, voucher string, tenantID uint64) (*mallv1.VoucherReply, error) {
 	if row.TenantID != tenantID {
 		return nil, voucherNotFound()
 	}
@@ -228,19 +241,36 @@ func persistedVoucher(row *store.SeckillOrderRow, voucher string, tenantID uint6
 	if !ok {
 		return nil, internal("秒杀凭证状态未知")
 	}
+	if row.Status == store.SeckillPendingPayment {
+		if missing(s.intents) {
+			return nil, unavailable("秒杀建单意图查询不可用")
+		}
+		done, err := s.intents.CreateIntentDone(ctx, voucher)
+		if err != nil {
+			return nil, unavailable("秒杀建单意图查询失败")
+		}
+		if !done {
+			status = "queued"
+		}
+	}
 	reply := &mallv1.VoucherReply{Voucher: voucher, Status: status}
 	// SeckillOrderRow.ID is the eventual mall order ID; the order's public
-	// business number is the voucher, not the numeric database ID.
-	if row.Status != store.SeckillQueued {
+	// business number is the voucher, not the numeric database ID. order_no is
+	// advertised only once the order is durably payable.
+	if row.Status != store.SeckillQueued && status != "queued" {
 		reply.OrderNo = row.VoucherNo
 	}
 	return reply, nil
 }
 
-// Task3 has no voucher→activity index. This read-side-only fallback bounds both
+// There is no voucher→activity index. This read-side-only fallback bounds both
 // wall time and work. SCAN is not a snapshot and COUNT is a hint: exhausting the
-// budget yields retryable unavailable, never a false not-found. Large keyspaces
-// require a durable/scoped index in future work; Buy never performs this scan.
+// budget yields retryable unavailable, never a false not-found. The budget is a
+// hard capacity cliff: with more than pendingScanKeys pending activity hashes
+// (many activities or a stalled consumer) every not-yet-persisted voucher query
+// answers 503 until the keyspace shrinks. Persisted tickets use SQL and are
+// unaffected. Removing the cliff needs a durable voucher→activity index, which
+// is unreviewed global Redis state and deliberately out of R4; Buy never scans.
 const pendingScanCalls = 100
 const pendingScanKeys = 1000
 

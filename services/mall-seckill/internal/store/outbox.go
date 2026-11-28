@@ -14,6 +14,13 @@ type OutboxKind int8
 const (
 	OutboxCreateOrder OutboxKind = 1
 	OutboxRestock     OutboxKind = 2
+	// OutboxCompensate releases a reservation that can never be persisted
+	// (deterministic BuyerConflict). It is created only by the explicit operator
+	// resolve-conflict path after validating the original pending event, a
+	// durable different-voucher ticket for the same activity/tenant, and the
+	// absence of any order for the conflicting voucher. It is never produced by
+	// a publish error and is distinct from the timeout restock path.
+	OutboxCompensate OutboxKind = 3
 )
 
 type OutboxRow struct {
@@ -36,7 +43,7 @@ func (s *Store) EnqueueOutboxTx(ctx context.Context, tx *gorm.DB, voucher string
 	if tx == nil {
 		return errors.New("seckill outbox: transaction is required")
 	}
-	if kind != OutboxCreateOrder && kind != OutboxRestock {
+	if kind != OutboxCreateOrder && kind != OutboxRestock && kind != OutboxCompensate {
 		return fmt.Errorf("seckill outbox: invalid kind %d", kind)
 	}
 	db := tx.WithContext(ctx)
@@ -132,6 +139,26 @@ func (s *Store) FailOutbox(ctx context.Context, row OutboxRow, cause error) erro
 		return ErrOutboxState
 	}
 	return nil
+}
+
+// CreateIntentDone reports whether the durable create-order intent for a voucher
+// has already been applied (outbox status 2). A persisted ticket alone does not
+// mean mall_orders exists: the outbox worker creates it, so the API must not
+// advertise pending_payment before this returns true. Missing rows are "not yet
+// done", not an error; SQL failures stay observable.
+func (s *Store) CreateIntentDone(ctx context.Context, voucher string) (bool, error) {
+	if voucher == "" {
+		return false, errors.New("seckill outbox: voucher required")
+	}
+	var row OutboxRow
+	err := s.db.WithContext(ctx).Select("id").Where("voucher_no=? AND kind=? AND status=2", voucher, OutboxCreateOrder).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // CountUnfinishedOutbox includes pending and quarantined create-order intents.

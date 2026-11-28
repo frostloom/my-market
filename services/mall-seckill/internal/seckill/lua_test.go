@@ -1120,3 +1120,109 @@ func TestRestockRejectsCorruptStockBeforeAnchor(t *testing.T) {
 		t.Fatalf("corrupt restock lost buyer mark: %q %v", got, err)
 	}
 }
+
+// Compensate is the operator-authorized BuyerConflict undo. It must require the
+// exact original pending snapshot, keep the lifetime buyer mark, be idempotent
+// via the stable voucher marker, and refuse without writing anything when the
+// snapshot/owner/stock do not match.
+func TestCompensateRequiresExactSnapshotAndKeepsBuyer(t *testing.T) {
+	rdb, cleanup := newRedis(t)
+	defer cleanup()
+	ctx := context.Background()
+	const id = 43
+	warmRedis(t, rdb, id, 4)
+	res := mustReserve(t, rdb, id, 920043, time.Now())
+	// The pending Hash holds cjson output, not Go json.Marshal output: the exact
+	// stored string is the only payload the compare-delete may accept.
+	raw, err := rdb.HGet(ctx, seckill.PendingKey(id), res.Voucher).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte(raw)
+	before := stockOf(t, rdb, id)
+
+	wrong := append([]byte(nil), payload...)
+	wrong[2] = '9'
+	if applied, err := seckill.Compensate(ctx, rdb, id, 920043, res.Voucher, wrong); applied || !errors.Is(err, seckill.ErrPendingGone) {
+		t.Fatalf("wrong snapshot applied=%v err=%v", applied, err)
+	}
+	if applied, err := seckill.Compensate(ctx, rdb, id, 920044, res.Voucher, payload); applied || !errors.Is(err, seckill.ErrNotOwner) {
+		t.Fatalf("wrong tenant applied=%v err=%v", applied, err)
+	}
+	if got := stockOf(t, rdb, id); got != before {
+		t.Fatalf("refusals changed stock: %d -> %d", before, got)
+	}
+	if !rdb.HExists(ctx, seckill.BuyerKey(id), "920043").Val() || !rdb.HExists(ctx, seckill.PendingKey(id), res.Voucher).Val() {
+		t.Fatal("refusals mutated buyer/pending")
+	}
+
+	applied, err := seckill.Compensate(ctx, rdb, id, 920043, res.Voucher, payload)
+	if err != nil || !applied {
+		t.Fatalf("compensate applied=%v err=%v", applied, err)
+	}
+	if got := stockOf(t, rdb, id); got != before+1 {
+		t.Fatalf("stock=%d want %d", got, before+1)
+	}
+	// Lifetime uniqueness: the buyer mark survives the compensation.
+	if !rdb.HExists(ctx, seckill.BuyerKey(id), "920043").Val() {
+		t.Fatal("buyer mark cleared")
+	}
+	if rdb.HExists(ctx, seckill.PendingKey(id), res.Voucher).Val() {
+		t.Fatal("pending not deleted")
+	}
+	// Replay after a crash between Redis apply and SQL MarkDone is a no-op.
+	applied, err = seckill.Compensate(ctx, rdb, id, 920043, res.Voucher, payload)
+	if err != nil || applied {
+		t.Fatalf("replay applied=%v err=%v", applied, err)
+	}
+	if got := stockOf(t, rdb, id); got != before+1 {
+		t.Fatalf("replay double-counted stock: %d", got)
+	}
+}
+
+func TestCompensateMissingStockKeyNeverRebuilds(t *testing.T) {
+	rdb, cleanup := newRedis(t)
+	defer cleanup()
+	ctx := context.Background()
+	const id = 44
+	warmRedis(t, rdb, id, 1)
+	res := mustReserve(t, rdb, id, 920044, time.Now())
+	payload, err := rdb.HGet(ctx, seckill.PendingKey(id), res.Voucher).Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rdb.Del(ctx, seckill.StockKey(id)).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := seckill.Compensate(ctx, rdb, id, 920044, res.Voucher, payload); applied || !errors.Is(err, seckill.ErrStockGone) {
+		t.Fatalf("applied=%v err=%v", applied, err)
+	}
+	if n, err := rdb.Exists(ctx, seckill.StockKey(id)).Result(); err != nil || n != 0 {
+		t.Fatalf("stock key rebuilt: n=%d err=%v", n, err)
+	}
+}
+
+func TestCompensateRejectsCorruptStockBeforeWrites(t *testing.T) {
+	rdb, cleanup := newRedis(t)
+	defer cleanup()
+	ctx := context.Background()
+	const id = 45
+	warmRedis(t, rdb, id, 1)
+	res := mustReserve(t, rdb, id, 920045, time.Now())
+	payload, err := rdb.HGet(ctx, seckill.PendingKey(id), res.Voucher).Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rdb.Set(ctx, seckill.StockKey(id), "not-a-number", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := seckill.Compensate(ctx, rdb, id, 920045, res.Voucher, payload); applied || !errors.Is(err, seckill.ErrCorruptState) {
+		t.Fatalf("applied=%v err=%v", applied, err)
+	}
+	if !rdb.HExists(ctx, seckill.BuyerKey(id), "920045").Val() || !rdb.HExists(ctx, seckill.PendingKey(id), res.Voucher).Val() {
+		t.Fatal("corrupt stock mutated buyer/pending")
+	}
+	if n, err := rdb.SCard(ctx, seckill.RestockKey(id)).Result(); err != nil || n != 0 {
+		t.Fatalf("corrupt stock poisoned marker: n=%d err=%v", n, err)
+	}
+}

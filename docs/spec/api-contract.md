@@ -165,6 +165,7 @@ Provider 异步回调入口（mock/stripe test 均打到此处）。成功 200 `
 
 ### GET /seckill/orders/{voucher}
 200 `{"voucher","status":"queued|pending_payment|paid|fulfilled|timeout|cancelled","order_no"}`
+`pending_payment` 只在建单 outbox 已完成后返回（此时 `order_no` 才存在）；落库票据但建单意图仍 pending 时继续返回 `queued`/空 `order_no`，避免客户端拿到尚不存在的订单号支付而 404。
 错误：MALL_40005（404，租户不匹配隐藏存在性）。三条路由均需要 Bearer 会话；活动号须正整数、凭证须 `M` +20 位数字，非法参数 400/MALL_10005；未配置 client 503/MALL_50003。buy 挂 Redis TIME 真令牌桶，capacity=5、refill=10/min（Task9 rulings §6）；tenant 只取服务端身份，不信任 body/query。
 
 `timeout` 仅在 mall-order 权威订单 `created_at +15min` 过期成功后返回，ticket age 不代替 deadline；重复/迟到回调保留已关闭终态、退款流水幂等（Task9 rulings §9）。

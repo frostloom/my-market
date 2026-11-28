@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store/storetest"
 	"github.com/redis/go-redis/v9"
@@ -22,6 +23,8 @@ type fakeOps struct {
 	called      string
 	stale       time.Duration
 	status      *store.ActivityStatus
+	resolved    *store.ResolveResult
+	voucher     string
 }
 
 func (f *fakeOps) Warmup(ctx context.Context, r redis.Cmdable, id uint64, now time.Time) (bool, error) {
@@ -40,6 +43,11 @@ func (f *fakeOps) Reconcile(ctx context.Context, r redis.Cmdable, now time.Time,
 func (f *fakeOps) Status(ctx context.Context, r redis.Cmdable, id uint64) (*store.ActivityStatus, error) {
 	f.called = "status"
 	return f.status, f.err
+}
+func (f *fakeOps) ResolveConflict(ctx context.Context, r redis.Cmdable, id uint64, voucher string, now time.Time) (*store.ResolveResult, error) {
+	f.called = "resolve-conflict"
+	f.voucher = voucher
+	return f.resolved, f.err
 }
 func testOpen(f *fakeOps, closed *bool) opener {
 	return func(context.Context) (operations, redis.Cmdable, func() error, error) {
@@ -279,3 +287,93 @@ func TestCLIStatusPrivateResourcesExactJSON(t *testing.T) {
 	}
 }
 func jsonNumber(id uint64) string { b, _ := json.Marshal(id); return string(b) }
+
+// seedConflict builds the exact BuyerConflict state on owned fixtures: a durable
+// ticket for the buyer plus a second reservation in Redis with its unit deducted.
+func seedConflict(t *testing.T, s *store.Store, rdb *redis.Client) (uint64, string) {
+	t.Helper()
+	ctx := context.Background()
+	id := storetest.SeedWarmActivity(t, s, rdb, 4)
+	winner := store.SeckillOrderRow{VoucherNo: "M20261128123456000002", ActivityID: id, TenantID: 920801, Status: store.SeckillPendingPayment}
+	if err := s.DB().Create(&winner).Error; err != nil {
+		t.Fatal(err)
+	}
+	ev := seckill.OrderEvent{Voucher: "M20261128123456000001", ActivityID: id, TenantID: 920801, GoodsID: 9113, PriceCent: 100, ItemType: 1, CreatedAtMs: 1795771200123}
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rdb.HSet(ctx, "seckill:pending:"+jsonNumber(id), ev.Voucher, string(payload)).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := rdb.HSet(ctx, "seckill:buyer:"+jsonNumber(id), jsonNumber(ev.TenantID), ev.Voucher).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := rdb.Set(ctx, "seckill:stock:"+jsonNumber(id), 3, 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	return id, ev.Voucher
+}
+
+func TestCLIResolveConflictIsAuditableAndIdempotent(t *testing.T) {
+	s, rdb, _ := storetest.New(t)
+	id, voucher := seedConflict(t, s, rdb)
+	open := func(context.Context) (operations, redis.Cmdable, func() error, error) {
+		return s, rdb, func() error { return nil }, nil
+	}
+	args := []string{"resolve-conflict", "-activity=" + jsonNumber(id), "-voucher=" + voucher}
+	var out, errOut bytes.Buffer
+	if code := runCLI(context.Background(), args, func(string) string { return "" }, open, &out, &errOut); code != 0 || errOut.Len() != 0 {
+		t.Fatalf("code=%d err=%s", code, errOut.String())
+	}
+	var first store.ResolveResult
+	if err := json.Unmarshal(out.Bytes(), &first); err != nil {
+		t.Fatal(err)
+	}
+	if first.IntentID == 0 || first.IntentDone || first.Voucher != voucher || first.TenantID != 920801 {
+		t.Fatalf("result=%+v", first)
+	}
+	// A repeated operator invocation must not create a second intent.
+	out.Reset()
+	if code := runCLI(context.Background(), args, func(string) string { return "" }, open, &out, &errOut); code != 0 {
+		t.Fatalf("replay code=%d err=%s", code, errOut.String())
+	}
+	var replay store.ResolveResult
+	if err := json.Unmarshal(out.Bytes(), &replay); err != nil {
+		t.Fatal(err)
+	}
+	if replay.IntentID != first.IntentID {
+		t.Fatalf("replay created a new intent: %+v", replay)
+	}
+	var intents int64
+	if err := s.DB().Table("seckill_outbox").Where("kind=?", store.OutboxCompensate).Count(&intents).Error; err != nil || intents != 1 {
+		t.Fatalf("intents=%d err=%v", intents, err)
+	}
+}
+
+func TestCLIResolveConflictRefusesAndNeverPrintsSuccess(t *testing.T) {
+	for _, tc := range []struct{ name, voucher string }{
+		{"unknown voucher", "M20261128123456999999"},
+		{"invalid shape", "not-a-voucher"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, rdb, _ := storetest.New(t)
+			id, _ := seedConflict(t, s, rdb)
+			open := func(context.Context) (operations, redis.Cmdable, func() error, error) {
+				return s, rdb, func() error { return nil }, nil
+			}
+			var out, errOut bytes.Buffer
+			code := runCLI(context.Background(), []string{"resolve-conflict", "-activity=" + jsonNumber(id), "-voucher=" + tc.voucher}, func(string) string { return "" }, open, &out, &errOut)
+			if code != 2 || out.Len() != 0 || errOut.Len() == 0 {
+				t.Fatalf("code=%d out=%s err=%s", code, out.String(), errOut.String())
+			}
+			var intents int64
+			if err := s.DB().Table("seckill_outbox").Where("kind=?", store.OutboxCompensate).Count(&intents).Error; err != nil || intents != 0 {
+				t.Fatalf("refusal wrote intent: %d %v", intents, err)
+			}
+			if rdb.Exists(context.Background(), "seckill:pending:"+jsonNumber(id)).Val() != 1 {
+				t.Fatal("refusal removed pending")
+			}
+		})
+	}
+}

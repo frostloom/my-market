@@ -531,6 +531,39 @@ func TestReconcileDefaultStaleAndInvalidArguments(t *testing.T) {
 	}
 }
 
+// A Warmup whose SQL online transition failed leaves a fully materialized Redis
+// snapshot behind a still-draft (status=1) row. Read-only reconciliation must
+// report that intermediate state instead of showing zero differences.
+func TestReconcileReportsDraftWithMaterializedSnapshot(t *testing.T) {
+	s, rdb, _ := storetest.New(t)
+	ctx := context.Background()
+	id := seedDraft(t, s, 10, 0)
+	restore := failOn(t, s, "seckill_activities")
+	if _, err := s.Warmup(ctx, rdb, id, time.Now()); err == nil {
+		t.Fatal("warmup unexpectedly succeeded")
+	}
+	restore()
+	row, err := s.GetActivity(ctx, id)
+	if err != nil || row.Status != 1 {
+		t.Fatalf("fixture: %+v %v", row, err)
+	}
+	before := readSnapshot(t, s, rdb)
+	d := reconcile(t, s, rdb, time.Now())
+	if after := readSnapshot(t, s, rdb); after != before {
+		t.Fatal("reconcile mutated draft state")
+	}
+	if len(d) != 1 || d[0].ActivityID != id || d[0].Kind != "draft_snapshot" {
+		t.Fatalf("draft snapshot not reported: %+v", d)
+	}
+	// Retrying warmup goes online and the discrepancy clears on its own.
+	if _, err := s.Warmup(ctx, rdb, id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if d := reconcile(t, s, rdb, time.Now()); len(d) != 0 {
+		t.Fatalf("retry did not recover: %+v", d)
+	}
+}
+
 func TestTicketListsAndExistingVouchers(t *testing.T) {
 	s, _, _ := storetest.New(t)
 	id := storetest.SeedActivity(t, s, 1000, 0)

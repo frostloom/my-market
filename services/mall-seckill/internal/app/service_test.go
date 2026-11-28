@@ -51,6 +51,8 @@ type countingSource struct {
 	rows                 []store.ActivityRow
 	ticket               *store.SeckillOrderRow
 	err                  error
+	intentDone           bool
+	intentErr            error
 	lists, gets, tickets int
 }
 
@@ -74,6 +76,15 @@ func (s *countingSource) GetTicket(ctx context.Context, v string) (*store.Seckil
 		return s.inner.GetTicket(ctx, v)
 	}
 	return s.ticket, s.err
+}
+func (s *countingSource) CreateIntentDone(ctx context.Context, voucher string) (bool, error) {
+	if s.intentErr != nil {
+		return false, s.intentErr
+	}
+	if s.inner != nil {
+		return s.inner.CreateIntentDone(ctx, voucher)
+	}
+	return s.intentDone, nil
 }
 
 type fakeGoods struct {
@@ -117,7 +128,7 @@ func warm(t *testing.T, rdb *redis.Client, id uint64, remain int) {
 	}
 }
 func service(src *countingSource, rdb redis.Cmdable, p seckill.Producer, g app.GoodsSource) *app.Service {
-	return app.NewService(src, src, rdb, p, g, func() time.Time { return testNow })
+	return app.NewService(src, src, src, rdb, p, g, func() time.Time { return testNow })
 }
 func checkReservation(t *testing.T, rdb *redis.Client, id uint64, remain int, kept bool) {
 	t.Helper()
@@ -390,7 +401,7 @@ func TestBuyErrorCodes(t *testing.T) {
 }
 func TestBuyValidationAndDependencies(t *testing.T) {
 	for _, ids := range [][2]uint64{{0, tenant}, {activity, 0}, {1 << 53, tenant}, {activity, 1 << 53}, {^uint64(0), tenant}} {
-		_, err := app.NewService(nil, nil, nil, nil, nil, nil).Buy(context.Background(), ids[0], ids[1])
+		_, err := app.NewService(nil, nil, nil, nil, nil, nil, nil).Buy(context.Background(), ids[0], ids[1])
 		checkCode(t, err, mallerr.CodeInvalidParam)
 	}
 	rdb := redisFixture(t)
@@ -401,11 +412,11 @@ func TestBuyValidationAndDependencies(t *testing.T) {
 		r redis.Cmdable
 		p seckill.Producer
 	}{{nil, &fakeProducer{}}, {typedRedis, &fakeProducer{}}, {rdb, nil}, {rdb, typedProducer}} {
-		_, err := app.NewService(nil, nil, tc.r, tc.p, nil, nil).Buy(context.Background(), activity, tenant)
+		_, err := app.NewService(nil, nil, nil, tc.r, tc.p, nil, nil).Buy(context.Background(), activity, tenant)
 		checkCode(t, err, mallerr.CodeUpstreamUnavailable)
 	}
 	checkReservation(t, rdb, activity, 10, false)
-	_, err := app.NewService(nil, nil, rdb, &fakeProducer{}, nil, func() time.Time { return time.Time{} }).Buy(context.Background(), activity, tenant)
+	_, err := app.NewService(nil, nil, nil, rdb, &fakeProducer{}, nil, func() time.Time { return time.Time{} }).Buy(context.Background(), activity, tenant)
 	checkCode(t, err, mallerr.CodeInternal)
 	_ = rdb.Close()
 	_, err = service(&countingSource{}, rdb, &fakeProducer{}, nil).Buy(context.Background(), activity, tenant)
@@ -417,7 +428,7 @@ func TestGetVoucherQueuedThenPersisted(t *testing.T) {
 	defer done()
 	id := storetest.SeedWarmActivity(t, s, rdb, 10)
 	src := &countingSource{inner: s}
-	svc := app.NewService(src, src, rdb, &fakeProducer{}, &fakeGoods{}, time.Now)
+	svc := app.NewService(src, src, src, rdb, &fakeProducer{}, &fakeGoods{}, time.Now)
 	v, err := svc.Buy(context.Background(), id, tenant)
 	if err != nil {
 		t.Fatal(err)
@@ -433,9 +444,30 @@ func TestGetVoucherQueuedThenPersisted(t *testing.T) {
 	if err := s.DB().Create(&row).Error; err != nil {
 		t.Fatal(err)
 	}
+	// The persisted ticket alone is not payable: the durable create-order intent
+	// is still pending, so mall_orders does not exist yet.
 	reply, err = svc.GetVoucher(context.Background(), v, tenant)
-	if err != nil || reply.Status != "pending_payment" {
+	if err != nil || reply.Status != "queued" || reply.OrderNo != "" {
+		t.Fatalf("pending intent advertised payable: reply=%v err=%v", reply, err)
+	}
+	if err := s.DB().Exec("INSERT INTO seckill_outbox (voucher_no,kind,payload,status) VALUES (?,?,?,2)", v, 1, `{}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	reply, err = svc.GetVoucher(context.Background(), v, tenant)
+	if err != nil || reply.Status != "pending_payment" || reply.OrderNo != v {
 		t.Fatalf("reply=%v err=%v", reply, err)
+	}
+	// A stale pending hash left after commit must not mask the committed status:
+	// the persisted ticket wins and no intent re-check can downgrade it.
+	if err := rdb.HSet(context.Background(), seckill.PendingKey(id), v, `{"voucher":"`+v+`"}`).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB().Model(&store.SeckillOrderRow{}).Where("voucher_no=?", v).Update("status", store.SeckillPaid).Error; err != nil {
+		t.Fatal(err)
+	}
+	reply, err = svc.GetVoucher(context.Background(), v, tenant)
+	if err != nil || reply.Status != "paid" || reply.OrderNo != v {
+		t.Fatalf("stale pending masked committed status: reply=%v err=%v", reply, err)
 	}
 	_, err = svc.GetVoucher(context.Background(), v, tenant+1)
 	checkCode(t, err, mallerr.CodeVoucherNotFound)
@@ -452,6 +484,9 @@ func TestGetVoucherPersistedFirstAndTenantHiding(t *testing.T) {
 				t.Fatal(err)
 			}
 			src.ticket = &store.SeckillOrderRow{VoucherNo: v, ActivityID: activity, TenantID: tenant, Status: int8(i + 1)}
+			// A pending_payment ticket is only payable after its durable create
+			// intent is done; the fake source declares that intent state.
+			src.intentDone = want == "pending_payment"
 			_ = rdb.Close()
 			reply, err := svc.GetVoucher(context.Background(), v, tenant)
 			if err != nil || reply.Status != want {
@@ -479,17 +514,17 @@ func TestGetVoucherPersistedFirstAndTenantHiding(t *testing.T) {
 }
 func TestGetVoucherValidationMissingAndMalformed(t *testing.T) {
 	for _, v := range []string{"", "garbage", "M20261128123456000000", "M2026112812345600000x"} {
-		_, err := app.NewService(nil, nil, nil, nil, nil, nil).GetVoucher(context.Background(), v, tenant)
+		_, err := app.NewService(nil, nil, nil, nil, nil, nil, nil).GetVoucher(context.Background(), v, tenant)
 		checkCode(t, err, mallerr.CodeInvalidParam)
 	}
-	_, err := app.NewService(nil, nil, nil, nil, nil, nil).GetVoucher(context.Background(), voucher, 0)
+	_, err := app.NewService(nil, nil, nil, nil, nil, nil, nil).GetVoucher(context.Background(), voucher, 0)
 	checkCode(t, err, mallerr.CodeInvalidParam)
 	rdb := redisFixture(t)
 	src := &countingSource{}
 	svc := service(src, rdb, &fakeProducer{}, nil)
 	_, err = svc.GetVoucher(context.Background(), voucher, tenant)
 	checkCode(t, err, mallerr.CodeVoucherNotFound)
-	_, err = app.NewService(nil, nil, rdb, nil, nil, nil).GetVoucher(context.Background(), voucher, tenant)
+	_, err = app.NewService(nil, nil, nil, rdb, nil, nil, nil).GetVoucher(context.Background(), voucher, tenant)
 	checkCode(t, err, mallerr.CodeUpstreamUnavailable)
 	src.err = errors.New("DB down")
 	_, err = svc.GetVoucher(context.Background(), voucher, tenant)
@@ -569,6 +604,7 @@ func TestGetVoucherHandoffRereadsPersistedTicket(t *testing.T) {
 						t.Fatalf("initial SQL miss count=%d", src.tickets)
 					}
 					src.ticket = &store.SeckillOrderRow{VoucherNo: v, ActivityID: activity, TenantID: tenant, Status: tc.status}
+					src.intentDone = tc.status == store.SeckillPendingPayment
 					if tc.name == "SQL reread failure" {
 						src.err = errors.New("SQL reread failed")
 					}
@@ -682,7 +718,7 @@ func TestListActivitiesRequiresGoodsAndValidDeps(t *testing.T) {
 		_, err := service(src, rdb, &fakeProducer{}, goods).ListActivities(context.Background())
 		checkCode(t, err, mallerr.CodeUpstreamUnavailable)
 	}
-	_, err := app.NewService(nil, nil, rdb, nil, &fakeGoods{}, nil).ListActivities(context.Background())
+	_, err := app.NewService(nil, nil, nil, rdb, nil, &fakeGoods{}, nil).ListActivities(context.Background())
 	checkCode(t, err, mallerr.CodeUpstreamUnavailable)
 	if err := rdb.Set(context.Background(), seckill.StockKey(activity), "bad", 0).Err(); err != nil {
 		t.Fatal(err)

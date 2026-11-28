@@ -19,23 +19,27 @@ type Outcome struct {
 	StartMS      float64          `json:"start_ms"`
 }
 type Report struct {
-	Buyers                int                `json:"buyers"`
-	ConfiguredConcurrency int                `json:"configured_concurrency"`
-	ObservedPeak          int                `json:"observed_peak_http_calls"`
-	Metrics               *BurstMetrics      `json:"measured_lifecycles,omitempty"`
-	WirePeak              int64              `json:"observed_peak_written_awaiting_response"`
-	PreloadedConnections  int                `json:"preloaded_tcp_connections"`
-	StartSpreadMS         float64            `json:"start_spread_ms"`
-	DurationMS            float64            `json:"duration_ms"`
-	HTTPStatuses          map[int]int        `json:"http_status_counts"`
-	Codes                 map[string]int     `json:"business_code_counts"`
-	NetworkErrors         int                `json:"network_errors"`
-	Counts                map[string]int     `json:"outcomes"`
-	P50MS                 float64            `json:"p50_all_ms"`
-	P99MS                 float64            `json:"p99_all_ms"`
-	AcceptedP50MS         float64            `json:"p50_accepted_ms"`
-	AcceptedP99MS         float64            `json:"p99_accepted_ms"`
+	Buyers                int            `json:"buyers"`
+	ConfiguredConcurrency int            `json:"configured_concurrency"`
+	ObservedPeak          int            `json:"observed_peak_http_calls"`
+	Metrics               *BurstMetrics  `json:"measured_lifecycles,omitempty"`
+	WirePeak              int64          `json:"observed_peak_written_awaiting_response"`
+	PreloadedConnections  int            `json:"preloaded_tcp_connections"`
+	StartSpreadMS         float64        `json:"start_spread_ms"`
+	DurationMS            float64        `json:"duration_ms"`
+	HTTPStatuses          map[int]int    `json:"http_status_counts"`
+	Codes                 map[string]int `json:"business_code_counts"`
+	NetworkErrors         int            `json:"network_errors"`
+	Counts                map[string]int `json:"outcomes"`
+	P50MS                 float64        `json:"p50_all_ms"`
+	P99MS                 float64        `json:"p99_all_ms"`
+	AcceptedP50MS         float64        `json:"p50_accepted_ms"`
+	AcceptedP99MS         float64        `json:"p99_accepted_ms"`
+	// PercentileDenominator counts outcomes whose HTTP call actually started;
+	// NotStarted is reported separately so cancelled-before-start samples can
+	// never depress the latency percentiles. Outcome counts still cover all.
 	PercentileDenominator int                `json:"percentile_denominator"`
+	NotStarted            int                `json:"not_started_outcomes"`
 	HTTPPass              bool               `json:"http_pass"`
 	AuthWarmupCounts      map[string]int     `json:"auth_warmup_counts"`
 	PreparationWarnings   []string           `json:"preparation_warnings,omitempty"`
@@ -70,7 +74,7 @@ func percentile(a []float64, p float64) float64 {
 	return a[i]
 }
 func summarize(out []Outcome, buyers, concurrency, peak int, duration time.Duration, spread float64) Report {
-	r := Report{Buyers: buyers, ConfiguredConcurrency: concurrency, ObservedPeak: peak, DurationMS: float64(duration.Microseconds()) / 1000, StartSpreadMS: spread, Counts: map[string]int{}, PercentileDenominator: len(out), Results: out}
+	r := Report{Buyers: buyers, ConfiguredConcurrency: concurrency, ObservedPeak: peak, DurationMS: float64(duration.Microseconds()) / 1000, StartSpreadMS: spread, Counts: map[string]int{}, Results: out}
 	r.HTTPStatuses = map[int]int{}
 	r.Codes = map[string]int{}
 	var all, accepted []float64
@@ -89,11 +93,18 @@ func summarize(out []Outcome, buyers, concurrency, peak int, duration time.Durat
 			key = keyOf(o)
 		}
 		r.Counts[key]++
+		// A cancelled-before-start outcome has no measured latency. Including its
+		// zero would understate P50/P99 exactly when calls failed to start.
+		if !o.Started {
+			r.NotStarted++
+			continue
+		}
 		all = append(all, o.LatencyMS)
 		if o.Status == 202 && o.NetworkError == "" {
 			accepted = append(accepted, o.LatencyMS)
 		}
 	}
+	r.PercentileDenominator = len(all)
 	r.P50MS = percentile(all, .5)
 	r.P99MS = percentile(all, .99)
 	r.AcceptedP50MS = percentile(accepted, .5)
