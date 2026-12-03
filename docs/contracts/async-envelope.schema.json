@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Pre-R4 shared async envelope review draft",
+  "$comment": "状态：仅供评审；业务 Schema/版本待冻结绑定，不校验真实运行消息。payload 由领域所有者另行闭合，无 Broker 配置。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_id", "business_id", "idempotency_key", "domain_owner", "kind", "type", "version", "occurred_at", "producer", "aggregate_id", "aggregate_version", "payload"],
+  "properties": {
+    "event_id": {"type": "string", "minLength": 1, "pattern": "\\S", "description": "耐久 Outbox/意图分配的稳定记录 ID，命令、事实、行为、唤醒皆有；重投不变"},
+    "business_id": {"type": "string", "minLength": 1, "pattern": "\\S", "description": "稳定业务意图或已提交结果 ID，不是 broker message ID/offset"},
+    "idempotency_key": {"type": "string", "minLength": 1, "pattern": "\\S", "x-source": "stable-business-intent", "description": "执行/去重锚，绑定原意图/对象/版本。AI 行始终 orderNo:lineNo，broker ID/offset 永不可替代"},
+    "domain_owner": {"type": "string", "enum": ["ai/billing", "commerce/trade", "commerce/inventory", "commerce/marketing", "commerce/review", "commerce/messaging"]},
+    "kind": {"type": "string", "enum": ["command", "fact", "behavior", "wakeup"], "description": "持久执行意图/已提交不可变结果/已采集行为/重查权威截止；不按 Broker 分类"},
+    "type": {"type": "string", "minLength": 1, "pattern": "\\S", "description": "领域语义类型，具体编码待冻结绑定"},
+    "version": {"type": "string", "minLength": 1, "pattern": "\\S", "description": "业务契约版本待冻结绑定，不预填现有版本号"},
+    "occurred_at": {"type": "string", "format": "date-time", "description": "耐久意图/事实发生时间；不是执行权限或订单截止权威"},
+    "producer": {"type": "string", "minLength": 1, "pattern": "\\S", "description": "受验证生产服务引用，不凭自报值授权"},
+    "aggregate_id": {"type": "string", "minLength": 1, "pattern": "\\S", "description": "所属领域稳定聚合 ID，不随运输变化"},
+    "aggregate_version": {"type": "string", "minLength": 1, "pattern": "\\S", "description": "原意图/结果对应权威版本，不自动推进状态"},
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "description": "整体及所有子字段可省略；仅最小审计/观测关联，不能作为认证权威，不含 Token/Key/私聊原文",
+      "properties": {
+        "subject_id": {"type": "string", "minLength": 1, "pattern": "\\S", "x-classification": "personal-pseudonymous", "description": "旧 user_id 等价，已验证 issuer/sub 关联引用；可匿名省略"},
+        "workspace_id": {"type": "string", "minLength": 1, "pattern": "\\S", "x-classification": "ai-workspace-reference", "description": "仅旧 AI tenant_id 等价，来自 Billing 关系，不是商城万能租户"},
+        "session_id": {"type": "string", "minLength": 1, "pattern": "\\S", "x-classification": "personal-pseudonymous", "description": "可省略的会话关联，无原始认证 Session/凭证"},
+        "traceparent": {"type": "string", "minLength": 1, "pattern": "\\S", "x-classification": "operational-correlation", "description": "W3C Trace 观测，不是业务幂等/授权"},
+        "request_id": {"type": "string", "minLength": 1, "pattern": "\\S", "x-classification": "operational-correlation", "description": "请求追踪，不是业务 ID"}
+      }
+    },
+    "payload": {"type": "object", "description": "领域专属内容：命令和事实都带 catalog 指定的稳定业务 IDs。真实 Payload schema 由 DOMAIN OWNER 在冻结后另行闭合；禁止运输配置、原凭证和无必要 PII"}
+  }
+}

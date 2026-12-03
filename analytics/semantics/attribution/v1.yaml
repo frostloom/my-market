@@ -1,0 +1,432 @@
+{
+  "status": "pre-R4 semantics review draft; attribution is correlation, not causal lift",
+  "format": "JSON-compatible YAML; stdlib offline validation",
+  "version": "v1",
+  "notes": [
+    "All durations are explicit v1 review choices, not R4 transport deadlines or product refund/eligibility policy. Positive durations use UTC event-time; endpoint is inclusive. None means no cross-event attribution, not an unbounded join.",
+    "Arrival order is not attribution. Business-dedup precedes event-time joins and stable tie break. No downstream action without references is normal denominator-only nonconversion after maturation. A declared predecessor reference whose record is absent/conflicting is missing data; expired but present lineage is simply out-of-window/unattributed, not an outage. Never fabricate identity or missing events.",
+    "Per-metric window anchors denominator cohort for rates; numerator must be a linked subset in the policy window. Zero denominator returns null with sample_count=0, never 0%/100%. Cutoff cohorts carry provisional/final/revised status; no real-time exactly-once claim.",
+    "PaymentSucceeded joins authoritative valid_checkout_payment only to CheckoutConfirmed immutable lines. One Checkout payment cannot be multiplied by merchant-order rows. Product/shop breakdown uses distinct paid lines or cohort keys and is not additive to Checkout totals.",
+    "Only valid consent-scoped actor mappings may bridge behavior and authenticated business facts. buyer_subject_id is from Trade/Messaging; no raw user ID, request-body identity or AI workspace-as-buyer join. Coupon/refund/review joins use explicit domain IDs, not analytics sessions.",
+    "Late fact correction policy is in every metric; events outside a join duration remain raw/unattributed. Consent revocation/deletion requires scoped raw/projection replay and suppression, independent of order/payment authority.",
+    "For cross-event policies, temporal_rule bounds use durable fact occurred_at explicitly. Payment window uses confirmation/association fact time, not an undocumented charge timestamp; business eligibility trusts Trade valid_checkout_payment independently of confirmation deadline. Coupon window uses committed redemption fact time, with Core eligibility trusted independently of processing expiry. Confirmation outside the analytics duration is out-of-window, not proof of business failure; late ingestion revises the original cohort.",
+    "none is explicitly single-source/no-chain: allowed source inventory is not a required chain. Its stage_order and paid_line_cap are not-applicable, temporal_rule only declares bound=none. Each standalone metric uses its own source record/business dedup/cohort anchor; legitimate failed request with no provider attempt or settlement yields 0/1, not a source gap. Source watermarks may still detect genuinely missing promised records, never require a nonexistent downstream action."
+  ],
+  "policies": [
+    {
+      "name": "none",
+      "version": "v1",
+      "duration": "none",
+      "join_keys": [],
+      "selection": "no-cross-event-join",
+      "ordering": "single-source-canonicalization",
+      "missing_policy": "referenced-missing-alert-absent-action-matures",
+      "source_events": [
+        "AIRequestCompleted",
+        "ProviderAttemptCompleted",
+        "AIUsageSettled"
+      ],
+      "credit_grain": {
+        "unit": [
+          "metric-source-business-grain"
+        ],
+        "cap": "not-applicable",
+        "required_chain": [],
+        "stage_order": "not-applicable",
+        "paid_line_cap": "not-applicable",
+        "temporal_rule": {
+          "bound": "none"
+        },
+        "absent_action": "not-applicable",
+        "description": "Single-source canonical business fact at the selected metric business grain. source_events lists allowed alternatives, not an ordered or required chain. No upstream attempt/settlement is required for request completion; no request completion is required to analyze an attempt/settlement. No cross-event temporal ordering or bounds. Local cohort time is solely the metric window.anchor."
+      }
+    },
+    {
+      "name": "exposure_click",
+      "version": "v1",
+      "duration": "PT30M",
+      "join_keys": [
+        "exposure_id",
+        "actor_key",
+        "product_id",
+        "shop_id"
+      ],
+      "selection": "exact-reference-first-match",
+      "ordering": "event-time-then-stable-id",
+      "missing_policy": "referenced-missing-alert-absent-action-matures",
+      "source_events": [
+        "ProductExposed",
+        "ProductClicked"
+      ],
+      "credit_grain": {
+        "unit": [
+          "exposure_id"
+        ],
+        "cap": "one-per-cohort-unit",
+        "required_chain": [
+          "ProductExposed",
+          "ProductClicked"
+        ],
+        "stage_order": "nondecreasing-event-time",
+        "paid_line_cap": "not-applicable",
+        "temporal_rule": {
+          "anchor": "ProductExposed:occurred_at",
+          "outcome_time": "ProductClicked:occurred_at",
+          "bound": "attribution-duration-only",
+          "business_eligibility": "committed-source-predicates"
+        },
+        "absent_action": "normal-nonconversion-after-maturation",
+        "description": "one clicked exposure, multiple clicks cap at one; exposure<=click<=exposure+30m"
+      }
+    },
+    {
+      "name": "click_cart",
+      "version": "v1",
+      "duration": "PT24H",
+      "join_keys": [
+        "click_id",
+        "actor_key",
+        "product_id",
+        "shop_id"
+      ],
+      "selection": "exact-reference-first-match",
+      "ordering": "event-time-then-stable-id",
+      "missing_policy": "referenced-missing-alert-absent-action-matures",
+      "source_events": [
+        "ProductClicked",
+        "CartAdded"
+      ],
+      "credit_grain": {
+        "unit": [
+          "click_id"
+        ],
+        "cap": "one-per-cohort-unit",
+        "required_chain": [
+          "ProductClicked",
+          "CartAdded"
+        ],
+        "stage_order": "nondecreasing-event-time",
+        "paid_line_cap": "not-applicable",
+        "temporal_rule": {
+          "anchor": "ProductClicked:occurred_at",
+          "outcome_time": "CartAdded:occurred_at",
+          "bound": "attribution-duration-only",
+          "business_eligibility": "committed-source-predicates"
+        },
+        "absent_action": "normal-nonconversion-after-maturation",
+        "description": "one converted click; positive committed add with exact click lineage; click<=add<=click+24h"
+      }
+    },
+    {
+      "name": "checkout_payment",
+      "version": "v1",
+      "duration": "P7D",
+      "join_keys": [
+        "checkout_id"
+      ],
+      "selection": "valid-authoritative-payment",
+      "ordering": "event-time-then-stable-id",
+      "missing_policy": "referenced-missing-alert-absent-action-matures",
+      "source_events": [
+        "CheckoutConfirmed",
+        "PaymentSucceeded"
+      ],
+      "credit_grain": {
+        "unit": [
+          "checkout_id"
+        ],
+        "cap": "one-per-cohort-unit",
+        "required_chain": [
+          "CheckoutConfirmed",
+          "PaymentSucceeded"
+        ],
+        "stage_order": "nondecreasing-event-time",
+        "paid_line_cap": "not-applicable",
+        "temporal_rule": {
+          "anchor": "CheckoutConfirmed:occurred_at",
+          "outcome_time": "PaymentSucceeded:occurred_at",
+          "bound": "attribution-duration-only",
+          "business_eligibility": "trust-valid-checkout-association-no-confirmation-deadline"
+        },
+        "absent_action": "normal-nonconversion-after-maturation",
+        "description": "one effectively associated paid Checkout confirmed within 7 days of CheckoutConfirmed. PaymentSucceeded occurred_at is confirmation time, not charge time. Trust valid_checkout_payment for business deadline/eligibility; do not compare confirmation time with payment_deadline. A RESULT_UNKNOWN payment confirmed after D may convert while Checkout is eligible."
+      }
+    },
+    {
+      "name": "paid_line_refund",
+      "version": "v1",
+      "duration": "P30D",
+      "join_keys": [
+        "merchant_order_id",
+        "line_no"
+      ],
+      "selection": "exact-reference-first-match",
+      "ordering": "event-time-then-stable-id",
+      "missing_policy": "referenced-missing-alert-absent-action-matures",
+      "source_events": [
+        "CheckoutConfirmed",
+        "PaymentSucceeded",
+        "RefundSucceeded"
+      ],
+      "credit_grain": {
+        "unit": [
+          "refund_id",
+          "merchant_order_id",
+          "line_no"
+        ],
+        "cap": "sum-refunded-units-capped-at-paid-units",
+        "required_chain": [
+          "CheckoutConfirmed",
+          "PaymentSucceeded",
+          "RefundSucceeded"
+        ],
+        "stage_order": "nondecreasing-event-time",
+        "paid_line_cap": "not-applicable",
+        "temporal_rule": {
+          "anchor": "PaymentSucceeded:occurred_at",
+          "outcome_time": "RefundSucceeded:occurred_at",
+          "bound": "attribution-duration-only",
+          "business_eligibility": "committed-source-predicates"
+        },
+        "absent_action": "normal-nonconversion-after-maturation",
+        "description": "refunded item quantities of valid paid lines, sum distinct refund_id/lineNo; normalize stable lineNo alias only; within 30d after effective payment, not a refund-eligibility rule"
+      }
+    },
+    {
+      "name": "delivered_line_review",
+      "version": "v1",
+      "duration": "P30D",
+      "join_keys": [
+        "merchant_order_id",
+        "line_no"
+      ],
+      "selection": "exact-reference-first-match",
+      "ordering": "event-time-then-stable-id",
+      "missing_policy": "referenced-missing-alert-absent-action-matures",
+      "source_events": [
+        "FulfillmentCompleted",
+        "ReviewSubmitted"
+      ],
+      "credit_grain": {
+        "unit": [
+          "merchant_order_id",
+          "line_no"
+        ],
+        "cap": "one-per-cohort-unit",
+        "required_chain": [
+          "FulfillmentCompleted",
+          "ReviewSubmitted"
+        ],
+        "stage_order": "nondecreasing-event-time",
+        "paid_line_cap": "not-applicable",
+        "temporal_rule": {
+          "anchor": "FulfillmentCompleted:occurred_at",
+          "outcome_time": "ReviewSubmitted:occurred_at",
+          "bound": "attribution-duration-only",
+          "business_eligibility": "committed-source-predicates"
+        },
+        "absent_action": "normal-nonconversion-after-maturation",
+        "description": "one submitted review per distinct eligible delivered line in 30d; cancelled/unknown units excluded; pending moderation counts submission, not publication"
+      }
+    },
+    {
+      "name": "chat_purchase",
+      "version": "v1",
+      "duration": "P7D",
+      "join_keys": [
+        "buyer_subject_id",
+        "shop_id"
+      ],
+      "selection": "last-eligible-touch",
+      "ordering": "event-time-then-stable-id",
+      "missing_policy": "referenced-missing-alert-absent-action-matures",
+      "source_events": [
+        "ConversationInitiated",
+        "CheckoutConfirmed",
+        "PaymentSucceeded"
+      ],
+      "credit_grain": {
+        "unit": [
+          "conversation_id"
+        ],
+        "cap": "one-per-cohort-unit",
+        "required_chain": [
+          "ConversationInitiated",
+          "CheckoutConfirmed",
+          "PaymentSucceeded"
+        ],
+        "stage_order": "nondecreasing-event-time",
+        "paid_line_cap": "one-winning-lineage",
+        "temporal_rule": {
+          "anchor": "ConversationInitiated:occurred_at",
+          "outcome_time": "PaymentSucceeded:occurred_at",
+          "bound": "attribution-duration-only",
+          "business_eligibility": "committed-source-predicates"
+        },
+        "absent_action": "normal-nonconversion-after-maturation",
+        "description": "latest authorized ACTIVE initiation before confirmation for same buyer/shop, payment<=initiation+7d; tie conversation_id ascending; each paid line has one winning conversation, each conversation converted at most once; DRAFT/view excluded"
+      }
+    },
+    {
+      "name": "coupon_offer_claim",
+      "version": "v1",
+      "duration": "PT24H",
+      "join_keys": [
+        "actor_key",
+        "coupon_template_id",
+        "shop_id"
+      ],
+      "selection": "last-eligible-touch",
+      "ordering": "event-time-then-stable-id",
+      "missing_policy": "referenced-missing-alert-absent-action-matures",
+      "source_events": [
+        "CouponOfferExposed",
+        "CouponClaimed"
+      ],
+      "credit_grain": {
+        "unit": [
+          "exposure_id"
+        ],
+        "cap": "one-per-cohort-unit",
+        "required_chain": [
+          "CouponOfferExposed",
+          "CouponClaimed"
+        ],
+        "stage_order": "nondecreasing-event-time",
+        "paid_line_cap": "not-applicable",
+        "temporal_rule": {
+          "anchor": "CouponOfferExposed:occurred_at",
+          "outcome_time": "CouponClaimed:occurred_at",
+          "bound": "attribution-duration-only",
+          "business_eligibility": "committed-source-predicates"
+        },
+        "absent_action": "normal-nonconversion-after-maturation",
+        "description": "latest consented eligible offer before durable claim within 24h; tie exposure_id ascending; one converted offer regardless of repeated claim retries"
+      }
+    },
+    {
+      "name": "coupon_claim_redeem",
+      "version": "v1",
+      "duration": "P30D",
+      "join_keys": [
+        "coupon_instance_id",
+        "subject_id"
+      ],
+      "selection": "exact-reference-first-match",
+      "ordering": "event-time-then-stable-id",
+      "missing_policy": "referenced-missing-alert-absent-action-matures",
+      "source_events": [
+        "CouponClaimed",
+        "CouponRedeemed"
+      ],
+      "credit_grain": {
+        "unit": [
+          "coupon_instance_id"
+        ],
+        "cap": "one-per-cohort-unit",
+        "required_chain": [
+          "CouponClaimed",
+          "CouponRedeemed"
+        ],
+        "stage_order": "nondecreasing-event-time",
+        "paid_line_cap": "not-applicable",
+        "temporal_rule": {
+          "anchor": "CouponClaimed:occurred_at",
+          "outcome_time": "CouponRedeemed:occurred_at",
+          "bound": "attribution-duration-only",
+          "business_eligibility": "trust-committed-core-redemption-no-processing-expiry"
+        },
+        "absent_action": "normal-nonconversion-after-maturation",
+        "description": "one original instance with committed eligible Core redemption within 30 days of claim. Trust Core original lock/effective payment rules; no additional validity/processing-expiry predicate. Already-paid locked coupon may be redeemed after expiry; compensation never resurrects original coupon."
+      }
+    },
+    {
+      "name": "seckill_order",
+      "version": "v1",
+      "duration": "PT24H",
+      "join_keys": [
+        "seckill_attempt_id",
+        "allocation_id",
+        "reservation_id"
+      ],
+      "selection": "exact-reference-first-match",
+      "ordering": "event-time-then-stable-id",
+      "missing_policy": "referenced-missing-alert-absent-action-matures",
+      "source_events": [
+        "SeckillAttemptRecorded",
+        "SeckillReservationAccepted",
+        "CheckoutConfirmed"
+      ],
+      "credit_grain": {
+        "unit": [
+          "seckill_attempt_id"
+        ],
+        "cap": "one-per-cohort-unit",
+        "required_chain": [
+          "SeckillAttemptRecorded",
+          "SeckillReservationAccepted",
+          "CheckoutConfirmed"
+        ],
+        "stage_order": "nondecreasing-event-time",
+        "paid_line_cap": "not-applicable",
+        "temporal_rule": {
+          "anchor": "SeckillAttemptRecorded:occurred_at",
+          "outcome_time": "CheckoutConfirmed:occurred_at",
+          "bound": "attribution-duration-only",
+          "business_eligibility": "committed-source-predicates"
+        },
+        "absent_action": "normal-nonconversion-after-maturation",
+        "description": "one successful logical attempt if durable accepted reservation links to committed Trade Checkout within 24h; denied attempts stay denominator; payment is a separate metric, Redis acceptance is not success"
+      }
+    },
+    {
+      "name": "ai_recommendation",
+      "version": "v1",
+      "duration": "P7D",
+      "join_keys": [
+        "recommendation_id",
+        "actor_key",
+        "product_id",
+        "shop_id"
+      ],
+      "selection": "last-eligible-touch",
+      "ordering": "event-time-then-stable-id",
+      "missing_policy": "referenced-missing-alert-absent-action-matures",
+      "source_events": [
+        "AIRecommendationCreated",
+        "ProductExposed",
+        "ProductClicked",
+        "CartAdded",
+        "CheckoutConfirmed",
+        "PaymentSucceeded"
+      ],
+      "credit_grain": {
+        "unit": [
+          "recommendation_id",
+          "actor_key",
+          "product_id",
+          "shop_id"
+        ],
+        "cap": "one-per-cohort-unit",
+        "required_chain": [
+          "AIRecommendationCreated",
+          "ProductExposed",
+          "ProductClicked",
+          "CartAdded",
+          "CheckoutConfirmed",
+          "PaymentSucceeded"
+        ],
+        "stage_order": "nondecreasing-event-time",
+        "paid_line_cap": "one-winning-lineage",
+        "temporal_rule": {
+          "anchor": "ProductExposed:occurred_at",
+          "outcome_time": "PaymentSucceeded:occurred_at",
+          "bound": "attribution-duration-only",
+          "business_eligibility": "committed-source-predicates"
+        },
+        "absent_action": "normal-nonconversion-after-maturation",
+        "description": "Full generated/exposure/click/positive committed cart/immutable confirmed line/valid confirmed payment chain shares exact recommendation_id/actor/product/shop; chosen paid line lineage, latest eligible click tie click_id ascending. At most one recommendation per paid line and one per exposed cohort key. Valid exposure without downstream action is normal denominator-only nonconversion after 7d + 48h maturation; referenced predecessor missing or producer watermark discrepancy alone is incomplete/alerted."
+      }
+    }
+  ]
+}

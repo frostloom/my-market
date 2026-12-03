@@ -1,0 +1,52 @@
+// 状态：pre-R4 评审草案；非可编译 Proto，禁止生成代码。
+// 包名、导入与每个字段号均留待 R4 合并冻结；不存在数值字段号。
+// identity_authority: verified-context-and-domain-relations
+// 以下对象只由服务 Interceptor 从已验证凭证和权威关系构造；
+// 同形客户端 body 不获得可信身份。JWT 验 issuer/Audience/签名/期限；
+// JWKS 缓存本地验签，Keycloak 不在逐请求同步热路径。
+
+message KeycloakSubject {
+  string issuer = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string subject_id = FIELD_NUMBER_AFTER_R4_FREEZE; // 已验证 sub，issuer 内唯一
+  string audience = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string expires_at = FIELD_NUMBER_AFTER_R4_FREEZE;
+  repeated string platform_roles = FIELD_NUMBER_AFTER_R4_FREEZE; // 不含动态 ShopMember 权限
+}
+
+message ServicePrincipal {
+  string issuer = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string service_subject_id = FIELD_NUMBER_AFTER_R4_FREEZE; // 与人类主体分离
+  string audience = FIELD_NUMBER_AFTER_R4_FREEZE;
+  repeated string rpc_capabilities = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string expires_at = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+message DelegatedUserContext {
+  KeycloakSubject subject = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string object_scope = FIELD_NUMBER_AFTER_R4_FREEZE; // 短期代理绑定，不是永续所有权
+  string audience = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string expires_at = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string delegation_reference = FIELD_NUMBER_AFTER_R4_FREEZE; // 已验证代理证据引用，非原 Token
+}
+
+message AIWorkspaceContext {
+  string workspace_id = FIELD_NUMBER_AFTER_R4_FREEZE; // Billing 从已验证 Key/Member/服务受益关系推导
+  string workspace_kind = FIELD_NUMBER_AFTER_R4_FREEZE; // PERSONAL 或 ORGANIZATION
+  string membership_or_beneficiary_reference = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string authority_version = FIELD_NUMBER_AFTER_R4_FREEZE;
+  repeated string capabilities = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+message PrincipalContext {
+  ServicePrincipal caller = FIELD_NUMBER_AFTER_R4_FREEZE;
+  optional DelegatedUserContext delegated_user = FIELD_NUMBER_AFTER_R4_FREEZE; // 系统调用可无用户但仍须 RPC 授权
+  optional AIWorkspaceContext ai_workspace = FIELD_NUMBER_AFTER_R4_FREEZE; // 普通实体商品买家无需 Workspace
+  string request_id = FIELD_NUMBER_AFTER_R4_FREEZE; // 不是业务幂等锚
+  string traceparent = FIELD_NUMBER_AFTER_R4_FREEZE; // W3C Trace，仅观测
+  string deadline = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+// Shop/Merchant 不等于 Workspace。请求候选 shop_id/merchant_id 只能用于查对象；
+// Core 重查 Shop→Merchant 和有效 ShopMember，Trade 重查 buyer_subject_id。
+// 旧 tenant_id 仅映射 AI workspace_id，不做通用租户所有者。
+// 原 JWT、API Key、密码、Session、一次性确认 Token 不在 Principal 审计中存原文。

@@ -1,0 +1,928 @@
+{
+  "status": "pre-R4 semantics review draft; v1 definitions only, no ClickHouse tables or SQL",
+  "format": "JSON-compatible YAML; stdlib offline validation",
+  "version": "v1",
+  "notes": [
+    "numerator/denominator are structured semantic operation/operands/predicates/grain with explanatory description; no SQL or executable query. Only event-qualified fields declared by catalog are operands. v1 metric grains and predicates are validated against narrow reviewed contracts.",
+    "window uses UTC event-time, daily half-open [00:00, next 00:00). Rate windows are denominator-cohort days, not arrival days. attribution_window names a bounded policy in attribution/v1.yaml. Sample counts accompany every value; zero-denominator rates/empty quantiles return null.",
+    "Business dedup precedes every aggregate. late_event_policy: event-time cohorts are provisional until cohort end + attribution duration + 48h; revise/replay original cohort within 90d from anchor, beyond that quarantine/alert for approved historical replay, never silently drop. This is a review correction horizon, not transport retention or a refund deadline. Unknown schema is quarantined, not coerced.",
+    "Source gaps mean missing explicitly referenced records or authoritative producer count/watermark discrepancy, not ordinary funnel abandonment. A denominator with no downstream action matures as genuine nonconversion after cohort end + attribution duration + 48h grace. Referenced-but-missing lineage alone is incomplete/alerted; no reference and no action is not data loss.",
+    "Provider P99 is usage analysis of actual upstream attempts, not Prometheus SLO or Langfuse timing. AI cost is committed RMB usage charge, not merchant settlement, top-up, balance projection, revenue or Provider invoice.",
+    "Checkout-wide conversion is distinct checkout_id. Product/shop views restrict cohort to those immutable lines; one Checkout can appear in several slices, so sliced totals are non-additive. Line/quantity metrics normalize stable lineNo/line_no references without reordering lines.",
+    "Behavior filters apply to behavior sources only. Fact-side joins require provenance/consent where crossing behavior, but mandatory accounting facts are not dropped merely because optional user/session context is absent. Late/duplicate charge refund is not merchandise refund. Submitted review is not published rating.",
+    "window.anchor is an explicit event-qualified source timestamp, validated per metric. Request success cohort uses AIRequestCompleted:payload.started_at; attempt and settlement cohorts use their own durable occurred_at. none policy never links these three sources, so local anchors do not imply temporal ordering between them."
+  ],
+  "metrics": [
+    {
+      "name": "ai_request_success_rate",
+      "version": "v1",
+      "numerator": {
+        "operation": "count-distinct",
+        "operands": [
+          "AIRequestCompleted:payload.request_id"
+        ],
+        "predicates": {
+          "AIRequestCompleted:payload.outcome": "success"
+        },
+        "grain": [
+          "request_id"
+        ],
+        "description": "count distinct request_id from AIRequestCompleted where outcome=success (complete valid response, streaming terminal included)"
+      },
+      "denominator": {
+        "operation": "count-distinct",
+        "operands": [
+          "AIRequestCompleted:payload.request_id"
+        ],
+        "predicates": {
+          "AIRequestCompleted:kind": "fact"
+        },
+        "grain": [
+          "request_id"
+        ],
+        "description": "count distinct request_id from all admitted logical AIRequestCompleted outcomes including failure/cancelled/unknown; missing completion produces source gap/incomplete cohort, not fabricated failure"
+      },
+      "dedup_key": [
+        "request_id"
+      ],
+      "window": {
+        "clock": "event-time",
+        "duration": "P1D",
+        "timezone": "UTC",
+        "anchor": "AIRequestCompleted:payload.started_at"
+      },
+      "attribution_window": "none",
+      "late_event_policy": {
+        "action": "revise-cohort",
+        "grace": "PT48H",
+        "recompute_horizon": "P90D",
+        "beyond_horizon": "quarantine-and-alert"
+      },
+      "filters": [
+        "trusted producer; known event semantics",
+        "exclude synthetic/test traffic by authenticated environment metadata; no outcome-based exclusion"
+      ],
+      "dimensions": [
+        "workspace_id",
+        "subject_id",
+        "session_id",
+        "model_id"
+      ],
+      "source_events": [
+        "AIRequestCompleted"
+      ],
+      "owner": "ai/billing"
+    },
+    {
+      "name": "provider_p99_ms",
+      "version": "v1",
+      "numerator": {
+        "operation": "nearest-rank-p99",
+        "operands": [
+          "ProviderAttemptCompleted:payload.latency_ms"
+        ],
+        "predicates": {
+          "ProviderAttemptCompleted:payload.latency_ms": ">=0"
+        },
+        "grain": [
+          "request_id",
+          "provider_attempt_id"
+        ],
+        "description": "nearest-rank P99 of nonnegative latency_ms from canonical ProviderAttemptCompleted (rank ceil(0.99*N) in sorted attempt samples)"
+      },
+      "denominator": {
+        "operation": "sample-count-not-divisor",
+        "operands": [
+          "ProviderAttemptCompleted:payload.provider_attempt_id"
+        ],
+        "predicates": {
+          "ProviderAttemptCompleted:kind": "fact"
+        },
+        "grain": [
+          "request_id",
+          "provider_attempt_id"
+        ],
+        "description": "N canonical completed upstream attempts (sample count only, do not divide quantile); retry/fallback attempts separate; empty N returns null"
+      },
+      "dedup_key": [
+        "request_id",
+        "provider_attempt_id"
+      ],
+      "window": {
+        "clock": "event-time",
+        "duration": "P1D",
+        "timezone": "UTC",
+        "anchor": "ProviderAttemptCompleted:occurred_at"
+      },
+      "attribution_window": "none",
+      "late_event_policy": {
+        "action": "revise-cohort",
+        "grace": "PT48H",
+        "recompute_horizon": "P90D",
+        "beyond_horizon": "quarantine-and-alert"
+      },
+      "filters": [
+        "trusted attempt recorder; finite latency_ms>=0",
+        "all terminal outcomes, not success-only; exclude test traffic"
+      ],
+      "dimensions": [
+        "provider_id",
+        "model_id"
+      ],
+      "source_events": [
+        "ProviderAttemptCompleted"
+      ],
+      "owner": "ai/billing"
+    },
+    {
+      "name": "ai_tokens",
+      "version": "v1",
+      "numerator": {
+        "operation": "sum",
+        "operands": [
+          "AIUsageSettled:payload.input_tokens",
+          "AIUsageSettled:payload.output_tokens"
+        ],
+        "predicates": {
+          "AIUsageSettled:emission.next_states": "SETTLED"
+        },
+        "grain": [
+          "usage_settlement_id"
+        ],
+        "description": "sum input_tokens + output_tokens from committed canonical AIUsageSettled; also expose input/output components"
+      },
+      "denominator": {
+        "operation": "not-applicable",
+        "operands": [
+          "AIUsageSettled:payload.usage_settlement_id"
+        ],
+        "predicates": {
+          "AIUsageSettled:kind": "fact"
+        },
+        "grain": [
+          "usage_settlement_id"
+        ],
+        "description": "not-applicable (sum, no division); sample_count is distinct usage_settlement_id"
+      },
+      "dedup_key": [
+        "usage_settlement_id"
+      ],
+      "window": {
+        "clock": "event-time",
+        "duration": "P1D",
+        "timezone": "UTC",
+        "anchor": "AIUsageSettled:occurred_at"
+      },
+      "attribution_window": "none",
+      "late_event_policy": {
+        "action": "revise-cohort",
+        "grace": "PT48H",
+        "recompute_horizon": "P90D",
+        "beyond_horizon": "quarantine-and-alert"
+      },
+      "filters": [
+        "committed Billing usage settlement; tokens nonnegative integers",
+        "include billable failed/cancelled requests; exclude topup/pre-deduction/test ledger"
+      ],
+      "dimensions": [
+        "workspace_id",
+        "model_id",
+        "provider_id"
+      ],
+      "source_events": [
+        "AIUsageSettled"
+      ],
+      "owner": "ai/billing"
+    },
+    {
+      "name": "ai_cost_rmb_minor",
+      "version": "v1",
+      "numerator": {
+        "operation": "sum",
+        "operands": [
+          "AIUsageSettled:payload.cost_rmb_minor"
+        ],
+        "predicates": {
+          "AIUsageSettled:payload.currency": "RMB",
+          "AIUsageSettled:emission.next_states": "SETTLED"
+        },
+        "grain": [
+          "usage_settlement_id"
+        ],
+        "description": "sum committed cost_rmb_minor from canonical AIUsageSettled using immutable price_version; integer RMB minor units"
+      },
+      "denominator": {
+        "operation": "not-applicable",
+        "operands": [
+          "AIUsageSettled:payload.usage_settlement_id"
+        ],
+        "predicates": {
+          "AIUsageSettled:kind": "fact"
+        },
+        "grain": [
+          "usage_settlement_id"
+        ],
+        "description": "not-applicable (sum, no division); sample_count is distinct usage_settlement_id"
+      },
+      "dedup_key": [
+        "usage_settlement_id"
+      ],
+      "window": {
+        "clock": "event-time",
+        "duration": "P1D",
+        "timezone": "UTC",
+        "anchor": "AIUsageSettled:occurred_at"
+      },
+      "attribution_window": "none",
+      "late_event_policy": {
+        "action": "revise-cohort",
+        "grace": "PT48H",
+        "recompute_horizon": "P90D",
+        "beyond_horizon": "quarantine-and-alert"
+      },
+      "filters": [
+        "currency=RMB; integer cost_rmb_minor>=0; committed Billing settlement",
+        "not topup/refund/merchant balance or Provider invoice; exclude test ledger"
+      ],
+      "dimensions": [
+        "workspace_id",
+        "model_id",
+        "provider_id"
+      ],
+      "source_events": [
+        "AIUsageSettled"
+      ],
+      "owner": "ai/billing"
+    },
+    {
+      "name": "product_exposure_click_rate",
+      "version": "v1",
+      "numerator": {
+        "operation": "count-converted-cohort",
+        "operands": [
+          "ProductExposed:payload.exposure_id",
+          "ProductClicked:payload.exposure_id"
+        ],
+        "predicates": {
+          "ProductClicked:payload.consent": "true",
+          "ProductClicked:payload.bot": "false"
+        },
+        "grain": [
+          "exposure_id"
+        ],
+        "description": "count distinct exposure_id with at least one exact actor/product/shop ProductClicked in exposure_click policy"
+      },
+      "denominator": {
+        "operation": "count-distinct",
+        "operands": [
+          "ProductExposed:payload.exposure_id"
+        ],
+        "predicates": {
+          "ProductExposed:payload.consent": "true",
+          "ProductExposed:payload.bot": "false"
+        },
+        "grain": [
+          "exposure_id"
+        ],
+        "description": "count distinct valid visible ProductExposed exposure_id in cohort; repeated clicks capped at one"
+      },
+      "dedup_key": [
+        "exposure_id"
+      ],
+      "window": {
+        "clock": "event-time",
+        "duration": "P1D",
+        "timezone": "UTC",
+        "anchor": "ProductExposed:occurred_at"
+      },
+      "attribution_window": "exposure_click",
+      "late_event_policy": {
+        "action": "revise-cohort",
+        "grace": "PT48H",
+        "recompute_horizon": "P90D",
+        "beyond_horizon": "quarantine-and-alert"
+      },
+      "filters": [
+        "behavior consent=true and bot=false; trusted Collector",
+        "same actor/product/shop/exposure; no unattributed clicks in numerator"
+      ],
+      "dimensions": [
+        "subject_id",
+        "session_id",
+        "product_id",
+        "merchant_id",
+        "shop_id"
+      ],
+      "source_events": [
+        "ProductExposed",
+        "ProductClicked"
+      ],
+      "owner": "commerce/trade"
+    },
+    {
+      "name": "add_to_cart_rate",
+      "version": "v1",
+      "numerator": {
+        "operation": "count-converted-cohort",
+        "operands": [
+          "ProductClicked:payload.click_id",
+          "CartAdded:payload.click_id"
+        ],
+        "predicates": {
+          "CartAdded:payload.quantity_delta": ">0"
+        },
+        "grain": [
+          "click_id"
+        ],
+        "description": "count distinct click_id linked to at least one positive committed CartAdded in click_cart policy"
+      },
+      "denominator": {
+        "operation": "count-distinct",
+        "operands": [
+          "ProductClicked:payload.click_id"
+        ],
+        "predicates": {
+          "ProductClicked:payload.consent": "true",
+          "ProductClicked:payload.bot": "false"
+        },
+        "grain": [
+          "click_id"
+        ],
+        "description": "count distinct consented non-Bot ProductClicked click_id in click cohort; direct/unattributed adds not credited"
+      },
+      "dedup_key": [
+        "click_id",
+        "cart_mutation_id"
+      ],
+      "window": {
+        "clock": "event-time",
+        "duration": "P1D",
+        "timezone": "UTC",
+        "anchor": "ProductClicked:occurred_at"
+      },
+      "attribution_window": "click_cart",
+      "late_event_policy": {
+        "action": "revise-cohort",
+        "grace": "PT48H",
+        "recompute_horizon": "P90D",
+        "beyond_horizon": "quarantine-and-alert"
+      },
+      "filters": [
+        "Collector consent=true/bot=false on click; CartAdded committed quantity_delta>0",
+        "valid exact click/actor/product/shop lineage; AI cart mutation explicitly confirmed"
+      ],
+      "dimensions": [
+        "subject_id",
+        "session_id",
+        "product_id",
+        "merchant_id",
+        "shop_id"
+      ],
+      "source_events": [
+        "ProductClicked",
+        "CartAdded"
+      ],
+      "owner": "commerce/trade"
+    },
+    {
+      "name": "payment_conversion_rate",
+      "version": "v1",
+      "numerator": {
+        "operation": "count-converted-cohort",
+        "operands": [
+          "CheckoutConfirmed:payload.checkout_id",
+          "PaymentSucceeded:payload.checkout_id"
+        ],
+        "predicates": {
+          "PaymentSucceeded:payload.valid_checkout_payment": "true",
+          "PaymentSucceeded:payload.currency": "RMB"
+        },
+        "grain": [
+          "checkout_id"
+        ],
+        "description": "count distinct effectively associated checkout_id; valid_checkout_payment=true and RMB. Use PaymentSucceeded occurred_at only for the 7-day analytics attribution window; trust Trade eligibility, no confirmation-before-payment_deadline restriction. A valid charge confirmed after D still converts within this window."
+      },
+      "denominator": {
+        "operation": "count-distinct",
+        "operands": [
+          "CheckoutConfirmed:payload.checkout_id"
+        ],
+        "predicates": {
+          "CheckoutConfirmed:emission.next_states": "PENDING_PAYMENT"
+        },
+        "grain": [
+          "checkout_id"
+        ],
+        "description": "count distinct CheckoutConfirmed checkout_id in cohort across merchant split rows"
+      },
+      "dedup_key": [
+        "checkout_id",
+        "payment_attempt_id"
+      ],
+      "window": {
+        "clock": "event-time",
+        "duration": "P1D",
+        "timezone": "UTC",
+        "anchor": "CheckoutConfirmed:occurred_at"
+      },
+      "attribution_window": "checkout_payment",
+      "late_event_policy": {
+        "action": "revise-cohort",
+        "grace": "PT48H",
+        "recompute_horizon": "P90D",
+        "beyond_horizon": "quarantine-and-alert"
+      },
+      "filters": [
+        "trusted committed facts; currency=RMB; exact amount and Checkout association",
+        "exclude closed/extra/contradictory charges from numerator; pending/unknown stay denominator; refunds do not erase historical valid conversion"
+      ],
+      "dimensions": [
+        "subject_id",
+        "merchant_id",
+        "shop_id",
+        "product_id"
+      ],
+      "source_events": [
+        "CheckoutConfirmed",
+        "PaymentSucceeded"
+      ],
+      "owner": "commerce/trade"
+    },
+    {
+      "name": "refund_quantity_rate",
+      "version": "v1",
+      "numerator": {
+        "operation": "sum-refunded-units-capped-at-paid-units",
+        "operands": [
+          "RefundSucceeded:payload.refunded_quantity"
+        ],
+        "predicates": {
+          "RefundSucceeded:emission.next_states": "SUCCEEDED",
+          "RefundSucceeded:payload.refund_kind": "paid-line-merchandise"
+        },
+        "grain": [
+          "refund_id",
+          "merchant_order_id",
+          "line_no"
+        ],
+        "description": "sum refunded_quantity from distinct refund_id/merchant_order_id/lineNo RefundSucceeded linked to valid paid lines within paid_line_refund; cap cumulative quantity at original paid units and alert excess"
+      },
+      "denominator": {
+        "operation": "sum",
+        "operands": [
+          "CheckoutConfirmed:payload.lines[].quantity"
+        ],
+        "predicates": {
+          "PaymentSucceeded:payload.valid_checkout_payment": "true"
+        },
+        "grain": [
+          "merchant_order_id",
+          "line_no"
+        ],
+        "description": "sum quantity of immutable valid paid CheckoutConfirmed lines in payment cohort, not count refund requests or whole orders"
+      },
+      "dedup_key": [
+        "refund_id",
+        "merchant_order_id",
+        "line_no"
+      ],
+      "window": {
+        "clock": "event-time",
+        "duration": "P1D",
+        "timezone": "UTC",
+        "anchor": "PaymentSucceeded:occurred_at"
+      },
+      "attribution_window": "paid_line_refund",
+      "late_event_policy": {
+        "action": "revise-cohort",
+        "grace": "PT48H",
+        "recompute_horizon": "P90D",
+        "beyond_horizon": "quarantine-and-alert"
+      },
+      "filters": [
+        "refund_kind=paid-line-merchandise; ConfirmRefund=SUCCEEDED; partial quantities included",
+        "exclude approvals/unknown refunds/extra-charge compensation; no double count retries; compensation coupon independent"
+      ],
+      "dimensions": [
+        "subject_id",
+        "product_id",
+        "merchant_id",
+        "shop_id"
+      ],
+      "source_events": [
+        "CheckoutConfirmed",
+        "PaymentSucceeded",
+        "RefundSucceeded"
+      ],
+      "owner": "commerce/trade"
+    },
+    {
+      "name": "review_rate",
+      "version": "v1",
+      "numerator": {
+        "operation": "count-converted-cohort",
+        "operands": [
+          "ReviewSubmitted:payload.merchant_order_id",
+          "ReviewSubmitted:payload.lineNo"
+        ],
+        "predicates": {
+          "ReviewSubmitted:emission.next_states": "PENDING_MODERATION"
+        },
+        "grain": [
+          "merchant_order_id",
+          "line_no"
+        ],
+        "description": "count distinct merchant_order_id/line_no eligible delivered lines with ReviewSubmitted in delivered_line_review window"
+      },
+      "denominator": {
+        "operation": "count-distinct",
+        "operands": [
+          "FulfillmentCompleted:payload.merchant_order_id",
+          "FulfillmentCompleted:payload.delivered_lines[].line_no"
+        ],
+        "predicates": {
+          "FulfillmentCompleted:payload.delivered_lines[].review_eligible": "true"
+        },
+        "grain": [
+          "merchant_order_id",
+          "line_no"
+        ],
+        "description": "count distinct eligible delivered lines in FulfillmentCompleted delivered_lines cohort, not delivered quantity or whole Checkout"
+      },
+      "dedup_key": [
+        "merchant_order_id",
+        "line_no",
+        "review_id"
+      ],
+      "window": {
+        "clock": "event-time",
+        "duration": "P1D",
+        "timezone": "UTC",
+        "anchor": "FulfillmentCompleted:occurred_at"
+      },
+      "attribution_window": "delivered_line_review",
+      "late_event_policy": {
+        "action": "revise-cohort",
+        "grace": "PT48H",
+        "recompute_horizon": "P90D",
+        "beyond_horizon": "quarantine-and-alert"
+      },
+      "filters": [
+        "Trade eligible delivered line snapshot; exclude cancelled/unknown units even if AI group DELIVERED",
+        "Review submission has authority eligibility_reference; PENDING_MODERATION counts, not publication; later hidden/removed does not create second submission"
+      ],
+      "dimensions": [
+        "subject_id",
+        "product_id",
+        "merchant_id",
+        "shop_id"
+      ],
+      "source_events": [
+        "FulfillmentCompleted",
+        "ReviewSubmitted"
+      ],
+      "owner": "commerce/review"
+    },
+    {
+      "name": "chat_initiated_purchase_rate",
+      "version": "v1",
+      "numerator": {
+        "operation": "count-converted-cohort",
+        "operands": [
+          "ConversationInitiated:payload.conversation_id",
+          "CheckoutConfirmed:payload.lines[].line_no"
+        ],
+        "predicates": {
+          "PaymentSucceeded:payload.valid_checkout_payment": "true"
+        },
+        "grain": [
+          "conversation_id"
+        ],
+        "description": "count distinct conversation_id winning same verified buyer/shop paid-line attribution under chat_purchase; cap each conversation at one purchase conversion"
+      },
+      "denominator": {
+        "operation": "count-distinct",
+        "operands": [
+          "ConversationInitiated:payload.conversation_id"
+        ],
+        "predicates": {
+          "ConversationInitiated:emission.next_states": "ACTIVE"
+        },
+        "grain": [
+          "conversation_id"
+        ],
+        "description": "count distinct authorized ConversationInitiated conversation_id in ACTIVE initiation cohort; not drafts or ConversationOpened views"
+      },
+      "dedup_key": [
+        "conversation_id",
+        "merchant_order_id",
+        "line_no"
+      ],
+      "window": {
+        "clock": "event-time",
+        "duration": "P1D",
+        "timezone": "UTC",
+        "anchor": "ConversationInitiated:occurred_at"
+      },
+      "attribution_window": "chat_purchase",
+      "late_event_policy": {
+        "action": "revise-cohort",
+        "grace": "PT48H",
+        "recompute_horizon": "P90D",
+        "beyond_horizon": "quarantine-and-alert"
+      },
+      "filters": [
+        "same authorized buyer_subject_id/shop; effective valid paid line; unknown/missing mapping unattributed",
+        "last eligible initiation before checkout, tie by conversation_id; no chat content or AI workspace identity join"
+      ],
+      "dimensions": [
+        "subject_id",
+        "shop_id",
+        "merchant_id"
+      ],
+      "source_events": [
+        "ConversationInitiated",
+        "CheckoutConfirmed",
+        "PaymentSucceeded"
+      ],
+      "owner": "commerce/messaging"
+    },
+    {
+      "name": "coupon_claim_rate",
+      "version": "v1",
+      "numerator": {
+        "operation": "count-converted-cohort",
+        "operands": [
+          "CouponOfferExposed:payload.exposure_id",
+          "CouponClaimed:payload.coupon_instance_id"
+        ],
+        "predicates": {
+          "CouponClaimed:emission.next_states": "AVAILABLE"
+        },
+        "grain": [
+          "exposure_id"
+        ],
+        "description": "count distinct coupon offer exposure_id winning attribution to durable CouponClaimed under coupon_offer_claim, at most one per exposure"
+      },
+      "denominator": {
+        "operation": "count-distinct",
+        "operands": [
+          "CouponOfferExposed:payload.exposure_id"
+        ],
+        "predicates": {
+          "CouponOfferExposed:payload.consent": "true",
+          "CouponOfferExposed:payload.bot": "false"
+        },
+        "grain": [
+          "exposure_id"
+        ],
+        "description": "count distinct eligible consented non-Bot CouponOfferExposed exposure_id in offer cohort"
+      },
+      "dedup_key": [
+        "exposure_id",
+        "coupon_instance_id"
+      ],
+      "window": {
+        "clock": "event-time",
+        "duration": "P1D",
+        "timezone": "UTC",
+        "anchor": "CouponOfferExposed:occurred_at"
+      },
+      "attribution_window": "coupon_offer_claim",
+      "late_event_policy": {
+        "action": "revise-cohort",
+        "grace": "PT48H",
+        "recompute_horizon": "P90D",
+        "beyond_horizon": "quarantine-and-alert"
+      },
+      "filters": [
+        "behavior consent=true/bot=false; matching actor/template/shop",
+        "Core committed ClaimCoupon only; Redis/preview/compensation entitlement not claim; unattributed claims raw but not numerator"
+      ],
+      "dimensions": [
+        "subject_id",
+        "session_id",
+        "coupon_template_id",
+        "shop_id"
+      ],
+      "source_events": [
+        "CouponOfferExposed",
+        "CouponClaimed"
+      ],
+      "owner": "commerce/marketing"
+    },
+    {
+      "name": "coupon_redemption_rate",
+      "version": "v1",
+      "numerator": {
+        "operation": "count-converted-cohort",
+        "operands": [
+          "CouponRedeemed:payload.coupon_instance_id"
+        ],
+        "predicates": {
+          "CouponRedeemed:emission.next_states": "REDEEMED"
+        },
+        "grain": [
+          "coupon_instance_id"
+        ],
+        "description": "count distinct original coupon_instance_id with committed CouponRedeemed in coupon_claim_redeem window"
+      },
+      "denominator": {
+        "operation": "count-distinct",
+        "operands": [
+          "CouponClaimed:payload.coupon_instance_id"
+        ],
+        "predicates": {
+          "CouponClaimed:emission.next_states": "AVAILABLE"
+        },
+        "grain": [
+          "coupon_instance_id"
+        ],
+        "description": "count distinct original CouponClaimed coupon_instance_id in claim cohort; expired/unredeemed remain denominator"
+      },
+      "dedup_key": [
+        "coupon_instance_id",
+        "checkout_id"
+      ],
+      "window": {
+        "clock": "event-time",
+        "duration": "P1D",
+        "timezone": "UTC",
+        "anchor": "CouponClaimed:occurred_at"
+      },
+      "attribution_window": "coupon_claim_redeem",
+      "late_event_policy": {
+        "action": "revise-cohort",
+        "grace": "PT48H",
+        "recompute_horizon": "P90D",
+        "beyond_horizon": "quarantine-and-alert"
+      },
+      "filters": [
+        "Core REDEEMED after verified effective Trade payment and matching original lock",
+        "no coupon resurrection on refunds; new compensation tracked independently; no checkout requirement for unredeemed claim"
+      ],
+      "dimensions": [
+        "subject_id",
+        "coupon_template_id",
+        "shop_id"
+      ],
+      "source_events": [
+        "CouponClaimed",
+        "CouponRedeemed"
+      ],
+      "owner": "commerce/marketing"
+    },
+    {
+      "name": "seckill_success_rate",
+      "version": "v1",
+      "numerator": {
+        "operation": "count-converted-cohort",
+        "operands": [
+          "SeckillAttemptRecorded:payload.seckill_attempt_id",
+          "SeckillReservationAccepted:payload.reservation_id",
+          "CheckoutConfirmed:payload.reservation_id"
+        ],
+        "predicates": {
+          "CheckoutConfirmed:emission.next_states": "PENDING_PAYMENT"
+        },
+        "grain": [
+          "seckill_attempt_id"
+        ],
+        "description": "count distinct seckill_attempt_id whose durable accepted allocation_id/reservation_id links to committed Trade CheckoutConfirmed under seckill_order"
+      },
+      "denominator": {
+        "operation": "count-distinct",
+        "operands": [
+          "SeckillAttemptRecorded:payload.seckill_attempt_id"
+        ],
+        "predicates": {
+          "SeckillAttemptRecorded:kind": "fact"
+        },
+        "grain": [
+          "seckill_attempt_id"
+        ],
+        "description": "count distinct authenticated durable SeckillAttemptRecorded seckill_attempt_id in attempt cohort including denied/accepted/unknown; retry same ID"
+      },
+      "dedup_key": [
+        "seckill_attempt_id",
+        "allocation_id",
+        "reservation_id"
+      ],
+      "window": {
+        "clock": "event-time",
+        "duration": "P1D",
+        "timezone": "UTC",
+        "anchor": "SeckillAttemptRecorded:occurred_at"
+      },
+      "attribution_window": "seckill_order",
+      "late_event_policy": {
+        "action": "revise-cohort",
+        "grace": "PT48H",
+        "recompute_horizon": "P90D",
+        "beyond_horizon": "quarantine-and-alert"
+      },
+      "filters": [
+        "trusted server logical attempt; exclude synthetic/Bot test attempts by authenticated metadata",
+        "success is committed order not Redis success/reservation alone or payment; missing attempt recorder marks metric unavailable/source gap"
+      ],
+      "dimensions": [
+        "subject_id",
+        "activity_id",
+        "product_id",
+        "shop_id"
+      ],
+      "source_events": [
+        "SeckillAttemptRecorded",
+        "SeckillReservationAccepted",
+        "CheckoutConfirmed"
+      ],
+      "owner": "commerce/inventory"
+    },
+    {
+      "name": "ai_recommendation_conversion_rate",
+      "version": "v1",
+      "numerator": {
+        "operation": "count-converted-cohort",
+        "operands": [
+          "ProductExposed:payload.recommendation_id",
+          "CheckoutConfirmed:payload.lines[].recommendation_id"
+        ],
+        "predicates": {
+          "CartAdded:payload.quantity_delta": ">0",
+          "PaymentSucceeded:payload.valid_checkout_payment": "true"
+        },
+        "grain": [
+          "recommendation_id",
+          "actor_key",
+          "product_id",
+          "shop_id"
+        ],
+        "description": "count distinct recommendation_id/actor_key/product_id/shop_id exposed cohort keys winning at least one valid paid-line full-chain ai_recommendation attribution; one credit per cohort key"
+      },
+      "denominator": {
+        "operation": "count-distinct",
+        "operands": [
+          "ProductExposed:payload.recommendation_id",
+          "ProductExposed:payload.actor_key",
+          "ProductExposed:payload.product_id",
+          "ProductExposed:payload.shop_id"
+        ],
+        "predicates": {
+          "ProductExposed:payload.consent": "true",
+          "ProductExposed:payload.bot": "false"
+        },
+        "grain": [
+          "recommendation_id",
+          "actor_key",
+          "product_id",
+          "shop_id"
+        ],
+        "description": "count distinct consented non-Bot ProductExposed recommendation_id/actor_key/product_id/shop_id with validated AIRecommendationCreated provenance; generated-only recommendations excluded"
+      },
+      "dedup_key": [
+        "recommendation_id",
+        "actor_key",
+        "product_id",
+        "shop_id",
+        "merchant_order_id",
+        "line_no"
+      ],
+      "window": {
+        "clock": "event-time",
+        "duration": "P1D",
+        "timezone": "UTC",
+        "anchor": "ProductExposed:occurred_at"
+      },
+      "attribution_window": "ai_recommendation",
+      "late_event_policy": {
+        "action": "revise-cohort",
+        "grace": "PT48H",
+        "recompute_horizon": "P90D",
+        "beyond_horizon": "quarantine-and-alert"
+      },
+      "filters": [
+        "valid same recommendation_id/actor/product/shop through exposure/click/positive committed add/immutable checkout line/effective payment",
+        "trusted Agent provenance and explicit AI write confirmation if AI added cart; no auto-purchase/text/tenant inference. No click/add/purchase with no reference to such action is normal nonconversion after maturation. A paid line referencing missing predecessor IDs is incomplete and alerted, as is an authoritative watermark discrepancy."
+      ],
+      "dimensions": [
+        "subject_id",
+        "session_id",
+        "product_id",
+        "merchant_id",
+        "shop_id",
+        "model_id",
+        "provider_id",
+        "recommendation_id"
+      ],
+      "source_events": [
+        "AIRecommendationCreated",
+        "ProductExposed",
+        "ProductClicked",
+        "CartAdded",
+        "CheckoutConfirmed",
+        "PaymentSucceeded"
+      ],
+      "owner": "commerce/trade"
+    }
+  ]
+}

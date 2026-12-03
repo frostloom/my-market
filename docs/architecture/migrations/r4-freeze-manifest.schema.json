@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "R4FreezeManifest",
+  "description": "冻结证据结构，不是实例；最终 Topic/Consumer Group/业务 Schema 值待冻结绑定。结构合法不证明业务已切换。",
+  "type": "object",
+  "minProperties": 12,
+  "additionalProperties": false,
+  "required": [
+    "git_sha", "schema_sha256", "proto_sha256", "go_sum_sha256",
+    "docker_image_digests", "kafka_topics", "rocketmq_topics", "consumer_groups",
+    "test_commands", "test_results", "known_limits", "rollback_entrypoints"
+  ],
+  "properties": {
+    "git_sha": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{40}$",
+      "description": "实际最终合并 SHA；不得用候选 SHA 冒充已合并。"
+    },
+    "schema_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SQL 文件集合摘要；最终布局/字段值待冻结绑定；集合算法与原清单见门禁。"
+    },
+    "proto_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Proto 源文件集合摘要；最终字段号/业务 Schema 值待冻结绑定。"
+    },
+    "go_sum_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "docker_image_digests": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"type": "string", "minLength": 1, "pattern": "\\S"},
+      "additionalProperties": {
+        "type": "string", "minLength": 1, "pattern": "^sha256:[0-9a-f]{64}$"
+      },
+      "description": "实际镜像标识到不可漂移摘要的非空映射，平台/来源保存在旁证。"
+    },
+    "kafka_topics": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1, "pattern": "\\S"},
+      "description": "实际保留/排空的 Topic；每个最终值待冻结绑定，不预填名称。"
+    },
+    "rocketmq_topics": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1, "pattern": "\\S"},
+      "description": "实际业务 Topic；每个最终值待冻结绑定，类型/路由在旁证记录。"
+    },
+    "consumer_groups": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1, "pattern": "\\S"},
+      "description": "实际域/Topic/进程绑定的消费组；每个最终值待冻结绑定，探针不替代生产组。"
+    },
+    "test_commands": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1, "pattern": "\\S"},
+      "description": "精确命令；cwd/SHA/执行者/隔离上下文保存在旁证，与结果一一对应。"
+    },
+    "test_results": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "minProperties": 5,
+        "additionalProperties": false,
+        "required": ["command", "exit_code", "status", "evidence_paths", "unverified"],
+        "properties": {
+          "command": {"type": "string", "minLength": 1, "pattern": "\\S"},
+          "exit_code": {"type": ["integer", "null"]},
+          "status": {
+            "type": "string", "minLength": 1, "pattern": "\\S",
+            "enum": ["PASS", "FAIL", "NOT_RUN", "UNVERIFIED"]
+          },
+          "evidence_paths": {
+            "type": "array", "minItems": 1,
+            "items": {"type": "string", "minLength": 1, "pattern": "\\S"},
+            "description": "实际输出/原文摘要或未运行说明的保存路径；不得指向虚构证据。"
+          },
+          "unverified": {
+            "type": "array", "minItems": 1,
+            "items": {"type": "string", "minLength": 1, "pattern": "\\S"},
+            "description": "必须显式披露未验证/skip，确无未验证项也需写明已核对范围。"
+          }
+        },
+        "allOf": [
+          {
+            "if": {"properties": {"status": {"enum": ["PASS"]}}, "required": ["status"]},
+            "then": {"properties": {"exit_code": {"type": "integer", "enum": [0]}}}
+          },
+          {
+            "if": {"properties": {"status": {"enum": ["FAIL"]}}, "required": ["status"]},
+            "then": {"properties": {"exit_code": {"type": "integer", "not": {"enum": [0]}}}}
+          },
+          {
+            "if": {"properties": {"status": {"enum": ["NOT_RUN"]}}, "required": ["status"]},
+            "then": {"properties": {"exit_code": {"type": "null"}}}
+          }
+        ]
+      }
+    },
+    "known_limits": {
+      "type": "array", "minItems": 1,
+      "items": {"type": "string", "minLength": 1, "pattern": "\\S"},
+      "description": "限制/未验证范围与阻断性；无新增限制也需明确已核对范围。"
+    },
+    "rollback_entrypoints": {
+      "type": "array", "minItems": 1,
+      "items": {"type": "string", "minLength": 1, "pattern": "\\S"},
+      "description": "实际路径/命令及前置门禁，影响范围/owner/授权/证据保存在旁证，不预填回退脚本。"
+    }
+  }
+}

@@ -1,0 +1,923 @@
+{
+  "status": "pre-R4 semantics review draft; not deployed or frozen",
+  "format": "JSON-compatible YAML; stdlib offline validation; v1 is analytics semantics, not a frozen wire schema",
+  "version": "v1",
+  "notes": [
+    "Authority: design §8.4/§8.5/§11; docs/specs/state-machines.md; docs/contracts/README.md and async-envelope.schema.json. No SQL, ClickHouse table layout or broker provisioning.",
+    "Service facts/Behavior Collector → Kafka → Kafka Connect ClickHouse Sink → raw facts → incremental projections → Operations Web/Query API. No Flink/Paimon in v1. Cross-stream attribution is a replayable offline semantic join, not a new online service.",
+    "Prometheus/Grafana own operational SLOs; Langfuse owns LLM traces/prompts/tool chains; this catalog owns usage/commerce analytics. Langfuse storage is separate. Analytics failures never block model response, payment, fulfillment or refund.",
+    "Domain owner vocabulary exactly follows the shared envelope. AI usage facts are classified under ai/billing as usage-domain review semantics; Gateway/Router produce execution facts, not Billing ledger success. This does not grant Gateway ledger write authority or freeze new wire types.",
+    "Producer means authenticated server provenance. Browser events go only through services/analytics/behavior-collector for authentication where applicable, Consent, Schema validation, stable dedup, Bot filtering and PII removal; never browser→Kafka.",
+    "Envelope context is wholly optional and non-authoritative. Per-event payload IDs come from verified context/domain relations; no universal user/session/workspace requirement. actor_key is a consent-scoped pseudonymous analytics identity, never an authentication credential; missing identity cannot be fabricated.",
+    "business_id/idempotency_key and payload business anchors survive retries/replays. event_id remains immutable; different event_ids with the same business anchor still deduplicate. Broker IDs/offsets are not business keys.",
+    "minimal_fields lists only domain payload/context fields in addition to envelope_required. *_id fields are opaque stable references, not physical columns. Optional recommendation_id, actor_key and exposure_id may propagate in line attribution snapshots without becoming authorization inputs.",
+    "RecommendationCreated is read-only provenance, not a purchase/approval. AI writes are limited to confirmed cart mutation, coupon claim, conversation draft and after-sale request; preview→explicit confirmation→single-use token→rechecked domain command. No auto-payment, refund approval, repricing or merchant approval.",
+    "Wire versions and all concrete broker bindings remain in docs/contracts/bindings.* after R4 freeze; this catalog contains no topic names. All new names below are target semantics, not claims about existing deployed producers.",
+    "minimal_fields declares required payload leaves including nested arrays; optional_fields explicitly declares lineage/context/snapshot references. Optional merchant_id is a verified Shop relation snapshot if provided, not a guessed tenant. Source-bound operands may only reference these declarations or shared envelope fields. Generic prose cannot supply undeclared lineage."
+  ],
+  "envelope_required": [
+    "event_id",
+    "business_id",
+    "idempotency_key",
+    "domain_owner",
+    "kind",
+    "type",
+    "version",
+    "occurred_at",
+    "producer",
+    "aggregate_id",
+    "aggregate_version",
+    "payload"
+  ],
+  "envelope_optional_context": [
+    "context.subject_id",
+    "context.workspace_id",
+    "context.session_id",
+    "context.traceparent",
+    "context.request_id"
+  ],
+  "events": [
+    {
+      "name": "AIRequestCompleted",
+      "version": "v1",
+      "category": "ai-fact",
+      "kind": "fact",
+      "domain_owner": "ai/billing",
+      "producer": "Go Gateway (verified completion recorder)",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.request_id"
+      ],
+      "minimal_fields": [
+        "payload.request_id",
+        "payload.workspace_id",
+        "payload.model_id",
+        "payload.outcome",
+        "payload.started_at",
+        "payload.completed_at"
+      ],
+      "emission": {
+        "authority": "Gateway execution recorder",
+        "command": "RecordRequestCompletion",
+        "next_states": [
+          "COMPLETED"
+        ],
+        "evidence": "One durable completion per admitted logical request; success means valid fully completed response, including streaming completion. Failure/cancelled/unknown retained; no claim of Billing settlement."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id"
+      ]
+    },
+    {
+      "name": "ProviderAttemptCompleted",
+      "version": "v1",
+      "category": "ai-fact",
+      "kind": "fact",
+      "domain_owner": "ai/billing",
+      "producer": "Go Router/Gateway upstream recorder",
+      "data_classification": "operational-correlation",
+      "dedup_key": [
+        "payload.request_id",
+        "payload.provider_attempt_id"
+      ],
+      "minimal_fields": [
+        "payload.request_id",
+        "payload.provider_attempt_id",
+        "payload.provider_id",
+        "payload.model_id",
+        "payload.latency_ms",
+        "payload.outcome"
+      ],
+      "emission": {
+        "authority": "Router execution recorder",
+        "command": "RecordProviderAttempt",
+        "next_states": [
+          "COMPLETED"
+        ],
+        "evidence": "One durable outcome per actual upstream attempt, including retry/fallback; latency from attempt start to terminal outcome, not Gateway end-to-end or Langfuse duration."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id"
+      ]
+    },
+    {
+      "name": "AIUsageSettled",
+      "version": "v1",
+      "category": "ai-fact",
+      "kind": "fact",
+      "domain_owner": "ai/billing",
+      "producer": "Go Billing ledger Outbox",
+      "data_classification": "ai-workspace-reference",
+      "dedup_key": [
+        "payload.usage_settlement_id"
+      ],
+      "minimal_fields": [
+        "payload.usage_settlement_id",
+        "payload.request_id",
+        "payload.workspace_id",
+        "payload.model_id",
+        "payload.provider_id",
+        "payload.input_tokens",
+        "payload.output_tokens",
+        "payload.cost_rmb_minor",
+        "payload.currency",
+        "payload.price_version"
+      ],
+      "emission": {
+        "authority": "Go Billing ledger",
+        "command": "SettleUsage",
+        "next_states": [
+          "SETTLED"
+        ],
+        "evidence": "Immutable committed usage settlement, not Redis pre-deduction or a top-up. Tokens nonnegative integers; cost RMB minor-unit integer with price version; failed requests may still have billable usage. Corrections require separately linked immutable facts and a new reviewed semantic version."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id"
+      ]
+    },
+    {
+      "name": "ProductExposed",
+      "version": "v1",
+      "category": "commerce-behavior",
+      "kind": "behavior",
+      "domain_owner": "commerce/trade",
+      "producer": "services/analytics/behavior-collector",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.exposure_id"
+      ],
+      "minimal_fields": [
+        "payload.exposure_id",
+        "payload.actor_key",
+        "payload.product_id",
+        "payload.shop_id",
+        "payload.merchant_id",
+        "payload.consent",
+        "payload.bot"
+      ],
+      "emission": {
+        "authority": "Validated Collector observation",
+        "command": "CollectExposure",
+        "next_states": [
+          "OBSERVED"
+        ],
+        "evidence": "One visible impression per stable exposure_id; optional recommendation_id is validated against Agent provenance; repeated rendering with the same ID is not another exposure."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id",
+        "payload.recommendation_id"
+      ]
+    },
+    {
+      "name": "PageViewed",
+      "version": "v1",
+      "category": "commerce-behavior",
+      "kind": "behavior",
+      "domain_owner": "commerce/trade",
+      "producer": "services/analytics/behavior-collector",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.page_view_id"
+      ],
+      "minimal_fields": [
+        "payload.page_view_id",
+        "payload.actor_key",
+        "payload.page_route",
+        "payload.consent",
+        "payload.bot"
+      ],
+      "emission": {
+        "authority": "Validated Collector observation",
+        "command": "CollectPageView",
+        "next_states": [
+          "OBSERVED"
+        ],
+        "evidence": "One page-visit observation per stable page_view_id from the authenticated/Consent-gated Collector; page_route is a normalized route token, never a raw URL with query, referrer or free text; reloads with the same ID are not another view."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id"
+      ]
+    },
+    {
+      "name": "SearchPerformed",
+      "version": "v1",
+      "category": "commerce-behavior",
+      "kind": "behavior",
+      "domain_owner": "commerce/trade",
+      "producer": "services/analytics/behavior-collector",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.search_id"
+      ],
+      "minimal_fields": [
+        "payload.search_id",
+        "payload.actor_key",
+        "payload.result_count",
+        "payload.consent",
+        "payload.bot"
+      ],
+      "emission": {
+        "authority": "Validated Collector observation",
+        "command": "CollectSearch",
+        "next_states": [
+          "OBSERVED"
+        ],
+        "evidence": "One search observation per stable search_id with a nonnegative result_count; raw query text is never a declared field and stays out of analytics (no free text, no PII); repeated submission with the same ID is not another search."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id"
+      ]
+    },
+    {
+      "name": "ProductClicked",
+      "version": "v1",
+      "category": "commerce-behavior",
+      "kind": "behavior",
+      "domain_owner": "commerce/trade",
+      "producer": "services/analytics/behavior-collector",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.click_id"
+      ],
+      "minimal_fields": [
+        "payload.click_id",
+        "payload.exposure_id",
+        "payload.actor_key",
+        "payload.product_id",
+        "payload.shop_id",
+        "payload.merchant_id",
+        "payload.consent",
+        "payload.bot"
+      ],
+      "emission": {
+        "authority": "Validated Collector observation",
+        "command": "CollectClick",
+        "next_states": [
+          "OBSERVED"
+        ],
+        "evidence": "Click must reference the same actor/product/shop exposure; no matching consented exposure is unattributed, never a synthetic impression."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id",
+        "payload.recommendation_id"
+      ]
+    },
+    {
+      "name": "CouponOfferExposed",
+      "version": "v1",
+      "category": "commerce-behavior",
+      "kind": "behavior",
+      "domain_owner": "commerce/marketing",
+      "producer": "services/analytics/behavior-collector",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.exposure_id"
+      ],
+      "minimal_fields": [
+        "payload.exposure_id",
+        "payload.actor_key",
+        "payload.coupon_template_id",
+        "payload.shop_id",
+        "payload.consent",
+        "payload.bot"
+      ],
+      "emission": {
+        "authority": "Validated Collector observation",
+        "command": "CollectCouponOffer",
+        "next_states": [
+          "OBSERVED"
+        ],
+        "evidence": "Visible eligible offer denominator; no browser-reported claim success accepted."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id",
+        "payload.merchant_id"
+      ]
+    },
+    {
+      "name": "ConversationOpened",
+      "version": "v1",
+      "category": "commerce-behavior",
+      "kind": "behavior",
+      "domain_owner": "commerce/messaging",
+      "producer": "authenticated server/services/analytics/behavior-collector",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.open_observation_id"
+      ],
+      "minimal_fields": [
+        "payload.open_observation_id",
+        "payload.conversation_id",
+        "payload.actor_key",
+        "payload.consent",
+        "payload.bot"
+      ],
+      "emission": {
+        "authority": "Validated Collector observation",
+        "command": "CollectConversationView",
+        "next_states": [
+          "OBSERVED"
+        ],
+        "evidence": "View behavior from docs/contracts, not the DRAFT→ACTIVE fact; neither viewing nor creating a draft counts as chat initiated."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id"
+      ]
+    },
+    {
+      "name": "CartAdded",
+      "version": "v1",
+      "category": "commerce-business-fact",
+      "kind": "fact",
+      "domain_owner": "commerce/trade",
+      "producer": "Trade Cart committed mutation Outbox",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.cart_mutation_id"
+      ],
+      "minimal_fields": [
+        "payload.cart_mutation_id",
+        "payload.buyer_subject_id",
+        "payload.actor_key",
+        "payload.product_id",
+        "payload.shop_id",
+        "payload.merchant_id",
+        "payload.quantity_delta"
+      ],
+      "emission": {
+        "authority": "Trade Cart",
+        "command": "CartMutation",
+        "next_states": [
+          "COMMITTED"
+        ],
+        "evidence": "Positive committed quantity delta only; negative/zero edits are not adds. Optional click_id/exposure_id/recommendation_id from verified analytics lineage. AI mutation requires confirmed token; cart is not price/inventory authority."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id",
+        "payload.click_id",
+        "payload.exposure_id",
+        "payload.recommendation_id"
+      ]
+    },
+    {
+      "name": "CheckoutConfirmed",
+      "version": "v1",
+      "category": "commerce-business-fact",
+      "kind": "fact",
+      "domain_owner": "commerce/trade",
+      "producer": "Trade Order/Checkout transaction Outbox",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.checkout_id",
+        "payload.merchant_order_id"
+      ],
+      "minimal_fields": [
+        "payload.checkout_id",
+        "payload.merchant_order_id",
+        "payload.buyer_subject_id",
+        "payload.shop_id",
+        "payload.merchant_id",
+        "payload.payment_deadline",
+        "payload.lines",
+        "payload.lines[].line_no",
+        "payload.lines[].product_id",
+        "payload.lines[].quantity",
+        "payload.lines[].paid_amount_rmb_minor",
+        "payload.lines[].fulfillment_group_id"
+      ],
+      "emission": {
+        "authority": "Order",
+        "command": "ConfirmCheckout",
+        "next_states": [
+          "PENDING_PAYMENT"
+        ],
+        "evidence": "Committed cross-merchant split snapshots, one projection per merchant order; Checkout-wide metrics distinct checkout_id. lines carry line_no/product_id/quantity/paid_amount_rmb_minor/fulfillment_group_id and optional immutable attribution references; optional allocation_id/reservation_id for seckill."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id",
+        "payload.allocation_id",
+        "payload.reservation_id",
+        "payload.lines[].recommendation_id",
+        "payload.lines[].actor_key",
+        "payload.lines[].click_id",
+        "payload.lines[].exposure_id",
+        "payload.lines[].cart_mutation_id"
+      ]
+    },
+    {
+      "name": "PaymentSucceeded",
+      "version": "v1",
+      "category": "commerce-business-fact",
+      "kind": "fact",
+      "domain_owner": "commerce/trade",
+      "producer": "Trade Payment transaction Outbox",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.payment_attempt_id"
+      ],
+      "minimal_fields": [
+        "payload.checkout_id",
+        "payload.payment_attempt_id",
+        "payload.buyer_subject_id",
+        "payload.paid_amount_rmb_minor",
+        "payload.currency",
+        "payload.valid_checkout_payment"
+      ],
+      "emission": {
+        "authority": "Payment",
+        "command": "ConfirmSuccess",
+        "next_states": [
+          "SUCCEEDED"
+        ],
+        "evidence": "Signed/query-verified exact amount/currency committed once per attempt. All attempts are charge facts; only valid_checkout_payment=true with authoritative effective association converts Checkout. Closed/extra/late charge never implies fulfillment; no replay callback event. occurred_at is durable confirmation fact time, not channel charge time. valid_checkout_payment is trusted effective Trade association; RESULT_UNKNOWN may confirm after payment_deadline while eligible. Analytics imposes only a 7-day confirmation attribution window, never a confirmation-before-deadline predicate; closed/extra charges remain excluded."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id"
+      ]
+    },
+    {
+      "name": "FulfillmentCompleted",
+      "version": "v1",
+      "category": "commerce-business-fact",
+      "kind": "fact",
+      "domain_owner": "commerce/trade",
+      "producer": "Trade Fulfillment transaction Outbox",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.fulfillment_group_id"
+      ],
+      "minimal_fields": [
+        "payload.fulfillment_group_id",
+        "payload.merchant_order_id",
+        "payload.buyer_subject_id",
+        "payload.shop_id",
+        "payload.merchant_id",
+        "payload.fulfillment_kind",
+        "payload.delivered_lines",
+        "payload.delivered_lines[].line_no",
+        "payload.delivered_lines[].product_id",
+        "payload.delivered_lines[].quantity",
+        "payload.delivered_lines[].review_eligible"
+      ],
+      "emission": {
+        "authority": "Fulfillment",
+        "command": "ConfirmReceipt/FinalizeAIGroup",
+        "next_states": [
+          "DELIVERED"
+        ],
+        "evidence": "Physical receipt or AI group finalization only; delivered_lines contains eligible delivered line_no/product_id/quantity and review eligibility snapshot. Mixed AI group DELIVERED does not mean cancelled units got rights; exclude cancelled/unknown units."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id"
+      ]
+    },
+    {
+      "name": "RefundSucceeded",
+      "version": "v1",
+      "category": "commerce-business-fact",
+      "kind": "fact",
+      "domain_owner": "commerce/trade",
+      "producer": "Trade AfterSale transaction Outbox",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.refund_id",
+        "payload.merchant_order_id",
+        "payload.lineNo"
+      ],
+      "minimal_fields": [
+        "payload.refund_id",
+        "payload.merchant_order_id",
+        "payload.lineNo",
+        "payload.checkout_id",
+        "payload.buyer_subject_id",
+        "payload.shop_id",
+        "payload.product_id",
+        "payload.refunded_quantity",
+        "payload.refund_rmb_minor",
+        "payload.refund_kind"
+      ],
+      "emission": {
+        "authority": "AfterSale",
+        "command": "ConfirmRefund",
+        "next_states": [
+          "SUCCEEDED"
+        ],
+        "evidence": "Confirmed original channel refund and required inventory/Billing stages; partial item/quantity retained. Compensation coupon not assumed complete. refund_kind distinguishes paid-line merchandise from late/duplicate-charge compensation."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id",
+        "payload.merchant_id"
+      ]
+    },
+    {
+      "name": "CouponClaimed",
+      "version": "v1",
+      "category": "commerce-business-fact",
+      "kind": "fact",
+      "domain_owner": "commerce/marketing",
+      "producer": "Commerce Core Marketing transaction Outbox",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.coupon_instance_id"
+      ],
+      "minimal_fields": [
+        "payload.subject_id",
+        "payload.actor_key",
+        "payload.coupon_instance_id",
+        "payload.coupon_template_id",
+        "payload.shop_id"
+      ],
+      "emission": {
+        "authority": "Coupon",
+        "command": "ClaimCoupon",
+        "next_states": [
+          "AVAILABLE"
+        ],
+        "evidence": "Durable user entitlement after eligibility/budget guards; Redis admission alone is not claim. Unlocked claims do not require a fabricated checkout_id."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id",
+        "payload.merchant_id"
+      ]
+    },
+    {
+      "name": "CouponRedeemed",
+      "version": "v1",
+      "category": "commerce-business-fact",
+      "kind": "fact",
+      "domain_owner": "commerce/marketing",
+      "producer": "Commerce Core Marketing transaction Outbox",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.coupon_instance_id",
+        "payload.checkout_id"
+      ],
+      "minimal_fields": [
+        "payload.subject_id",
+        "payload.coupon_instance_id",
+        "payload.checkout_id",
+        "payload.coupon_template_id",
+        "payload.shop_id",
+        "payload.discount_rmb_minor"
+      ],
+      "emission": {
+        "authority": "Coupon",
+        "command": "RedeemCoupon",
+        "next_states": [
+          "REDEEMED"
+        ],
+        "evidence": "Core verifies matching lock and valid Trade payment before commit. Refund compensation is a distinct new entitlement/result, never undo the original redemption or count it as a new ClaimCoupon. Analytics trusts committed eligible Core redemption, including processing after expiry for an already-paid original lock; no additional processing-before-expiry predicate. occurred_at is the committed redemption time for the 30-day analytics window, not an expiry eligibility rule."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id",
+        "payload.merchant_id"
+      ]
+    },
+    {
+      "name": "ReviewSubmitted",
+      "version": "v1",
+      "category": "commerce-business-fact",
+      "kind": "fact",
+      "domain_owner": "commerce/review",
+      "producer": "Commerce Core Review transaction Outbox",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.review_id"
+      ],
+      "minimal_fields": [
+        "payload.review_id",
+        "payload.merchant_order_id",
+        "payload.lineNo",
+        "payload.subject_id",
+        "payload.shop_id",
+        "payload.product_id",
+        "payload.eligibility_reference"
+      ],
+      "emission": {
+        "authority": "Review",
+        "command": "SubmitReview",
+        "next_states": [
+          "PENDING_MODERATION"
+        ],
+        "evidence": "Valid purchased/delivered line eligibility and no duplicate review; this metric measures submitted reviews, not published content. Hidden/removed do not erase historical submission or eligibility dedup; no review text."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id",
+        "payload.merchant_id"
+      ]
+    },
+    {
+      "name": "ConversationDraftCreated",
+      "version": "v1",
+      "category": "commerce-business-fact",
+      "kind": "fact",
+      "domain_owner": "commerce/messaging",
+      "producer": "isolated Commerce Messaging transaction Outbox",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.conversation_id"
+      ],
+      "minimal_fields": [
+        "payload.conversation_id",
+        "payload.shop_id"
+      ],
+      "emission": {
+        "authority": "Conversation",
+        "command": "CreateConversationDraft",
+        "next_states": [
+          "DRAFT"
+        ],
+        "evidence": "AI confirmed write creates draft only; no automatic message send, no chat purchase denominator."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id",
+        "payload.merchant_id"
+      ]
+    },
+    {
+      "name": "ConversationInitiated",
+      "version": "v1",
+      "category": "commerce-business-fact",
+      "kind": "fact",
+      "domain_owner": "commerce/messaging",
+      "producer": "isolated Commerce Messaging transaction Outbox",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.conversation_id"
+      ],
+      "minimal_fields": [
+        "payload.conversation_id",
+        "payload.buyer_subject_id",
+        "payload.shop_id"
+      ],
+      "emission": {
+        "authority": "Conversation",
+        "command": "OpenConversation",
+        "next_states": [
+          "ACTIVE"
+        ],
+        "evidence": "Authorized DRAFT→ACTIVE initiator/shop snapshot. Different from ConversationOpened view behavior; no content, participant list, attachment URL or AI tenant-as-shop permission."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id",
+        "payload.merchant_id"
+      ]
+    },
+    {
+      "name": "SeckillAttemptRecorded",
+      "version": "v1",
+      "category": "commerce-business-fact",
+      "kind": "fact",
+      "domain_owner": "commerce/inventory",
+      "producer": "Go Seckill durable attempt recorder",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.seckill_attempt_id"
+      ],
+      "minimal_fields": [
+        "payload.seckill_attempt_id",
+        "payload.allocation_id",
+        "payload.activity_id",
+        "payload.buyer_subject_id",
+        "payload.product_id",
+        "payload.shop_id",
+        "payload.outcome"
+      ],
+      "emission": {
+        "authority": "Go Seckill durable recorder",
+        "command": "RecordSeckillAttempt",
+        "next_states": [
+          "RECORDED"
+        ],
+        "evidence": "Authenticated logical attempt persisted before/with admission result, includes denied/accepted/unknown; retry reuses ID. Optional reservation_id on accepted result. No invented count of Redis successes; durable recorder is a future producer prerequisite."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id",
+        "payload.merchant_id",
+        "payload.reservation_id"
+      ]
+    },
+    {
+      "name": "SeckillReservationAccepted",
+      "version": "v1",
+      "category": "commerce-business-fact",
+      "kind": "fact",
+      "domain_owner": "commerce/inventory",
+      "producer": "Go Seckill durable reservation result Outbox",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.allocation_id",
+        "payload.reservation_id"
+      ],
+      "minimal_fields": [
+        "payload.allocation_id",
+        "payload.reservation_id",
+        "payload.seckill_attempt_id",
+        "payload.buyer_subject_id",
+        "payload.product_id",
+        "payload.shop_id",
+        "payload.quantity"
+      ],
+      "emission": {
+        "authority": "Go Seckill durable recorder",
+        "command": "PersistReservationResult",
+        "next_states": [
+          "ACCEPTED"
+        ],
+        "evidence": "Durable reservation is not Trade order creation or payment. Query unknown creation before release; preserve allocation/reservation on activity-end reconciliation."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id",
+        "payload.merchant_id"
+      ]
+    },
+    {
+      "name": "AIRecommendationCreated",
+      "version": "v1",
+      "category": "ai-commerce-cross-domain",
+      "kind": "fact",
+      "domain_owner": "commerce/trade",
+      "producer": "Go Agent validated recommendation recorder",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.recommendation_id",
+        "payload.product_id",
+        "payload.shop_id"
+      ],
+      "minimal_fields": [
+        "payload.recommendation_id",
+        "payload.actor_key",
+        "payload.product_id",
+        "payload.shop_id",
+        "payload.merchant_id",
+        "payload.model_id",
+        "payload.provider_id"
+      ],
+      "emission": {
+        "authority": "Agent read-only recommendation provenance",
+        "command": "RecordRecommendation",
+        "next_states": [
+          "RECORDED"
+        ],
+        "evidence": "Stable recommendation_id generated by trusted server, preserved across exposure/click/cart and immutable paid line attribution. No prompts/chat/tool token or arbitrary LLM identity; not an order command or claim of causal uplift."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id"
+      ]
+    },
+    {
+      "name": "AICreditGranted",
+      "version": "v1",
+      "category": "ai-commerce-cross-domain",
+      "kind": "fact",
+      "domain_owner": "ai/billing",
+      "producer": "Go Billing ledger transaction Outbox",
+      "data_classification": "ai-workspace-reference",
+      "dedup_key": [
+        "payload.orderNo:lineNo"
+      ],
+      "minimal_fields": [
+        "payload.workspace_id",
+        "payload.merchant_order_id",
+        "payload.fulfillment_group_id",
+        "payload.orderNo:lineNo"
+      ],
+      "emission": {
+        "authority": "Go Billing ledger",
+        "command": "FulfillAICredit",
+        "next_states": [
+          "GRANTED"
+        ],
+        "evidence": "Original orderNo:lineNo committed ledger/idempotency result; only uncancelled units granted. Java never writes Billing tables; receipt of fact is not whole-group completion."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id"
+      ]
+    },
+    {
+      "name": "AISubscriptionActivated",
+      "version": "v1",
+      "category": "ai-commerce-cross-domain",
+      "kind": "fact",
+      "domain_owner": "ai/billing",
+      "producer": "Go Billing subscription transaction Outbox",
+      "data_classification": "ai-workspace-reference",
+      "dedup_key": [
+        "payload.orderNo:lineNo"
+      ],
+      "minimal_fields": [
+        "payload.workspace_id",
+        "payload.merchant_order_id",
+        "payload.fulfillment_group_id",
+        "payload.orderNo:lineNo"
+      ],
+      "emission": {
+        "authority": "Go Billing ledger",
+        "command": "FulfillAISubscription",
+        "next_states": [
+          "ACTIVATED"
+        ],
+        "evidence": "Original orderNo:lineNo committed subscription/idempotency result; retries/generation never create another entitlement. Not AI usage cost or payment conversion."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id"
+      ]
+    }
+  ]
+}

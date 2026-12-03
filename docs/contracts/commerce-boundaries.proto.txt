@@ -1,0 +1,244 @@
+// 状态：pre-R4 评审草案；非可编译 Proto，不分配包名、导入或数值字段号。
+// identity_authority: verified-context-and-domain-relations
+// 所有 RPC 均验证服务 Principal、Audience、RPC capability、代理期限/对象。
+// Principal 从认证 metadata/Interceptor 构造，不接收 body Principal 作为认证。
+// 下列 body 中的 buyer/workspace/merchant/shop 只作候选/核验引用，服务重新查权威关系。
+// 每次写先持久原幂等键、命令哈希/对象/版本；同键异意图拒绝；未知先查询，不换键。
+
+message CommandGuard {
+  string business_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string idempotency_key = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string normalized_command_hash = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string expected_version = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string deadline = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+message BusinessResult {
+  string business_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string idempotency_key = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string outcome = FIELD_NUMBER_AFTER_R4_FREEZE; // CONFIRMED/REJECTED/RESULT_UNKNOWN，非网络成功即业务成功
+  string authority_version = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string durable_result_reference = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+message InventoryAllocationRequest {
+  CommandGuard guard = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string allocation_id = FIELD_NUMBER_AFTER_R4_FREEZE; // Trade 创建不可变库存划拨凭据，非金额分摊
+  string activity_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string sku_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string shop_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  int64 quantity = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string activity_policy_version = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+message SeckillReserveRequest {
+  CommandGuard guard = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string allocation_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string activity_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string buyer_subject_id = FIELD_NUMBER_AFTER_R4_FREEZE; // 必须匹配已验主体，不能自选买家
+  int64 quantity = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string quote_version = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+message SeckillReservationResult {
+  BusinessResult result = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string allocation_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string reservation_id = FIELD_NUMBER_AFTER_R4_FREEZE; // Go Seckill 创建，Trade 唯一落单锚
+  int64 quantity = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string reservation_version = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string quote_snapshot_reference = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string payment_deadline = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+message OrderForReservationRequest {
+  CommandGuard guard = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string allocation_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string reservation_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string reservation_version = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string quote_snapshot_reference = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string payment_deadline = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+message OrderForReservationResult {
+  BusinessResult result = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string reservation_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string checkout_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  repeated string merchant_order_ids = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+message ReservationQuery {
+  string allocation_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string reservation_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+message ReservationReleaseRequest {
+  CommandGuard guard = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string allocation_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string reservation_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string trade_terminal_evidence_reference = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string release_reason = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+// Allocate：Trade 本地事务排除普通可售量；Seckill 幂等接收，不超拨量。
+// Reserve：活动策略/报价准备好才入场，不沿用未知旧策略。
+// Create：只有 Trade 写最终订单；命令唤醒后仍走受保护权威处理器。
+// Query：未知落单查询原 reservation；查询未知绝不盲目 Release。
+// Release：活动仍开放回活动池，结束后回 Trade 总账；耐久记录与对账防双回补。
+service InventorySeckillBoundary {
+  rpc AllocateInventoryToSeckill(InventoryAllocationRequest) returns (BusinessResult);
+  rpc ReserveSeckill(SeckillReserveRequest) returns (SeckillReservationResult);
+  rpc CreateOrderForSeckillReservation(OrderForReservationRequest) returns (OrderForReservationResult);
+  rpc QueryOrderForReservation(ReservationQuery) returns (OrderForReservationResult);
+  rpc ReleaseSeckillReservation(ReservationReleaseRequest) returns (BusinessResult);
+  rpc QuerySeckillReservation(ReservationQuery) returns (SeckillReservationResult);
+}
+
+message CheckoutLineSnapshot {
+  string merchant_order_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string merchant_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string shop_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string line_no = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string sku_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  int64 quantity = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string fulfillment_group_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string fulfillment_kind = FIELD_NUMBER_AFTER_R4_FREEZE; // physical/AI-credit/subscription
+  string product_snapshot_reference = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string price_version = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string amount_allocation_version = FIELD_NUMBER_AFTER_R4_FREEZE; // 与库存 allocation_id 不同
+  int64 paid_amount_rmb_minor = FIELD_NUMBER_AFTER_R4_FREEZE;
+  int64 discount_rmb_minor = FIELD_NUMBER_AFTER_R4_FREEZE;
+  int64 shipping_rmb_minor = FIELD_NUMBER_AFTER_R4_FREEZE;
+  optional string billing_beneficiary_snapshot_reference = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+message CheckoutConfirmRequest {
+  CommandGuard guard = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string checkout_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string quote_version = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string quote_snapshot_reference = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string payment_deadline = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+message CheckoutResult {
+  BusinessResult result = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string checkout_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string buyer_subject_id = FIELD_NUMBER_AFTER_R4_FREEZE; // 权威已验主体，不是可写归属
+  repeated CheckoutLineSnapshot lines = FIELD_NUMBER_AFTER_R4_FREEZE;
+  int64 payable_rmb_minor = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+// 确认时重查 Core 商品/价格/券、Trade 库存和买家；按 Merchant/Shop 拆子订单，
+// 支付只面向 checkout_id；金额/数量守恒、最小单位整数、无税费/佣金/提现账本。
+// 权威返回冻结行快照，客户端不通过该 RPC 上传可生效的金额/归属快照。
+service TradeCheckoutBoundary {
+  rpc ConfirmCheckout(CheckoutConfirmRequest) returns (CheckoutResult);
+}
+
+message AIFulfillmentRequest {
+  CommandGuard guard = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string merchant_order_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string fulfillment_group_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string order_no = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string line_no = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string workspace_id = FIELD_NUMBER_AFTER_R4_FREEZE; // Billing 重验已确认受益关系，body 不是授权
+  string beneficiary_snapshot_reference = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string entitlement_plan_snapshot_reference = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string paid_evidence_reference = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string uncancelled_units_reference = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+message AIFulfillmentQuery {
+  string order_no = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string line_no = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string idempotency_key = FIELD_NUMBER_AFTER_R4_FREEZE; // 始终 orderNo:lineNo
+}
+
+message AIReversalRequest {
+  CommandGuard guard = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string refund_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string order_no = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string line_no = FIELD_NUMBER_AFTER_R4_FREEZE;
+  int64 quantity = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string beneficiary_snapshot_reference = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string refund_rule_snapshot_reference = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+// Trade 支付同事务任务/Outbox，独立 Worker 调 Billing；Java 不写 Billing 表。
+// Fulfill 两个 RPC 使用 orderNo:lineNo，intent 固定类型/权益/数量；同键跨类型拒绝。
+// Billing 账本/幂等结果同事务；仅未取消单位授予；未知用原键查/重试。
+// 每行确认不等于整组完成；FinalizeAIGroup 只汇总全部未取消交付和耐久取消，无未知。
+// L1 取消/L2 交付可汇总 DELIVERED 但 L1 不补授，全部取消走 CANCELLED。
+// 冲正按 refund_id:lineNo:reverse；渠道/Billing 阶段非原子，未知保留预算，
+// 不预设负余额/已消耗权益可退款；无资格转人工，不换键。
+service BillingCommerceBoundary {
+  rpc FulfillAICredit(AIFulfillmentRequest) returns (BusinessResult);
+  rpc FulfillAISubscription(AIFulfillmentRequest) returns (BusinessResult);
+  rpc QueryAIFulfillment(AIFulfillmentQuery) returns (BusinessResult);
+  rpc CheckAIReversalEligibility(AIReversalRequest) returns (BusinessResult);
+  rpc ReverseAIEntitlement(AIReversalRequest) returns (BusinessResult);
+  rpc QueryAIReversal(AIReversalRequest) returns (BusinessResult);
+}
+
+message CartMutationIntent {
+  string sku_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  int64 desired_quantity = FIELD_NUMBER_AFTER_R4_FREEZE; // 移除/改量语义由规范化意图区分
+}
+
+message ClaimCouponIntent {
+  string coupon_template_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+message CreateConversationDraftIntent {
+  string shop_id = FIELD_NUMBER_AFTER_R4_FREEZE; // 候选 Shop；参与者由 Messaging 解析
+}
+
+message RequestAfterSaleIntent {
+  string merchant_order_id = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string line_no = FIELD_NUMBER_AFTER_R4_FREEZE;
+  int64 quantity = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string request_kind = FIELD_NUMBER_AFTER_R4_FREEZE; // 退款/退货申请，不是批准
+  string reason = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+message ToolPreview {
+  string tool = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string normalized_intent = FIELD_NUMBER_AFTER_R4_FREEZE; // 评审占位，真实契约按类型闭合
+  string object_reference = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string command_hash = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string object_version = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string expires_at = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string confirmation_challenge_reference = FIELD_NUMBER_AFTER_R4_FREEZE; // 非自动授权/执行
+}
+
+message ExplicitUserConfirmation {
+  string confirmation_challenge_reference = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string authenticated_user_confirmation_reference = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+message ConfirmationTokenResult {
+  string confirmation_token = FIELD_NUMBER_AFTER_R4_FREEZE; // 用户明确确认后签发，不入事件/日志
+}
+
+message ConfirmToolRequest {
+  string tool = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string normalized_intent = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string confirmation_token = FIELD_NUMBER_AFTER_R4_FREEZE;
+  string idempotency_key = FIELD_NUMBER_AFTER_R4_FREEZE;
+}
+
+// 明确确认由已验用户会话产生，Agent 服务凭证不能自己签同意。
+// Token 服务端绑定 subject、tool、object、命令哈希、版本和期限；Confirm 再重查
+// 价格、库存、权限、状态和版本。token 消费与本地命令/去重同事务，
+// 同键原意图重放返回原耐久结果，同 token 新键/跨 tool/对象拒绝。
+// AI 无权批准退款、改价或商家审批；Langfuse trace 仅关联业务审计。
+service AgentToolBoundary {
+  rpc PreviewCartMutation(CartMutationIntent) returns (ToolPreview);
+  rpc ConfirmCartMutation(ConfirmToolRequest) returns (BusinessResult);
+  rpc PreviewClaimCoupon(ClaimCouponIntent) returns (ToolPreview);
+  rpc ConfirmClaimCoupon(ConfirmToolRequest) returns (BusinessResult);
+  rpc PreviewCreateConversationDraft(CreateConversationDraftIntent) returns (ToolPreview);
+  rpc ConfirmCreateConversationDraft(ConfirmToolRequest) returns (BusinessResult);
+  rpc PreviewRequestAfterSale(RequestAfterSaleIntent) returns (ToolPreview);
+  rpc ConfirmRequestAfterSale(ConfirmToolRequest) returns (BusinessResult);
+  rpc IssueTokenAfterExplicitUserConfirmation(ExplicitUserConfirmation) returns (ConfirmationTokenResult);
+}
