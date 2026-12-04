@@ -11,6 +11,9 @@ import io.lettuce.core.ClientOptions;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.api.sync.RedisCommands;
+import io.lettuce.core.support.ConnectionPoolSupport;
+import org.apache.commons.pool2.impl.GenericObjectPool;
+import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -38,6 +41,7 @@ class AdmissionServiceTest {
     private RedisClient client;
     private StatefulRedisConnection<String, String> connection;
     private AdmissionService service;
+    private GenericObjectPool<StatefulRedisConnection<String, String>> pool;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -50,11 +54,31 @@ class AdmissionServiceTest {
         RedisCommands<String, String> sync = connection.sync();
         sync.flushall();
         Path lua = Path.of("../lua/reserve.lua");
-        service = new AdmissionService(connection, Files.readString(lua), "bench:");
+        // The service borrows a connection per call and closes it when done, so
+        // the test must hand it a source that survives close — a pool, exactly
+        // as the production adapter does. Passing the shared connection would
+        // work for one call and then fail with "Connection is closed".
+        GenericObjectPool<StatefulRedisConnection<String, String>> pool =
+                ConnectionPoolSupport.createGenericObjectPool(client::connect,
+                        new GenericObjectPoolConfig<>() {{
+                            setMaxTotal(8);
+                            setMaxIdle(8);
+                        }});
+        this.pool = pool;
+        service = new AdmissionService(() -> {
+            try {
+                return pool.borrowObject();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }, Files.readString(lua), "bench:");
     }
 
     @AfterEach
     void tearDown() {
+        if (pool != null) {
+            pool.close();
+        }
         if (connection != null) {
             connection.close();
         }

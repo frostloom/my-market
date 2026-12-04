@@ -270,3 +270,24 @@ class RunSuiteShapeTest(unittest.TestCase):
         result = report.build(root)
         self.assertEqual(5, result["runs"][0]["count"])
         self.assertEqual(run_suite._resources(), result["resources"])
+
+
+class FailedLoadTest(unittest.TestCase):
+    """A run whose requests all errored measured nothing, whatever its tests said."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="bench-failed-load-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def test_rejects_run_where_every_request_failed(self):
+        for i in range(1, 6):
+            d = make_run(self.root, i)
+            path = os.path.join(d, "load-summary.json")
+            with open(path, encoding="utf-8") as f:
+                summary = json.load(f)
+            summary["errors"] = summary["requests"] * 2
+            summary["p99_ms"] = 0.0
+            _write_json(path, summary)
+        with self.assertRaises(report.ReportError) as ctx:
+            report.build(self.root)
+        self.assertIn("every request failed", str(ctx.exception).lower())

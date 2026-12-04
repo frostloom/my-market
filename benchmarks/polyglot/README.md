@@ -24,8 +24,10 @@ benchmarks/polyglot/
   tests/contract_test.go     proves the two runtimes are actually fair and isolated
   go/                        Go adapter          (Task 3)
   java/                      Java adapter        (Task 4)
-  scripts/run-suite.py       driver              (Task 5)
-  scripts/report.py          report + gate       (Task 5)
+  scripts/run-suite.py       driver: five runs per group + one profile
+  scripts/report.py          report + gate: refuses evidence that cannot support a claim
+  scripts/seed.py            creates bench_orders and its seed row
+  load/ghz/*.json            the load shapes for the three gRPC scenarios
 ```
 
 ## Fairness is enforced, not promised
@@ -66,13 +68,39 @@ export BENCH_TAG="$(git rev-parse --short HEAD)"
 docker compose -f benchmarks/polyglot/compose.yml up -d
 ```
 
-Then `python3 benchmarks/polyglot/scripts/run-suite.py` (Task 5) runs each
-scenario, and `report.py` refuses to report a run whose correctness
-preconditions did not hold.
+Then:
 
-## Prerequisites not yet installed here
+```bash
+python3 benchmarks/polyglot/scripts/seed.py
+python3 benchmarks/polyglot/scripts/run-suite.py \
+    --runtime go --scenario order_query --repeat 5
+python3 benchmarks/polyglot/scripts/report.py benchmarks/polyglot/reports/<run-id>
+```
 
-Task 5 needs `k6` and `ghz`. Tasks 2–4 do not.
+`run-suite.py` runs the adapter's own test suite as the correctness gate, then
+five independent runs. `report.py` refuses to summarise a set that has fewer
+than five runs, mixed resource envelopes, a failed gate, a missing profile, a
+short warm-up, a dropped run, or a run whose requests all failed.
+
+Profiles are taken once per group, after the timed runs: JFR and pprof both
+cost throughput, and a run that is being timed must not also be profiled. The
+profile is copied into each run directory so the per-run gate stays honest.
+
+### What is not measured
+
+`mq_consume` has no throughput harness. The consumer's correctness is covered
+by both adapters' tests (one effect per event, redelivery, ACK failure,
+transient effect failure, concurrent redelivery), but the stack started above
+does not include the RocketMQ proxy, so there is no broker to drive. The
+scenario is reported as missing rather than approximated with a fake broker.
+
+## Prerequisites
+
+The load generator is `ghz`. It is not a repository dependency; install it with
+`go install github.com/bojand/ghz/cmd/ghz@v0.120.0` and put it on `PATH`.
+
+`k6` is not used: it has no RocketMQ extension, and the only scenario it could
+have driven is the one with no harness.
 
 The Java adapter targets Java 21 (virtual threads). Any JDK can run the Gradle
 wrapper — `settings.gradle.kts` registers the foojay toolchain resolver, so a 21

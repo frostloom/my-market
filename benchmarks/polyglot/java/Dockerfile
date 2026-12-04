@@ -25,5 +25,16 @@ RUN ./gradlew --no-daemon :java:installDist
 FROM docker.m.daocloud.io/library/eclipse-temurin:21-jre
 WORKDIR /bench
 COPY --from=build /src/java/build/install/java /bench
+COPY java/entrypoint.sh /bench/entrypoint.sh
+RUN chmod +x /bench/entrypoint.sh
 EXPOSE 9090
-ENTRYPOINT ["/bench/bin/java"]
+# JFR is NOT enabled here. Even the default preset measurably lowers
+# throughput, and a run that is being timed must not also be profiled — the
+# number would describe the profiler, not the adapter. run-suite.py takes the
+# profile in a separate, untimed pass with JFR_ENABLE=1.
+#
+# JAVA_OPTS is used rather than argv because /bench/bin/java is Gradle's
+# launcher script and swallows leading -X/-D arguments instead of passing them
+# to the JVM.
+ENV JFR_ENABLE=0
+ENTRYPOINT ["/bench/entrypoint.sh"]

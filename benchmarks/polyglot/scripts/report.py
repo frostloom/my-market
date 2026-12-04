@@ -59,8 +59,11 @@ def _read_run(run_dir):
 
 def build(root):
     """Reads every run under root and returns the gated summary."""
+    # A run directory is one that holds meta.json, wherever it sits. run-suite.py
+    # nests them as <root>/<runtime>-<scenario>/run-N, but the report also accepts
+    # a flat directory of run-N so a hand-assembled set works the same way.
     run_dirs = sorted(
-        d for d in glob.glob(os.path.join(root, "*")) if os.path.isdir(d)
+        os.path.dirname(p) for p in glob.glob(os.path.join(root, "**", "meta.json"), recursive=True)
     )
     if not run_dirs:
         raise ReportError(f"{root}: no runs")
@@ -96,6 +99,18 @@ def build(root):
             raise ReportError(
                 f"{run['dir']}: correctness gate failed ({', '.join(failed) or 'no detail'})"
             )
+        # The adapter's own tests prove the code is right; this proves the load
+        # actually reached it. A run whose requests all errored has a latency
+        # distribution of zeros and a throughput of nothing — it must not be
+        # averaged in as if it measured anything.
+        load = run["load"]
+        if load.get("errors", 0) >= load.get("requests", 0):
+            raise ReportError(
+                f"{run['dir']}: every request failed "
+                f"({load.get('errors')}/{load.get('requests')}), no measurement"
+            )
+        if load.get("requests", 0) == 0:
+            raise ReportError(f"{run['dir']}: zero requests recorded")
 
     # Every run needs a profile, or the number it produced cannot be explained.
     for run in runs:
@@ -138,6 +153,12 @@ def _summarise(runtime, scenario, members):
     tputs = sorted(r["load"]["throughput"] for r in members)
     cpu = [s["cpu_percent"] for r in members for s in r["stats"]["samples"]]
     mem = [s["mem_bytes"] for r in members for s in r["stats"]["samples"]]
+    # A group with no resource sample cannot report resource cost. Saying so is
+    # better than a median of an empty list, which is an exception, not a number.
+    if not cpu or not mem:
+        raise ReportError(
+            f"{runtime}/{scenario}: no docker-stats samples; resource cost unknown"
+        )
     return {
         "runtime": runtime,
         "scenario": scenario,

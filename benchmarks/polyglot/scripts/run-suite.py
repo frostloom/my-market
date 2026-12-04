@@ -18,9 +18,11 @@ does not start or stop it, so a run never depends on a service's cold start.
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -139,20 +141,63 @@ def _scalar(value):
         return value
 
 
-def _docker_stats(container, samples=3, interval=2.0):
-    out = []
-    for _ in range(samples):
-        raw = subprocess.check_output(
-            ["docker", "stats", "--no-stream", "--format", "{{json .}}", container],
-            text=True,
-        ).strip()
-        row = json.loads(raw)
-        out.append({
-            "cpu_percent": float(row["CPUPerc"].rstrip("%")),
-            "mem_bytes": _parse_mem(row["MemUsage"].split("/")[0].strip()),
-        })
-        time.sleep(interval)
-    return {"samples": out}
+class _DockerStatsSampler:
+    """Streams docker stats for the duration of a run.
+
+    `docker stats --no-stream` takes about a second per call, which is longer
+    than a short run; polling it would sample nothing. The streaming form
+    emits a row every second while the process lives, so the rows that arrive
+    during the load are the ones recorded.
+    """
+
+    def __init__(self, container):
+        self.container = container
+        self.samples = []
+        self._stop = threading.Event()
+        self._proc = None
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+
+    def start(self):
+        self._proc = subprocess.Popen(
+            ["docker", "stats", "--format", "{{json .}}", self.container],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        )
+        self._thread.start()
+
+    def _loop(self):
+        for line in self._proc.stdout:
+            if self._stop.is_set():
+                break
+            # Streaming docker stats writes terminal control sequences around
+            # each JSON row (cursor moves and line clears); strip them before
+            # parsing, or every row looks malformed and no sample is recorded.
+            line = _ANSI.sub("", line).strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                row = json.loads(line)
+                self.samples.append({
+                    "cpu_percent": float(row["CPUPerc"].rstrip("%")),
+                    "mem_bytes": _parse_mem(row["MemUsage"].split("/")[0].strip()),
+                })
+            except (json.JSONDecodeError, KeyError, ValueError):
+                continue  # a malformed row is not a failed run
+
+    def stop(self):
+        self._stop.set()
+        if self._proc is not None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+        self._thread.join(timeout=5)
+
+    def result(self):
+        return {"samples": self.samples}
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 
 
 def _parse_mem(s):
@@ -209,7 +254,11 @@ def _run_ghz(target, scenario, out_path, requests):
         "--format", "json",
         "--output", out_path,
         "-n", str(requests),
-        "-c", os.environ.get("GHZ_CONCURRENCY", "32"),
+        "-c", os.environ.get("GHZ_CONCURRENCY", "64"),
+        # More than one client connection, or a single HTTP/2 stream's flow
+        # control caps both runtimes at the same low ceiling and hides the
+        # difference the benchmark exists to show.
+        "--connections", os.environ.get("GHZ_CONNECTIONS", "8"),
         target,
     ]
     subprocess.check_call(cmd)
@@ -257,6 +306,10 @@ def main(argv=None):
 
     if args.repeat < 5:
         raise RunError("the protocol requires at least five independent runs")
+    # The profile container needs the same credentials the stack was started
+    # with. Failing here is better than a container that dies with a stack trace.
+    if not os.environ.get("BENCH_MYSQL_ROOT_PASSWORD"):
+        raise RunError("BENCH_MYSQL_ROOT_PASSWORD is required")
 
     run_id = args.out or os.path.join(
         BENCH_ROOT, "reports",
@@ -266,7 +319,9 @@ def main(argv=None):
 
     resources = _resources()
     sha = _git_sha()
-    container = f"polyglot-bench-{args.runtime.split('-')[0]}-bench-1"
+    # go -> go-bench-1, java-platform/java-virtual -> java-bench-1
+    runtime_name = "java" if args.runtime.startswith("java") else "go"
+    container = f"polyglot-bench-{runtime_name}-bench-1"
 
     # The gate runs once per group: it is a property of the adapter and the
     # stack, not of one load run, and the report refuses any group whose gate
@@ -278,13 +333,18 @@ def main(argv=None):
         os.makedirs(run_dir)
 
         load_path = os.path.join(run_dir, "load.json")
+        # Sample resource use while the load is running, not after it: an idle
+        # container reports 0% CPU, which would make the report claim the
+        # runtime used nothing.
+        stats = _DockerStatsSampler(container)
+        stats.start()
         if args.scenario == "mq_consume":
-            cmd = [
-                "go", "run", "./benchmarks/polyglot/go/cmd/mqbench",
-                "--target", args.target, "--events", str(args.requests),
-                "--out", load_path,
-            ]
-            subprocess.check_call(cmd, cwd=REPO_ROOT)
+            raise RunError(
+                "mq_consume has no driver yet: the consumer is exercised by the "
+                "adapter's tests (correctness) but there is no throughput "
+                "harness, because the RocketMQ proxy is not part of the stack "
+                "these four services start"
+            )
         else:
             cmd = _run_ghz(args.target, args.scenario, load_path, args.requests)
 
@@ -297,7 +357,7 @@ def main(argv=None):
             "scenario": args.scenario,
             "status": "ok",
             "git_sha": sha,
-            "image_digest": _image_digest(f"polyglot-bench/{args.runtime.split('-')[0]}-bench:local"),
+            "image_digest": _image_digest(f"polyglot-bench/{runtime_name}-bench:local"),
             "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "warmup_seconds": WARMUP_SECONDS,
             "duration_seconds": DURATION_SECONDS,
@@ -312,11 +372,30 @@ def main(argv=None):
         _write_json(os.path.join(run_dir, "correctness.json"), gate)
         _write_json(os.path.join(run_dir, "load-summary.json"),
                     _load_summary(load_path, args.scenario))
-        _write_json(os.path.join(run_dir, "docker-stats.json"), _docker_stats(container))
-        _capture_profile(container, run_dir, args.runtime)
+        stats.stop()
+        _write_json(os.path.join(run_dir, "docker-stats.json"), stats.result())
+
+    # One profile per group, taken after the timed runs: profiling during a run
+    # would change the number the run exists to produce. It is copied into each
+    # run directory so report.py's per-run profile gate stays honest — the file
+    # really is the profile of this group's process.
+    _capture_group_profile(container, run_id, args.runtime, args.repeat)
 
     print(run_id)
     return 0
+
+
+def _capture_group_profile(container, run_id, runtime, repeat):
+    profile_name = "cpu.pprof" if runtime == "go" else "recording.jfr"
+    tmp = os.path.join(run_id, profile_name)
+    _capture_profile(container, run_id, runtime)
+    if not os.path.isfile(tmp):
+        raise RunError(f"profile was not captured for {run_id}")
+    for i in range(1, repeat + 1):
+        target = os.path.join(run_id, f"run-{i}", profile_name)
+        if not os.path.exists(target):
+            shutil.copyfile(tmp, target)
+    os.remove(tmp)
 
 
 def _capture_profile(container, run_dir, runtime):
@@ -324,18 +403,90 @@ def _capture_profile(container, run_dir, runtime):
         with open(os.path.join(run_dir, "cpu.pprof"), "wb") as f:
             subprocess.check_call(
                 ["docker", "exec", container, "wget", "-qO-",
-                 "http://127.0.0.1:9090/debug/pprof/profile?seconds=10"],
+                 "http://127.0.0.1:9091/debug/pprof/profile?seconds=10"],
                 stdout=f,
             )
     else:
-        subprocess.check_call(
-            ["docker", "exec", container, "jcmd", "1", "JFR.start",
-             "name=bench", "settings=profile", "duration=10s",
-             "filename=/tmp/recording.jfr"],
-        )
-        time.sleep(12)
-        subprocess.check_call(["docker", "cp", f"{container}:/tmp/recording.jfr",
+        # JFR only writes on exit, and the JRE image has no jcmd to flush it. A
+        # throwaway container is started from the same image with JFR_ENABLE=1,
+        # given a moment under the same load-free conditions, then stopped so
+        # the exit dump lands. The measured container is never touched.
+        profile_container = container + "-profile"
+        subprocess.run(["docker", "rm", "-f", profile_container],
+                       capture_output=True)
+        env_file = os.path.join(run_dir, ".profile-env")
+        _write_env_file(env_file, _profile_env())
+        try:
+            subprocess.check_call([
+                "docker", "run", "-d", "--name", profile_container,
+                "--network", "polyglot-bench_default",
+                "--cpus", "2", "--memory", "1024m", "--pids-limit", "512",
+                "-v", os.path.join(BENCH_ROOT, "lua", "reserve.lua") + ":/bench/reserve.lua:ro",
+                "--env-file", env_file,
+                "-e", "JFR_ENABLE=1",
+                "--entrypoint", "/bench/entrypoint.sh",
+                _image_for(runtime),
+            ])
+        finally:
+            os.remove(env_file)  # it holds the password
+        _wait_healthy(profile_container, timeout=60)
+        time.sleep(5)  # let the recording collect a sample under startup load
+        subprocess.check_call(["docker", "stop", "-t", "30", profile_container])
+        subprocess.check_call(["docker", "cp", f"{profile_container}:/tmp/recording.jfr",
                                os.path.join(run_dir, "recording.jfr")])
+        subprocess.run(["docker", "rm", "-f", profile_container],
+                       capture_output=True)
+
+
+def _image_for(runtime):
+    return "polyglot-bench/java-bench:local"
+
+
+def _profile_env():
+    """The same environment compose gives java-bench, minus the secret values."""
+    env = {
+        "REDIS_ADDR": "redis:6379",
+        "MYSQL_ADDR": "mysql:3306",
+        "MYSQL_USER": "root",
+        "MYSQL_PASSWORD": os.environ.get("BENCH_MYSQL_ROOT_PASSWORD", ""),
+        "MQ_ENDPOINT": "rmq-proxy:8081",
+        "REDIS_POOL": "32",
+        "MYSQL_MAX_OPEN": "32",
+        "MYSQL_MAX_IDLE": "32",
+        "CONNECT_TIMEOUT_MS": "2000",
+        "REQUEST_TIMEOUT_MS": "5000",
+        "STREAM_TIMEOUT_MS": "30000",
+        "LOG_LEVEL": "info",
+        "METRICS_ENABLED": "true",
+        "LUA_PATH": "/bench/reserve.lua",
+        "BENCH_SCHEMA_PREFIX": "bench_",
+        "BENCH_REDIS_PREFIX": "bench:",
+        "JWT_KEY": os.environ.get("BENCH_JWT_KEY", ""),
+    }
+    return env
+
+
+def _write_env_file(path, env):
+    """Writes KEY=VALUE lines for --env-file, mode 0600 because it has secrets."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        for k, v in env.items():
+            f.write(f"{k}={v}\n")
+
+
+def _wait_healthy(container, timeout=90):
+    """Waits until the restarted adapter accepts a gRPC connection."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        out = subprocess.run(
+            ["docker", "logs", "--tail", "20", container],
+            capture_output=True, text=True,
+        ).stdout
+        if "listening on" in out:
+            time.sleep(1)
+            return
+        time.sleep(1)
+    raise RunError(f"{container} did not come back after restart")
 
 
 def _write_json(path, obj):

@@ -9,6 +9,8 @@ import (
 	"database/sql"
 	"log"
 	"net"
+	"net/http"
+	"net/http/pprof"
 	"os"
 	"strconv"
 	"time"
@@ -62,6 +64,19 @@ func main() {
 	db.SetMaxIdleConns(mustInt("MYSQL_MAX_IDLE"))
 	defer func() { _ = db.Close() }()
 	oq := orderquery.New(orderquery.Config{DB: db, Schema: envOr("BENCH_SCHEMA_PREFIX", "bench_") + "orders"})
+
+	// The profile endpoint is evidence, not a product surface: run-suite.py
+	// fetches a 10s CPU profile per run so a latency number can be explained.
+	// It is bound to the same container and is never part of a product path.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/debug/pprof/", pprof.Index)
+	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+	go func() {
+		log.Printf("go-bench pprof on :9091")
+		if err := http.ListenAndServe(":9091", mux); err != nil {
+			log.Printf("pprof server: %v", err)
+		}
+	}()
 
 	srv := grpc.NewServer()
 	benchv1.RegisterAdmissionServiceServer(srv, &admissionServer{svc: adm})

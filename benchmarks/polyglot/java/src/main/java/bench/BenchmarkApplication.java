@@ -120,11 +120,30 @@ public final class BenchmarkApplication {
         log.info("java-bench listening on :{}", port);
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            server.shutdown();
-            rpcExecutor.shutdownNow();
-            mysql.close();
-            redisPooled.close();
-            redisClient.shutdown();
+            // Order matters for a clean exit: the gRPC server first so no RPC
+            // is mid-flight, then the executors, then the clients. An exception
+            // in a shutdown hook aborts the remaining hooks, including JFR's
+            // exit dump, so each step is isolated.
+            try {
+                server.shutdown();
+            } catch (RuntimeException ignored) {
+            }
+            try {
+                rpcExecutor.shutdownNow();
+            } catch (RuntimeException ignored) {
+            }
+            try {
+                mysql.close();
+            } catch (RuntimeException ignored) {
+            }
+            try {
+                redisPooled.close();
+            } catch (Exception ignored) {
+            }
+            try {
+                redisClient.shutdown();
+            } catch (RuntimeException ignored) {
+            }
         }));
         server.awaitTermination();
     }
