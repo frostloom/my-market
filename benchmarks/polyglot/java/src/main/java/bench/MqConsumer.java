@@ -62,6 +62,12 @@ public final class MqConsumer {
         }
         Exception result = null;
         for (Envelope env : batch) {
+            // The Go consumer checks its context before every message; this is
+            // the same check. Without it a cancelled consumer would keep
+            // applying effects the Go one leaves alone.
+            if (Thread.currentThread().isInterrupted()) {
+                throw new InterruptedException("consumer cancelled");
+            }
             try {
                 if (!store.alreadyApplied(env.getEventId())) {
                     // No ACK if this throws: the message stays visible, and because

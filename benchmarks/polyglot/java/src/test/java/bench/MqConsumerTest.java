@@ -172,6 +172,31 @@ class MqConsumerTest {
     }
 
     /**
+     * The Go consumer checks its context before every message and stops the
+     * batch on cancellation. The Java side must do the same, or a cancelled
+     * consumer would keep applying effects the Go one would have left alone —
+     * the two runtimes would not be comparable under shutdown.
+     */
+    @Test
+    void stopsBatchWhenInterrupted() throws Exception {
+        FakeBroker broker = new FakeBroker();
+        broker.pending.add(envelope("e1"));
+        broker.pending.add(envelope("e2"));
+        broker.pending.add(envelope("e3"));
+        MemStore store = new MemStore();
+        MqConsumer c = new MqConsumer(broker, store);
+        // Deliver the batch, then cancel before the consumer looks at it.
+        Thread.currentThread().interrupt();
+        try {
+            assertThrows(InterruptedException.class, c::runOnce);
+            assertEquals(0, store.appliedCount("e1"), "applied a message after cancellation");
+            assertTrue(broker.acked.isEmpty(), "acked after cancellation");
+        } finally {
+            Thread.interrupted();  // clear the flag for the next test
+        }
+    }
+
+    /**
      * Eight consumers race on the same message. The store's idempotency, not the
      * consumer's lock, is what keeps the effect at one — the real adapter relies
      * on a unique key, and this is the shape of the race it must absorb.
