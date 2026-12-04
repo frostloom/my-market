@@ -1,0 +1,114 @@
+# Isolated benchmark environment. Its own project name, its own volumes, its own
+# schema prefix and its own RocketMQ topics/groups — nothing here can reach the
+# product stack or its data. The contract test asserts these names stay disjoint
+# from every product name.
+#
+# Every service carries the same ownership label so scripts/assert-owned.sh can
+# refuse to clean up anything it did not create.
+name: polyglot-bench
+
+x-owned: &owned
+  labels:
+    bench.owner: polyglot-bench
+
+x-common-env: &common-env
+  REDIS_ADDR: redis:6379
+  MYSQL_ADDR: mysql:3306
+  MQ_ENDPOINT: rmq-proxy:8081
+  REDIS_POOL: "32"
+  MYSQL_MAX_OPEN: "32"
+  MYSQL_MAX_IDLE: "32"
+  CONNECT_TIMEOUT_MS: "2000"
+  REQUEST_TIMEOUT_MS: "5000"
+  STREAM_TIMEOUT_MS: "30000"
+  LOG_LEVEL: info
+  METRICS_ENABLED: "true"
+  LUA_PATH: /bench/reserve.lua
+  BENCH_PROJECT: polyglot-bench
+  BENCH_SCHEMA_PREFIX: bench_
+  BENCH_REDIS_PREFIX: "bench:"
+  BENCH_TOPIC: bench_reserve_v1
+  BENCH_GROUP: bench_consumer_v1
+
+services:
+  redis:
+    <<: *owned
+    image: docker.m.daocloud.io/library/redis:7-alpine
+    command: [redis-server, --appendonly, "no"]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  mysql:
+    <<: *owned
+    image: docker.m.daocloud.io/library/mysql:8.0.40
+    environment:
+      MYSQL_ROOT_PASSWORD: ${BENCH_MYSQL_ROOT_PASSWORD:?benchmark password required}
+    healthcheck:
+      test: [CMD-SHELL, 'MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysql -uroot -N -e "SELECT 1"']
+      interval: 3s
+      timeout: 3s
+      retries: 60
+
+  rmq-namesrv:
+    <<: *owned
+    image: my-market-r4-verify/rocketmq:5.5.1-arm64-task1
+    command: [namesrv]
+    healthcheck:
+      test: [CMD-SHELL, 'bash -c "exec 3<>/dev/tcp/127.0.0.1/9876"']
+      interval: 3s
+      timeout: 2s
+      retries: 40
+
+  rmq-broker:
+    <<: *owned
+    image: my-market-r4-verify/rocketmq:5.5.1-arm64-task1
+    command: [broker]
+    depends_on:
+      rmq-namesrv: {condition: service_healthy}
+
+  rmq-proxy:
+    <<: *owned
+    image: my-market-r4-verify/rocketmq:5.5.1-arm64-task1
+    command: [proxy]
+    depends_on:
+      rmq-broker: {condition: service_healthy}
+
+  # The two runtimes. Same limits, same environment, same single Lua mount.
+  go-bench:
+    <<: *owned
+    build:
+      context: ./go
+      dockerfile: Dockerfile
+    image: polyglot-bench/go-bench:${BENCH_TAG:-local}
+    cpus: 2
+    mem_limit: 1024m
+    pids_limit: 512
+    environment:
+      <<: *common-env
+      JWT_KEY: ${BENCH_JWT_KEY:?benchmark JWT key required}
+    volumes:
+      - ./lua/reserve.lua:/bench/reserve.lua:ro
+    depends_on:
+      redis: {condition: service_healthy}
+      mysql: {condition: service_healthy}
+
+  java-bench:
+    <<: *owned
+    build:
+      context: ./java
+      dockerfile: Dockerfile
+    image: polyglot-bench/java-bench:${BENCH_TAG:-local}
+    cpus: 2
+    mem_limit: 1024m
+    pids_limit: 512
+    environment:
+      <<: *common-env
+      JWT_KEY: ${BENCH_JWT_KEY:?benchmark JWT key required}
+    volumes:
+      - ./lua/reserve.lua:/bench/reserve.lua:ro
+    depends_on:
+      redis: {condition: service_healthy}
+      mysql: {condition: service_healthy}
