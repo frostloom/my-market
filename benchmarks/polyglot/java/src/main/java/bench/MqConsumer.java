@@ -4,13 +4,16 @@ import bench.v1.Envelope;
 import java.util.List;
 
 /**
- * The mq_consume scenario: pull a batch, claim each event id in a dedup store,
- * apply the effect, then ACK. The order matters — an event is ACKed only after
- * its effect committed, and a redelivery of an event that already committed is
- * a no-op.
+ * The mq_consume scenario: read whether an event already committed, apply the
+ * effect, then ACK. The order matters — an event is ACKed only after its effect
+ * committed, and a redelivery of an event that already committed is a no-op.
  *
- * <p>Mirrors the Go adapter's {@code mq.Consumer} exactly: same claim/apply/ACK
- * order, same treatment of a failed claim, effect or ACK.
+ * <p>Mirrors the Go adapter's {@code mq.Consumer} exactly. The dedup is
+ * deliberately not a separate claim step: a claim written before the effect and
+ * surviving a failed effect makes the redelivery skip the effect, silently
+ * losing the event. The store reports what committed, and the effect writes its
+ * own record in the same transaction as the business change, so "applied" and
+ * "recorded" cannot disagree.
  */
 public final class MqConsumer {
 
@@ -21,35 +24,34 @@ public final class MqConsumer {
         void ack(Envelope env) throws Exception;
     }
 
-    /** The business action. Idempotent on its own, but the dedup keeps it from being called twice. */
-    public interface Effect {
-        void apply(Envelope env) throws Exception;
-    }
+    /**
+     * Answers whether an event's effect already committed, and applies the
+     * effect. One implementation backs both — the real one with a unique key on
+     * event_id written in the effect's own transaction.
+     */
+    public interface Store {
+        boolean alreadyApplied(String eventId) throws Exception;
 
-    /** MarkIfNew returns true the first time an id is seen and false thereafter. */
-    public interface Dedup {
-        boolean markIfNew(String eventId) throws Exception;
+        void apply(Envelope env) throws Exception;
     }
 
     private static final int BATCH_SIZE = 16;
 
     private final Broker broker;
-    private final Dedup dedup;
-    private final Effect effect;
+    private final Store store;
 
-    public MqConsumer(Broker broker, Dedup dedup, Effect effect) {
+    public MqConsumer(Broker broker, Store store) {
         this.broker = broker;
-        this.dedup = dedup;
-        this.effect = effect;
+        this.store = store;
     }
 
     /**
-     * Processes one bounded batch. Returns the first error encountered and
-     * leaves every message whose effect did not commit unACKed, so the broker
+     * Processes one bounded batch. Throws the first error encountered and leaves
+     * every message whose effect did not commit unACKed, so the broker
      * redelivers it.
      *
      * <p>{@code synchronized} mirrors the Go consumer's per-consumer mutex: one
-     * batch at a time keeps the claim/effect/ACK ordering visible. Under virtual
+     * batch at a time keeps the check/effect/ACK ordering visible. Under virtual
      * threads this pins the carrier for the duration of a batch, which is the
      * behaviour the benchmark is measuring, not an accident.
      */
@@ -61,15 +63,13 @@ public final class MqConsumer {
         Exception result = null;
         for (Envelope env : batch) {
             try {
-                boolean fresh = dedup.markIfNew(env.getEventId());
-                if (fresh) {
-                    effect.apply(env);
+                if (!store.alreadyApplied(env.getEventId())) {
+                    // No ACK if this throws: the message stays visible, and because
+                    // nothing recorded the event, the retry applies it.
+                    store.apply(env);
                 }
                 broker.ack(env);
             } catch (Exception e) {
-                // Either the claim, the effect or the ACK failed. In every case the
-                // message is left unACKed (the ack call itself threw) or the effect
-                // did not commit; report the failure so the loop retries.
                 if (result == null) {
                     result = e;
                 } else {

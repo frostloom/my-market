@@ -30,6 +30,7 @@ dependencies {
     implementation(libs.protobuf.java)
     compileOnly(libs.javax.annotation)
     implementation(libs.lettuce)
+    implementation(libs.commons.pool2)
     implementation(libs.mysql) {
         // mysql-connector-j pulls protobuf-java 4.x for its X DevAPI, which
         // conflicts with the 3.25.x runtime grpc 1.68.1 is built against. The
@@ -38,6 +39,7 @@ dependencies {
     }
     implementation(libs.kafka)
     implementation(libs.logback)
+    implementation(libs.hikari)
     testImplementation(libs.junit.jupiter)
 }
 

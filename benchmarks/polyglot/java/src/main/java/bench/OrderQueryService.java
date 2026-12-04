@@ -6,21 +6,26 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import javax.sql.DataSource;
 
 /**
  * The order_query scenario: one point read by order number, tenant-scoped, with
  * no write path.
+ *
+ * <p>It borrows a connection per query from the pool rather than holding one,
+ * so the Java side runs against the same MYSQL_MAX_OPEN concurrency the Go
+ * side gets from its pool.
  *
  * <p>The schema is a separate field rather than part of the DSN so the service
  * can assert it carries the benchmark prefix before issuing a query.
  */
 public final class OrderQueryService {
 
-    private final Connection conn;
+    private final DataSource pool;
     private final String schema;
 
-    public OrderQueryService(Connection conn, String schema) {
-        this.conn = conn;
+    public OrderQueryService(DataSource pool, String schema) {
+        this.pool = pool;
         this.schema = schema;
     }
 
@@ -34,7 +39,8 @@ public final class OrderQueryService {
         }
         String query = "SELECT order_no, tenant_id, status, amount_cent, created_at_ms FROM `"
                 + schema + "`.bench_orders WHERE order_no = ? AND tenant_id = ?";
-        try (PreparedStatement ps = conn.prepareStatement(query)) {
+        try (Connection conn = pool.getConnection();
+             PreparedStatement ps = conn.prepareStatement(query)) {
             ps.setString(1, req.getOrderNo());
             ps.setLong(2, req.getTenantId());
             try (ResultSet rs = ps.executeQuery()) {

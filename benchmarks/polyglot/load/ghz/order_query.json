@@ -1,0 +1,9 @@
+{
+  "proto": "../../../contract/benchmark.proto",
+  "call": "bench.v1.OrderQueryService.GetOrder",
+  "format": "json",
+  "data": {
+    "order_no": "B0000001",
+    "tenant_id": "7001"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "proto": "../../../contract/benchmark.proto",
+  "call": "bench.v1.AdmissionService.Reserve",
+  "format": "json",
+  "data": {
+    "request_id": "run-{{.RequestNumber}}",
+    "activity_id": "1",
+    "tenant_id": "1{{.RequestNumber}}"
+  }
+}

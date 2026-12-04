@@ -1,7 +1,6 @@
 package bench;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -10,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -18,27 +18,34 @@ import org.junit.jupiter.api.Test;
  * so the test controls delivery and ACK outcomes; the invariant under test is
  * the consumer's, not the broker's.
  *
- * <p>Unlike the Redis and MySQL tests these need no external service, so they
- * run unconditionally. They are also parameterised over the thread model: a
- * virtual-thread consumer that blocks on a lock behaves differently from a
- * platform-thread one, and the benchmark's mq_consume scenario runs both.
+ * <p>These mirror the Go adapter's tests case for case, including the transient
+ * effect failure: a claim-then-apply design loses that event, so both runtimes
+ * use apply-then-ack with the effect writing its own record.
  */
 class MqConsumerTest {
 
-    /** Hands out messages in order and records ACK calls. */
+    /**
+     * Hands out messages in order and records ACK calls. It models the broker's
+     * visibility timeout: a message received and not ACKed returns to the queue,
+     * which is what makes a failed effect recoverable.
+     */
     static final class FakeBroker implements MqConsumer.Broker {
         final List<Envelope> pending = new ArrayList<>();
+        final List<Envelope> inFlight = new ArrayList<>();
         final List<String> acked = new ArrayList<>();
         int ackFail;
 
         @Override
         public synchronized List<Envelope> receive(int max) {
+            pending.addAll(inFlight);
+            inFlight.clear();
             if (pending.isEmpty()) {
                 return List.of();
             }
             int n = Math.min(max, pending.size());
             List<Envelope> out = new ArrayList<>(pending.subList(0, n));
             pending.subList(0, n).clear();
+            inFlight.addAll(out);
             return out;
         }
 
@@ -47,33 +54,39 @@ class MqConsumerTest {
             if (ackFail > 0) {
                 ackFail--;
                 // An ACK failure means the message stays visible and is redelivered.
-                pending.add(env);
                 throw new Exception("ack failed");
             }
+            inFlight.removeIf(e -> e.getEventId().equals(env.getEventId()));
             acked.add(env.getEventId());
         }
     }
 
-    /** MarkIfNew returns true exactly once per event id. */
-    static final class MemDedup implements MqConsumer.Dedup {
-        private final java.util.Set<String> seen = new java.util.HashSet<>();
-
-        @Override
-        public synchronized boolean markIfNew(String eventId) {
-            return seen.add(eventId);
-        }
-    }
-
-    /** Records one application per event id and detects a duplicate effect. */
-    static final class CountingEffect implements MqConsumer.Effect {
+    /**
+     * Both halves of the real store: AlreadyApplied reads what committed, and
+     * Apply records it in the same step. One implementation backs both, so they
+     * cannot disagree.
+     */
+    static final class MemStore implements MqConsumer.Store {
+        private final java.util.Set<String> applied = new java.util.HashSet<>();
         private final java.util.Map<String, Integer> counts = new java.util.HashMap<>();
+        int failNext;
 
         @Override
-        public synchronized void apply(Envelope env) {
+        public synchronized boolean alreadyApplied(String eventId) {
+            return applied.contains(eventId);
+        }
+
+        @Override
+        public synchronized void apply(Envelope env) throws Exception {
+            if (failNext > 0) {
+                failNext--;
+                throw new Exception("apply failed");
+            }
+            applied.add(env.getEventId());
             counts.merge(env.getEventId(), 1, Integer::sum);
         }
 
-        synchronized int applied(String id) {
+        synchronized int appliedCount(String id) {
             return counts.getOrDefault(id, 0);
         }
     }
@@ -93,34 +106,47 @@ class MqConsumerTest {
         FakeBroker broker = new FakeBroker();
         broker.pending.add(envelope("e1"));
         broker.pending.add(envelope("e2"));
-        CountingEffect effect = new CountingEffect();
-        MqConsumer c = new MqConsumer(broker, new MemDedup(), effect);
+        MemStore store = new MemStore();
+        new MqConsumer(broker, store).runOnce();
 
-        c.runOnce();
-
-        assertEquals(1, effect.applied("e1"));
-        assertEquals(1, effect.applied("e2"));
+        assertEquals(1, store.appliedCount("e1"));
+        assertEquals(1, store.appliedCount("e2"));
         assertEquals(List.of("e1", "e2"), broker.acked);
     }
 
-    /**
-     * One ACK failure: the message is redelivered, and the second pass must not
-     * apply a second effect.
-     */
+    /** One ACK failure: the message is redelivered and still applies one effect. */
     @Test
     void redeliveryIsStillOneEffect() throws Exception {
         FakeBroker broker = new FakeBroker();
         broker.pending.add(envelope("e1"));
         broker.ackFail = 1;
-        CountingEffect effect = new CountingEffect();
-        MqConsumer c = new MqConsumer(broker, new MemDedup(), effect);
+        MemStore store = new MemStore();
+        MqConsumer c = new MqConsumer(broker, store);
 
-        // First pass: effect applied, ACK fails, message returns to the queue.
-        assertNotNull(assertThrows(Exception.class, c::runOnce), "RunOnce hid the ACK failure");
-        // Second pass: redelivery. The idempotent effect must not double-apply.
+        assertThrows(Exception.class, c::runOnce);
         c.runOnce();
 
-        assertEquals(1, effect.applied("e1"));
+        assertEquals(1, store.appliedCount("e1"));
+        assertEquals(List.of("e1"), broker.acked);
+    }
+
+    /**
+     * The case a claim-then-apply design gets wrong: the effect fails, the
+     * message is redelivered, and the event must still be applied.
+     */
+    @Test
+    void retriesEffectAfterTransientFailure() throws Exception {
+        FakeBroker broker = new FakeBroker();
+        broker.pending.add(envelope("e1"));
+        MemStore store = new MemStore();
+        store.failNext = 1;
+        MqConsumer c = new MqConsumer(broker, store);
+
+        assertThrows(Exception.class, c::runOnce);
+        assertTrue(broker.acked.isEmpty(), "acked after a failed effect");
+
+        c.runOnce();
+        assertEquals(1, store.appliedCount("e1"));
         assertEquals(List.of("e1"), broker.acked);
     }
 
@@ -129,29 +155,45 @@ class MqConsumerTest {
     void doesNotAckBeforeEffect() {
         FakeBroker broker = new FakeBroker();
         broker.pending.add(envelope("e1"));
-        MqConsumer c = new MqConsumer(broker, new MemDedup(), env -> {
-            throw new Exception("effect failed");
+        MqConsumer c = new MqConsumer(broker, new MqConsumer.Store() {
+            @Override
+            public boolean alreadyApplied(String eventId) {
+                return false;
+            }
+
+            @Override
+            public void apply(Envelope env) throws Exception {
+                throw new Exception("effect failed");
+            }
         });
 
         assertThrows(Exception.class, c::runOnce);
         assertTrue(broker.acked.isEmpty(), "acked before the effect committed");
     }
 
-    /** The same batch, driven from a virtual thread, keeps the invariant. */
+    /**
+     * Eight consumers race on the same message. The store's idempotency, not the
+     * consumer's lock, is what keeps the effect at one — the real adapter relies
+     * on a unique key, and this is the shape of the race it must absorb.
+     */
     @Test
-    void virtualThreadConsumerKeepsInvariant() throws Exception {
-        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            pool.submit(() -> {
-                FakeBroker broker = new FakeBroker();
-                broker.pending.add(envelope("v1"));
-                broker.ackFail = 1;
-                CountingEffect effect = new CountingEffect();
-                MqConsumer c = new MqConsumer(broker, new MemDedup(), effect);
-                assertThrows(Exception.class, c::runOnce);
-                c.runOnce();
-                assertEquals(1, effect.applied("v1"));
-                return null;
-            }).get();
+    void survivesConcurrentRedelivery() throws Exception {
+        FakeBroker broker = new FakeBroker();
+        broker.pending.add(envelope("e1"));
+        MemStore store = new MemStore();
+        AtomicInteger errors = new AtomicInteger();
+        try (ExecutorService pool = Executors.newFixedThreadPool(8)) {
+            for (int i = 0; i < 8; i++) {
+                pool.submit(() -> {
+                    try {
+                        new MqConsumer(broker, store).runOnce();
+                    } catch (Exception e) {
+                        errors.incrementAndGet();
+                    }
+                });
+            }
         }
+        assertEquals(1, store.appliedCount("e1"));
+        assertEquals(0, errors.get());
     }
 }

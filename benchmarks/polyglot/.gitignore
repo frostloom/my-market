@@ -4,3 +4,7 @@
 .gradle/
 build/
 */build/
+
+# Raw benchmark runs. The summary and conclusion are committed as documents;
+# the run directories are local evidence, not repository content.
+reports/

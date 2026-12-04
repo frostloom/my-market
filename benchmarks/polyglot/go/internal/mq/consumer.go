@@ -1,7 +1,13 @@
-// Package mq implements the mq_consume scenario: pull a batch, claim each event
-// id in a dedup store, apply the effect, then ACK. The order matters — an event
-// is ACKed only after its effect committed, and a redelivery of an event that
-// already committed is a no-op.
+// Package mq implements the mq_consume scenario: read whether an event already
+// committed, apply the effect, then ACK. The order matters — an event is ACKed
+// only after its effect committed, and a redelivery of an event that already
+// committed is a no-op.
+//
+// The dedup is deliberately NOT a separate claim step. A claim that is written
+// before the effect and survives a failed effect makes the redelivery skip the
+// effect, silently losing the event. Instead the store reports what committed,
+// and the effect writes its own record in the same transaction as the business
+// change — so "applied" and "recorded" cannot disagree.
 package mq
 
 import (
@@ -19,31 +25,24 @@ type Broker interface {
 	Ack(ctx context.Context, env *benchv1.Envelope) error
 }
 
-// Effect is the business action. It may be called more than once for the same
-// event only if a claim was lost after the effect committed, so it should also
-// be idempotent on its own; the Dedup store is what keeps the common redelivery
-// path from reaching it twice.
-type Effect interface {
+// Store answers whether an event's effect already committed, and applies the
+// effect. One implementation backs both — the real one with a unique key on
+// event_id written in the effect's own transaction — so AlreadyApplied can
+// never say "yes" for an effect that did not commit.
+type Store interface {
+	AlreadyApplied(ctx context.Context, eventID string) (bool, error)
 	Apply(ctx context.Context, env *benchv1.Envelope) error
 }
 
-// Dedup records that an event id has been applied. MarkIfNew returns true the
-// first time an id is seen and false thereafter. The real implementation is a
-// unique-key insert; the in-memory one is for tests.
-type Dedup interface {
-	MarkIfNew(ctx context.Context, eventID string) (bool, error)
-}
-
-// Consumer pulls, claims, applies, then ACKs.
+// Consumer reads, checks, applies, then ACKs.
 type Consumer struct {
 	broker Broker
-	dedup  Dedup
-	effect Effect
+	store  Store
 	mu     sync.Mutex
 }
 
-func NewConsumer(b Broker, d Dedup, e Effect) *Consumer {
-	return &Consumer{broker: b, dedup: d, effect: e}
+func NewConsumer(b Broker, s Store) *Consumer {
+	return &Consumer{broker: b, store: s}
 }
 
 const batchSize = 16
@@ -52,7 +51,7 @@ const batchSize = 16
 // and leaves every message whose effect did not commit unACKed, so the broker
 // redelivers it.
 func (c *Consumer) RunOnce(ctx context.Context) error {
-	// One batch at a time per consumer keeps the claim/effect/ACK ordering visible.
+	// One batch at a time per consumer keeps the check/effect/ACK ordering visible.
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -65,23 +64,24 @@ func (c *Consumer) RunOnce(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(result, err)
 		}
-		fresh, err := c.dedup.MarkIfNew(ctx, env.GetEventId())
+		applied, err := c.store.AlreadyApplied(ctx, env.GetEventId())
 		if err != nil {
 			// Cannot tell whether this event was applied, so do not ACK it.
 			result = errors.Join(result, err)
 			continue
 		}
-		if fresh {
-			if err := c.effect.Apply(ctx, env); err != nil {
-				// No ACK: the message stays visible for redelivery.
+		if !applied {
+			if err := c.store.Apply(ctx, env); err != nil {
+				// No ACK: the message stays visible for redelivery, and because
+				// nothing recorded the event, the retry applies it.
 				result = errors.Join(result, err)
 				continue
 			}
 		}
 		if err := c.broker.Ack(ctx, env); err != nil {
 			// The effect committed but the ACK did not. The redelivery is a no-op
-			// because the claim is already recorded; report the failure so the loop
-			// retries.
+			// because AlreadyApplied now reports true; report the failure so the
+			// loop retries.
 			result = errors.Join(result, err)
 		}
 	}

@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""Turns a directory of benchmark runs into a report, or refuses to.
+
+The gate is the point. A benchmark result is only honest when every run of a
+group used the same resources, passed its correctness preconditions, ran the
+required warm-up and length, kept its profile, and is still present. Any of
+those missing means there is no number worth reporting, and this script exits
+non-zero rather than printing a plausible-looking one.
+
+Usage:
+    python3 report.py <run-dir> [--output report.md]
+"""
+
+import argparse
+import glob
+import json
+import os
+import statistics
+import sys
+
+REQUIRED_RUNS = 5
+MIN_WARMUP_SECONDS = 120
+PROFILE_EXTENSIONS = (".pprof", ".jfr", ".prof")
+
+
+class ReportError(Exception):
+    """The evidence cannot support a conclusion."""
+
+
+def _load(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _read_run(run_dir):
+    meta_path = os.path.join(run_dir, "meta.json")
+    if not os.path.isfile(meta_path):
+        raise ReportError(f"{run_dir}: no meta.json")
+    # The summary is what run-suite.py normalises the tool's output into; the
+    # raw file (load.json) stays beside it as evidence but is not parsed here,
+    # because its shape belongs to whichever load generator produced it.
+    summary_path = os.path.join(run_dir, "load-summary.json")
+    if not os.path.isfile(summary_path):
+        raise ReportError(f"{run_dir}: no load-summary.json")
+    run = {
+        "dir": run_dir,
+        "meta": _load(meta_path),
+        "correctness": _load(os.path.join(run_dir, "correctness.json")),
+        "load": _load(summary_path),
+        "stats": _load(os.path.join(run_dir, "docker-stats.json")),
+    }
+    run["profiles"] = [
+        os.path.basename(p)
+        for p in glob.glob(os.path.join(run_dir, "*"))
+        if p.endswith(PROFILE_EXTENSIONS)
+    ]
+    return run
+
+
+def build(root):
+    """Reads every run under root and returns the gated summary."""
+    run_dirs = sorted(
+        d for d in glob.glob(os.path.join(root, "*")) if os.path.isdir(d)
+    )
+    if not run_dirs:
+        raise ReportError(f"{root}: no runs")
+
+    runs = [_read_run(d) for d in run_dirs]
+
+    # A run that errored, or that someone dropped, is still evidence. Refusing
+    # here is what stops "keep the four good ones" from becoming the method.
+    for run in runs:
+        status = run["meta"].get("status", "")
+        if status != "ok":
+            raise ReportError(
+                f"{run['dir']}: status is {status!r}"
+                + (f" ({run['meta'].get('drop_reason')})" if run["meta"].get("drop_reason") else "")
+            )
+
+    # Fairness: every run in the whole tree must share one resource envelope.
+    # Comparing a Go run with 1024 MB against a Java run with 512 MB is not a
+    # comparison, and the report has no way to repair it.
+    envelopes = {}
+    for run in runs:
+        key = json.dumps(run["meta"].get("resources"), sort_keys=True)
+        envelopes.setdefault(key, []).append(run["dir"])
+    if len(envelopes) > 1:
+        detail = "; ".join(f"{len(v)} run(s) e.g. {v[0]}" for v in envelopes.values())
+        raise ReportError(f"resource envelopes differ across runs: {detail}")
+
+    # Correctness before any performance number.
+    for run in runs:
+        corr = run["correctness"]
+        if not corr.get("passed"):
+            failed = [c["name"] for c in corr.get("checks", []) if not c.get("passed")]
+            raise ReportError(
+                f"{run['dir']}: correctness gate failed ({', '.join(failed) or 'no detail'})"
+            )
+
+    # Every run needs a profile, or the number it produced cannot be explained.
+    for run in runs:
+        if not run["profiles"]:
+            raise ReportError(f"{run['dir']}: no profile ({', '.join(PROFILE_EXTENSIONS)})")
+
+    # Warm-up and duration are part of the protocol, not a suggestion.
+    for run in runs:
+        warmup = run["meta"].get("warmup_seconds", 0)
+        if warmup < MIN_WARMUP_SECONDS:
+            raise ReportError(
+                f"{run['dir']}: warm-up {warmup}s is below the required {MIN_WARMUP_SECONDS}s"
+            )
+
+    # Group by (runtime, scenario) and require five independent runs each.
+    groups = {}
+    for run in runs:
+        key = (run["meta"]["runtime"], run["meta"]["scenario"])
+        groups.setdefault(key, []).append(run)
+
+    summaries = []
+    for (runtime, scenario), members in sorted(groups.items()):
+        if len(members) < REQUIRED_RUNS:
+            raise ReportError(
+                f"{runtime}/{scenario}: {len(members)} run(s); the protocol requires "
+                f"five independent runs"
+            )
+        summaries.append(_summarise(runtime, scenario, members))
+
+    return {
+        "root": root,
+        "run_count": len(runs),
+        "resources": json.loads(next(iter(envelopes))),
+        "runs": summaries,
+    }
+
+
+def _summarise(runtime, scenario, members):
+    p99s = sorted(r["load"]["p99_ms"] for r in members)
+    tputs = sorted(r["load"]["throughput"] for r in members)
+    cpu = [s["cpu_percent"] for r in members for s in r["stats"]["samples"]]
+    mem = [s["mem_bytes"] for r in members for s in r["stats"]["samples"]]
+    return {
+        "runtime": runtime,
+        "scenario": scenario,
+        "count": len(members),
+        "p99_ms": {
+            "median": statistics.median(p99s),
+            "range": [min(p99s), max(p99s)],
+        },
+        "throughput": {
+            "median": statistics.median(tputs),
+            "range": [min(tputs), max(tputs)],
+        },
+        "cpu_percent": {"median": statistics.median(cpu), "max": max(cpu)},
+        "mem_bytes": {"median": statistics.median(mem), "max": max(mem)},
+        "evidence": [
+            {
+                "run": os.path.basename(r["dir"]),
+                "load": os.path.join(r["dir"], "load.json"),
+                "summary": os.path.join(r["dir"], "load-summary.json"),
+                "profile": r["profiles"][0],
+                "correctness": os.path.join(r["dir"], "correctness.json"),
+            }
+            for r in members
+        ],
+    }
+
+
+def render_markdown(result):
+    lines = [
+        "# Go/Java polyglot benchmark",
+        "",
+        f"Runs: {result['run_count']}. All runs passed the correctness gate, "
+        "shared one resource envelope, and kept their profiles.",
+        "",
+        "## Resource envelope (identical for every run)",
+        "",
+        "```json",
+        json.dumps(result["resources"], indent=2, sort_keys=True),
+        "```",
+        "",
+        "## Results",
+        "",
+    ]
+    for s in result["runs"]:
+        lines += [
+            f"### {s['runtime']} / {s['scenario']}",
+            "",
+            f"- runs: {s['count']}",
+            f"- p99 latency median: {s['p99_ms']['median']:.2f} ms "
+            f"(range {s['p99_ms']['range'][0]:.2f}–{s['p99_ms']['range'][1]:.2f})",
+            f"- throughput median: {s['throughput']['median']:.1f} /s "
+            f"(range {s['throughput']['range'][0]:.1f}–{s['throughput']['range'][1]:.1f})",
+            f"- cpu median/max: {s['cpu_percent']['median']:.1f}% / {s['cpu_percent']['max']:.1f}%",
+            f"- memory median/max: {s['mem_bytes']['median'] / 1048576:.0f} MB / "
+            f"{s['mem_bytes']['max'] / 1048576:.0f} MB",
+            "",
+            "Evidence:",
+            "",
+        ]
+        for e in s["evidence"]:
+            lines.append(
+                f"- `{e['run']}`: `{e['load']}`, `{e['summary']}`, "
+                f"`{e['profile']}`, `{e['correctness']}`"
+            )
+        lines.append("")
+
+    lines += [
+        "## Interpretation",
+        "",
+        "These numbers describe resource and boundary behaviour under one fixed",
+        "envelope. They are not a verdict: a faster Java runtime does not by itself",
+        "justify rewriting the frozen R4 Go seckill path, and no result here changes",
+        "that decision automatically.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run_dir", help="directory containing run-* subdirectories")
+    parser.add_argument("--output", help="write the markdown report here")
+    args = parser.parse_args(argv)
+
+    try:
+        result = build(args.run_dir)
+    except ReportError as e:
+        print(f"report: {e}", file=sys.stderr)
+        return 1
+
+    md = render_markdown(result)
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as f:
+            f.write(md)
+        print(f"wrote {args.output}")
+    else:
+        print(md)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

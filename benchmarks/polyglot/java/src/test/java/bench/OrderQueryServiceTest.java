@@ -51,7 +51,67 @@ class OrderQueryServiceTest {
                     + "status VARCHAR(16) NOT NULL, amount_cent BIGINT NOT NULL, created_at_ms BIGINT NOT NULL)");
             st.execute("DELETE FROM `" + SCHEMA + "`.bench_orders");
         }
-        service = new OrderQueryService(conn, SCHEMA);
+        // The production path borrows from a pool, where close() returns the
+        // connection. The service uses try-with-resources, so this wrapper must
+        // hand back a connection whose close() is a no-op — otherwise the first
+        // query closes the only connection and every later one fails.
+        java.sql.Connection held = conn;
+        service = new OrderQueryService(new javax.sql.DataSource() {
+            @Override
+            public java.sql.Connection getConnection() {
+                return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
+                        java.sql.Connection.class.getClassLoader(),
+                        new Class<?>[]{java.sql.Connection.class},
+                        (proxy, method, args) -> {
+                            if (method.getName().equals("close")) {
+                                return null;  // a pool would return it, not close it
+                            }
+                            try {
+                                return method.invoke(held, args);
+                            } catch (java.lang.reflect.InvocationTargetException e) {
+                                throw e.getCause();
+                            }
+                        });
+            }
+
+            @Override
+            public java.sql.Connection getConnection(String u, String p) {
+                return held;
+            }
+
+            @Override
+            public java.io.PrintWriter getLogWriter() {
+                return null;
+            }
+
+            @Override
+            public void setLogWriter(java.io.PrintWriter out) {
+            }
+
+            @Override
+            public void setLoginTimeout(int seconds) {
+            }
+
+            @Override
+            public int getLoginTimeout() {
+                return 0;
+            }
+
+            @Override
+            public java.util.logging.Logger getParentLogger() {
+                return java.util.logging.Logger.getGlobal();
+            }
+
+            @Override
+            public <T> T unwrap(Class<T> iface) {
+                return null;
+            }
+
+            @Override
+            public boolean isWrapperFor(Class<?> iface) {
+                return false;
+            }
+        }, SCHEMA);
     }
 
     @AfterEach

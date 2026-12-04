@@ -1,7 +1,13 @@
-// Builds the Java benchmark adapter. It compiles the same contract proto the Go
-// adapter uses and runs the same lua/reserve.lua mounted at runtime; nothing
-// here depends on product code.
-FROM docker.m.daocloud.io/library/eclipse-temurin:21-jdk-alpine AS build
+# Builds the Java benchmark adapter. It compiles the same contract proto the Go
+# adapter uses and runs the same lua/reserve.lua mounted at runtime; nothing
+# here depends on product code.
+#
+# Build context is benchmarks/polyglot (see compose.yml), because the Gradle
+# build needs both java/ and the shared contract/ directory.
+#
+# Debian, not alpine: protoc-gen-grpc-java and protoc ship as glibc-linked
+# binaries (ld-linux-aarch64.so.1), so they cannot execute on musl at all.
+FROM docker.m.daocloud.io/library/eclipse-temurin:21-jdk AS build
 WORKDIR /src
 
 # Copy only what the build needs, so a source edit does not re-download Gradle.
@@ -16,7 +22,7 @@ COPY java/src ./java/src
 ENV GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx512m"
 RUN ./gradlew --no-daemon :java:installDist
 
-FROM docker.m.daocloud.io/library/eclipse-temurin:21-jre-alpine
+FROM docker.m.daocloud.io/library/eclipse-temurin:21-jre
 WORKDIR /bench
 COPY --from=build /src/java/build/install/java /bench
 EXPOSE 9090

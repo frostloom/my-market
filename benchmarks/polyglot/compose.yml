@@ -101,9 +101,11 @@ services:
 
   java-bench:
     <<: *owned
+    # Context is the benchmark root, not java/: the Gradle build needs the
+    # shared contract/ directory as well as java/.
     build:
-      context: ./java
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: java/Dockerfile
     image: polyglot-bench/java-bench:${BENCH_TAG:-local}
     cpus: 2
     mem_limit: 1024m

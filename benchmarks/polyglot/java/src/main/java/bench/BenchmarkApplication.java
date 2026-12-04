@@ -15,13 +15,16 @@ import io.grpc.Status;
 import io.grpc.protobuf.services.HealthStatusManager;
 import io.grpc.stub.StreamObserver;
 import io.lettuce.core.ClientOptions;
+import io.lettuce.core.support.ConnectionPoolSupport;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisURI;
 import io.lettuce.core.api.StatefulRedisConnection;
+import org.apache.commons.pool2.impl.GenericObjectPool;
+import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.Connection;
-import java.sql.DriverManager;
 import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,16 +54,26 @@ public final class BenchmarkApplication {
                 .autoReconnect(true)
                 .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
                 .build());
-        StatefulRedisConnection<String, String> connection = redisClient.connect();
-        // Lettuce has no pool-size knob on a single connection; the Go adapter's
-        // REDIS_POOL bounds its client-side pool. Expose the same bound here as a
-        // documented difference rather than silently ignoring the setting.
-        log.info("redis connected to {} (shared connection; configured pool size {})",
-                mustEnv("REDIS_ADDR"), redisPool);
-
+        // REDIS_POOL is the same bound the Go client gets from PoolSize. Lettuce
+        // has no client-side pool of its own, so the pool is built explicitly;
+        // without it every Lua call would serialize on one connection.
+        GenericObjectPool<StatefulRedisConnection<String, String>> redisPooled =
+                ConnectionPoolSupport.createGenericObjectPool(redisClient::connect,
+                        new GenericObjectPoolConfig<>() {{
+                            setMaxTotal(redisPool);
+                            setMaxIdle(redisPool);
+                            setMinIdle(redisPool);
+                        }});
         String luaPath = mustEnv("LUA_PATH");
         String lua = Files.readString(Path.of(luaPath));
-        AdmissionService admission = new AdmissionService(connection, lua, envOr("BENCH_REDIS_PREFIX", "bench:"));
+        AdmissionService admission = new AdmissionService(() -> {
+            try {
+                return redisPooled.borrowObject();
+            } catch (Exception e) {
+                throw new IllegalStateException("redis: borrow connection", e);
+            }
+        }, lua, envOr("BENCH_REDIS_PREFIX", "bench:"));
+        log.info("redis connected to {} with a pool of {}", mustEnv("REDIS_ADDR"), redisPool);
 
         // MYSQL_ADDR is host:port; the benchmark schema is separate so the service
         // can assert its prefix. Build the DSN here so both runtimes share one shape.
@@ -70,13 +83,33 @@ public final class BenchmarkApplication {
                 + "&password=" + mustEnv("MYSQL_PASSWORD")
                 + "&connectTimeout=" + connectTimeout.toMillis()
                 + "&socketTimeout=" + requestTimeout.toMillis();
-        Connection mysql = DriverManager.getConnection(dsn);
+        // A pool sized to MYSQL_MAX_OPEN, not one shared connection: the Go side
+        // gets that many, and comparing a serialized Java against a pooled Go
+        // would measure the pool, not the runtime.
+        HikariConfig poolConfig = new HikariConfig();
+        poolConfig.setJdbcUrl(dsn);
+        poolConfig.setMaximumPoolSize(mustInt("MYSQL_MAX_OPEN"));
+        poolConfig.setMinimumIdle(mustInt("MYSQL_MAX_IDLE"));
+        poolConfig.setConnectionTimeout(connectTimeout.toMillis());
+        HikariDataSource mysql = new HikariDataSource(poolConfig);
         OrderQueryService orderQuery = new OrderQueryService(mysql, schema);
 
         StreamService stream = new StreamService();
         HealthStatusManager health = new HealthStatusManager();
 
+        // THREAD_MODEL picks the gRPC call executor: "virtual" runs every RPC on
+        // a virtual thread, "platform" on a fixed pool. Both are explicit, so a
+        // "java-virtual" run is really virtual and a "java-platform" run is not
+        // accidentally the JDK's shared pool.
+        String threadModel = envOr("THREAD_MODEL", "virtual");
+        java.util.concurrent.ExecutorService rpcExecutor = threadModel.equals("virtual")
+                ? java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()
+                : java.util.concurrent.Executors.newFixedThreadPool(
+                        Integer.parseInt(envOr("RPC_THREADS", "64")));
+        log.info("rpc thread model: {}", threadModel);
+
         Server server = ServerBuilder.forPort(port)
+                .executor(rpcExecutor)
                 .addService(new AdmissionRpc(admission))
                 .addService(new OrderQueryRpc(orderQuery))
                 .addService(new StreamRpc(stream))
@@ -88,7 +121,9 @@ public final class BenchmarkApplication {
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             server.shutdown();
-            connection.close();
+            rpcExecutor.shutdownNow();
+            mysql.close();
+            redisPooled.close();
             redisClient.shutdown();
         }));
         server.awaitTermination();

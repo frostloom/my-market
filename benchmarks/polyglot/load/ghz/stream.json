@@ -1,0 +1,11 @@
+{
+  "proto": "../../../contract/benchmark.proto",
+  "call": "bench.v1.StreamService.Stream",
+  "format": "json",
+  "stream_call_count": 100,
+  "data": {
+    "activity_id": "1",
+    "chunks": 100,
+    "chunk_bytes": 4096
+  }
+}

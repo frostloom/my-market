@@ -15,20 +15,30 @@ import java.util.List;
  * only marshals a request into it and maps the four-element reply back. Every
  * outcome is decided by the script, and this class never reinterprets a code.
  *
- * <p>Lettuce's synchronous commands are safe to call from many threads on one
- * connection — the connection serialises them — so both the platform-thread and
- * virtual-thread variants share one connection, exactly as the Go adapter
- * shares one Redis client.
+ * <p>Each call borrows a connection from the pool and returns it, so the Java
+ * side runs with REDIS_POOL concurrent Redis commands — the same bound the Go
+ * client gets from its PoolSize. Sharing one connection would serialize every
+ * call and measure the lock, not the runtime.
  */
 public final class AdmissionService {
 
-    private final RedisCommands<String, String> redis;
+    /** The subset of Lettuce's pool the service needs. */
+    @FunctionalInterface
+    public interface ConnectionSource {
+        StatefulRedisConnection<String, String> borrow();
+    }
+
+    private final ConnectionSource pool;
     private final String script;
     private final String prefix;
 
     public AdmissionService(StatefulRedisConnection<String, String> connection, String script, String prefix) {
-        if (connection == null) {
-            throw new IllegalArgumentException("admission: connection required");
+        this(() -> connection, script, prefix);
+    }
+
+    public AdmissionService(ConnectionSource pool, String script, String prefix) {
+        if (pool == null) {
+            throw new IllegalArgumentException("admission: connection source required");
         }
         if (script == null || script.isEmpty()) {
             throw new IllegalArgumentException("admission: lua script required");
@@ -36,7 +46,7 @@ public final class AdmissionService {
         if (prefix == null || prefix.isEmpty()) {
             throw new IllegalArgumentException("admission: key prefix required");
         }
-        this.redis = connection.sync();
+        this.pool = pool;
         this.script = script;
         this.prefix = prefix;
     }
@@ -60,7 +70,14 @@ public final class AdmissionService {
                 req.getRequestId(),
                 Long.toString(System.currentTimeMillis()));
 
-        List<?> reply = redis.eval(script, ScriptOutputType.MULTI, keys.toArray(new String[0]), argv.toArray(new String[0]));
+        StatefulRedisConnection<String, String> conn = pool.borrow();
+        List<?> reply;
+        try {
+            reply = conn.sync().eval(script, ScriptOutputType.MULTI,
+                    keys.toArray(new String[0]), argv.toArray(new String[0]));
+        } finally {
+            conn.close();  // a pooled connection returns to the pool on close()
+        }
         if (reply == null || reply.size() != 4) {
             throw new IllegalStateException("admission: unexpected script reply " + reply);
         }
