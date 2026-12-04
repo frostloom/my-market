@@ -16,6 +16,10 @@ jobs:
       # MARKET_MYSQL_DSN 不在此处固定：R4 起一批 mall-order 集成测试只接受
       # 一次性随机 schema（market_rmq_order_<32hex>），由下方
       # "Provision owned test schema" 步骤生成并写入 $GITHUB_ENV。
+      # TZ：两条 deadline 测试（message_tasks_test.go、task_4a_test.go）在
+      # loc=Local 契约下要求非 UTC 时区，UTC runner 上会主动 t.Fatal。
+      # 本地开发机是 +0800，CI 显式对齐。
+      TZ: Asia/Shanghai
       CONTROL_PLANE_TOKEN: ci-control-token
     services:
       mysql:
