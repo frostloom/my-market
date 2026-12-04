@@ -506,7 +506,7 @@ func TestDeadlineActionBudgetExpiredAndPending(t *testing.T) {
 func TestDeadlineUTCUnixMillisecondsLocLocal(t *testing.T) {
 	s := cleanMessageTasks(t)
 	ctx := context.Background()
-	// DSN is loc=Local under the owned launcher; prove nonUTC rather than skip it.
+	// DSN is loc=Local under scripts/run-order-tests.sh; prove nonUTC rather than skip it.
 	_, offset := time.Now().Zone()
 	if offset == 0 {
 		t.Fatal("run under a non-UTC TZ to prove loc=Local contract")

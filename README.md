@@ -132,6 +132,8 @@ bash scripts/smoke-r4.sh
 ```bash
 CGO_ENABLED=0 go build ./...          # 本机 SDK 兼容要求 CGO 关闭
 go test ./services/mall-goods/... ...  # mall 域全绿
+bash scripts/run-order-tests.sh        # mall-order 全量（自带一次性 schema，跑完即删）
+                                       # 这批测试只接受随机 schema，直接 go test 会在门槛上失败
 bash tools/verify/ci-gotest-baseline.sh tools/verify/ci-baseline-ai-gateway.txt
                                        # AI 域：失败名基线棘轮（81 条已知失败只减不增）
 ```

@@ -1,5 +1,5 @@
 // Task4a execution-core/safe-recovery behavior tests (owned disposable schema
-// only; launched by the parent run-order-tests.py with loc=Local, non-UTC TZ).
+// only; launched by scripts/run-order-tests.sh with loc=Local, non-UTC TZ).
 package main
 
 import (
@@ -734,7 +734,7 @@ func TestTask4aDeadlineReadBackSameEpochAcrossNonUTCLoc(t *testing.T) {
 	s := ownedTaskStore(t)
 	ctx := context.Background()
 	cleanupTenant(t, s, testTenantA)
-	// The parent launcher forces loc=Local under a non-UTC TZ; prove it.
+	// scripts/run-order-tests.sh forces loc=Local under a non-UTC TZ; prove it.
 	_, offset := time.Now().Zone()
 	if offset == 0 {
 		t.Fatal("run under a non-UTC TZ to prove loc=Local contract")

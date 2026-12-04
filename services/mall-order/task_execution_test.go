@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// These assertions use the owned schema provided by run-order-tests.py, never live SQL.
+// These assertions use the owned schema provided by scripts/run-order-tests.sh, never live SQL.
 func TestTask4FreshExecutionLayout(t *testing.T) {
 	s := openOrderTestStore(t)
 	var count int

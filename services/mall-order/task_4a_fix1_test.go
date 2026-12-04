@@ -1,6 +1,6 @@
 // Task4a fix-round tests (Important #1-#3 + binding minor contract fixes).
-// Owned disposable schema only; the parent launcher runs loc=Local under a
-// non-UTC TZ so time.Local is never mutated inside a single test process.
+// Owned disposable schema only; scripts/run-order-tests.sh runs loc=Local under
+// a non-UTC TZ so time.Local is never mutated inside a single test process.
 package main
 
 import (
