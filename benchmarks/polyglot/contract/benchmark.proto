@@ -13,7 +13,7 @@ syntax = "proto3";
 
 package bench.v1;
 
-option go_package = "github.com/frostloom/my-market/benchmarks/polyglot/gen/benchv1;benchv1";
+option go_package = "github.com/frostloom/my-market/benchmarks/polyglot/gen;benchv1";
 
 // ReserveCode mirrors the product seckill codes so a result is comparable with
 // the R4 baseline. Values are explicit and must never be renumbered.

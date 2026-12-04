@@ -15,10 +15,12 @@ seckill stays as it is; a benchmark result never triggers a rewrite on its own.
 benchmarks/polyglot/
   contract/benchmark.proto   three gRPC services + the shared message envelope
   contract/scenarios.yaml    the four scenarios, their preconditions and metric
+  contract/gen.sh            regenerates gen/ without touching services/mall-gen
   lua/reserve.lua            the one reservation script both adapters load
   config/resources.yaml      the single source of truth for limits and names
   compose.yml                isolated stack: own project, volumes, topics, groups
   scripts/assert-owned.sh    refuses to touch anything this benchmark did not create
+  gen/                       generated Go contract code (benchv1)
   tests/contract_test.go     proves the two runtimes are actually fair and isolated
   go/                        Go adapter          (Task 3)
   java/                      Java adapter        (Task 4)

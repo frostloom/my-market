@@ -1,0 +1,12 @@
+version: v2
+# 只生成 Go 端契约代码。`paths=source_relative` 让 buf 把文件写到 out 目录下
+# 与 proto 同名的相对路径；这里 out 指向 benchmarks/polyglot/gen，所以不会碰
+# 产品的 services/mall-gen。Java 端由 Gradle 的 protobuf 插件从同一份 .proto
+# 生成，保证两边字段号一致。
+plugins:
+  - local: protoc-gen-go
+    out: ../gen
+    opt: paths=source_relative
+  - local: protoc-gen-go-grpc
+    out: ../gen
+    opt: paths=source_relative

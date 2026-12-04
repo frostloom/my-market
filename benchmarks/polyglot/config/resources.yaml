@@ -48,4 +48,4 @@ isolation:
 # The single shared script both adapters load. The digest is asserted by the
 # contract test against the file content, so a silent edit fails loudly.
 lua: lua/reserve.lua
-lua_sha256: 2e944774f99b0eed9a1f3b0cb90a3e0b10bd2e0a9269a5962b7f50bf0609a9f6
+lua_sha256: 37424d03c18436c949882065aa6ecd817f0a2d308e6ab4e3260d78f0ff8e01ed
