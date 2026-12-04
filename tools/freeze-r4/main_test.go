@@ -209,4 +209,38 @@ func TestSetHashRejectsDuplicateOrUnsafePaths(t *testing.T) {
 	}
 }
 
+// TestR4OwnedSetsIgnoreBenchmarkFiles is the regression for a real drift found
+// after the benchmark landed: the schema/proto sets were every tracked *.sql and
+// *.proto, so adding benchmarks/polyglot/contract/benchmark.proto changed the
+// frozen proto hash and would have stopped every later stage on "R4-owned hash
+// drifted" even though no product proto changed.
+func TestR4OwnedSetsIgnoreBenchmarkFiles(t *testing.T) {
+	owned := map[string][]byte{
+		"proto/mall/v1/order.proto":   []byte("syntax = \"proto3\";\n"),
+		"docs/spec/db-schema.sql":     []byte("CREATE TABLE t (id INT);\n"),
+		"benchmarks/polyglot/x.proto": []byte("syntax = \"proto3\";\n"),
+		"benchmarks/polyglot/y.sql":   []byte("CREATE TABLE b (id INT);\n"),
+	}
+	protos, err := r4Owned(owned, ".proto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := protos["benchmarks/polyglot/x.proto"]; ok {
+		t.Fatal("benchmark proto counted as R4-owned")
+	}
+	if _, ok := protos["proto/mall/v1/order.proto"]; !ok {
+		t.Fatal("product proto dropped from the R4-owned set")
+	}
+	schemas, err := r4Owned(owned, ".sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := schemas["benchmarks/polyglot/y.sql"]; ok {
+		t.Fatal("benchmark sql counted as R4-owned")
+	}
+	if _, ok := schemas["docs/spec/db-schema.sql"]; !ok {
+		t.Fatal("product schema dropped from the R4-owned set")
+	}
+}
+
 func ptrInt(v int) *int { return &v }

@@ -294,13 +294,21 @@ func collect(root, resultsPath string) (Inputs, error) {
 	}
 	in.Dirty = strings.TrimSpace(status) != ""
 
-	schema, err := collectFiles(root, ".sql")
+	allSQL, err := collectFiles(root, ".sql")
+	if err != nil {
+		return in, err
+	}
+	schema, err := r4Owned(allSQL, ".sql")
 	if err != nil {
 		return in, err
 	}
 	in.SchemaFiles = schema
 
-	proto, err := collectFiles(root, ".proto")
+	allProto, err := collectFiles(root, ".proto")
+	if err != nil {
+		return in, err
+	}
+	proto, err := r4Owned(allProto, ".proto")
 	if err != nil {
 		return in, err
 	}
@@ -345,6 +353,29 @@ func collect(root, resultsPath string) (Inputs, error) {
 	in.RollbackEntrypoints = res.RollbackEntrypoints
 	in.EnvNames = res.EnvNames
 	return in, nil
+}
+
+// benchmarkPrefix is the tree the polyglot experiment owns. Its proto and SQL
+// are not part of the R4 baseline: counting them would make the frozen hash
+// drift every time the experiment adds a file, and the freeze exists precisely
+// to detect drift in product contracts.
+const benchmarkPrefix = "benchmarks/"
+
+// r4Owned keeps only the paths outside benchmarks/. It is the filter both the
+// proto and schema sets go through, so a benchmark file can never enter the
+// frozen hash. ext only labels errors; the caller already selected by extension.
+func r4Owned(files map[string][]byte, ext string) (map[string][]byte, error) {
+	out := make(map[string][]byte, len(files))
+	for p, b := range files {
+		if strings.HasPrefix(p, benchmarkPrefix) {
+			continue
+		}
+		out[p] = b
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("r4Owned(%s): no R4-owned files", ext)
+	}
+	return out, nil
 }
 
 // collectFiles walks the git-tracked files ending in ext and returns their bytes
