@@ -1,0 +1,57 @@
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'redis']
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'rmq-broker']
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'rmq-broker']
+org.apache.rocketmq.tools.command.SubCommandException: ConsumerConnectionSubCommand command failed
+	at org.apache.rocketmq.tools.command.connection.ConsumerConnectionSubCommand.execute(ConsumerConnectionSubCommand.java:100)
+	at org.apache.rocketmq.tools.command.MQAdminStartup.main0(MQAdminStartup.java:183)
+	at org.apache.rocketmq.tools.command.MQAdminStartup.main(MQAdminStartup.java:133)
+Caused by: org.apache.rocketmq.client.exception.MQClientException: CODE: 17  DESC: No topic route info in name server for the topic: %RETRY%mall_order_worker_verify_bc063dfa96e91bdcd1b2ac15beb50380
+See https://rocketmq.apache.org/docs/faq/ for further details.
+	at org.apache.rocketmq.client.impl.MQClientAPIImpl.getTopicRouteInfoFromNameServer(MQClientAPIImpl.java:2117)
+	at org.apache.rocketmq.client.impl.MQClientAPIImpl.getTopicRouteInfoFromNameServer(MQClientAPIImpl.java:2088)
+	at org.apache.rocketmq.tools.admin.DefaultMQAdminExtImpl.examineTopicRouteInfo(DefaultMQAdminExtImpl.java:574)
+	at org.apache.rocketmq.tools.admin.DefaultMQAdminExtImpl.examineConsumerConnectionInfo(DefaultMQAdminExtImpl.java:607)
+	at org.apache.rocketmq.tools.admin.DefaultMQAdminExt.examineConsumerConnectionInfo(DefaultMQAdminExt.java:330)
+	at org.apache.rocketmq.tools.command.connection.ConsumerConnectionSubCommand.execute(ConsumerConnectionSubCommand.java:71)
+	... 2 more
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'rmq-broker']
+[1796409618705] ABSENCE_CHECK group=mall_order_worker_verify_bc063dfa96e91bdcd1b2ac15beb50380 present=False reason=
+[1796409618709] ABSENCE_CONFIRMED group=mall_order_worker_verify_bc063dfa96e91bdcd1b2ac15beb50380 getConsumerConfig=empty globalList=absent consumerConnection=no
+[1796409658600] INIT_EXIT group=mall_order_worker_verify_bc063dfa96e91bdcd1b2ac15beb50380 rc=0 log=task-431-real-verify-init-freeze2.log
+[1796409658602] INIT_TIMESTAMP group=mall_order_worker_verify_bc063dfa96e91bdcd1b2ac15beb50380 ms=1796409651000
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'rmq-broker']
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'rmq-broker']
+[1796409665840] INIT_OFFSETS {"mall_order_deadlines_v1/0": {"broker": "rmq-broker", "broker_offset": 0, "consumer_offset": 0, "queue": 0, "topic": "mall_order_deadlines_v1"}, "mall_order_work_v1/0": {"broker": "rmq-broker", "broker_offset": 11, "consumer_offset": 11, "queue": 0, "topic": "mall_order_work_v1"}}
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+TASK4B_BUILD_EXIT=0 target=./services/mall-order
+TASK4B_BUILD_EXIT=0 target=./services/mall-order/cmd/worker
+[1796409783334] PROBE_WINDOW start=1796409667234 end=1796409783334
+TASK4B_REAL_PROBE_EXIT=0 evidence=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/.superpowers/sdd/2026-11-29-商城RocketMQ与秒杀到期改价/task-42-real-probe-freeze2.jsonlog
+[1796409783336] PROBE_EXIT rc=0 log=task-42-real-probe-freeze2.jsonlog
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'rmq-broker']
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'rmq-broker']
+[1796409790493] POSTRUN_OFFSETS at=1796409790493 {"mall_order_deadlines_v1/0": {"broker": "rmq-broker", "broker_offset": 6, "consumer_offset": 6, "queue": 0, "topic": "mall_order_deadlines_v1"}, "mall_order_work_v1/0": {"broker": "rmq-broker", "broker_offset": 20, "consumer_offset": 20, "queue": 0, "topic": "mall_order_work_v1"}}
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+[1796409790785] ACK_INDEX {"entries": 2, "matched": 2, "probe_end_ms": 1796409783334, "probe_start_ms": 1796409667234, "proven": true, "reason": "", "source": "ack_index"}
+[1796409790786] MANIFEST_SUMMARY outbox_pending=0 outbox_failed=0 future_pending=True visible_ack=proven pending_ack=True
+TASK4B_SUCCESS_EVIDENCE_SCHEMA_PRESERVED market_rmq_worker_bc063dfa96e91bdcd1b2ac15beb50380
+TASK4B_DRAIN_MANIFEST=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/.superpowers/sdd/2026-11-29-商城RocketMQ与秒杀到期改价/task-433-real-probe-manifest-freeze2.json
+ORDER_WORKER_EXIT=0

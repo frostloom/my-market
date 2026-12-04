@@ -44,6 +44,14 @@ $(PROTOC_GEN_GO):
 $(PROTOC_GEN_GO_GRPC):
 	GOBIN=$(BIN_DIR) $(GO) install google.golang.org/grpc/cmd/protoc-gen-go-grpc@$(PROTOC_GEN_GO_GRPC_VERSION)
 
+# R4 Freeze Manifest。collector 拒绝脏工作树，所以先提交再运行。
+# 测试结果必须来自实际观测（observed-results.json），collector 不会自己跑测试。
+.PHONY: freeze-r4
+freeze-r4:
+	$(GO) run ./tools/freeze-r4 \
+		--output docs/evidence/r4-freeze/manifest.json \
+		--results docs/evidence/r4-freeze/observed-results.json
+
 .PHONY: verify-platform-plans
 verify-platform-plans:
 	python3 -m unittest tools.verify.tests.test_post_r4_plan_materializer -v

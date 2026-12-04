@@ -1,0 +1,33 @@
+ok  	github.com/frostloom/my-market/services/mall-seckill	2.151s
+ok  	github.com/frostloom/my-market/services/mall-seckill/cmd/consumer	1.069s
+ok  	github.com/frostloom/my-market/services/mall-seckill/cmd/seckillctl	2.674s
+ok  	github.com/frostloom/my-market/services/mall-seckill/internal/app	3.292s
+--- FAIL: TestTask3Fix1PolicyDeferralMakesLegacyPagesFair (0.54s)
+    outbox_concurrency_test.go:125: notready error hidden <nil>
+--- FAIL: TestTask3Fix1PolicyDeferralSQLFailureRollsBack (0.42s)
+    outbox_concurrency_test.go:170: defer SQL failure hidden <nil>
+--- FAIL: TestTask3Policy2OutboxDoesNotCallLegacyAuthority (0.30s)
+    rocketmq_test.go:169: policy2 legacy downgrade 0 <nil>
+FAIL
+FAIL	github.com/frostloom/my-market/services/mall-seckill/internal/consumer	97.261s
+ok  	github.com/frostloom/my-market/services/mall-seckill/internal/seckill	12.947s
+--- FAIL: TestTask6b2bFix1LegacyLoopsRefuseManagedActivity (0.44s)
+    --- FAIL: TestTask6b2bFix1LegacyLoopsRefuseManagedActivity/missing (0.22s)
+        task_6b2b_fix1_legacy_test.go:78: legacy timeout did not refuse managed activity
+    --- FAIL: TestTask6b2bFix1LegacyLoopsRefuseManagedActivity/legacy (0.22s)
+        task_6b2b_fix1_legacy_test.go:78: legacy timeout did not refuse managed activity
+--- FAIL: TestTask6b2bFix2CompletePolicy2RefusedByLegacy (0.20s)
+    task_6b2b_fix2_legacy_test.go:91: legacy timeout accepted policy2 activity
+--- FAIL: TestTask3IntentGuardIdentityAndCursorProgress (1.44s)
+    --- FAIL: TestTask3IntentGuardIdentityAndCursorProgress/policy2 (0.21s)
+        versioned_event_test.go:77: blocked intent not visible policy2
+    --- FAIL: TestTask3IntentGuardIdentityAndCursorProgress/missing_nonlegacy (0.22s)
+        versioned_event_test.go:77: blocked intent not visible missing_nonlegacy
+--- FAIL: TestTask3Policy2NeverUsesLegacyTimeout (0.19s)
+    versioned_event_test.go:126: policy2 timeout not explicitly notready <nil>
+FAIL
+FAIL	github.com/frostloom/my-market/services/mall-seckill/internal/store	450.760s
+?   	github.com/frostloom/my-market/services/mall-seckill/internal/store/storetest	[no test files]
+ok  	github.com/frostloom/my-market/services/mall-order	145.630s
+FAIL
+GO_TEST_EXIT=1
