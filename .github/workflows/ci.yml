@@ -13,7 +13,9 @@ jobs:
     timeout-minutes: 30
     env:
       CGO_ENABLED: "0"
-      MARKET_MYSQL_DSN: root:root@tcp(127.0.0.1:3307)/market?parseTime=true&loc=Local
+      # MARKET_MYSQL_DSN 不在此处固定：R4 起一批 mall-order 集成测试只接受
+      # 一次性随机 schema（market_rmq_order_<32hex>），由下方
+      # "Provision owned test schema" 步骤生成并写入 $GITHUB_ENV。
       CONTROL_PLANE_TOKEN: ci-control-token
     services:
       mysql:
@@ -56,12 +58,21 @@ jobs:
           mysql -h 127.0.0.1 -P 3307 -uroot -proot < docs/spec/db-schema.sql
           mysql -h 127.0.0.1 -P 3307 -uroot -proot < scripts/seed-plans.sql
           mysql -h 127.0.0.1 -P 3307 -uroot -proot < scripts/seed-goods.sql
+      # R4 起 mall-order 的一批集成测试（task_6b1/task_6b2a/task_7b/task_4a/
+      # message_outbox/provider_refund/task_9b2b 等）刻意拒绝普通 market 库：
+      # 它们 t.Fatalf 而不是 t.Skip，防止误写线上库，只接受一次性随机 schema。
+      # 本步骤建出 market_rmq_order_<32hex> 并把 DSN 写进 $GITHUB_ENV 供 test 步骤使用。
+      - name: Provision owned test schema
+        run: bash scripts/ci-test-schema.sh
       - name: vet
         run: go vet ./...
       - name: test
         # R2.7 单模块：mall 域包面（服务 internal 已受 Go 编译器管束，跨树 import
         # 编译期即红）；ai 域测试由 ai-gateway job 的失败名基线门禁覆盖。
-        run: go test ./services/mall-goods/... ./services/mall-order/... ./services/mall-bff/... ./pkg/mallerr/... ./pkg/mallpage/... ./pkg/importguard/... -count=1
+        # MARKET_MYSQL_DSN 由 "Provision owned test schema" 写入，指向一次性 schema。
+        run: |
+          : "${MARKET_MYSQL_DSN:?owned test schema not provisioned}"
+          go test ./services/mall-goods/... ./services/mall-order/... ./services/mall-bff/... ./pkg/mallerr/... ./pkg/mallpage/... ./pkg/importguard/... -count=1
 
   # ai-gateway 模块：与旧仓 CI 同口径（AGENT_LIVE_JEV=0 + MySQL/Redis 服务；CGO=0 为门禁口径）
   ai-gateway:
