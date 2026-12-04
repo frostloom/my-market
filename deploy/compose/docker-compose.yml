@@ -1,7 +1,8 @@
-# my-market 分 profile compose（R0 infra+ai / R1 mall）。
+# my-market 分 profile compose（R0 infra+ai / R1 mall + R4 秒杀骨架）。
 #   infra：MySQL(3307, utf8mb4) / Redis(6381) / Kafka(宿主 29092) —— 端口与旧 ai-gateway compose 一致
 #   ai：   gateway / billing / router / agent / mock-provider（本地构建，共享 deploy/docker/go-service.Dockerfile）
 #   mall： mall-goods(gRPC 9111/健康口 9110) / mall-order(9112/9120) / mall-bff(18090)
+#          mall-seckill(gRPC 9113/健康口 9114) / mall-seckill-consumer(健康口 9115，R4 骨架)
 #          （本地构建，deploy/docker/mall-service.Dockerfile，上下文=仓库根）
 #
 # 用法：
@@ -91,7 +92,7 @@ services:
       timeout: 30s
       retries: 30
 
-  # 一次性建 topic（幂等）：主事件流 + 死信流，各 3 分区。kafka 健康后才执行。
+  # 一次性建 topic（幂等）：计费主事件流、死信流与秒杀订单流，各 3 分区。kafka 健康后才执行。
   # command 必须是单元素数组交给 bash -c 整段执行（字符串会被按空白拆参）。
   kafka-init:
     profiles: [infra]
@@ -100,7 +101,7 @@ services:
       kafka:
         condition: service_healthy
     entrypoint: ["/bin/bash", "-c"]
-    command: ["/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic billing.events --partitions 3 --replication-factor 1 --config min.insync.replicas=1 --config flush.messages=1 --config flush.ms=0 && /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic billing.events.dlq --partitions 3 --replication-factor 1 --config min.insync.replicas=1 --config flush.messages=1 --config flush.ms=0"]
+    command: ["/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic billing.events --partitions 3 --replication-factor 1 --config min.insync.replicas=1 --config flush.messages=1 --config flush.ms=0 && /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic billing.events.dlq --partitions 3 --replication-factor 1 --config min.insync.replicas=1 --config flush.messages=1 --config flush.ms=0 && /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic seckill.orders --partitions 3 --replication-factor 1 --config min.insync.replicas=1"]
 
   # ================= ai =================
   # billing 先于 gateway（gateway gRPC 拨号虽是惰性，但保持启动次序清晰）。
@@ -278,8 +279,8 @@ services:
       timeout: 3s
       retries: 12
 
-  # ================= mall（R1）=================
-  # 三服务同镜像模板 deploy/docker/mall-service.Dockerfile（上下文=仓库根）。
+  # ================= mall（R1 + R4 骨架）=================
+  # 五个进程共用镜像模板 deploy/docker/mall-service.Dockerfile（上下文=仓库根）。
   # 容器内互访走服务名 + 容器端口（mall-goods:9111 / mall-order:9112 / redis:6379），
   # 与宿主映射端口无关；服务监听 ":端口"（全零地址）天然可被映射/互访。
   mall-goods:
@@ -325,8 +326,15 @@ services:
       # 同源共享（billing 全方法 X-Control-Token 门禁），未设置解析期即报错。
       BILLING_ADDR: billing:9101
       CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?CONTROL_PLANE_TOKEN is required - see deploy/compose/.env.example}
-      # gRPC 业务口 9112 / HTTP 健康口 9120；进程内 worker（履约 outbox 10s 轮 +
-      # 超时关单 60s 轮）随容器起停，无独立容器
+      ORDER_TASK_TRANSPORT: ${ORDER_TASK_TRANSPORT:-legacy}
+      MALLMQ_ENDPOINT: ${MALLMQ_ENDPOINT:-}
+      MALLMQ_PLAINTEXT: ${MALLMQ_PLAINTEXT:-false}
+      MALLMQ_ACCESS_KEY: ${MALLMQ_ACCESS_KEY:-}
+      MALLMQ_SECRET_KEY: ${MALLMQ_SECRET_KEY:-}
+      MALLMQ_TLS_SERVER_NAME: ${MALLMQ_TLS_SERVER_NAME:-}
+      MALLMQ_TLS_CA_FILE: ${MALLMQ_TLS_CA_FILE:-}
+      # Legacy loops remain default. MQ startup checks migrated layout and routes;
+      # opt-in worker below is the only consumer/executor in MQ mode.
     ports:
       - "9112:9112" # gRPC（宿主调试用；9120 健康口不发布）
     depends_on:
@@ -335,6 +343,125 @@ services:
         required: false
     healthcheck:
       test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:9120/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  # Candidate only: enable after migrated schema + broker + independent review.
+  mall-order-worker:
+    profiles: [order-mq-worker]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/mall-service.Dockerfile
+      args: { SVC: mall-order, CMD: worker }
+    image: my-market/mall-order-worker:local
+    restart: unless-stopped
+    environment:
+      ORDER_TASK_TRANSPORT: rocketmq
+      ORDER_ADDR: mall-order:9112
+      CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?control token required}
+      MALLMQ_ENDPOINT: ${MALLMQ_ENDPOINT:-}
+      MALLMQ_PLAINTEXT: ${MALLMQ_PLAINTEXT:-false}
+      MALLMQ_ACCESS_KEY: ${MALLMQ_ACCESS_KEY:-}
+      MALLMQ_SECRET_KEY: ${MALLMQ_SECRET_KEY:-}
+      MALLMQ_TLS_SERVER_NAME: ${MALLMQ_TLS_SERVER_NAME:-}
+      MALLMQ_TLS_CA_FILE: ${MALLMQ_TLS_CA_FILE:-}
+    depends_on:
+      mall-order: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -q, -O-, 'http://127.0.0.1:9121/healthz']
+      interval: 10s
+      timeout: 6s
+      retries: 12
+
+  # R4 API：业务 RPC 仅供容器网络内 BFF，需控制面令牌；不向宿主暴露。
+  mall-seckill:
+    profiles: [mall]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/mall-service.Dockerfile
+      args: { SVC: mall-seckill }
+    image: my-market/mall-seckill:local
+    restart: unless-stopped
+    environment:
+      MARKET_MYSQL_DSN: root:${MYSQL_ROOT_PASSWORD:-root}@tcp(mysql:3306)/market?charset=utf8mb4&parseTime=true&loc=Local
+      REDIS_ADDR: redis:6379
+      KAFKA_BROKERS: kafka:9092
+      SECKILL_TOPIC: seckill.orders
+      # Candidate transport only; Task3 rocketmq ingress freezes before Reserve.
+      SECKILL_TRANSPORT: ${SECKILL_TRANSPORT:-kafka}
+      MALLMQ_ENDPOINT: ${MALLMQ_ENDPOINT:-}
+      MALLMQ_PLAINTEXT: ${MALLMQ_PLAINTEXT:-false}
+      MALLMQ_ACCESS_KEY: ${MALLMQ_ACCESS_KEY:-}
+      MALLMQ_SECRET_KEY: ${MALLMQ_SECRET_KEY:-}
+      MALLMQ_TLS_SERVER_NAME: ${MALLMQ_TLS_SERVER_NAME:-}
+      MALLMQ_TLS_CA_FILE: ${MALLMQ_TLS_CA_FILE:-}
+      GOODS_ADDR: mall-goods:9111
+      SECKILL_GRPC_ADDR: ":9113"
+      SECKILL_HTTP_ADDR: ":9114"
+      CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?CONTROL_PLANE_TOKEN is required - see deploy/compose/.env.example}
+    depends_on:
+      mysql:
+        condition: service_healthy
+        required: false
+      redis:
+        condition: service_healthy
+        required: false
+      kafka-init:
+        condition: service_completed_successfully
+        required: false
+      mall-goods:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:9114/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  # R4-T6 独立消费者：SQL 落库、建单 outbox、依赖 readiness 与 /status。
+  mall-seckill-consumer:
+    profiles: [mall]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/mall-service.Dockerfile
+      args: { SVC: mall-seckill, CMD: consumer }
+    image: my-market/mall-seckill-consumer:local
+    restart: unless-stopped
+    environment:
+      MARKET_MYSQL_DSN: root:${MYSQL_ROOT_PASSWORD:-root}@tcp(mysql:3306)/market?charset=utf8mb4&parseTime=true&loc=Local
+      REDIS_ADDR: redis:6379
+      KAFKA_BROKERS: kafka:9092
+      SECKILL_TOPIC: seckill.orders
+      # Candidate transport only; Task3 rocketmq ingress freezes before Reserve.
+      SECKILL_TRANSPORT: ${SECKILL_TRANSPORT:-kafka}
+      MALLMQ_ENDPOINT: ${MALLMQ_ENDPOINT:-}
+      MALLMQ_PLAINTEXT: ${MALLMQ_PLAINTEXT:-false}
+      MALLMQ_ACCESS_KEY: ${MALLMQ_ACCESS_KEY:-}
+      MALLMQ_SECRET_KEY: ${MALLMQ_SECRET_KEY:-}
+      MALLMQ_TLS_SERVER_NAME: ${MALLMQ_TLS_SERVER_NAME:-}
+      MALLMQ_TLS_CA_FILE: ${MALLMQ_TLS_CA_FILE:-}
+      GOODS_ADDR: mall-goods:9111
+      ORDER_ADDR: mall-order:9112
+      CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?CONTROL_PLANE_TOKEN is required - see deploy/compose/.env.example}
+      SECKILL_CONSUMER_HTTP_ADDR: ":9115"
+    ports:
+      - "9115:9115" # 消费者 HTTP 健康口
+    depends_on:
+      mysql:
+        condition: service_healthy
+        required: false
+      redis:
+        condition: service_healthy
+        required: false
+      kafka-init:
+        condition: service_completed_successfully
+        required: false
+      mall-goods:
+        condition: service_healthy
+      mall-order:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:9115/healthz"]
       interval: 10s
       timeout: 3s
       retries: 12
@@ -359,6 +486,7 @@ services:
       PAY_CALLBACK_URL: http://mall-bff:18090
       GOODS_ADDR: mall-goods:9111
       ORDER_ADDR: mall-order:9112
+      SECKILL_ADDR: mall-seckill:9113
       GATEWAY_ADDR: http://gateway:18080
       # 与 ai 组共用同一 Redis 实例（compose 无密码启动）；mall-bff 现行代码
       # 只读 REDIS_ADDR 不读 REDIS_PASSWORD（本地未设密码，与 ai 侧同变量名预留，

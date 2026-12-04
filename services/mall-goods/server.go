@@ -73,20 +73,25 @@ func (s *goodsServer) GetGoods(ctx context.Context, req *mallv1.GetGoodsReq) (*m
 // 列表项不含详情富文本）；recharge 附 token_estimate（营销展示，非入账依据）。
 func toProtoItem(r goodsRow, withDetail bool) *mallv1.GoodsItem {
 	item := &mallv1.GoodsItem{
-		Id:            r.ID,
-		Type:          int32(r.Type),
-		Name:          r.Name,
-		Subtitle:      r.Subtitle,
-		PriceCent:     r.PriceCent,
-		OrigPriceCent: r.OrigPriceCent,
-		FaceValueCent: r.FaceValueCent,
-		BonusCent:     r.BonusCent,
-		ImageUrl:      r.ImageURL,
-		Stock:         r.Stock,
-		OnSale:        r.OnSale != 0,
-		RefPlanId:     r.RefPlanID,
-		CategoryId:    r.CategoryID, // 列表/详情都带（契约 GoodsItem.category_id）
-		Limited:       r.Limited != 0,
+		Id:                  r.ID,
+		Type:                int32(r.Type),
+		Name:                r.Name,
+		Subtitle:            r.Subtitle,
+		PriceCent:           r.PriceCent,
+		OrigPriceCent:       r.OrigPriceCent,
+		FaceValueCent:       r.FaceValueCent,
+		BonusCent:           r.BonusCent,
+		ImageUrl:            r.ImageURL,
+		Stock:               int32(r.Stock),
+		SaleMode:            r.EffectiveMode,
+		ActivePromotionId:   r.ActivePromotionID,
+		SaleModeVersion:     r.SaleModeVersion,
+		EffectivePriceCent:  r.EffectivePriceCent,
+		PromotionDeadlineMs: r.PromotionDeadlineMS,
+		OnSale:              r.OnSale != 0,
+		RefPlanId:           r.RefPlanID,
+		CategoryId:          r.CategoryID, // 列表/详情都带（契约 GoodsItem.category_id）
+		Limited:             r.Limited != 0,
 	}
 	if r.Type == typeRecharge {
 		item.TokenEstimate = tokenEstimate(r.FaceValueCent + r.BonusCent)

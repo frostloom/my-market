@@ -17,11 +17,18 @@ import (
 // orderServer mallv1.OrderService 实现（无状态，全部走 Store）。
 type orderServer struct {
 	mallv1.UnimplementedOrderServiceServer
-	store *Store
+	store         *Store
+	internalToken string // used by the three seckill authority handlers only
 }
 
-func newOrderServer(store *Store) *orderServer {
-	return &orderServer{store: store}
+// Optional token preserves all existing call sites; absent token fails closed
+// only for new internal RPCs. Production explicitly injects the configured token.
+func newOrderServer(store *Store, internalToken ...string) *orderServer {
+	token := ""
+	if len(internalToken) > 0 {
+		token = internalToken[0]
+	}
+	return &orderServer{store: store, internalToken: token}
 }
 
 // CreateCartOrder 建单（契约 POST /orders，cart 结算分支）。
@@ -114,6 +121,9 @@ func (s *orderServer) MarkPaid(ctx context.Context, req *mallv1.MarkPaidReq) (*m
 			// 调用方如实上报：BFF 回调入口验签通过后置 true（落流水 1），
 			// 内部/mock 受信通道缺省 false（落流水 0）——审计 Minor-4 同口径。
 			SignatureVerified: req.GetSignatureVerified(),
+			// TenantID carries the callback ownership assertion into the locked
+			// managed adjudication; the legacy trusted internal entry keeps 0.
+			TenantID: tenantID,
 		}
 	}
 	if _, err := s.store.GetOrder(ctx, tenantID, cb.OrderNo); err != nil {
@@ -126,7 +136,15 @@ func (s *orderServer) MarkPaid(ctx context.Context, req *mallv1.MarkPaidReq) (*m
 	if err != nil {
 		return nil, toGRPCError(err)
 	}
-	return toProtoOrder(ord), nil
+	reply := toProtoOrder(ord)
+	// The callback reply carries the committed compensation status
+	// (pending/manual_review/refunded) read back from the durable intent for this
+	// exact provider/trade. Regular Get/List never set it, and order.status is
+	// never overloaded. No shared process state is consulted.
+	if cs, cerr := s.store.compensationStatusFor(ctx, cb); cerr == nil && cs != "" {
+		reply.CompensationStatus = cs
+	}
+	return reply, nil
 }
 
 // BeginPayment 在途支付单建单（契约 POST /orders/{no}/pay 的服务端半边，
@@ -137,15 +155,19 @@ func (s *orderServer) BeginPayment(ctx context.Context, req *mallv1.BeginPayment
 	var tenantID uint64
 	var orderNo, provider string
 	var amountCent int64
+	var expectedVersion uint64
 	if req != nil {
-		tenantID, orderNo, provider, amountCent =
-			req.GetTenantId(), req.GetOrderNo(), req.GetProvider(), req.GetAmountCent()
+		tenantID, orderNo, provider, amountCent, expectedVersion =
+			req.GetTenantId(), req.GetOrderNo(), req.GetProvider(), req.GetAmountCent(), req.GetExpectedQuoteVersion()
 	}
-	tradeNo, reused, err := s.store.BeginPaymentTx(ctx, tenantID, orderNo, provider, amountCent)
+	// The unified entry uses the quote-aware method. Legacy orders pass
+	// expected_quote_version=0 and keep the original bodyless behaviour; managed
+	// orders must confirm their exact version+amount or receive a typed 409.
+	tradeNo, reused, currentQuote, err := s.store.BeginPaymentAtQuote(ctx, tenantID, orderNo, provider, amountCent, expectedVersion)
 	if err != nil {
-		return nil, toGRPCError(err)
+		return nil, toQuoteGRPCError(err)
 	}
-	return &mallv1.BeginPaymentReply{TradeNo: tradeNo, Reused: reused}, nil
+	return &mallv1.BeginPaymentReply{TradeNo: tradeNo, Reused: reused, Quote: protoQuote(currentQuote)}, nil
 }
 
 // CancelOrder 取消订单（契约 POST /orders/{no}/cancel）：仅 created 可取消
@@ -299,6 +321,7 @@ func toProtoOrder(o *Order) *mallv1.OrderReply {
 		ClosedReason: o.ClosedReason,
 		PaidAt:       formatRFC3339(o.PaidAt),
 		FulfilledAt:  formatRFC3339(o.FulfilledAt),
+		Quote:        protoQuote(o.Quote),
 	}
 }
 
@@ -329,20 +352,25 @@ func cartReply(v *CartView) *mallv1.CartReply {
 // recharge 附 token_estimate 营销展示，与 mall-goods 侧同一口径）。
 func toProtoGoods(g goodsRow) *mallv1.GoodsItem {
 	item := &mallv1.GoodsItem{
-		Id:            g.ID,
-		Type:          int32(g.Type),
-		Name:          g.Name,
-		Subtitle:      g.Subtitle,
-		PriceCent:     g.PriceCent,
-		OrigPriceCent: g.OrigPriceCent,
-		FaceValueCent: g.FaceValueCent,
-		BonusCent:     g.BonusCent,
-		ImageUrl:      g.ImageURL,
-		Stock:         int32(g.Stock),
-		OnSale:        g.OnSale != 0,
-		RefPlanId:     g.RefPlanID,
-		CategoryId:    g.CategoryID,
-		Limited:       g.Limited != 0,
+		Id:                  g.ID,
+		Type:                int32(g.Type),
+		Name:                g.Name,
+		Subtitle:            g.Subtitle,
+		PriceCent:           g.PriceCent,
+		OrigPriceCent:       g.OrigPriceCent,
+		FaceValueCent:       g.FaceValueCent,
+		BonusCent:           g.BonusCent,
+		ImageUrl:            g.ImageURL,
+		Stock:               int32(g.Stock),
+		SaleMode:            g.EffectiveMode,
+		ActivePromotionId:   g.ActivePromotionID,
+		SaleModeVersion:     g.SaleModeVersion,
+		EffectivePriceCent:  g.EffectivePriceCent,
+		PromotionDeadlineMs: g.PromotionDeadlineMS,
+		OnSale:              g.OnSale != 0,
+		RefPlanId:           g.RefPlanID,
+		CategoryId:          g.CategoryID,
+		Limited:             g.Limited != 0,
 	}
 	if g.Type == typeRecharge {
 		item.TokenEstimate = (g.FaceValueCent + g.BonusCent) * tokenEstimateTokensPerCent
@@ -358,5 +386,5 @@ const tokenEstimateTokensPerCent = 1000
 // 409→FailedPrecondition、5xxx 三态各归其位），ErrorInfo.Reason 携带
 // MALL 码 + metadata retryable，bff 侧 FromGRPC 还原；无码错误回落 Internal）。
 func toGRPCError(err error) error {
-	return mallerr.ToGRPC(err)
+	return toQuoteGRPCError(err)
 }

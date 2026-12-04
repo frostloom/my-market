@@ -72,6 +72,12 @@ func recoverShape(log *slog.Logger) gin.HandlerFunc {
 
 // writeErr 单点错误形状产出（见包注释优先级 1-4）。
 func writeErr(c *gin.Context, log *slog.Logger, err error) {
+	// 0) 本地 typed 报价变更载体：保留 409 + quote（不解析 message）。
+	var lq *localQuoteChanged
+	if errors.As(err, &lq) {
+		respondQuoteChanged(c, lq.quote, lq.Error())
+		return
+	}
 	// 1) mallerr 直接错误（bff 自产：校验/限流/验签/网关映射）。
 	var me *mallerr.Error
 	if errors.As(err, &me) {
@@ -151,5 +157,16 @@ func respondErr(c *gin.Context, httpStatus int, code mallerr.Code, retryable boo
 		"error":     msg,
 		"code":      string(code),
 		"retryable": retryable,
+	})
+}
+
+// respondQuoteChanged writes the quote-changed 409 preserving the standard
+// error/code/retryable shape and appending the validated current quote.
+func respondQuoteChanged(c *gin.Context, quote any, msg string) {
+	c.JSON(http.StatusConflict, gin.H{
+		"error":     msg,
+		"code":      string(mallerr.CodeQuoteChanged),
+		"retryable": true,
+		"quote":     quote,
 	})
 }

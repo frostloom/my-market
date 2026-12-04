@@ -19,18 +19,27 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	OrderService_CreateCartOrder_FullMethodName     = "/mall.v1.OrderService/CreateCartOrder"
-	OrderService_CreateRechargeOrder_FullMethodName = "/mall.v1.OrderService/CreateRechargeOrder"
-	OrderService_GetOrder_FullMethodName            = "/mall.v1.OrderService/GetOrder"
-	OrderService_ListOrders_FullMethodName          = "/mall.v1.OrderService/ListOrders"
-	OrderService_MarkPaid_FullMethodName            = "/mall.v1.OrderService/MarkPaid"
-	OrderService_BeginPayment_FullMethodName        = "/mall.v1.OrderService/BeginPayment"
-	OrderService_CancelOrder_FullMethodName         = "/mall.v1.OrderService/CancelOrder"
-	OrderService_RefundOrder_FullMethodName         = "/mall.v1.OrderService/RefundOrder"
-	OrderService_GetCart_FullMethodName             = "/mall.v1.OrderService/GetCart"
-	OrderService_AddCart_FullMethodName             = "/mall.v1.OrderService/AddCart"
-	OrderService_PatchCartQty_FullMethodName        = "/mall.v1.OrderService/PatchCartQty"
-	OrderService_RemoveCart_FullMethodName          = "/mall.v1.OrderService/RemoveCart"
+	OrderService_CreateCartOrder_FullMethodName             = "/mall.v1.OrderService/CreateCartOrder"
+	OrderService_CreateRechargeOrder_FullMethodName         = "/mall.v1.OrderService/CreateRechargeOrder"
+	OrderService_CreateSeckillOrder_FullMethodName          = "/mall.v1.OrderService/CreateSeckillOrder"
+	OrderService_GetSeckillOrderState_FullMethodName        = "/mall.v1.OrderService/GetSeckillOrderState"
+	OrderService_ExpireSeckillOrder_FullMethodName          = "/mall.v1.OrderService/ExpireSeckillOrder"
+	OrderService_ProcessOrderTask_FullMethodName            = "/mall.v1.OrderService/ProcessOrderTask"
+	OrderService_RunDueOrderTasks_FullMethodName            = "/mall.v1.OrderService/RunDueOrderTasks"
+	OrderService_ListFailedOrderTasks_FullMethodName        = "/mall.v1.OrderService/ListFailedOrderTasks"
+	OrderService_RequeueOrderTask_FullMethodName            = "/mall.v1.OrderService/RequeueOrderTask"
+	OrderService_IsolateOrderMessage_FullMethodName         = "/mall.v1.OrderService/IsolateOrderMessage"
+	OrderService_GetOrder_FullMethodName                    = "/mall.v1.OrderService/GetOrder"
+	OrderService_ListOrders_FullMethodName                  = "/mall.v1.OrderService/ListOrders"
+	OrderService_MarkPaid_FullMethodName                    = "/mall.v1.OrderService/MarkPaid"
+	OrderService_BeginPayment_FullMethodName                = "/mall.v1.OrderService/BeginPayment"
+	OrderService_CancelOrder_FullMethodName                 = "/mall.v1.OrderService/CancelOrder"
+	OrderService_RefundOrder_FullMethodName                 = "/mall.v1.OrderService/RefundOrder"
+	OrderService_GetCart_FullMethodName                     = "/mall.v1.OrderService/GetCart"
+	OrderService_AddCart_FullMethodName                     = "/mall.v1.OrderService/AddCart"
+	OrderService_PatchCartQty_FullMethodName                = "/mall.v1.OrderService/PatchCartQty"
+	OrderService_RemoveCart_FullMethodName                  = "/mall.v1.OrderService/RemoveCart"
+	OrderService_NormalizeLegacySeckillOrder_FullMethodName = "/mall.v1.OrderService/NormalizeLegacySeckillOrder"
 )
 
 // OrderServiceClient is the client API for OrderService service.
@@ -46,6 +55,16 @@ type OrderServiceClient interface {
 	// recharge 直购建单（kind=1，单行 type=credit，goods 类型校验在本服务端）；
 	// 契约 POST /orders kind=recharge 分支。
 	CreateRechargeOrder(ctx context.Context, in *CreateRechargeOrderReq, opts ...grpc.CallOption) (*OrderReply, error)
+	// Internal seckill authority RPCs: require CONTROL_PLANE_TOKEN metadata.
+	CreateSeckillOrder(ctx context.Context, in *CreateSeckillOrderReq, opts ...grpc.CallOption) (*OrderReply, error)
+	GetSeckillOrderState(ctx context.Context, in *GetSeckillOrderStateReq, opts ...grpc.CallOption) (*SeckillOrderStateReply, error)
+	ExpireSeckillOrder(ctx context.Context, in *ExpireSeckillOrderReq, opts ...grpc.CallOption) (*ExpireSeckillOrderReply, error)
+	// Internal ordinary worker/recovery RPCs; exactly-one control token required.
+	ProcessOrderTask(ctx context.Context, in *ProcessOrderTaskReq, opts ...grpc.CallOption) (*OrderTaskReply, error)
+	RunDueOrderTasks(ctx context.Context, in *RunDueOrderTasksReq, opts ...grpc.CallOption) (*OrderTaskReply, error)
+	ListFailedOrderTasks(ctx context.Context, in *ListFailedOrderTasksReq, opts ...grpc.CallOption) (*ListFailedOrderTasksReply, error)
+	RequeueOrderTask(ctx context.Context, in *RequeueOrderTaskReq, opts ...grpc.CallOption) (*OrderTaskReply, error)
+	IsolateOrderMessage(ctx context.Context, in *IsolateOrderMessageReq, opts ...grpc.CallOption) (*OrderTaskReply, error)
 	// 单笔订单；契约 GET /orders/{no}（App 轮询履约结果用）。
 	GetOrder(ctx context.Context, in *GetOrderReq, opts ...grpc.CallOption) (*OrderReply, error)
 	// 订单列表（游标分页）；契约 GET /orders?cursor=。
@@ -68,6 +87,12 @@ type OrderServiceClient interface {
 	AddCart(ctx context.Context, in *AddCartReq, opts ...grpc.CallOption) (*CartReply, error)
 	PatchCartQty(ctx context.Context, in *PatchCartQtyReq, opts ...grpc.CallOption) (*CartReply, error)
 	RemoveCart(ctx context.Context, in *RemoveCartReq, opts ...grpc.CallOption) (*CartReply, error)
+	// Internal legacy-M normalization (Task9b2b): convert one already-created
+	// kind3 M order of a frozen+confirmed legacy activity into the controlled
+	// quotation core. Exactly one control token is required BEFORE any SQL. The
+	// request carries only the order number and the canonical cutover id; price,
+	// source, tenant and window are never client-supplied.
+	NormalizeLegacySeckillOrder(ctx context.Context, in *NormalizeLegacySeckillOrderReq, opts ...grpc.CallOption) (*OrderReply, error)
 }
 
 type orderServiceClient struct {
@@ -92,6 +117,86 @@ func (c *orderServiceClient) CreateRechargeOrder(ctx context.Context, in *Create
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(OrderReply)
 	err := c.cc.Invoke(ctx, OrderService_CreateRechargeOrder_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *orderServiceClient) CreateSeckillOrder(ctx context.Context, in *CreateSeckillOrderReq, opts ...grpc.CallOption) (*OrderReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OrderReply)
+	err := c.cc.Invoke(ctx, OrderService_CreateSeckillOrder_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *orderServiceClient) GetSeckillOrderState(ctx context.Context, in *GetSeckillOrderStateReq, opts ...grpc.CallOption) (*SeckillOrderStateReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SeckillOrderStateReply)
+	err := c.cc.Invoke(ctx, OrderService_GetSeckillOrderState_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *orderServiceClient) ExpireSeckillOrder(ctx context.Context, in *ExpireSeckillOrderReq, opts ...grpc.CallOption) (*ExpireSeckillOrderReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExpireSeckillOrderReply)
+	err := c.cc.Invoke(ctx, OrderService_ExpireSeckillOrder_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *orderServiceClient) ProcessOrderTask(ctx context.Context, in *ProcessOrderTaskReq, opts ...grpc.CallOption) (*OrderTaskReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OrderTaskReply)
+	err := c.cc.Invoke(ctx, OrderService_ProcessOrderTask_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *orderServiceClient) RunDueOrderTasks(ctx context.Context, in *RunDueOrderTasksReq, opts ...grpc.CallOption) (*OrderTaskReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OrderTaskReply)
+	err := c.cc.Invoke(ctx, OrderService_RunDueOrderTasks_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *orderServiceClient) ListFailedOrderTasks(ctx context.Context, in *ListFailedOrderTasksReq, opts ...grpc.CallOption) (*ListFailedOrderTasksReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFailedOrderTasksReply)
+	err := c.cc.Invoke(ctx, OrderService_ListFailedOrderTasks_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *orderServiceClient) RequeueOrderTask(ctx context.Context, in *RequeueOrderTaskReq, opts ...grpc.CallOption) (*OrderTaskReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OrderTaskReply)
+	err := c.cc.Invoke(ctx, OrderService_RequeueOrderTask_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *orderServiceClient) IsolateOrderMessage(ctx context.Context, in *IsolateOrderMessageReq, opts ...grpc.CallOption) (*OrderTaskReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OrderTaskReply)
+	err := c.cc.Invoke(ctx, OrderService_IsolateOrderMessage_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -198,6 +303,16 @@ func (c *orderServiceClient) RemoveCart(ctx context.Context, in *RemoveCartReq, 
 	return out, nil
 }
 
+func (c *orderServiceClient) NormalizeLegacySeckillOrder(ctx context.Context, in *NormalizeLegacySeckillOrderReq, opts ...grpc.CallOption) (*OrderReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OrderReply)
+	err := c.cc.Invoke(ctx, OrderService_NormalizeLegacySeckillOrder_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // OrderServiceServer is the server API for OrderService service.
 // All implementations must embed UnimplementedOrderServiceServer
 // for forward compatibility.
@@ -211,6 +326,16 @@ type OrderServiceServer interface {
 	// recharge 直购建单（kind=1，单行 type=credit，goods 类型校验在本服务端）；
 	// 契约 POST /orders kind=recharge 分支。
 	CreateRechargeOrder(context.Context, *CreateRechargeOrderReq) (*OrderReply, error)
+	// Internal seckill authority RPCs: require CONTROL_PLANE_TOKEN metadata.
+	CreateSeckillOrder(context.Context, *CreateSeckillOrderReq) (*OrderReply, error)
+	GetSeckillOrderState(context.Context, *GetSeckillOrderStateReq) (*SeckillOrderStateReply, error)
+	ExpireSeckillOrder(context.Context, *ExpireSeckillOrderReq) (*ExpireSeckillOrderReply, error)
+	// Internal ordinary worker/recovery RPCs; exactly-one control token required.
+	ProcessOrderTask(context.Context, *ProcessOrderTaskReq) (*OrderTaskReply, error)
+	RunDueOrderTasks(context.Context, *RunDueOrderTasksReq) (*OrderTaskReply, error)
+	ListFailedOrderTasks(context.Context, *ListFailedOrderTasksReq) (*ListFailedOrderTasksReply, error)
+	RequeueOrderTask(context.Context, *RequeueOrderTaskReq) (*OrderTaskReply, error)
+	IsolateOrderMessage(context.Context, *IsolateOrderMessageReq) (*OrderTaskReply, error)
 	// 单笔订单；契约 GET /orders/{no}（App 轮询履约结果用）。
 	GetOrder(context.Context, *GetOrderReq) (*OrderReply, error)
 	// 订单列表（游标分页）；契约 GET /orders?cursor=。
@@ -233,6 +358,12 @@ type OrderServiceServer interface {
 	AddCart(context.Context, *AddCartReq) (*CartReply, error)
 	PatchCartQty(context.Context, *PatchCartQtyReq) (*CartReply, error)
 	RemoveCart(context.Context, *RemoveCartReq) (*CartReply, error)
+	// Internal legacy-M normalization (Task9b2b): convert one already-created
+	// kind3 M order of a frozen+confirmed legacy activity into the controlled
+	// quotation core. Exactly one control token is required BEFORE any SQL. The
+	// request carries only the order number and the canonical cutover id; price,
+	// source, tenant and window are never client-supplied.
+	NormalizeLegacySeckillOrder(context.Context, *NormalizeLegacySeckillOrderReq) (*OrderReply, error)
 	mustEmbedUnimplementedOrderServiceServer()
 }
 
@@ -248,6 +379,30 @@ func (UnimplementedOrderServiceServer) CreateCartOrder(context.Context, *CreateC
 }
 func (UnimplementedOrderServiceServer) CreateRechargeOrder(context.Context, *CreateRechargeOrderReq) (*OrderReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateRechargeOrder not implemented")
+}
+func (UnimplementedOrderServiceServer) CreateSeckillOrder(context.Context, *CreateSeckillOrderReq) (*OrderReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateSeckillOrder not implemented")
+}
+func (UnimplementedOrderServiceServer) GetSeckillOrderState(context.Context, *GetSeckillOrderStateReq) (*SeckillOrderStateReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSeckillOrderState not implemented")
+}
+func (UnimplementedOrderServiceServer) ExpireSeckillOrder(context.Context, *ExpireSeckillOrderReq) (*ExpireSeckillOrderReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method ExpireSeckillOrder not implemented")
+}
+func (UnimplementedOrderServiceServer) ProcessOrderTask(context.Context, *ProcessOrderTaskReq) (*OrderTaskReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method ProcessOrderTask not implemented")
+}
+func (UnimplementedOrderServiceServer) RunDueOrderTasks(context.Context, *RunDueOrderTasksReq) (*OrderTaskReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method RunDueOrderTasks not implemented")
+}
+func (UnimplementedOrderServiceServer) ListFailedOrderTasks(context.Context, *ListFailedOrderTasksReq) (*ListFailedOrderTasksReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListFailedOrderTasks not implemented")
+}
+func (UnimplementedOrderServiceServer) RequeueOrderTask(context.Context, *RequeueOrderTaskReq) (*OrderTaskReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method RequeueOrderTask not implemented")
+}
+func (UnimplementedOrderServiceServer) IsolateOrderMessage(context.Context, *IsolateOrderMessageReq) (*OrderTaskReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method IsolateOrderMessage not implemented")
 }
 func (UnimplementedOrderServiceServer) GetOrder(context.Context, *GetOrderReq) (*OrderReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetOrder not implemented")
@@ -278,6 +433,9 @@ func (UnimplementedOrderServiceServer) PatchCartQty(context.Context, *PatchCartQ
 }
 func (UnimplementedOrderServiceServer) RemoveCart(context.Context, *RemoveCartReq) (*CartReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method RemoveCart not implemented")
+}
+func (UnimplementedOrderServiceServer) NormalizeLegacySeckillOrder(context.Context, *NormalizeLegacySeckillOrderReq) (*OrderReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method NormalizeLegacySeckillOrder not implemented")
 }
 func (UnimplementedOrderServiceServer) mustEmbedUnimplementedOrderServiceServer() {}
 func (UnimplementedOrderServiceServer) testEmbeddedByValue()                      {}
@@ -332,6 +490,150 @@ func _OrderService_CreateRechargeOrder_Handler(srv interface{}, ctx context.Cont
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(OrderServiceServer).CreateRechargeOrder(ctx, req.(*CreateRechargeOrderReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrderService_CreateSeckillOrder_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateSeckillOrderReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrderServiceServer).CreateSeckillOrder(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrderService_CreateSeckillOrder_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrderServiceServer).CreateSeckillOrder(ctx, req.(*CreateSeckillOrderReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrderService_GetSeckillOrderState_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSeckillOrderStateReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrderServiceServer).GetSeckillOrderState(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrderService_GetSeckillOrderState_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrderServiceServer).GetSeckillOrderState(ctx, req.(*GetSeckillOrderStateReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrderService_ExpireSeckillOrder_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ExpireSeckillOrderReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrderServiceServer).ExpireSeckillOrder(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrderService_ExpireSeckillOrder_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrderServiceServer).ExpireSeckillOrder(ctx, req.(*ExpireSeckillOrderReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrderService_ProcessOrderTask_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ProcessOrderTaskReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrderServiceServer).ProcessOrderTask(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrderService_ProcessOrderTask_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrderServiceServer).ProcessOrderTask(ctx, req.(*ProcessOrderTaskReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrderService_RunDueOrderTasks_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RunDueOrderTasksReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrderServiceServer).RunDueOrderTasks(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrderService_RunDueOrderTasks_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrderServiceServer).RunDueOrderTasks(ctx, req.(*RunDueOrderTasksReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrderService_ListFailedOrderTasks_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFailedOrderTasksReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrderServiceServer).ListFailedOrderTasks(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrderService_ListFailedOrderTasks_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrderServiceServer).ListFailedOrderTasks(ctx, req.(*ListFailedOrderTasksReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrderService_RequeueOrderTask_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RequeueOrderTaskReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrderServiceServer).RequeueOrderTask(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrderService_RequeueOrderTask_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrderServiceServer).RequeueOrderTask(ctx, req.(*RequeueOrderTaskReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrderService_IsolateOrderMessage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(IsolateOrderMessageReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrderServiceServer).IsolateOrderMessage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrderService_IsolateOrderMessage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrderServiceServer).IsolateOrderMessage(ctx, req.(*IsolateOrderMessageReq))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -516,6 +818,24 @@ func _OrderService_RemoveCart_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _OrderService_NormalizeLegacySeckillOrder_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(NormalizeLegacySeckillOrderReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrderServiceServer).NormalizeLegacySeckillOrder(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrderService_NormalizeLegacySeckillOrder_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrderServiceServer).NormalizeLegacySeckillOrder(ctx, req.(*NormalizeLegacySeckillOrderReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // OrderService_ServiceDesc is the grpc.ServiceDesc for OrderService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -530,6 +850,38 @@ var OrderService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CreateRechargeOrder",
 			Handler:    _OrderService_CreateRechargeOrder_Handler,
+		},
+		{
+			MethodName: "CreateSeckillOrder",
+			Handler:    _OrderService_CreateSeckillOrder_Handler,
+		},
+		{
+			MethodName: "GetSeckillOrderState",
+			Handler:    _OrderService_GetSeckillOrderState_Handler,
+		},
+		{
+			MethodName: "ExpireSeckillOrder",
+			Handler:    _OrderService_ExpireSeckillOrder_Handler,
+		},
+		{
+			MethodName: "ProcessOrderTask",
+			Handler:    _OrderService_ProcessOrderTask_Handler,
+		},
+		{
+			MethodName: "RunDueOrderTasks",
+			Handler:    _OrderService_RunDueOrderTasks_Handler,
+		},
+		{
+			MethodName: "ListFailedOrderTasks",
+			Handler:    _OrderService_ListFailedOrderTasks_Handler,
+		},
+		{
+			MethodName: "RequeueOrderTask",
+			Handler:    _OrderService_RequeueOrderTask_Handler,
+		},
+		{
+			MethodName: "IsolateOrderMessage",
+			Handler:    _OrderService_IsolateOrderMessage_Handler,
 		},
 		{
 			MethodName: "GetOrder",
@@ -570,6 +922,10 @@ var OrderService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RemoveCart",
 			Handler:    _OrderService_RemoveCart_Handler,
+		},
+		{
+			MethodName: "NormalizeLegacySeckillOrder",
+			Handler:    _OrderService_NormalizeLegacySeckillOrder_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

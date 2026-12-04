@@ -8,13 +8,187 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/frostloom/my-market/pkg/mallerr"
 )
+
+func TestLogoutFencesLateGatewayValidation(t *testing.T) {
+	blocked := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int64
+	var revoked atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ck, _ := r.Cookie("agw_user")
+		if r.URL.Path == "/auth/logout" {
+			revoked.Store(true)
+			fmt.Fprint(w, `{}`)
+			return
+		}
+		if ck != nil && ck.Value == "other" {
+			fmt.Fprint(w, `{"id":8,"tenant_id":8}`)
+			return
+		}
+		if revoked.Load() {
+			w.WriteHeader(401)
+			return
+		}
+		if calls.Add(1) == 1 {
+			close(blocked)
+			<-release
+		}
+		fmt.Fprint(w, `{"id":7,"tenant_id":7}`)
+	}))
+	defer srv.Close()
+	fx := newTestApp(t, func(c *Config) { c.GatewayBase = srv.URL })
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- doReq(t, fx.app.Handler(), "GET", "/api/v1/cart", "same", "", nil) }()
+	<-blocked
+	// A second validation caches the same token, allowing logout to complete
+	// while the older successful validation remains in flight.
+	if rec := doReq(t, fx.app.Handler(), "POST", "/api/v1/auth/logout", "same", "", nil); rec.Code != 200 {
+		close(release)
+		<-done
+		t.Fatalf("logout=%d", rec.Code)
+	}
+	close(release)
+	late := <-done
+	if late.Code != 401 {
+		t.Errorf("stale in-flight identity authorized after logout: %d", late.Code)
+	}
+	if _, ok := fx.app.sessions.get("same"); ok {
+		t.Error("late validation repopulated cache")
+	}
+	if rec := doReq(t, fx.app.Handler(), "GET", "/api/v1/cart", "same", "", nil); rec.Code != 401 {
+		t.Fatalf("subsequent revoked request=%d", rec.Code)
+	}
+	if rec := doReq(t, fx.app.Handler(), "GET", "/api/v1/cart", "other", "", nil); rec.Code != 200 {
+		t.Fatalf("unrelated valid token=%d", rec.Code)
+	}
+}
+
+func TestSessionCacheGlobalFenceKeepsOtherLiveTokens(t *testing.T) {
+	now := time.Unix(100, 0)
+	sc := newSessionCacheWithClock(30*time.Second, func() time.Time { return now })
+	sc.set("other-live", gatewayIdentity{TenantID: 8})
+	before := sc.validationGeneration()
+	sc.invalidate("logged-out")
+	if sc.setIfGeneration("other-inflight", gatewayIdentity{TenantID: 9}, before) {
+		t.Fatal("old unrelated validation must retry conservatively")
+	}
+	if _, ok := sc.get("other-inflight"); ok {
+		t.Fatal("fenced result cached")
+	}
+	if id, ok := sc.get("other-live"); !ok || id.TenantID != 8 {
+		t.Fatal("unrelated cached identity invalidated")
+	}
+	if !sc.setIfGeneration("other-inflight", gatewayIdentity{TenantID: 9}, sc.validationGeneration()) {
+		t.Fatal("fresh validation refused")
+	}
+	now = now.Add(30*time.Second + time.Nanosecond)
+	if _, ok := sc.get("other-live"); ok {
+		t.Fatal("logout fence extended TTL")
+	}
+}
+
+func TestSessionCacheCleanupGateAndExpiry(t *testing.T) {
+	now := time.Unix(100, 0)
+	sc := newSessionCacheWithClock(30*time.Second, func() time.Time { return now })
+	for i := 0; i < 10000; i++ {
+		sc.set(fmt.Sprint(i), gatewayIdentity{TenantID: uint64(i + 1)})
+	}
+	if sc.cleanupCount != 1 || len(sc.m) != 10000 {
+		t.Fatalf("cleanups=%d size=%d", sc.cleanupCount, len(sc.m))
+	}
+	now = now.Add(time.Second - time.Nanosecond)
+	sc.set("new", gatewayIdentity{TenantID: 10001})
+	if sc.cleanupCount != 1 {
+		t.Fatal("cleanup before 1s")
+	}
+	now = now.Add(time.Nanosecond)
+	sc.set("new", gatewayIdentity{TenantID: 10001})
+	if sc.cleanupCount != 2 {
+		t.Fatal("no cleanup at 1s equality")
+	}
+	now = time.Unix(130, 0)
+	// Preserve existing strict After semantics: equality remains valid.
+	if _, ok := sc.get("0"); !ok {
+		t.Fatal("TTL equality changed")
+	}
+	sc.set("fresh", gatewayIdentity{TenantID: 10002})
+	if len(sc.m) != 10002 {
+		t.Fatal("cleanup removed TTL equality")
+	}
+	now = now.Add(time.Second)
+	sc.set("fresh", gatewayIdentity{TenantID: 10002})
+	if _, ok := sc.get("0"); ok {
+		t.Fatal("expired entry hit")
+	}
+	if len(sc.m) != 2 {
+		t.Fatalf("expired entries not reclaimed: %d", len(sc.m))
+	}
+	if id, ok := sc.get("new"); !ok || id.TenantID != 10001 {
+		t.Fatal("token isolation/equality broken")
+	}
+	sc.invalidate("new")
+	if _, ok := sc.get("new"); ok {
+		t.Fatal("invalidate not immediate")
+	}
+}
+func TestSessionCacheCleanupOnlyAboveThreshold(t *testing.T) {
+	now := time.Unix(100, 0)
+	sc := newSessionCacheWithClock(30*time.Second, func() time.Time { return now })
+	for i := 0; i < 4097; i++ {
+		sc.set(fmt.Sprint(i), gatewayIdentity{})
+	}
+	if sc.cleanupCount != 0 {
+		t.Fatal("cleanup at <=4096")
+	}
+	sc.set("next", gatewayIdentity{})
+	if sc.cleanupCount != 1 {
+		t.Fatal("cleanup not triggered above4096")
+	}
+}
+func TestSessionCacheConcurrentTokenIsolation(t *testing.T) {
+	sc := newSessionCacheWithClock(30*time.Second, func() time.Time { return time.Unix(100, 0) })
+	var wg sync.WaitGroup
+	for i := 0; i < 100; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			key := fmt.Sprint(i)
+			for n := 0; n < 100; n++ {
+				sc.set(key, gatewayIdentity{TenantID: uint64(i + 1)})
+				if id, ok := sc.get(key); !ok || id.TenantID != uint64(i+1) {
+					t.Error("identity crossed tokens")
+				}
+				sc.invalidate(key)
+			}
+		}(i)
+	}
+	wg.Wait()
+}
+func TestAuthCacheRejectedPermanentTokenNeverCached(t *testing.T) {
+	fx := newTestApp(t, nil)
+	session := fx.gw.issue(t, 7)
+	for i := 0; i < 2; i++ {
+		if rec := doReq(t, fx.app.Handler(), "GET", "/api/v1/cart", session, "", nil); rec.Code != 200 {
+			t.Fatal("session rejected")
+		}
+		if rec := doReq(t, fx.app.Handler(), "GET", "/api/v1/cart", "permanent-api-key", "", nil); rec.Code != 401 {
+			t.Fatal("permanent token must remain gateway rejected")
+		}
+	}
+	if fx.gw.meHits != 3 {
+		t.Fatalf("failed identity cached or session crossed tokens: hits=%d", fx.gw.meHits)
+	}
+}
 
 // TestAuth_InvalidToken_401_MALL10001：未携带 / 格式非法凭证 → 401 MALL_10001。
 // （gateway /auth/me 对"未知/撤销/过期"统一 401"登录已过期"无法区分，
@@ -90,10 +264,12 @@ func TestAuthCache_SecondRequestSkipsGateway(t *testing.T) {
 
 // TestAuthCache_TTLExpiryRefetches：TTL 过期后重新打 gateway（缓存有界）。
 func TestAuthCache_TTLExpiryRefetches(t *testing.T) {
-	fx := newTestApp(t, func(c *Config) { c.AuthCacheTTL = 10 * time.Millisecond })
+	fx := newTestApp(t, func(c *Config) { c.AuthCacheTTL = 30 * time.Second })
+	now := time.Unix(100, 0)
+	fx.app.sessions.now = func() time.Time { return now }
 	tok := fx.gw.issue(t, 7)
 	_ = doReq(t, fx.app.Handler(), "GET", "/api/v1/cart", tok, "", nil)
-	time.Sleep(30 * time.Millisecond)
+	now = now.Add(30*time.Second + time.Nanosecond)
 	_ = doReq(t, fx.app.Handler(), "GET", "/api/v1/cart", tok, "", nil)
 	if fx.gw.meHits != 2 {
 		t.Fatalf("gateway /auth/me hits = %d, want 2（TTL 过期应重取）", fx.gw.meHits)

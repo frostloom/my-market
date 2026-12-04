@@ -8,12 +8,16 @@ package main
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/emptypb"
 
+	"github.com/frostloom/my-market/pkg/controlplane"
 	"github.com/frostloom/my-market/services/mall-gen/mallv1"
 )
 
@@ -41,10 +45,105 @@ type OrderClient interface {
 	RemoveCart(ctx context.Context, in *mallv1.RemoveCartReq, opts ...grpc.CallOption) (*mallv1.CartReply, error)
 }
 
+// SeckillClient 秒杀域下游（mall-seckill :9113）。
+type SeckillClient interface {
+	ListActivities(context.Context, *mallv1.ListActivitiesReq, ...grpc.CallOption) (*mallv1.ListActivitiesReply, error)
+	Buy(context.Context, *mallv1.BuyReq, ...grpc.CallOption) (*mallv1.BuyReply, error)
+	GetVoucher(context.Context, *mallv1.VoucherReq, ...grpc.CallOption) (*mallv1.VoucherReply, error)
+	GetBuyerReservation(context.Context, *mallv1.BuyerReservationReq, ...grpc.CallOption) (*mallv1.VoucherReply, error)
+}
+
+// SeckillAdminClient is the independent management capability. It is a separate
+// interface so the existing user-facing SeckillClient stubs are not forced to
+// implement internal admin RPCs.
+type SeckillAdminClient interface {
+	ConfigurePromotion(context.Context, *mallv1.ConfigurePromotionReq, ...grpc.CallOption) (*mallv1.PromotionReply, error)
+	ListPromotionActivities(context.Context, *mallv1.ListPromotionActivitiesReq, ...grpc.CallOption) (*mallv1.ListPromotionActivitiesReply, error)
+	StopPromotion(context.Context, *mallv1.StopPromotionReq, ...grpc.CallOption) (*mallv1.PromotionReply, error)
+	ListFailedSeckillTasks(context.Context, *mallv1.ListFailedSeckillTasksReq, ...grpc.CallOption) (*mallv1.ListFailedSeckillTasksReply, error)
+	RequeueSeckillTask(context.Context, *mallv1.RequeueSeckillTaskReq, ...grpc.CallOption) (*mallv1.SeckillTaskReply, error)
+}
+
+// AdminOrderClient is the independent order-task recovery capability. The
+// existing OrderClient interface stays unchanged for user-facing stubs.
+type AdminOrderClient interface {
+	ListFailedOrderTasks(context.Context, *mallv1.ListFailedOrderTasksReq, ...grpc.CallOption) (*mallv1.ListFailedOrderTasksReply, error)
+	RequeueOrderTask(context.Context, *mallv1.RequeueOrderTaskReq, ...grpc.CallOption) (*mallv1.OrderTaskReply, error)
+}
+
+// Replace caller-provided token metadata rather than appending a second value;
+// other metadata survives and no caller can override the BFF's internal secret.
+func seckillTokenUnaryClient(secret string) grpc.UnaryClientInterceptor {
+	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		md, _ := metadata.FromOutgoingContext(ctx)
+		md = md.Copy()
+		md.Set(controlplane.MetadataKey, secret)
+		return invoker(metadata.NewOutgoingContext(ctx, md), method, req, reply, cc, opts...)
+	}
+}
+func validInternalToken(secret string) bool {
+	if secret == "" || strings.TrimSpace(secret) != secret {
+		return false
+	}
+	for _, r := range secret {
+		if r <= ' ' || r > '~' {
+			return false
+		}
+	}
+	return true
+}
+
+func dialSeckill(addr, secret string) (SeckillClient, func(), error) {
+	conn, close, err := dialSeckillConn(addr, secret)
+	if err != nil {
+		return nil, nil, err
+	}
+	return mallv1.NewSeckillServiceClient(conn), close, nil
+}
+
+// dialSeckillConn builds the internal-token-fenced connection once; both the user
+// client and the independent admin capability share it.
+func dialSeckillConn(addr, secret string) (*grpc.ClientConn, func(), error) {
+	if !validInternalToken(secret) {
+		return nil, nil, errors.New("mall-bff: valid CONTROL_PLANE_TOKEN required for seckill")
+	}
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithUnaryInterceptor(seckillTokenUnaryClient(secret)))
+	if err != nil {
+		return nil, nil, err
+	}
+	return conn, func() { _ = conn.Close() }, nil
+}
+
+// DialSeckillAdmin returns the management capability plus the user client over
+// one fenced connection.
+func DialSeckillAdmin(addr, secret string) (SeckillAdminClient, SeckillClient, func(), error) {
+	conn, close, err := dialSeckillConn(addr, secret)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return mallv1.NewSeckillServiceClient(conn), mallv1.NewSeckillServiceClient(conn), close, nil
+}
+
+// DialAdminOrder returns the order-task recovery capability over its own fenced
+// connection; the token is replaced, never appended.
+func DialAdminOrder(addr, secret string) (AdminOrderClient, func(), error) {
+	if !validInternalToken(secret) {
+		return nil, nil, errors.New("mall-bff: valid CONTROL_PLANE_TOKEN required for order admin")
+	}
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithUnaryInterceptor(seckillTokenUnaryClient(secret)))
+	if err != nil {
+		return nil, nil, err
+	}
+	return mallv1.NewOrderServiceClient(conn), func() { _ = conn.Close() }, nil
+}
+
 // 编译期守卫：生成 client 满足接口（签名漂移在编译期暴露）。
 var (
-	_ GoodsClient = mallv1.NewGoodsServiceClient(nil)
-	_ OrderClient = mallv1.NewOrderServiceClient(nil)
+	_ SeckillAdminClient = mallv1.NewSeckillServiceClient(nil)
+	_ AdminOrderClient   = mallv1.NewOrderServiceClient(nil)
+	_ SeckillClient      = mallv1.NewSeckillServiceClient(nil)
+	_ GoodsClient        = mallv1.NewGoodsServiceClient(nil)
+	_ OrderClient        = mallv1.NewOrderServiceClient(nil)
 )
 
 // dialGoods / dialOrder 建立 gRPC 连接（进程内复用单连接；非阻塞握手，

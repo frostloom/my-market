@@ -1,0 +1,108 @@
+syntax = "proto3";
+package mall.v1;
+import "common.proto";
+option go_package = "github.com/frostloom/my-market/services/mall-gen/mallv1;mallv1";
+// SeckillService 秒杀域（mall-seckill 实现）。错误以 mallerr 码承载。
+service SeckillService {
+  rpc ListActivities(ListActivitiesReq) returns (ListActivitiesReply); // GET /seckill/activities
+  rpc Buy(BuyReq) returns (BuyReply);                                  // POST /seckill/{id}/buy，202 语义
+  rpc GetVoucher(VoucherReq) returns (VoucherReply);                   // GET /seckill/orders/{voucher}
+  rpc GetBuyerReservation(BuyerReservationReq) returns (VoucherReply); // GET /seckill/{id}/reservation；调用方身份由 BFF 会话决定
+
+  // 管理端 RPC（仅 mall-bff 内部调用）。每个方法自身校验 exactly-one
+  // x-control-token metadata（bufconn 无拦截器也必须拒绝），operator 只来自
+  // BFF 已验证的管理员身份，绝不接受客户端 body 的 operator/tenant。
+  rpc ConfigurePromotion(ConfigurePromotionReq) returns (PromotionReply);
+  rpc ListPromotionActivities(ListPromotionActivitiesReq) returns (ListPromotionActivitiesReply);
+  rpc StopPromotion(StopPromotionReq) returns (PromotionReply);
+  rpc ListFailedSeckillTasks(ListFailedSeckillTasksReq) returns (ListFailedSeckillTasksReply);
+  rpc RequeueSeckillTask(RequeueSeckillTaskReq) returns (SeckillTaskReply);
+}
+message ListActivitiesReq {}
+message ActivityItem {
+  uint64 id = 1; GoodsItem goods = 2; int64 seckill_price_cent = 3; int32 remain = 4;
+  string start_at = 5; string end_at = 6; string status = 7; // upcoming|ongoing|ended
+}
+message ListActivitiesReply { repeated ActivityItem items = 1; }
+message BuyReq { uint64 activity_id = 1; uint64 tenant_id = 2; }
+message BuyReply { string voucher = 1; string status = 2; } // status 恒 "queued"
+message VoucherReq { string voucher = 1; uint64 tenant_id = 2; }
+message BuyerReservationReq { uint64 activity_id = 1; uint64 tenant_id = 2; }
+message VoucherReply { string voucher = 1; string status = 2; string order_no = 3; }
+
+// ConfigurePromotionReq 管理端创建/配置管理活动（goods 锁内校验期望销售版本）。
+// start_at_ms/end_at_ms 为 epoch 毫秒；server 拒绝 body operator/tenant。
+message ConfigurePromotionReq {
+  uint64 goods_id = 1;
+  uint64 expected_sale_mode_version = 2;
+  int64 seckill_price_cent = 3;
+  int32 quantity = 4;
+  int64 start_at_ms = 5;
+  int64 end_at_ms = 6;
+  string operator = 7;
+}
+
+message ListPromotionActivitiesReq {
+  uint64 after = 1;
+  int32 limit = 2;
+  uint64 goods_id = 3; // 0 = 不过滤
+}
+
+// PromotionReply 管理端活动视图。state ∈ preparing|active|stopped|recovery_blocked；
+// effective_deadline_ms = min(SQL end, stop)（无 stop 取 end）。
+message PromotionReply {
+  uint64 activity_id = 1;
+  uint64 goods_id = 2;
+  int64 ordinary_price_cent = 3;
+  int64 seckill_price_cent = 4;
+  int32 quantity = 5;
+  int64 start_at_ms = 6;
+  int64 end_at_ms = 7;
+  int64 effective_deadline_ms = 8;
+  int64 stop_at_ms = 9;
+  uint64 promotion_version = 10;
+  uint64 sale_mode_version = 11;
+  string promotion_state = 12;
+  uint64 allocation_id = 13;
+  string allocation_source = 14;
+}
+
+message ListPromotionActivitiesReply { repeated PromotionReply items = 1; }
+
+// StopPromotionReq stop 时刻由服务端时钟决定，不接受客户端 now/stop_at。
+message StopPromotionReq {
+  uint64 activity_id = 1;
+  uint64 expected_promotion_version = 2;
+  string operator = 3;
+}
+
+// ListFailedSeckillTasksReq kind 仅支持 managed_create。
+message ListFailedSeckillTasksReq {
+  string kind = 1;
+  uint64 after = 2;
+  int32 limit = 3;
+}
+
+// FailedSeckillTask original_payload 仅 admin 内部 RPC 可见；HTTP 只回原文
+// SHA256 + 字节数，不转发大 payload。
+message FailedSeckillTask {
+  uint64 task_id = 1;
+  string kind = 2;
+  uint64 activity_id = 3;
+  string voucher = 4;
+  uint64 generation = 5;
+  string last_error = 6;
+  bytes original_payload = 7;
+}
+
+message ListFailedSeckillTasksReply { repeated FailedSeckillTask items = 1; }
+
+message RequeueSeckillTaskReq {
+  string kind = 1;
+  uint64 task_id = 2;
+  uint64 expected_generation = 3;
+  string operator = 4;
+  string reason = 5;
+}
+
+message SeckillTaskReply {}

@@ -349,9 +349,9 @@ func TestWorker_CreditFailureBackoffs(t *testing.T) {
 // Credit/Refund 同步落 MySQL，断言立即可见）。R2.7 起单模块：服务 internal 包
 // 仍不可跨树 import（Go internal 规则），故走子进程 + 直连 ai_gateway 库做播种/断言/清理。
 
-const (
-	billingTestRedisAddr = "127.0.0.1:6381"
-	billingTestMySQLAddr = "127.0.0.1:3307"
+var (
+	billingTestRedisAddr = testEnvOr("R4_TEST_REDIS_ADDR", "127.0.0.1:6381")
+	billingTestMySQLAddr = testEnvOr("R4_TEST_MYSQL_ADDR", "127.0.0.1:3307")
 	// billingTestTenantBase 真 billing 集成租户显式 id 段（与 mall 测试租户
 	// 段约定一致：远离真实自增段；mall 单与 billing 租户必须同 id 才能闭环）。
 	billingTestTenantBase = uint64(912000)
@@ -367,9 +367,19 @@ type billingTestEnv struct {
 	runID  string
 }
 
+func testEnvOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
 // envFileValue 从 deploy/compose/.env 读键值（凭据不硬编码、不打日志）。
 func envFileValue(t *testing.T, key string) string {
 	t.Helper()
+	if v := os.Getenv("R4_TEST_" + key); v != "" {
+		return v
+	}
 	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "compose", ".env"))
 	if err != nil {
 		t.Fatalf("读 deploy/compose/.env: %v", err)

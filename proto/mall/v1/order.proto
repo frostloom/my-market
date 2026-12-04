@@ -17,6 +17,18 @@ service OrderService {
   // 契约 POST /orders kind=recharge 分支。
   rpc CreateRechargeOrder(CreateRechargeOrderReq) returns (OrderReply);
 
+  // Internal seckill authority RPCs: require CONTROL_PLANE_TOKEN metadata.
+  rpc CreateSeckillOrder(CreateSeckillOrderReq) returns (OrderReply);
+  rpc GetSeckillOrderState(GetSeckillOrderStateReq) returns (SeckillOrderStateReply);
+  rpc ExpireSeckillOrder(ExpireSeckillOrderReq) returns (ExpireSeckillOrderReply);
+
+  // Internal ordinary worker/recovery RPCs; exactly-one control token required.
+  rpc ProcessOrderTask(ProcessOrderTaskReq) returns (OrderTaskReply);
+  rpc RunDueOrderTasks(RunDueOrderTasksReq) returns (OrderTaskReply);
+  rpc ListFailedOrderTasks(ListFailedOrderTasksReq) returns (ListFailedOrderTasksReply);
+  rpc RequeueOrderTask(RequeueOrderTaskReq) returns (OrderTaskReply);
+  rpc IsolateOrderMessage(IsolateOrderMessageReq) returns (OrderTaskReply);
+
   // 单笔订单；契约 GET /orders/{no}（App 轮询履约结果用）。
   rpc GetOrder(GetOrderReq) returns (OrderReply);
 
@@ -45,7 +57,58 @@ service OrderService {
   rpc AddCart(AddCartReq) returns (CartReply);
   rpc PatchCartQty(PatchCartQtyReq) returns (CartReply);
   rpc RemoveCart(RemoveCartReq) returns (CartReply);
+
+  // Internal legacy-M normalization (Task9b2b): convert one already-created
+  // kind3 M order of a frozen+confirmed legacy activity into the controlled
+  // quotation core. Exactly one control token is required BEFORE any SQL. The
+  // request carries only the order number and the canonical cutover id; price,
+  // source, tenant and window are never client-supplied.
+  rpc NormalizeLegacySeckillOrder(NormalizeLegacySeckillOrderReq) returns (OrderReply);
 }
+
+message ProcessOrderTaskReq {
+  string task_kind = 1;
+  uint64 task_id = 2;
+  uint64 generation = 3;
+  // Required MQ business anchor. Never infer it from broker message ID.
+  string aggregate_id = 4;
+}
+message RunDueOrderTasksReq { int32 limit = 1; }
+message ListFailedOrderTasksReq {
+  string task_kind = 1;
+  uint64 after = 2;
+  int32 limit = 3;
+}
+message RequeueOrderTaskReq {
+  string task_kind = 1;
+  uint64 task_id = 2;
+  uint64 expected_generation = 3;
+  string operator = 4;
+  string reason = 5;
+}
+message IsolateOrderMessageReq {
+  string source = 1;
+  string message_id = 2;
+  bytes body = 3;
+  string error = 4;
+}
+message OrderTaskReply {}
+message FailedOrderTask {
+  string task_kind = 1;
+  uint64 task_id = 2;
+  uint64 generation = 3;
+  string order_no = 4;
+  int32 line_no = 5;
+  string task_type = 6;
+  uint32 retry_count = 7;
+  uint64 dependency_attempts = 8;
+  uint32 effect_state = 9;
+  string last_error = 10;
+  bytes original_payload = 11;
+  string source = 12;
+  string message_id = 13;
+}
+message ListFailedOrderTasksReply { repeated FailedOrderTask items = 1; }
 
 // Line 下单行（goods_id + 购买数量）。
 message Line {
@@ -70,6 +133,53 @@ message CreateRechargeOrderReq {
   uint64 tenant_id = 1;
   uint64 goods_id = 2;
   string idem_key = 3;
+}
+
+// Immutable trusted reservation snapshot. order_no = voucher; kind=3, qty=1.
+// Legacy (policy_version 0/1) keeps the original 1..7 fields: price_cent is the
+// charged promotion price and expiry uses persisted order creation + 15 minutes.
+// policy_version=2 carries the complete managed acceptance snapshot in 8..16 and
+// enters the immutable origin/quotation core; mixing managed fields into a
+// legacy request is rejected. OrderEvent.face_cent maps to face_value_cent;
+// item_type only 1 ship / 2 credit.
+message CreateSeckillOrderReq {
+  uint64 tenant_id = 1;
+  string voucher = 2;
+  uint64 goods_id = 3;
+  int64 price_cent = 4;
+  int64 face_value_cent = 5;
+  int64 bonus_cent = 6;
+  int32 item_type = 7;
+  uint32 policy_version = 8;      // 0/1 legacy, 2 managed
+  string event_id = 9;            // bounded ASCII acceptance event id
+  uint64 activity_id = 10;
+  uint64 allocation_id = 11;
+  uint64 promotion_version = 12;
+  int64 accepted_at_ms = 13;
+  int64 start_at_ms = 14;
+  int64 end_at_ms = 15;
+  int64 ordinary_price_cent = 16;
+}
+
+message GetSeckillOrderStateReq {
+  string order_no = 1;
+}
+
+message SeckillOrderStateReply {
+  bool exists = 1;
+  string status = 2;
+  string closed_reason = 3;
+  int32 kind = 4;
+}
+
+message ExpireSeckillOrderReq {
+  string order_no = 1;
+}
+
+message ExpireSeckillOrderReply {
+  bool expired = 1;
+  string status = 2;
+  string closed_reason = 3;
 }
 
 // GetOrderReq 订单号 + 调用方 tenant（服务端校验隔离）。
@@ -107,18 +217,26 @@ message CancelOrderReq {
 
 // BeginPaymentReq 在途支付单建单请求。amount_cent 为订单金额快照
 // （落 created 流水，回调时与订单金额复核）。
+// expected_quote_version: managed order confirmation version (0 = legacy).
+// Managed requests must confirm the exact version+amount the user saw; a stale
+// confirmation refreshes the quote and then returns a typed quote-changed error
+// without allocating or reusing any trade.
 message BeginPaymentReq {
   uint64 tenant_id = 1;
   string order_no = 2;
   string provider = 3;
   int64 amount_cent = 4;
+  uint64 expected_quote_version = 5;
 }
 
 // BeginPaymentReply 在途支付单结果。reused=true 表示复用了既有在途单
 // （调用方不得再向渠道新建支付单，应沿用该 trade_no）。
+// quote is the current managed quotation (nil for ordinary/legacy orders) and is
+// the authoritative callback amount/version after a successful begin.
 message BeginPaymentReply {
   string trade_no = 1;
   bool reused = 2;
+  OrderQuote quote = 3;
 }
 
 // RefundOrderReq 退款请求；R1 仅 paid 分支（契约 §5）。
@@ -143,9 +261,20 @@ message OrderItem {
   int32 qty = 5;
 }
 
+// OrderQuote 当前报价视图（managed 订单；ordinary/legacy 恒 null）。
+// phase ∈ promotion|ordinary。deadline 字段为 epoch 毫秒；付款截止恒为
+// 优惠截止 D+30min（最终付款窗口）。
+message OrderQuote {
+  uint64 version = 1;
+  string phase = 2;
+  int64 amount_cent = 3;
+  int64 discount_deadline_ms = 4;
+  int64 payment_deadline_ms = 5;
+}
+
 // OrderReply 订单聚合。status ∈ created|paid|fulfilled|closed；
 // pay_params_json 为 Provider 创建支付单返回的 JSON 透传（契约 POST /orders
-// 响应中的 pay_params），无则留空。
+// 响应中的 pay_params），无则留空。quote 仅 managed 订单填充。
 message OrderReply {
   string order_no = 1;
   string status = 2;
@@ -156,6 +285,11 @@ message OrderReply {
   string fulfilled_at = 7;
   string closed_reason = 8; // user | refund | timeout | 空
   string pay_params_json = 9;
+  OrderQuote quote = 10;
+  // compensation_status is populated ONLY by the MarkPaid callback reply (Task7b):
+  // pending | manual_review | refunded, or empty. Regular Get/List responses leave
+  // it empty, and order.status is never overloaded with a refund state.
+  string compensation_status = 11;
 }
 
 message ListOrdersReply {
@@ -200,4 +334,12 @@ message PatchCartQtyReq {
 message RemoveCartReq {
   uint64 tenant_id = 1;
   uint64 item_id = 2;
+}
+
+// NormalizeLegacySeckillOrderReq names one legacy M order and the canonical
+// cutover record that authorizes its normalization. Both are bounded exact
+// integers/identity; no price/source/D is accepted from the caller.
+message NormalizeLegacySeckillOrderReq {
+  string order_no = 1;
+  uint64 cutover_id = 2;
 }

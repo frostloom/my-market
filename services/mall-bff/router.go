@@ -18,6 +18,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/frostloom/my-market/pkg/mallerr"
+	"github.com/frostloom/my-market/pkg/metrics"
 )
 
 // hashSHA256 hmac 构造用（签名/验签共用）。
@@ -32,20 +33,31 @@ type Config struct {
 	RateLimitPerMin   int           // 默认 120（契约 §8）
 	AuthCacheTTL      time.Duration // 会话缓存 TTL（默认 30s）
 	CallbackDelay     time.Duration // mock 异步回调延迟（默认 200ms；测试可覆写）
+	// 管理端（Task8）：三项任一缺失/非法时管理接口统一 503，旧 BFF 启动不受影响。
+	AdminOrigin      string // MALL_ADMIN_ORIGIN：scheme://host[:port]，无路径/凭据
+	AdminCSRFSecret  []byte // MALL_ADMIN_CSRF_SECRET：≥32 字节，HMAC 会话绑定 CSRF
+	BillingAdminBase string // BILLING_ADMIN_ADDR：billing admin HTTP 基址（/admin/auth/me）
+	// ControlPlaneToken 是出站 /admin/auth/me 的机器凭据（X-Control-Token），
+	// 与人类管理员会话（X-Admin-Token）角色独立；缺失时管理接口 503。
+	ControlPlaneToken string
 }
 
 // App mall-bff 应用。
 type App struct {
-	cfg      Config
-	engine   *gin.Engine
-	sessions *sessionCache
-	goods    GoodsClient
-	orders   OrderClient
-	billing  BillingClient // billing gRPC（/me/overview 余额；handler_me.go）
-	topups   TopupsSource  // billing admin 流水（/me/overview 最近 10 条）
-	provider PayProvider
-	rdb      *redis.Client
-	closeFns []func()
+	cfg          Config
+	engine       *gin.Engine
+	sessions     *sessionCache
+	goods        GoodsClient
+	seckill      SeckillClient
+	orders       OrderClient
+	billing      BillingClient      // billing gRPC（/me/overview 余额；handler_me.go）
+	topups       TopupsSource       // billing admin 流水（/me/overview 最近 10 条）
+	admin        *adminAuth         // 管理端身份/CSRF（Task8；零值=管理接口 503）
+	seckillAdmin SeckillAdminClient // 独立管理能力，不扩大旧 SeckillClient
+	adminOrders  AdminOrderClient   // 订单失败任务恢复（Task7b RPC 复用）
+	provider     PayProvider
+	rdb          *redis.Client
+	closeFns     []func()
 }
 
 // Handler 暴露 http.Handler（测试/托管复用）。
@@ -59,10 +71,20 @@ func (a *App) Close() error {
 	return nil
 }
 
+// NewAppWithAdmin 装配含管理端能力的路由。管理客户端为独立 capability，
+// 旧 NewApp 调用方（测试桩）无需实现内部管理 RPC。
+func NewAppWithAdmin(cfg Config, goods GoodsClient, orders OrderClient, billing BillingClient, topups TopupsSource, rdb *redis.Client, seckill SeckillClient, seckillAdmin SeckillAdminClient, adminOrders AdminOrderClient) *App {
+	a := NewApp(cfg, goods, orders, billing, topups, rdb, seckill)
+	a.seckillAdmin = seckillAdmin
+	a.adminOrders = adminOrders
+	return a
+}
+
 // NewApp 装配路由。goods/orders/billing 为接口（gclient.go / handler_me.go）：
 // 生产传 gRPC client / admin HTTP client，测试传桩。rdb 为 nil 时限流
 // fail-open 全放行（无 Redis 的最小运行）。
-func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingClient, topups TopupsSource, rdb *redis.Client) *App {
+// optionalSeckill preserves pre-R4 callers; omitted or nil returns shaped 503.
+func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingClient, topups TopupsSource, rdb *redis.Client, optionalSeckill ...SeckillClient) *App {
 	log := slog.Default()
 	if cfg.RateLimitPerMin <= 0 {
 		cfg.RateLimitPerMin = 120
@@ -84,6 +106,10 @@ func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingCl
 		billing:  billing,
 		topups:   topups,
 		rdb:      rdb,
+		admin:    newAdminAuth(cfg.AdminOrigin, cfg.AdminCSRFSecret, cfg.BillingAdminBase, cfg.ControlPlaneToken),
+	}
+	if len(optionalSeckill) > 0 {
+		a.seckill = optionalSeckill[0]
 	}
 	// 不信任任何代理头：gin 默认信任所有代理，X-Forwarded-For 可伪造——
 	// IP 限流键（ClientIP）轮换 XFF 即每请求新桶，限流形同虚设。置 nil 后
@@ -105,6 +131,10 @@ func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingCl
 		c.String(http.StatusOK, "ok\n")
 	})
 
+	// Aggregate metrics share the private-compatible health listener, not the
+	// session-authenticated API group. No per-request identities are exposed.
+	a.engine.GET("/metrics", gin.WrapH(metrics.Handler()))
+
 	api := a.engine.Group("/api/v1")
 
 	// —— 认证（§2，无需鉴权；IP 维度限流为 billing 槽位之外的第二层）——
@@ -118,7 +148,7 @@ func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingCl
 	// —— 鉴权路由组（§0.1：除上三端点外全部需要会话）——
 	authed := api.Group("")
 	authed.Use(authMiddleware(log, gw, a.sessions))
-	authed.Use(rateLimitMiddleware(rdb, "tenant", cfg.RateLimitPerMin, tenantRateLimitKey, log))
+	authed.Use(authedRateLimitMiddleware(rdb, cfg.RateLimitPerMin, log))
 
 	// logout 在鉴权组内（撤销当前会话；同时逐出本地会话缓存使登出即时生效）。
 	authed.POST("/auth/logout", handleLogout(gw, a.sessions))
@@ -145,7 +175,25 @@ func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingCl
 	// 我的信息（§7）：余额 + 最近 10 条流水；subscription R2.5 前恒 null。
 	authed.GET("/me/overview", handleMeOverview(billing, topups))
 
-	// 未注册路径（含 §6 秒杀 R4——后续轮交付）：
+	// 秒杀（§6）：独立租户令牌桶仅作用于 buy。
+	authed.GET("/seckill/activities", a.handleSeckillActivities())
+	authed.POST("/seckill/:id/buy", a.handleSeckillBuy())
+	authed.GET("/seckill/:id/reservation", a.handleSeckillBuyerReservation())
+	authed.GET("/seckill/orders/:voucher", a.handleSeckillVoucher())
+
+	// 管理端（Task8，api-contract §9）：独立中间件组，每次请求重验 billing admin 会话。
+	adminGroup := api.Group("/admin")
+	adminGroup.Use(adminAuthMiddleware(a.admin, log))
+	adminGroup.GET("/csrf", a.handleAdminCSRF())
+	adminGroup.GET("/seckill/activities", a.handleAdminListPromotions())
+	adminGroup.POST("/seckill/activities", a.handleAdminConfigurePromotion())
+	adminGroup.POST("/seckill/activities/:id/stop", a.handleAdminStopPromotion())
+	adminGroup.GET("/seckill/failed", a.handleAdminListFailedSeckill())
+	adminGroup.POST("/seckill/failed/:kind/:id/requeue", a.handleAdminRequeueSeckill())
+	adminGroup.GET("/order-tasks", a.handleAdminListOrderTasks())
+	adminGroup.POST("/order-tasks/:kind/:id/requeue", a.handleAdminRequeueOrderTask())
+
+	// 未注册路径：
 	// 保持统一错误形状（gin 默认 404 空体会破坏契约 §0.2）。
 	a.engine.NoRoute(func(c *gin.Context) {
 		// 契约错误表无"路由不存在"码；取参数校验码 + 404（前端不应打到此处）。

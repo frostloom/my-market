@@ -21,6 +21,7 @@ import (
 	"crypto/hmac"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -28,6 +29,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/status"
 
 	"github.com/frostloom/my-market/pkg/mallerr"
 	"github.com/frostloom/my-market/services/mall-gen/mallv1"
@@ -47,6 +50,15 @@ type orderItemJSON struct {
 	Qty       int32  `json:"qty"`
 }
 
+// quoteJSON 当前报价视图（managed 订单；ordinary/legacy 恒 null）。
+type quoteJSON struct {
+	Version            uint64 `json:"version"`
+	Phase              string `json:"phase"`
+	AmountCent         int64  `json:"amount_cent"`
+	DiscountDeadlineMS int64  `json:"discount_deadline_ms"`
+	PaymentDeadlineMS  int64  `json:"payment_deadline_ms"`
+}
+
 // orderJSON 契约 §5 Order 视图（轮询履约结果用）。
 type orderJSON struct {
 	OrderNo      string          `json:"order_no"`
@@ -57,6 +69,7 @@ type orderJSON struct {
 	PaidAt       string          `json:"paid_at"`
 	FulfilledAt  string          `json:"fulfilled_at"`
 	ClosedReason string          `json:"closed_reason"`
+	Quote        *quoteJSON      `json:"quote"`
 }
 
 func toOrderJSON(o *mallv1.OrderReply) orderJSON {
@@ -79,6 +92,27 @@ func toOrderJSON(o *mallv1.OrderReply) orderJSON {
 		PaidAt:       o.GetPaidAt(),
 		FulfilledAt:  o.GetFulfilledAt(),
 		ClosedReason: o.GetClosedReason(),
+		Quote:        strictQuoteJSON(o.GetQuote()),
+	}
+}
+
+// strictQuoteJSON accepts only a fully valid typed quote; a malformed one is
+// dropped (nil) rather than injected into the response.
+func strictQuoteJSON(p *mallv1.OrderQuote) *quoteJSON {
+	if p == nil {
+		return nil
+	}
+	if p.GetVersion() == 0 || (p.GetPhase() != "promotion" && p.GetPhase() != "ordinary") ||
+		p.GetAmountCent() <= 0 || p.GetDiscountDeadlineMs() <= 0 ||
+		p.GetPaymentDeadlineMs() != p.GetDiscountDeadlineMs()+paymentWindowMS {
+		return nil
+	}
+	return &quoteJSON{
+		Version:            p.GetVersion(),
+		Phase:              p.GetPhase(),
+		AmountCent:         p.GetAmountCent(),
+		DiscountDeadlineMS: p.GetDiscountDeadlineMs(),
+		PaymentDeadlineMS:  p.GetPaymentDeadlineMs(),
 	}
 }
 
@@ -365,25 +399,64 @@ func (p *MockProvider) ScheduleCallback(cb callbackPayload) {
 // paid/fulfilled → 200 paid（幂等，不重复拉起支付）；
 // closed/refunded → MALL_30002（契约：30002 仅用于已关闭/已退）。
 func handlePay(orders OrderClient, provider PayProvider) gin.HandlerFunc {
-	return orderScoped(orders, func(ctx context.Context, orders OrderClient, tenant uint64, orderNo string) (any, error) {
+	return func(c *gin.Context) {
+		orderNo := c.Param("no")
+		if orderNo == "" {
+			abortWith(c, mallerr.E(mallerr.CodeInvalidParam, false, "订单号不能为空"))
+			return
+		}
+		// The confirmed body is parsed BEFORE any BeginPayment/provider call. It is
+		// only meaningful for managed orders; empty body stays backward compatible
+		// for ordinary/legacy orders (Quote=nil).
+		confirmed, hasBody, err := parsePayConfirmation(c)
+		if err != nil {
+			abortWith(c, err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(c.Request.Context(), rpcTimeout)
+		defer cancel()
+		tenant := tenantID(c)
 		ord, err := orders.GetOrder(ctx, &mallv1.GetOrderReq{TenantId: tenant, OrderNo: orderNo})
 		if err != nil {
-			return nil, err
+			abortWith(c, err)
+			return
 		}
+		managed := ord.GetQuote() != nil
 		switch ord.GetStatus() {
 		case "paid", "fulfilled":
-			return payView("paid", ord.GetOrderNo(), ""), nil
+			// Already settled: the idempotent 200 is returned before the managed
+			// confirmation gate, so a bodyless retry stays idempotent (no
+			// BeginPayment/provider call, no auto-submit of a new amount).
+			c.JSON(http.StatusOK, payView("paid", ord.GetOrderNo(), ""))
+			return
+		}
+		if managed && !hasBody {
+			// Managed created orders require an explicit user confirmation; never
+			// auto-fill a freshly repriced amount server-side.
+			abortWith(c, quoteChangedLocal(ord.GetQuote()))
+			return
+		}
+		switch ord.GetStatus() {
 		case "created":
-			// 在途支付单（payment_records=created）在 mall-order 建单/复用并
-			// 分配 trade_no（PRD §5.2）；复用时返回同号，防止并发拉起多笔
-			// 渠道支付（双扣款）。关单竞态由 BeginPayment 锁下复查兜住（30002）。
-			begin, err := orders.BeginPayment(ctx, &mallv1.BeginPaymentReq{
-				TenantId:   tenant,
-				OrderNo:    ord.GetOrderNo(),
-				Provider:   providerMock,
+			req := &mallv1.BeginPaymentReq{
+				TenantId: tenant, OrderNo: ord.GetOrderNo(), Provider: providerMock,
 				AmountCent: ord.GetAmountCent(),
-			})
+			}
+			if managed {
+				if confirmed.AmountCent != ord.GetAmountCent() || confirmed.QuoteVersion != ord.GetQuote().GetVersion() {
+					// Stale local confirmation: 409 with the current quote, no RPC.
+					abortWith(c, quoteChangedLocal(ord.GetQuote()))
+					return
+				}
+				req.AmountCent = confirmed.AmountCent
+				req.ExpectedQuoteVersion = confirmed.QuoteVersion
+			}
+			begin, err := orders.BeginPayment(ctx, req)
 			if err != nil {
+				if qe, ok := quoteChangedFromGRPC(err); ok {
+					writeQuoteChanged(c, qe)
+					return
+				}
 				// TOCTOU：GetOrder 与 BeginPayment 之间订单可能已被回调翻成
 				// paid（mock 快回调/并发回调）。契约口径「已支付返回当前状态
 				//（30002 仅用于已关闭/已退）」——重查一次分流，不把瞬时竞窗
@@ -392,29 +465,127 @@ func handlePay(orders OrderClient, provider PayProvider) gin.HandlerFunc {
 					if again, gerr := orders.GetOrder(ctx, &mallv1.GetOrderReq{TenantId: tenant, OrderNo: orderNo}); gerr == nil {
 						switch again.GetStatus() {
 						case "paid", "fulfilled":
-							return payView("paid", again.GetOrderNo(), ""), nil
+							c.JSON(http.StatusOK, payView("paid", again.GetOrderNo(), ""))
+							return
 						}
 					}
 				}
-				return nil, err
+				abortWith(c, err)
+				return
 			}
 			tradeNo := begin.GetTradeNo()
+			// The successful begin reply's quote is the authoritative callback
+			// amount/version — never the stale pre-read order amount.
+			callbackAmount := ord.GetAmountCent()
+			if q := begin.GetQuote(); q != nil {
+				callbackAmount = q.GetAmountCent()
+			}
 			// 异步回调载荷：tenant 取自当前会话（验签后的信任链起点）。
-			// 复用在途单时同样排程（MarkPaidTx 幂等，重复回调 no-op——
-			// 兼作上一轮回调丢失的恢复路径）。
 			provider.ScheduleCallback(callbackPayload{
 				OrderNo:    ord.GetOrderNo(),
 				Provider:   providerMock,
 				TradeNo:    tradeNo,
 				Paid:       true,
-				AmountCent: ord.GetAmountCent(),
+				AmountCent: callbackAmount,
 				TenantID:   tenant,
 			})
-			return payView("created", ord.GetOrderNo(), tradeNo), nil
+			c.JSON(http.StatusOK, payView("created", ord.GetOrderNo(), tradeNo))
+			return
 		default: // closed / refunded / 其他终态
-			return nil, mallerr.E(mallerr.CodeOrderStateInvalid, false, "订单状态不允许支付: %s", ord.GetStatus())
+			abortWith(c, mallerr.E(mallerr.CodeOrderStateInvalid, false, "订单状态不允许支付: %s", ord.GetStatus()))
 		}
-	})
+	}
+}
+
+// payConfirmation is the strict managed pay body: exactly quote_version and
+// amount_cent, no duplicates/unknown/null/negative/overflow/trailing JSON.
+type payConfirmation struct {
+	QuoteVersion uint64 `json:"quote_version"`
+	AmountCent   int64  `json:"amount_cent"`
+}
+
+// parsePayConfirmation strictly parses the optional pay body. It returns
+// hasBody=false only for a truly empty body (ordinary/legacy compatibility).
+func parsePayConfirmation(c *gin.Context) (payConfirmation, bool, error) {
+	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, orderBodyLimit+1))
+	if err != nil || len(raw) > orderBodyLimit {
+		return payConfirmation{}, true, mallerr.E(mallerr.CodeInvalidParam, false, "请求体过大（上限 16KB）")
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return payConfirmation{}, false, nil
+	}
+	fields, err := strictFields(raw, "quote_version", "amount_cent")
+	if err != nil {
+		return payConfirmation{}, true, mallerr.E(mallerr.CodeInvalidParam, false, "%v", err)
+	}
+	var conf payConfirmation
+	if err := json.Unmarshal(fields["quote_version"], &conf.QuoteVersion); err != nil {
+		return payConfirmation{}, true, mallerr.E(mallerr.CodeInvalidParam, false, "quote_version 非法")
+	}
+	if err := json.Unmarshal(fields["amount_cent"], &conf.AmountCent); err != nil {
+		return payConfirmation{}, true, mallerr.E(mallerr.CodeInvalidParam, false, "amount_cent 非法")
+	}
+	if conf.QuoteVersion == 0 || conf.AmountCent <= 0 {
+		return payConfirmation{}, true, mallerr.E(mallerr.CodeInvalidParam, false, "quote_version/amount_cent 须为正")
+	}
+	return conf, true, nil
+}
+
+// strictFields requires the exact field set (no missing/extra/null/duplicate/
+// trailing JSON) and returns the raw values for typed decoding.
+func strictFields(raw []byte, names ...string) (map[string]json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	var fields map[string]json.RawMessage
+	if err := dec.Decode(&fields); err != nil {
+		return nil, errors.New("请求体须为合法 JSON 对象")
+	}
+	if err := dec.Decode(new(any)); err != io.EOF {
+		return nil, errors.New("请求体含尾随 JSON")
+	}
+	if len(fields) != len(names) {
+		return nil, errors.New("请求体字段集合不匹配")
+	}
+	// A map decode collapses duplicate keys, so scan the token stream explicitly.
+	if err := rejectDuplicateKeys(raw); err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		v, ok := fields[name]
+		if !ok || bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+			return nil, errors.New("请求体缺少必填字段 " + name)
+		}
+	}
+	return fields, nil
+}
+
+// rejectDuplicateKeys walks the top-level object tokens and rejects any repeated
+// key (encoding/json otherwise silently keeps the last one).
+func rejectDuplicateKeys(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return errors.New("请求体须为合法 JSON 对象")
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return errors.New("请求体须为合法 JSON 对象")
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return errors.New("请求体须为合法 JSON 对象")
+		}
+		if seen[key] {
+			return errors.New("请求体含重复字段 " + key)
+		}
+		seen[key] = true
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return errors.New("请求体须为合法 JSON 对象")
+		}
+	}
+	return nil
 }
 
 // payView 契约 §5 pay 响应：{"status":"paid|created","payment":{...}}。
@@ -424,6 +595,67 @@ func payView(status, orderNo, tradeNo string) gin.H {
 		payment["trade_no"] = tradeNo
 	}
 	return gin.H{"status": status, "payment": payment}
+}
+
+// paymentWindowMS is the fixed managed payment window after the discount
+// deadline (D+30min), mirrored from the order service contract.
+const paymentWindowMS int64 = 30 * 60 * 1000
+
+// quoteChangedLocal builds a local typed 409 carrier for a BFF-detected stale
+// confirmation. Only a strictly valid typed quote is ever attached.
+func quoteChangedLocal(p *mallv1.OrderQuote) error {
+	q := strictQuoteJSON(p)
+	if q == nil {
+		return mallerr.E(mallerr.CodeQuoteChanged, true, "报价已变更，请重新获取订单后确认支付")
+	}
+	return &localQuoteChanged{quote: q}
+}
+
+// localQuoteChanged is the BFF-side typed carrier (never parsed from a message).
+type localQuoteChanged struct{ quote *quoteJSON }
+
+func (e *localQuoteChanged) Error() string {
+	return "报价已变更，请按当前报价重新确认支付"
+}
+func (e *localQuoteChanged) Unwrap() error {
+	return mallerr.E(mallerr.CodeQuoteChanged, true, "报价已变更，请按当前报价重新确认支付")
+}
+
+// writeQuoteChanged writes the 409 error body plus the current quote object.
+func writeQuoteChanged(c *gin.Context, q *quoteJSON) {
+	respondQuoteChanged(c, q, "报价已变更，请按当前报价重新确认支付")
+}
+
+// quoteChangedFromGRPC accepts ONLY the strict pair: exactly one mall ErrorInfo
+// with Reason MALL_30009 plus exactly one typed mallv1.OrderQuote. Foreign
+// domains, duplicate carriers or a malformed typed quote are rejected.
+func quoteChangedFromGRPC(err error) (*quoteJSON, bool) {
+	st, ok := status.FromError(err)
+	if !ok {
+		return nil, false
+	}
+	var infos []*errdetails.ErrorInfo
+	var quotes []*mallv1.OrderQuote
+	for _, d := range st.Details() {
+		switch v := d.(type) {
+		case *errdetails.ErrorInfo:
+			infos = append(infos, v)
+		case *mallv1.OrderQuote:
+			quotes = append(quotes, v)
+		}
+	}
+	if len(infos) != 1 || len(quotes) != 1 {
+		return nil, false
+	}
+	info := infos[0]
+	if info.GetDomain() != "mall" || info.GetReason() != string(mallerr.CodeQuoteChanged) || info.GetMetadata()["retryable"] != "true" {
+		return nil, false
+	}
+	q := strictQuoteJSON(quotes[0])
+	if q == nil {
+		return nil, false
+	}
+	return q, true
 }
 
 // ---------------------------------------------------------------------------
@@ -459,7 +691,14 @@ func handlePaymentCallback(orders OrderClient, secret []byte) gin.HandlerFunc {
 			abortWith(c, err)
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"order_no": reply.GetOrderNo(), "status": reply.GetStatus()})
+		// The reply carries an optional committed compensation status
+		// (pending/manual_review/refunded) for a late/invalid charge; empty means
+		// a normal settlement. order.status keeps its original value.
+		body := gin.H{"order_no": reply.GetOrderNo(), "status": reply.GetStatus()}
+		if cs := reply.GetCompensationStatus(); cs != "" {
+			body["compensation_status"] = cs
+		}
+		c.JSON(http.StatusOK, body)
 	}
 }
 

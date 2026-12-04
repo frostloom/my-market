@@ -142,6 +142,11 @@ var errOrderAlreadyRefunded = errors.New("mall-order: order already refunded")
 // subscription 行不退费恒 0；重放全 no-op 时为 0）。
 // 提交顺序与崩溃窗口分析见文件头注释。
 func (s *Store) RefundFulfilled(ctx context.Context, tenantID uint64, orderNo string) (int64, error) {
+	// Managed refunds wait for Task7 channel-refund ownership: reject explicitly
+	// before any billing/stock/payment write.
+	if err := s.managedRefundNotReady(ctx, orderNo); err != nil {
+		return 0, err
+	}
 	// [1] 预读：归属校验（不匹配视为不存在，与 GetOrder 同口径）+ 状态守卫 +
 	// 行集快照。无锁预读（billing RPC 不该持行锁）；状态竞态由 [4] 锁下复查兜底。
 	// 本地守卫（归属/状态/行类型）先于 billing 接线检查：不依赖外部通道即可判定。

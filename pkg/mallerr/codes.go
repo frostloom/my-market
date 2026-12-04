@@ -12,7 +12,7 @@ import (
 // Code 是契约错误码，形如 "MALL_10001"。
 type Code string
 
-// 契约错误码（api-contract §1 全表 27 码，1xxxx 鉴权 / 2xxxx 商品购物车 /
+// 契约错误码（api-contract §1 全表 28 码，1xxxx 鉴权 / 2xxxx 商品购物车 /
 // 3xxxx 订单支付 / 4xxxx 秒杀 / 5xxxx 系统）。
 const (
 	CodeUnauthenticated       Code = "MALL_10001" // 未登录 / 会话无效
@@ -21,6 +21,7 @@ const (
 	CodeBadCredentials        Code = "MALL_10004" // 用户名或密码错误
 	CodeInvalidParam          Code = "MALL_10005" // 参数校验失败
 	CodeRateLimited           Code = "MALL_10006" // 请求过于频繁
+	CodeAdminForbidden        Code = "MALL_10007" // 管理员权限不足（管理会话有效但角色非 admin）
 	CodeGoodsNotFound         Code = "MALL_20001" // 商品不存在
 	CodeGoodsOffSale          Code = "MALL_20002" // 商品已下架
 	CodeOutOfStock            Code = "MALL_20003" // 库存不足
@@ -34,6 +35,7 @@ const (
 	CodeCallbackSignInvalid   Code = "MALL_30005" // 回调验签失败
 	CodeGoodsTypeNotAllowed   Code = "MALL_30007" // 订单含不可购类型组合
 	CodeFulfillmentInProgress Code = "MALL_30008" // 履约进行中，稍后再试
+	CodeQuoteChanged          Code = "MALL_30009" // 报价已变更，需按当前报价重新确认
 	CodeSeckillNotOpen        Code = "MALL_40001" // 秒杀活动未开始/已结束
 	CodeSeckillSoldOut        Code = "MALL_40002" // 已抢完
 	CodeSeckillDuplicate      Code = "MALL_40003" // 不可重复抢购
@@ -56,6 +58,7 @@ var Codes = map[Code]struct {
 	CodeBadCredentials:        {HTTP: http.StatusUnauthorized, Retryable: false},
 	CodeInvalidParam:          {HTTP: http.StatusBadRequest, Retryable: false},
 	CodeRateLimited:           {HTTP: http.StatusTooManyRequests, Retryable: true},
+	CodeAdminForbidden:        {HTTP: http.StatusForbidden, Retryable: false},
 	CodeGoodsNotFound:         {HTTP: http.StatusNotFound, Retryable: false},
 	CodeGoodsOffSale:          {HTTP: http.StatusConflict, Retryable: false},
 	CodeOutOfStock:            {HTTP: http.StatusConflict, Retryable: false},
@@ -69,6 +72,7 @@ var Codes = map[Code]struct {
 	CodeCallbackSignInvalid:   {HTTP: http.StatusBadRequest, Retryable: false},
 	CodeGoodsTypeNotAllowed:   {HTTP: http.StatusBadRequest, Retryable: false},
 	CodeFulfillmentInProgress: {HTTP: http.StatusConflict, Retryable: true},
+	CodeQuoteChanged:          {HTTP: http.StatusConflict, Retryable: true},
 	CodeSeckillNotOpen:        {HTTP: http.StatusConflict, Retryable: false},
 	CodeSeckillSoldOut:        {HTTP: http.StatusConflict, Retryable: false},
 	CodeSeckillDuplicate:      {HTTP: http.StatusConflict, Retryable: false},

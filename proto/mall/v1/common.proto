@@ -37,6 +37,11 @@ message GoodsItem {
   int64 token_estimate = 14; // recharge 营销展示 token 数（非入账依据）
   uint64 category_id = 15; // 所属品类 id（列表/详情都带；充值/订阅挂 0）
   bool limited = 16;       // recharge/subscription 是否限量（限量走 stock）
+  string sale_mode = 17; // effective ordinary/preparing/promotion; not goods.type
+  uint64 active_promotion_id = 18;
+  uint64 sale_mode_version = 19;
+  int64 effective_price_cent = 20;
+  int64 promotion_deadline_ms = 21;
 }
 
 // Category 商品品类（六个，精选为运营位）。

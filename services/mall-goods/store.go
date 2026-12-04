@@ -5,9 +5,13 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"time"
+
+	_ "github.com/go-sql-driver/mysql"
 
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -15,6 +19,7 @@ import (
 
 	"github.com/frostloom/my-market/pkg/mallerr"
 	"github.com/frostloom/my-market/pkg/mallpage"
+	"github.com/frostloom/my-market/pkg/mallsale"
 )
 
 // 分页钳制口径（api-contract §0.3：page_size 默认 20、上限 50）。
@@ -47,27 +52,7 @@ type categoryRow struct {
 func (categoryRow) TableName() string { return "categories" }
 
 // goodsRow goods 表行（db-schema.sql）。
-type goodsRow struct {
-	ID            uint64    `gorm:"column:id"`
-	Type          int8      `gorm:"column:type"`
-	CategoryID    uint64    `gorm:"column:category_id"`
-	Name          string    `gorm:"column:name"`
-	Subtitle      string    `gorm:"column:subtitle"`
-	PriceCent     int64     `gorm:"column:price_cent"`
-	OrigPriceCent int64     `gorm:"column:orig_price_cent"`
-	FaceValueCent int64     `gorm:"column:face_value_cent"`
-	BonusCent     int64     `gorm:"column:bonus_cent"`
-	ImageURL      string    `gorm:"column:image_url"`
-	Detail        *string   `gorm:"column:detail"` // MEDIUMTEXT NULL
-	Stock         int32     `gorm:"column:stock"`
-	Limited       int8      `gorm:"column:limited"`
-	RefPlanID     uint64    `gorm:"column:ref_plan_id"`
-	OnSale        int8      `gorm:"column:on_sale"`
-	CreatedAt     time.Time `gorm:"column:created_at"`
-	UpdatedAt     time.Time `gorm:"column:updated_at"`
-}
-
-func (goodsRow) TableName() string { return "goods" }
+type goodsRow = mallsale.GoodsRow
 
 // Store market 库只读访问（本服务不写商品/品类）。
 type Store struct {
@@ -76,18 +61,26 @@ type Store struct {
 
 // OpenStore 按 DSN 打开 MySQL 连接并 ping 通。
 func OpenStore(dsn string) (*Store, error) {
-	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
-		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
+	pool, err := goodsPoolConfigFromEnv(os.LookupEnv)
+	if err != nil {
+		return nil, err
+	}
+	// Opening explicitly avoids GORM's default automatic ping/version query
+	// running before the pool is bounded. Never include DSN/driver errors here.
+	sqlDB, err := sql.Open("mysql", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("mall-goods: open mysql failed")
+	}
+	if err := initializeGoodsPool(sqlDB, pool); err != nil {
+		return nil, err
+	}
+	db, err := gorm.Open(mysql.New(mysql.Config{Conn: sqlDB}), &gorm.Config{
+		Logger:               gormlogger.Default.LogMode(gormlogger.Silent),
+		DisableAutomaticPing: true,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("mall-goods: open mysql: %w", err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		return nil, fmt.Errorf("mall-goods: unwrap sql.DB: %w", err)
-	}
-	if err := sqlDB.Ping(); err != nil {
-		return nil, fmt.Errorf("mall-goods: ping mysql: %w", err)
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("mall-goods: initialize mysql failed")
 	}
 	return &Store{db: db}, nil
 }
@@ -162,6 +155,9 @@ func (s *Store) ListGoods(ctx context.Context, categoryID uint64, cursor string,
 		last := rows[len(rows)-1]
 		next = mallpage.EncodeCursor(last.CreatedAt, last.ID)
 	}
+	if err := mallsale.PopulateViews(s.db.WithContext(ctx), rows, time.Now(), false); err != nil {
+		return nil, "", false, err
+	}
 	return rows, next, hasMore, nil
 }
 
@@ -176,7 +172,11 @@ func (s *Store) GetGoods(ctx context.Context, id uint64) (*goodsRow, error) {
 	if err != nil {
 		return nil, fmt.Errorf("mall-goods: get goods %d: %w", id, err)
 	}
-	return &row, nil
+	rows := []goodsRow{row}
+	if err := mallsale.PopulateViews(s.db.WithContext(ctx), rows, time.Now(), false); err != nil {
+		return nil, err
+	}
+	return &rows[0], nil
 }
 
 // clampPageSize 钳 1..50，缺省 20（契约 §0.3，BFF 侧也做同样裁剪）。
