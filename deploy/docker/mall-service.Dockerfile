@@ -3,7 +3,7 @@
 #
 # SVC 由 deploy/compose/docker-compose.yml 的 build.args 传入：
 #   mall-goods | mall-order | mall-bff | mall-seckill
-# CMD 可选：空值构建服务顶层入口；consumer 构建 ./services/${SVC}/cmd/consumer
+# CMD 可选：空值构建服务顶层入口；consumer/worker 构建 ./services/${SVC}/cmd/${CMD}
 # 端口约定（见各服务 README / main.go）：
 #   mall-goods  gRPC 9111 + HTTP 健康口 9110（/healthz）
 #   mall-order  gRPC 9112 + HTTP 健康口 9120（/healthz）

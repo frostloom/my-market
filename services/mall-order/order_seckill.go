@@ -21,8 +21,11 @@ const (
 	seckillMaxCent    int64  = 99999999999999
 )
 
+// validSeckillVoucher accepts both reservation shapes for read/replay paths
+// (managed S and legacy M). New legacy creation uses requireLegacySeckillVoucher
+// below; a random all-zero 000000 suffix is rejected in both.
 func validSeckillVoucher(v string) bool {
-	if len(v) != 21 || v[0] != 'M' {
+	if len(v) != 21 || (v[0] != 'M' && v[0] != 'S') {
 		return false
 	}
 	for _, c := range v[1:] {
@@ -33,11 +36,30 @@ func validSeckillVoucher(v string) bool {
 	if _, err := time.Parse("20060102150405", v[1:15]); err != nil {
 		return false
 	}
-	return v[15:] != "000000"
+	if v[15:] == "000000" {
+		return false
+	}
+	if v[0] == 'S' {
+		seq := 0
+		for _, c := range v[15:] {
+			seq = seq*10 + int(c-'0')
+		}
+		return seq >= 1 && seq <= 999999
+	}
+	return true
+}
+
+// requireLegacySeckillVoucher is the legacy create gate: policy0/1 creation must
+// carry an M voucher. An S voucher is managed-only and is refused before SQL so
+// it can never anchor a legacy kind3 order that a later managed acceptance
+// would collide with.
+func requireLegacySeckillVoucher(v string) bool {
+	return len(v) == 21 && v[0] == 'M' && validSeckillVoucher(v)
 }
 
 func validateSeckillSnapshot(tenantID uint64, voucher string, goodsID uint64, priceCent, faceCent, bonusCent int64, itemType int8) error {
-	if !validSeckillVoucher(voucher) || tenantID == 0 || tenantID > seckillMaxExactID || goodsID == 0 || goodsID > seckillMaxExactID {
+	// This is the legacy (policy0/1) create path: only an M voucher is valid.
+	if !requireLegacySeckillVoucher(voucher) || tenantID == 0 || tenantID > seckillMaxExactID || goodsID == 0 || goodsID > seckillMaxExactID {
 		return mallerr.E(mallerr.CodeInvalidParam, false, "秒杀凭证或 ID 无效")
 	}
 	// Free seckill is unsupported because the existing payment contract requires amount > 0.
@@ -45,8 +67,9 @@ func validateSeckillSnapshot(tenantID uint64, voucher string, goodsID uint64, pr
 		return mallerr.E(mallerr.CodeInvalidParam, false, "秒杀金额或履约类型无效")
 	}
 	// Subtraction validates the credit total without overflowing signed arithmetic.
-	if itemType == typeCredit && faceCent > seckillMaxCent-bonusCent {
-		return mallerr.E(mallerr.CodeInvalidParam, false, "秒杀入账金额越界")
+	// A payable credit order must also carry positive fulfillment value.
+	if itemType == typeCredit && (faceCent > seckillMaxCent-bonusCent || (faceCent == 0 && bonusCent == 0)) {
+		return mallerr.E(mallerr.CodeInvalidParam, false, "秒杀入账金额须为正且不越界")
 	}
 	return nil
 }
@@ -141,12 +164,26 @@ func (s *Store) SeckillOrderState(ctx context.Context, orderNo string) (exists b
 	if !validSeckillVoucher(orderNo) {
 		return false, "", "", 0, mallerr.E(mallerr.CodeInvalidParam, false, "订单号无效")
 	}
-	var row orderRow
-	err = s.db.WithContext(ctx).Where("order_no = ?", orderNo).First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, "", "", 0, nil
+	probe, found, perr := s.loadManagedProbe(ctx, "order_no = ?", orderNo)
+	if perr != nil {
+		return false, "", "", 0, perr
 	}
-	if err != nil {
+	if found && (probe.managedMarker || probe.CurrentQuoteVersion > 0) {
+		if !s.managedReady() {
+			return false, "", "", 0, ErrQuoteNotReady
+		}
+		ord, rerr := s.getOrderManaged(ctx, probe.TenantID, orderNo)
+		if rerr != nil {
+			return false, "", "", 0, rerr
+		}
+		row := orderRow{Status: orderStatusByName(ord.Status), ClosedReason: closedReasonCode(ord.ClosedReason)}
+		return true, ord.Status, seckillClosedReason(&row), ord.Kind, nil
+	}
+	var row orderRow
+	if err := s.db.WithContext(ctx).Where("order_no = ?", orderNo).First(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, "", "", 0, nil
+		}
 		return false, "", "", 0, fmt.Errorf("mall-order: seckill state: %w", err)
 	}
 	return true, statusName(row.Status), seckillClosedReason(&row), row.Kind, nil
@@ -159,6 +196,37 @@ func seckillClosedReason(row *orderRow) string {
 	return ""
 }
 
+// orderStatusByName is the string -> int8 inverse used when assembling a
+// managed status projection for the legacy-shaped helpers above.
+func orderStatusByName(name string) int8 {
+	switch name {
+	case "created":
+		return orderStatusCreated
+	case "paid":
+		return orderStatusPaid
+	case "fulfilled":
+		return orderStatusFulfilled
+	case "refunded":
+		return orderStatusRefunded
+	case "closed":
+		return orderStatusClosed
+	default:
+		return 0
+	}
+}
+
+// closedReasonCode is the string -> int8 inverse for closed_reason.
+func closedReasonCode(name string) int8 {
+	switch name {
+	case "timeout":
+		return closedReasonTimeout
+	case "user":
+		return closedReasonUser
+	default:
+		return 0
+	}
+}
+
 // ExpireSeckillOrder is the only kind=3 expiry authority. The same order row lock
 // as MarkPaidTx serializes payment vs expiry. Never restocks goods here: only the
 // downstream seckill timeout outbox may return the reserved Redis unit.
@@ -166,7 +234,27 @@ func (s *Store) ExpireSeckillOrder(ctx context.Context, orderNo string) (expired
 	if !validSeckillVoucher(orderNo) {
 		return false, "", "", mallerr.E(mallerr.CodeInvalidParam, false, "订单号无效")
 	}
+	// Managed orders use the current quote's D+30min authority; a managed marker
+	// seen while the switch is off must not be expired by the legacy 15min rule.
+	probe, found, perr := s.loadManagedProbe(ctx, "order_no=?", orderNo)
+	if perr != nil {
+		return false, "", "", perr
+	}
+	if found && (probe.managedMarker || probe.CurrentQuoteVersion > 0) {
+		if !s.managedReady() {
+			return false, "", "", ErrQuoteNotReady
+		}
+		return s.expireManaged(ctx, orderNo)
+	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// A legacy kind3 order of a frozen/cutover activity that is not yet
+		// normalized must not be expired by the 15-minute scan. The prefix locks
+		// goods→activity→cutover BEFORE the order row so a concurrent freeze and
+		// this expiry are serialized; the gate is then re-evaluated from CURRENT
+		// rows because a normalization may win while the probe looked legacy.
+		if _, err := s.lockLegacyTradePrefixTx(ctx, tx, orderNo); err != nil {
+			return err
+		}
 		var row orderRow
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("order_no = ?", orderNo).First(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -178,6 +266,9 @@ func (s *Store) ExpireSeckillOrder(ctx context.Context, orderNo string) (expired
 		status, closedReason = statusName(row.Status), seckillClosedReason(&row)
 		if row.Kind != orderKindSeckill {
 			return mallerr.E(mallerr.CodeOrderStateInvalid, false, "非秒杀订单不支持秒杀过期")
+		}
+		if err := s.recheckLegacyMigrationGate(ctx, tx, orderNo); err != nil {
+			return err
 		}
 		now := time.Now()
 		// Even a corrupt/early closed(timeout) row must not authorize premature restock.

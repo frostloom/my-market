@@ -2,6 +2,7 @@ package seckill
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -37,7 +38,19 @@ func (e *DefinitelyNotSentError) Unwrap() error {
 	}
 	return e.Cause
 }
+
+type attemptedSendError struct{ cause error }
+
+func (e *attemptedSendError) Error() string {
+	return "seckill: attempted send outcome uncertain: " + e.cause.Error()
+}
+func (e *attemptedSendError) Unwrap() error { return e.cause }
+
 func IsDefinitelyNotSent(err error) bool {
+	var attempted *attemptedSendError
+	if errors.As(err, &attempted) {
+		return false
+	}
 	var e *DefinitelyNotSentError
 	return errors.As(err, &e) && e != nil
 }
@@ -77,7 +90,16 @@ func NewKafkaProducer(brokers []string, topic string, log *slog.Logger) *KafkaPr
 	}
 	return p
 }
+func (*KafkaProducer) TransportVersion() uint32 { return TransportKafka }
 func (p *KafkaProducer) Publish(ctx context.Context, key string, value []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(value, &fields); err == nil {
+		for _, k := range []string{"event_id", "transport_version", "policy_version", "ordinary_price_cent", "discount_deadline_ms", "allocation_id", "promotion_version"} {
+			if _, ok := fields[k]; ok {
+				return &DefinitelyNotSentError{Cause: errors.New("Kafka rejects versioned transport metadata")}
+			}
+		}
+	}
 	if p == nil {
 		return &DefinitelyNotSentError{Cause: errors.New("nil producer")}
 	}

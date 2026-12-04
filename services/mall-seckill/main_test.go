@@ -4,16 +4,55 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/frostloom/my-market/pkg/metrics"
 	"github.com/go-sql-driver/mysql"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"strings"
 )
+
+func TestUnconfiguredControlTokenFailsBeforeExternalResources(t *testing.T) {
+	t.Setenv("SECKILL_REDIS_POOL_SIZE", "512")
+	t.Setenv("SECKILL_REDIS_MIN_IDLE_CONNS", "64")
+	for _, secret := range []string{"", " ", " token", "token\n"} {
+		t.Setenv("CONTROL_PLANE_TOKEN", secret)
+		t.Setenv("MARKET_MYSQL_DSN", "not-a-valid-dsn")
+		err := run()
+		if err == nil || !strings.Contains(err.Error(), "CONTROL_PLANE_TOKEN") {
+			t.Fatal("startup did not reject token before DSN", err)
+		}
+	}
+}
+
+func TestStageMetricsHealthMux(t *testing.T) {
+	ready := newReadiness(health.NewServer())
+	mux := healthMux(ready)
+	metrics.ObserveSeckillStage("seckill", "buy_total", "ok", time.Millisecond)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `mall_seckill_stage_duration_seconds_count{outcome="ok",service="seckill",stage="buy_total"}`) {
+		t.Fatalf("metrics unavailable while not ready: %d", w.Code)
+	}
+	for _, ok := range []bool{false, true} {
+		ready.set(ok)
+		w = httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+		want := http.StatusServiceUnavailable
+		if ok {
+			want = http.StatusOK
+		}
+		if w.Code != want {
+			t.Fatalf("readiness changed: %d want %d", w.Code, want)
+		}
+	}
+}
 
 func TestDependencyReadiness(t *testing.T) {
 	good := func(context.Context) error { return nil }
@@ -77,6 +116,48 @@ func TestBoundedShutdownAndResourceClose(t *testing.T) {
 		t.Fatal("one blocked close prevented other closes")
 	}
 }
+
+// TestTask9b1Fix1OpenListenersValidationBeforeBind proves a startup validation
+// failure returns before any listener is bound: the injected listen func is never
+// invoked, so an invalid managed schema/source can never reach a bound port.
+func TestTask9b1Fix1OpenListenersValidationBeforeBind(t *testing.T) {
+	listened := 0
+	listen := func(string, string) (net.Listener, error) {
+		listened++
+		return nil, errors.New("unexpected bind")
+	}
+	// Validator fails: no Listen call, the validator error is returned.
+	if _, _, err := openListeners(func() error { return errors.New("managed schema invalid") }, listen, ":9113", ":9114"); err == nil {
+		t.Fatal("validation failure hidden")
+	}
+	if listened != 0 {
+		t.Fatalf("listener bound despite validation failure: %d", listened)
+	}
+	// Validator passes: both listeners are bound in order and the second failure
+	// closes the first.
+	listened = 0
+	closed := 0
+	fake := &countingListener{onClose: func() { closed++ }}
+	if _, _, err := openListeners(func() error { return nil }, func(_, _ string) (net.Listener, error) {
+		listened++
+		if listened == 2 {
+			return nil, errors.New("second bind fails")
+		}
+		return fake, nil
+	}, ":9113", ":9114"); err == nil {
+		t.Fatal("second bind failure hidden")
+	}
+	if listened != 2 || closed != 1 {
+		t.Fatalf("listened=%d closed=%d want 2/1", listened, closed)
+	}
+}
+
+type countingListener struct{ onClose func() }
+
+func (l *countingListener) Accept() (net.Conn, error) { return nil, errors.New("unused") }
+func (l *countingListener) Close() error              { l.onClose(); return nil }
+func (l *countingListener) Addr() net.Addr            { return &net.TCPAddr{} }
+
 func TestBoundedDSN(t *testing.T) {
 	dsn, err := boundedDSN("root:root@tcp(127.0.0.1:1)/market?timeout=30s&readTimeout=30s&writeTimeout=30s")
 	if err != nil {

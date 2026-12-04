@@ -142,6 +142,88 @@ func TestSyncMapsAllTerminalStatesAndNeverRegressesPaid(t *testing.T) {
 		})
 	}
 }
+func TestSyncFulfilledRefundBecomesCancelledWithoutRestock(t *testing.T) {
+	s, _, _ := storetest.New(t)
+	row := timeoutTicket(t, s, storetest.SeedActivity(t, s, 1, 1), 1)
+	if err := s.DB().Model(&store.SeckillOrderRow{}).Where("id=?", row.ID).Update("status", store.SeckillFulfilled).Error; err != nil {
+		t.Fatal(err)
+	}
+	expires := 0
+	orders := state("refunded", "")
+	orders.ExpireFn = func(context.Context, *mallv1.ExpireSeckillOrderReq) (*mallv1.ExpireSeckillOrderReply, error) {
+		expires++
+		return nil, errors.New("refund must not call expiry")
+	}
+	if n, err := s.SyncTicketStates(context.Background(), orders, time.Now(), 100); err != nil || n != 1 {
+		t.Fatal("fulfilled refund not synchronized", n, err)
+	}
+	assertTimeout(t, s, row, store.SeckillCancelled, 1, 0)
+	if expires != 0 {
+		t.Fatal("refund incorrectly attempted stock expiry")
+	}
+	if n, err := s.SyncTicketStates(context.Background(), state("created", ""), time.Now(), 100); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+	assertTimeout(t, s, row, store.SeckillCancelled, 1, 0)
+}
+
+func TestSyncUnchangedFulfilledScanReachesLaterRefund(t *testing.T) {
+	s, _, _ := storetest.New(t)
+	id := storetest.SeedActivity(t, s, 101, 101)
+	var last store.SeckillOrderRow
+	for i := 1; i <= 101; i++ {
+		last = timeoutTicket(t, s, id, i)
+	}
+	if err := s.DB().Model(&store.SeckillOrderRow{}).Where("activity_id=?", id).Update("status", store.SeckillFulfilled).Error; err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	orders := &storetest.FakeOrderState{StateFn: func(_ context.Context, req *mallv1.GetSeckillOrderStateReq) (*mallv1.SeckillOrderStateReply, error) {
+		seen[req.OrderNo]++
+		status := "fulfilled"
+		if req.OrderNo == last.VoucherNo {
+			status = "refunded"
+		}
+		return &mallv1.SeckillOrderStateReply{Exists: true, Kind: 3, Status: status}, nil
+	}}
+	if n, err := s.SyncTicketStates(context.Background(), orders, time.Now(), 100); err != nil || n != 0 {
+		t.Fatal("unchanged fulfilled batch", n, err)
+	}
+	if len(seen) != 100 {
+		t.Fatal("fulfilled tickets absent from bounded scan", len(seen))
+	}
+	if n, err := s.SyncTicketStates(context.Background(), orders, time.Now(), 100); err != nil || n != 1 {
+		t.Fatal("later refund starved", n, err)
+	}
+	assertTimeout(t, s, last, store.SeckillCancelled, 101, 0)
+	if seen[last.VoucherNo] != 1 {
+		t.Fatal("later refund not queried exactly once")
+	}
+}
+
+func TestSyncFulfilledCannotRegressOrAuthorizeTimeout(t *testing.T) {
+	for _, authority := range []string{"created", "paid", "closed"} {
+		t.Run(authority, func(t *testing.T) {
+			s, _, _ := storetest.New(t)
+			row := timeoutTicket(t, s, storetest.SeedActivity(t, s, 1, 1), 1)
+			if err := s.DB().Model(&store.SeckillOrderRow{}).Where("id=?", row.ID).Update("status", store.SeckillFulfilled).Error; err != nil {
+				t.Fatal(err)
+			}
+			orders := state(authority, "timeout")
+			expires := 0
+			orders.ExpireFn = func(context.Context, *mallv1.ExpireSeckillOrderReq) (*mallv1.ExpireSeckillOrderReply, error) {
+				expires++
+				return &mallv1.ExpireSeckillOrderReply{Expired: true, Status: "closed", ClosedReason: "timeout"}, nil
+			}
+			n, err := s.SyncTicketStates(context.Background(), orders, time.Now(), 100)
+			if n != 0 || (err != nil) != (authority == "closed") || expires != 0 {
+				t.Fatal("fulfilled state regressed or expired", n, err, expires)
+			}
+			assertTimeout(t, s, row, store.SeckillFulfilled, 1, 0)
+		})
+	}
+}
+
 func TestTimeoutSweepSQLFailureRollsBack(t *testing.T) {
 	for _, failure := range []string{"counter", "outbox", "sync-counter", "sync-outbox"} {
 		t.Run(failure, func(t *testing.T) {
@@ -236,5 +318,45 @@ func TestTicketScansRejectTypedNilAndCancel(t *testing.T) {
 	cancel()
 	if _, err := s.CloseTimedOutSeckill(ctx, state("created", ""), time.Now(), 100); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+// TestLegacyLoopsSkipManagedTicketSilently proves the legacy sync/timeout loops
+// skip a policy2 activity ticket silently (nil error, no authority call, no state
+// change) while a legacy ticket still behaves as before.
+func TestLegacyLoopsSkipManagedTicketSilently(t *testing.T) {
+	s, rdb, cleanup := storetest.New(t)
+	defer cleanup()
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Millisecond)
+	f := storetest.SeedManagedIntent(t, s, rdb, 9422, 1, 1, 10, 5, 931101, "S20261204120000000002", now)
+	// Persist the managed ticket (policy2 activity) so the legacy scan sees it.
+	if err := s.DB().Exec("INSERT INTO seckill_orders (voucher_no,activity_id,tenant_id,status,created_at) VALUES (?,?,?,?,?)",
+		f.Event.Voucher, f.Activity.ID, f.Event.TenantID, store.SeckillPendingPayment, time.Now().Add(-16*time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	orders := &storetest.FakeOrderState{
+		StateFn: func(context.Context, *mallv1.GetSeckillOrderStateReq) (*mallv1.SeckillOrderStateReply, error) {
+			calls++
+			return &mallv1.SeckillOrderStateReply{Exists: true, Kind: 3, Status: "closed", ClosedReason: "timeout"}, nil
+		},
+		ExpireFn: func(context.Context, *mallv1.ExpireSeckillOrderReq) (*mallv1.ExpireSeckillOrderReply, error) {
+			calls++
+			return &mallv1.ExpireSeckillOrderReply{Expired: true, Status: "closed", ClosedReason: "timeout"}, nil
+		},
+	}
+	if n, err := s.SyncTicketStates(ctx, orders, time.Now(), 100); err != nil || n != 0 {
+		t.Fatalf("legacy sync over managed ticket = (%d,%v), want (0,nil)", n, err)
+	}
+	if n, err := s.CloseTimedOutSeckill(ctx, orders, time.Now(), 100); err != nil || n != 0 {
+		t.Fatalf("legacy timeout over managed ticket = (%d,%v), want (0,nil)", n, err)
+	}
+	if calls != 0 {
+		t.Fatalf("legacy loops called the authority %d times for a managed ticket", calls)
+	}
+	got, err := s.GetTicket(ctx, f.Event.Voucher)
+	if err != nil || got.Status != store.SeckillPendingPayment {
+		t.Fatalf("managed ticket mutated by legacy loops: %+v err=%v", got, err)
 	}
 }

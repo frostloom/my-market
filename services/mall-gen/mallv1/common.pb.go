@@ -86,25 +86,30 @@ func (x *PageReq) GetPageSize() int32 {
 // token_estimate 仅 recharge 填充：按轻量档模型单价把
 // face_value_cent+bonus_cent 换算成 token 数的营销展示，不作入账依据。
 type GoodsItem struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	Type          int32                  `protobuf:"varint,2,opt,name=type,proto3" json:"type,omitempty"`
-	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	Subtitle      string                 `protobuf:"bytes,4,opt,name=subtitle,proto3" json:"subtitle,omitempty"`
-	PriceCent     int64                  `protobuf:"varint,5,opt,name=price_cent,json=priceCent,proto3" json:"price_cent,omitempty"`
-	OrigPriceCent int64                  `protobuf:"varint,6,opt,name=orig_price_cent,json=origPriceCent,proto3" json:"orig_price_cent,omitempty"`
-	FaceValueCent int64                  `protobuf:"varint,7,opt,name=face_value_cent,json=faceValueCent,proto3" json:"face_value_cent,omitempty"`
-	BonusCent     int64                  `protobuf:"varint,8,opt,name=bonus_cent,json=bonusCent,proto3" json:"bonus_cent,omitempty"`
-	ImageUrl      string                 `protobuf:"bytes,9,opt,name=image_url,json=imageUrl,proto3" json:"image_url,omitempty"`
-	Stock         int32                  `protobuf:"varint,10,opt,name=stock,proto3" json:"stock,omitempty"`
-	OnSale        bool                   `protobuf:"varint,11,opt,name=on_sale,json=onSale,proto3" json:"on_sale,omitempty"`
-	RefPlanId     uint64                 `protobuf:"varint,12,opt,name=ref_plan_id,json=refPlanId,proto3" json:"ref_plan_id,omitempty"`           // subscription 引用的订阅套餐 id，其余为 0
-	Detail        string                 `protobuf:"bytes,13,opt,name=detail,proto3" json:"detail,omitempty"`                                     // 详情富文本（仅 GetGoods 填充）
-	TokenEstimate int64                  `protobuf:"varint,14,opt,name=token_estimate,json=tokenEstimate,proto3" json:"token_estimate,omitempty"` // recharge 营销展示 token 数（非入账依据）
-	CategoryId    uint64                 `protobuf:"varint,15,opt,name=category_id,json=categoryId,proto3" json:"category_id,omitempty"`          // 所属品类 id（列表/详情都带；充值/订阅挂 0）
-	Limited       bool                   `protobuf:"varint,16,opt,name=limited,proto3" json:"limited,omitempty"`                                  // recharge/subscription 是否限量（限量走 stock）
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Id                  uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Type                int32                  `protobuf:"varint,2,opt,name=type,proto3" json:"type,omitempty"`
+	Name                string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Subtitle            string                 `protobuf:"bytes,4,opt,name=subtitle,proto3" json:"subtitle,omitempty"`
+	PriceCent           int64                  `protobuf:"varint,5,opt,name=price_cent,json=priceCent,proto3" json:"price_cent,omitempty"`
+	OrigPriceCent       int64                  `protobuf:"varint,6,opt,name=orig_price_cent,json=origPriceCent,proto3" json:"orig_price_cent,omitempty"`
+	FaceValueCent       int64                  `protobuf:"varint,7,opt,name=face_value_cent,json=faceValueCent,proto3" json:"face_value_cent,omitempty"`
+	BonusCent           int64                  `protobuf:"varint,8,opt,name=bonus_cent,json=bonusCent,proto3" json:"bonus_cent,omitempty"`
+	ImageUrl            string                 `protobuf:"bytes,9,opt,name=image_url,json=imageUrl,proto3" json:"image_url,omitempty"`
+	Stock               int32                  `protobuf:"varint,10,opt,name=stock,proto3" json:"stock,omitempty"`
+	OnSale              bool                   `protobuf:"varint,11,opt,name=on_sale,json=onSale,proto3" json:"on_sale,omitempty"`
+	RefPlanId           uint64                 `protobuf:"varint,12,opt,name=ref_plan_id,json=refPlanId,proto3" json:"ref_plan_id,omitempty"`           // subscription 引用的订阅套餐 id，其余为 0
+	Detail              string                 `protobuf:"bytes,13,opt,name=detail,proto3" json:"detail,omitempty"`                                     // 详情富文本（仅 GetGoods 填充）
+	TokenEstimate       int64                  `protobuf:"varint,14,opt,name=token_estimate,json=tokenEstimate,proto3" json:"token_estimate,omitempty"` // recharge 营销展示 token 数（非入账依据）
+	CategoryId          uint64                 `protobuf:"varint,15,opt,name=category_id,json=categoryId,proto3" json:"category_id,omitempty"`          // 所属品类 id（列表/详情都带；充值/订阅挂 0）
+	Limited             bool                   `protobuf:"varint,16,opt,name=limited,proto3" json:"limited,omitempty"`                                  // recharge/subscription 是否限量（限量走 stock）
+	SaleMode            string                 `protobuf:"bytes,17,opt,name=sale_mode,json=saleMode,proto3" json:"sale_mode,omitempty"`                 // effective ordinary/preparing/promotion; not goods.type
+	ActivePromotionId   uint64                 `protobuf:"varint,18,opt,name=active_promotion_id,json=activePromotionId,proto3" json:"active_promotion_id,omitempty"`
+	SaleModeVersion     uint64                 `protobuf:"varint,19,opt,name=sale_mode_version,json=saleModeVersion,proto3" json:"sale_mode_version,omitempty"`
+	EffectivePriceCent  int64                  `protobuf:"varint,20,opt,name=effective_price_cent,json=effectivePriceCent,proto3" json:"effective_price_cent,omitempty"`
+	PromotionDeadlineMs int64                  `protobuf:"varint,21,opt,name=promotion_deadline_ms,json=promotionDeadlineMs,proto3" json:"promotion_deadline_ms,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *GoodsItem) Reset() {
@@ -249,6 +254,41 @@ func (x *GoodsItem) GetLimited() bool {
 	return false
 }
 
+func (x *GoodsItem) GetSaleMode() string {
+	if x != nil {
+		return x.SaleMode
+	}
+	return ""
+}
+
+func (x *GoodsItem) GetActivePromotionId() uint64 {
+	if x != nil {
+		return x.ActivePromotionId
+	}
+	return 0
+}
+
+func (x *GoodsItem) GetSaleModeVersion() uint64 {
+	if x != nil {
+		return x.SaleModeVersion
+	}
+	return 0
+}
+
+func (x *GoodsItem) GetEffectivePriceCent() int64 {
+	if x != nil {
+		return x.EffectivePriceCent
+	}
+	return 0
+}
+
+func (x *GoodsItem) GetPromotionDeadlineMs() int64 {
+	if x != nil {
+		return x.PromotionDeadlineMs
+	}
+	return 0
+}
+
 // Category 商品品类（六个，精选为运营位）。
 type Category struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -317,7 +357,7 @@ const file_common_proto_rawDesc = "" +
 	"\fcommon.proto\x12\amall.v1\">\n" +
 	"\aPageReq\x12\x16\n" +
 	"\x06cursor\x18\x01 \x01(\tR\x06cursor\x12\x1b\n" +
-	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\"\xd3\x03\n" +
+	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\"\xb2\x05\n" +
 	"\tGoodsItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\x05R\x04type\x12\x12\n" +
@@ -338,7 +378,12 @@ const file_common_proto_rawDesc = "" +
 	"\x0etoken_estimate\x18\x0e \x01(\x03R\rtokenEstimate\x12\x1f\n" +
 	"\vcategory_id\x18\x0f \x01(\x04R\n" +
 	"categoryId\x12\x18\n" +
-	"\alimited\x18\x10 \x01(\bR\alimited\"B\n" +
+	"\alimited\x18\x10 \x01(\bR\alimited\x12\x1b\n" +
+	"\tsale_mode\x18\x11 \x01(\tR\bsaleMode\x12.\n" +
+	"\x13active_promotion_id\x18\x12 \x01(\x04R\x11activePromotionId\x12*\n" +
+	"\x11sale_mode_version\x18\x13 \x01(\x04R\x0fsaleModeVersion\x120\n" +
+	"\x14effective_price_cent\x18\x14 \x01(\x03R\x12effectivePriceCent\x122\n" +
+	"\x15promotion_deadline_ms\x18\x15 \x01(\x03R\x13promotionDeadlineMs\"B\n" +
 	"\bCategory\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +

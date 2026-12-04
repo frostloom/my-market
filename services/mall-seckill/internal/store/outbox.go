@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type OutboxKind int8
@@ -93,8 +94,77 @@ func (s *Store) PullOutbox(ctx context.Context, kind OutboxKind, now time.Time, 
 		return nil, errors.New("seckill outbox: limit must be positive")
 	}
 	rows := make([]OutboxRow, 0)
-	err := s.db.WithContext(ctx).Where("kind = ? AND status = 1 AND next_run_at <= ?", kind, now).Order("id ASC").Limit(limit).Find(&rows).Error
+	order := "id ASC"
+	q := s.db.WithContext(ctx).Where("kind = ? AND status = 1 AND next_run_at <= ?", kind, now)
+	if kind == OutboxCreateOrder {
+		order = "next_run_at ASC, id ASC"
+		// A policy2 create intent belongs to the managed loop: the legacy loop must
+		// never claim/defer/fail it. Exclude it by the committed JSON policy marker.
+		q = q.Where("COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.policy_version')),'') <> '2'")
+	}
+	err := q.Order(order).Limit(limit).Find(&rows).Error
 	return rows, err
+}
+
+// WithPendingOutbox serializes one intent across processes using a current row
+// read under FOR UPDATE. Callers must use the supplied transaction-bound Store
+// for every local update and validate the fresh row, not the earlier Pull snapshot.
+// A terminal or newly rescheduled row is skipped before any external action.
+// Callback errors roll back local writes; successful backoff/failure writes must
+// return nil here and report their action error after this transaction commits.
+// External actions remain idempotent and bounded by their caller's context. A
+// crash releases ownership when MySQL detects connection loss, not necessarily
+// immediately when a remote action's five-second deadline elapses.
+func (s *Store) WithPendingOutbox(ctx context.Context, candidate OutboxRow, now time.Time, work func(context.Context, *Store, OutboxRow) error) error {
+	if candidate.ID == 0 || work == nil {
+		return errors.New("seckill outbox: candidate and callback required")
+	}
+	// This budget includes waiting for ownership and the action/state transition;
+	// the callback receives this same context, not an unbounded parent context.
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var row OutboxRow
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, candidate.ID).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if row.Kind != candidate.Kind || row.VoucherNo != candidate.VoucherNo {
+			return ErrOutboxState
+		}
+		if row.Status != 1 || row.NextRunAt.After(now) {
+			return nil
+		}
+		return work(ctx, &Store{db: tx}, row)
+	})
+}
+
+// DeferCreateIntentNotReady moves a staged-policy block out of the current due
+// page, without spending dependency retry budget or making business progress.
+// Call through WithPendingOutbox's transaction-bound Store and fresh row; retain
+// its state/schedule guard so a stale executor cannot overwrite a later deferral.
+func (s *Store) DeferCreateIntentNotReady(ctx context.Context, row OutboxRow, now time.Time, cause error) error {
+	if row.ID == 0 || row.VoucherNo == "" || row.Kind != OutboxCreateOrder || row.Status != 1 || row.RetryCount < 0 || now.IsZero() || row.NextRunAt.After(now) || cause == nil {
+		return ErrOutboxState
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	message := []rune(cause.Error())
+	if len(message) > 512 {
+		message = message[:512]
+	}
+	result := s.db.WithContext(ctx).Model(&OutboxRow{}).Where("id=? AND voucher_no=? AND kind=? AND status=1 AND retry_count=? AND next_run_at=?", row.ID, row.VoucherNo, OutboxCreateOrder, row.RetryCount, row.NextRunAt).
+		Updates(map[string]any{"next_run_at": now.Add(30 * time.Second), "last_error": string(message)})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrOutboxState
+	}
+	return nil
 }
 
 // MarkOutboxDone is idempotent for already done rows, but never promotes failures.

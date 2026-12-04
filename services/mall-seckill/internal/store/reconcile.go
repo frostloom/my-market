@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
@@ -195,6 +196,9 @@ func (s *Store) Reconcile(ctx context.Context, rdb redis.Cmdable, now time.Time,
 	if err != nil {
 		return nil, err
 	}
+	if err := s.reconcileVoucherIndex(ctx, rdb, add); err != nil {
+		return nil, err
+	}
 	var after uint64
 	for {
 		var activities []ActivityRow
@@ -229,7 +233,12 @@ func (s *Store) Reconcile(ctx context.Context, rdb redis.Cmdable, now time.Time,
 			if a.Status == 1 && (state.types[seckill.StockKey(a.ID)] != "none" || state.types[seckill.MetaKey(a.ID)] != "none") {
 				add(a.ID, "draft_snapshot", "draft SQL activity already has Redis stock/meta; warmup did not finish")
 			}
-			if a.Status == 3 && (state.types[seckill.StockKey(a.ID)] != "none" || state.types[seckill.MetaKey(a.ID)] != "none") {
+			if a.Status == 3 && a.PolicyVersion != 0 && a.PromotionState == 4 {
+				// A managed recovery_blocked stop is closed-but-untrusted: report it as
+				// such, never as an ended activity whose "verified End retry" would
+				// destroy the keys its census still needs.
+				add(a.ID, "recovery_blocked", "managed activity stop census is untrusted; repair and retry Stop")
+			} else if a.Status == 3 && (state.types[seckill.StockKey(a.ID)] != "none" || state.types[seckill.MetaKey(a.ID)] != "none") {
 				add(a.ID, "ended_state", "ended SQL activity retains Redis live keys; verified End retry required")
 			}
 			if len(state.meta) > 0 && !validMeta(state.meta) {
@@ -280,6 +289,164 @@ func boolDelta(b bool) int {
 	}
 	return 0
 }
+
+// reconcileVoucherIndex reports managed voucher-index discrepancies without
+// mutating anything. It is a bounded SCAN/HSCAN over seckill:voucher_index:*:
+//   - missing_index: an S pending reservation has no index mapping;
+//   - orphan_index: an index voucher has no live pending snapshot;
+//   - wrong_mapping: the index maps a voucher to a different activity than the
+//     pending event (or the event is not an S policy2 snapshot).
+//
+// A completed handoff (index kept while pending is gone) is expected and not
+// reported; cleanup removes it after commit. Wrong-typed keys are reported as
+// malformed_key, never repaired.
+func (s *Store) reconcileVoucherIndex(ctx context.Context, rdb redis.Cmdable, add func(uint64, string, string)) error {
+	indexPrefix := seckill.VoucherIndexKey("")
+	var cursor uint64
+	for calls := 0; calls < reconcileIndexCalls; calls++ {
+		keys, next, err := rdb.Scan(ctx, cursor, indexPrefix+"*", reconcileBatch).Result()
+		if err != nil {
+			return err
+		}
+		for _, key := range keys {
+			prefix := strings.TrimPrefix(key, indexPrefix)
+			if len(prefix) != 15 || key != seckill.VoucherIndexKey(prefix) {
+				add(0, "malformed_index_key", key)
+				continue
+			}
+			typ, err := rdb.Type(ctx, key).Result()
+			if err != nil {
+				return err
+			}
+			if typ == "none" {
+				continue
+			}
+			if typ != "hash" {
+				add(0, "malformed_index_key", key+" type="+typ)
+				continue
+			}
+			var hashCursor uint64
+			for pages := 0; pages < reconcileIndexCalls; pages++ {
+				values, hashNext, err := rdb.HScan(ctx, key, hashCursor, "*", reconcileBatch).Result()
+				if err != nil {
+					return err
+				}
+				for i := 0; i+1 < len(values); i += 2 {
+					voucher, activityRaw := values[i], values[i+1]
+					if !seckill.ValidManagedVoucher(voucher) || voucher[:15] != prefix {
+						add(0, "malformed_index_key", key+" voucher="+voucher)
+						continue
+					}
+					activity, err := strconv.ParseUint(activityRaw, 10, 64)
+					if err != nil || activity == 0 || activity > maxExactID {
+						add(0, "wrong_mapping", "voucher="+voucher+" value="+activityRaw)
+						continue
+					}
+					raw, err := rdb.HGet(ctx, seckill.PendingKey(activity), voucher).Result()
+					if errors.Is(err, redis.Nil) {
+						// Pending may be absent because the ticket committed and cleanup
+						// is pending, or because the mapping is genuinely orphaned. A
+						// durable ticket proves the former; otherwise report the orphan.
+						exists, readErr := s.ExistingVouchers(ctx, []string{voucher})
+						if readErr != nil {
+							return readErr
+						}
+						if !exists[voucher] {
+							add(activity, "orphan_index", "voucher="+voucher)
+						}
+						continue
+					}
+					if err != nil {
+						return err
+					}
+					ev, decodeErr := DecodeOrderEvent([]byte(raw))
+					if decodeErr != nil || ev.Voucher != voucher || ev.ActivityID != activity {
+						add(activity, "wrong_mapping", "voucher="+voucher)
+					}
+				}
+				if hashNext == 0 {
+					break
+				}
+				hashCursor = hashNext
+			}
+		}
+		if next == 0 {
+			return s.reconcilePendingIndex(ctx, rdb, add)
+		}
+		cursor = next
+	}
+	return nil
+}
+
+// reconcilePendingIndex finds managed S pending vouchers that have no index
+// field for their own prefix (missing_index). It is a bounded SCAN/HSCAN; a
+// legacy M pending entry is not managed and is never reported.
+func (s *Store) reconcilePendingIndex(ctx context.Context, rdb redis.Cmdable, add func(uint64, string, string)) error {
+	pendingPrefix := seckill.PendingKey(0)
+	pendingPrefix = pendingPrefix[:strings.LastIndex(pendingPrefix, "0")]
+	var cursor uint64
+	for calls := 0; calls < reconcileIndexCalls; calls++ {
+		keys, next, err := rdb.Scan(ctx, cursor, pendingPrefix+"*", reconcileBatch).Result()
+		if err != nil {
+			return err
+		}
+		for _, key := range keys {
+			activity, err := strconv.ParseUint(strings.TrimPrefix(key, pendingPrefix), 10, 64)
+			if err != nil || activity == 0 || key != seckill.PendingKey(activity) {
+				add(0, "malformed_pending_key", key)
+				continue
+			}
+			var hashCursor uint64
+			for pages := 0; pages < reconcileIndexCalls; pages++ {
+				values, hashNext, err := rdb.HScan(ctx, key, hashCursor, "*", reconcileBatch).Result()
+				if err != nil {
+					return err
+				}
+				for i := 0; i+1 < len(values); i += 2 {
+					voucher := values[i]
+					if !seckill.ValidManagedVoucher(voucher) {
+						continue
+					}
+					typ, err := rdb.Type(ctx, seckill.VoucherIndexKey(voucher[:15])).Result()
+					if err != nil {
+						return err
+					}
+					if typ == "none" {
+						add(activity, "missing_index", "voucher="+voucher)
+						continue
+					}
+					if typ != "hash" {
+						add(activity, "malformed_index_key", seckill.VoucherIndexKey(voucher[:15])+" type="+typ)
+						continue
+					}
+					mapped, err := rdb.HGet(ctx, seckill.VoucherIndexKey(voucher[:15]), voucher).Result()
+					if errors.Is(err, redis.Nil) {
+						add(activity, "missing_index", "voucher="+voucher)
+					} else if err != nil {
+						return err
+					} else if mapped != strconv.FormatUint(activity, 10) {
+						// The pending event belongs to this activity but the index maps
+						// the voucher elsewhere: never silently trusted or erased.
+						add(activity, "wrong_mapping", "voucher="+voucher+" index="+mapped)
+					}
+				}
+				if hashNext == 0 {
+					break
+				}
+				hashCursor = hashNext
+			}
+		}
+		if next == 0 {
+			return nil
+		}
+		cursor = next
+	}
+	return nil
+}
+
+// reconcileIndexCalls bounds index SCAN/HSCAN pages per pass; the operator sees a
+// partial (never a fabricated complete) report.
+const reconcileIndexCalls = 100
 
 func (s *Store) pendingAccounting(ctx context.Context, id uint64, pending map[string]string, now time.Time, stale time.Duration, add func(uint64, string, string)) (int64, bool, error) {
 	keys := make([]string, 0, len(pending))
@@ -411,7 +578,7 @@ func validMeta(m map[string]string) bool {
 		// Individual bounds above make maxCent-bonus safe; match ValidateOrderEvent.
 		face, _ := strconv.ParseInt(m["face_cent"], 10, 64)
 		bonus, _ := strconv.ParseInt(m["bonus_cent"], 10, 64)
-		if face > maxCent-bonus {
+		if face > maxCent-bonus || (face == 0 && bonus == 0) {
 			return false
 		}
 	}

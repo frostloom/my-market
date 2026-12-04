@@ -21,22 +21,27 @@ import (
 // general/recharge/subscription）；token_estimate 仅 recharge（omitempty）；
 // detail 仅详情（列表项 proto 恒空串，omitempty 后不出现在列表 JSON）。
 type goodsJSON struct {
-	ID            uint64 `json:"id"`
-	Type          string `json:"type"`
-	Name          string `json:"name"`
-	Subtitle      string `json:"subtitle"`
-	PriceCent     int64  `json:"price_cent"`
-	OrigPriceCent int64  `json:"orig_price_cent"`
-	FaceValueCent int64  `json:"face_value_cent,omitempty"`
-	BonusCent     int64  `json:"bonus_cent,omitempty"`
-	ImageURL      string `json:"image_url"`
-	Stock         int32  `json:"stock"`
-	RefPlanID     uint64 `json:"ref_plan_id,omitempty"`
-	OnSale        bool   `json:"on_sale"`
-	Detail        string `json:"detail,omitempty"`
-	TokenEstimate int64  `json:"token_estimate,omitempty"`
-	CategoryID    uint64 `json:"category_id"`
-	Limited       bool   `json:"limited,omitempty"`
+	ID                  uint64 `json:"id"`
+	Type                string `json:"type"`
+	Name                string `json:"name"`
+	Subtitle            string `json:"subtitle"`
+	PriceCent           int64  `json:"price_cent"`
+	OrigPriceCent       int64  `json:"orig_price_cent"`
+	FaceValueCent       int64  `json:"face_value_cent,omitempty"`
+	BonusCent           int64  `json:"bonus_cent,omitempty"`
+	ImageURL            string `json:"image_url"`
+	Stock               int32  `json:"stock"`
+	RefPlanID           uint64 `json:"ref_plan_id,omitempty"`
+	OnSale              bool   `json:"on_sale"`
+	Detail              string `json:"detail,omitempty"`
+	TokenEstimate       int64  `json:"token_estimate,omitempty"`
+	CategoryID          uint64 `json:"category_id"`
+	Limited             bool   `json:"limited,omitempty"`
+	SaleMode            string `json:"sale_mode"`
+	ActivePromotionID   uint64 `json:"active_promotion_id"`
+	SaleModeVersion     uint64 `json:"sale_mode_version"`
+	EffectivePriceCent  int64  `json:"effective_price_cent"`
+	PromotionDeadlineMS int64  `json:"promotion_deadline_ms"`
 }
 
 // goodsTypeStr proto type 编码 → 契约字符串（表外值回落 general，防御）。
@@ -52,7 +57,14 @@ func goodsTypeStr(t int32) string {
 }
 
 func toGoodsJSON(g *mallv1.GoodsItem) goodsJSON {
+	mode := g.GetSaleMode()
+	price := g.GetEffectivePriceCent()
+	if mode == "" {
+		mode = "ordinary"
+		price = g.GetPriceCent()
+	}
 	return goodsJSON{
+		SaleMode: mode, ActivePromotionID: g.GetActivePromotionId(), SaleModeVersion: g.GetSaleModeVersion(), EffectivePriceCent: price, PromotionDeadlineMS: g.GetPromotionDeadlineMs(),
 		ID:            g.GetId(),
 		Type:          goodsTypeStr(g.GetType()),
 		Name:          g.GetName(),

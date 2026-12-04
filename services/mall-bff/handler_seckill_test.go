@@ -29,6 +29,14 @@ func (s *stubSeckill) Buy(ctx context.Context, r *mallv1.BuyReq, _ ...grpc.CallO
 	}
 	return &mallv1.BuyReply{Voucher: "M20261128000000000001", Status: "queued"}, s.err
 }
+func (s *stubSeckill) GetBuyerReservation(ctx context.Context, r *mallv1.BuyerReservationReq, _ ...grpc.CallOption) (*mallv1.VoucherReply, error) {
+	s.tenant = r.TenantId
+	s.activity = r.ActivityId
+	if _, ok := ctx.Deadline(); !ok {
+		panic("missing recovery RPC deadline")
+	}
+	return &mallv1.VoucherReply{Voucher: "M20261128000000000001", Status: "queued"}, s.err
+}
 func (s *stubSeckill) GetVoucher(_ context.Context, r *mallv1.VoucherReq, _ ...grpc.CallOption) (*mallv1.VoucherReply, error) {
 	s.tenant = r.TenantId
 	return &mallv1.VoucherReply{Voucher: r.Voucher, Status: "pending_payment", OrderNo: r.Voucher}, s.err
@@ -108,7 +116,7 @@ func TestSeckillNilClientIs503(t *testing.T) {
 }
 func TestSeckillMalformedPaths(t *testing.T) {
 	a, tok := seckillTestApp(t, &stubSeckill{})
-	for _, p := range []string{"/api/v1/seckill/0/buy", "/api/v1/seckill/-1/buy", "/api/v1/seckill/18446744073709551616/buy", "/api/v1/seckill/9007199254740992/buy", "/api/v1/seckill/orders/bogus", "/api/v1/seckill/orders/M20261328000000000001", "/api/v1/seckill/orders/M20261128000000000000"} {
+	for _, p := range []string{"/api/v1/seckill/0/buy", "/api/v1/seckill/-1/buy", "/api/v1/seckill/18446744073709551616/buy", "/api/v1/seckill/9007199254740992/buy", "/api/v1/seckill/orders/bogus", "/api/v1/seckill/orders/M20261328000000000001", "/api/v1/seckill/orders/M20261128000000000000", "/api/v1/seckill/orders/S20261128000000000000", "/api/v1/seckill/orders/S20261328000000000001", "/api/v1/seckill/orders/A20261128000000000001"} {
 		m := http.MethodPost
 		if strings.Contains(p, "/orders/") {
 			m = http.MethodGet
@@ -133,5 +141,10 @@ func TestSeckillListAndVoucherViews(t *testing.T) {
 	w = seckillRequest(a, "GET", "/api/v1/seckill/orders/M20261128000000000001", tok)
 	if w.Code != 200 || s.tenant != 920901 {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	// A managed S voucher is a valid public shape; the ordinary M path is unchanged.
+	w = seckillRequest(a, "GET", "/api/v1/seckill/orders/S20261128000000000001", tok)
+	if w.Code != 200 {
+		t.Fatalf("managed S voucher rejected: %d %s", w.Code, w.Body.String())
 	}
 }

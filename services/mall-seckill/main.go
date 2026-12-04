@@ -1,4 +1,6 @@
-// mall-seckill API: gRPC :9113 + HTTP :9114 (dependency readiness only).
+// mall-seckill API: gRPC :9113 + HTTP :9114 (readiness and aggregate metrics).
+// SECKILL_REDIS_POOL_SIZE defaults512 (strict1..2048); the active/idle ceiling
+// equals this size. SECKILL_REDIS_MIN_IDLE_CONNS defaults64 (strict0..size).
 package main
 
 import (
@@ -11,17 +13,16 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
-	"github.com/redis/go-redis/v9"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
+	"github.com/frostloom/my-market/pkg/metrics"
 	"github.com/frostloom/my-market/services/mall-gen/mallv1"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/app"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
@@ -35,6 +36,22 @@ func main() {
 	}
 }
 func run() (result error) {
+	transport, err := seckill.ParseTransport(os.Getenv)
+	if err != nil {
+		return err
+	}
+	managedIngress, err := seckill.ParseManagedIngress(os.Getenv)
+	if err != nil {
+		return err
+	}
+	redisPool, err := seckillRedisPoolConfigFromEnv(os.LookupEnv)
+	if err != nil {
+		return err
+	}
+	controlToken, err := app.ValidateControlToken(os.Getenv("CONTROL_PLANE_TOKEN"))
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	dsn, err := boundedDSN(os.Getenv("MARKET_MYSQL_DSN"))
@@ -61,9 +78,18 @@ func run() (result error) {
 	db.SetMaxOpenConns(20)
 	db.SetMaxIdleConns(5)
 	db.SetConnMaxLifetime(5 * time.Minute)
-	rdb := redis.NewClient(&redis.Options{Addr: envOr("REDIS_ADDR", "127.0.0.1:6379"), Password: os.Getenv("REDIS_PASSWORD"), DialTimeout: 2 * time.Second, ReadTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second, MaxRetries: -1, ContextTimeoutEnabled: true})
+	rdb, err := newSeckillRedisClient(envOr("REDIS_ADDR", "127.0.0.1:6379"), os.Getenv("REDIS_PASSWORD"), redisPool)
+	if err != nil {
+		return err
+	}
+	if err := metrics.RegisterSeckillRedisPool(rdb); err != nil {
+		log.Printf("警告：seckill Redis pool metrics registration failed (%v)", err)
+	}
 	closers = append(closers, rdb.Close)
-	prod := seckill.NewKafkaProducer(strings.Split(envOr("KAFKA_BROKERS", ""), ","), envOr("SECKILL_TOPIC", "seckill.orders"), slog.Default())
+	prod, err := seckill.NewSelectedProducer(os.Getenv, slog.Default())
+	if err != nil {
+		return err
+	}
 	closers = append(closers, prod.Close)
 	goods, closeGoods, err := app.DialGoods(envOr("GOODS_ADDR", "127.0.0.1:9111"))
 	if err != nil {
@@ -74,28 +100,63 @@ func run() (result error) {
 	if !ok {
 		return errors.New("秒杀商品客户端缺少 readiness")
 	}
+	// Prewarming is a separately bounded optimization before either listener.
+	// Failure releases all leases and only warns; the unchanged mandatory
+	// DB/Redis/Kafka/goods checks run afterward and still fail closed.
+	redisWarmCtx, cancelRedisWarm := context.WithTimeout(ctx, 5*time.Second)
+	if err := warmSeckillRedisPool(redisWarmCtx, rdb); err != nil {
+		log.Printf("警告：seckill Redis pool readiness incomplete")
+	}
+	cancelRedisWarm()
 	checks := []func(context.Context) error{db.PingContext, func(ctx context.Context) error { return rdb.Ping(ctx).Err() }, prod.Ping, goodsPing.Ping}
 	if err := checkDependencies(ctx, 5*time.Second, checks...); err != nil {
 		return fmt.Errorf("秒杀依赖启动检查失败: %w", err)
 	}
+	// The managed promotion Redis dependency is injected explicitly before the
+	// admin-capable server is registered. Buy keeps its read-only dependencies and
+	// never receives the SQL-backed admin source.
+	s.SetPromotionRedis(rdb)
+	// The policy2 API entry stays off unless the deployment explicitly enabled it
+	// and the complete managed layout plus healthy business dependencies are proven
+	// at startup. The consumer switch never opens this path by itself. Every
+	// read-only validation read is bounded by its own 5s context, and this block
+	// runs BEFORE any listener is bound: an invalid managed schema/source never
+	// reaches a bound port.
+	validateCtx, validateCancel := context.WithTimeout(ctx, 5*time.Second)
+	managedLayoutErr := func() error {
+		if !managedIngress {
+			return nil
+		}
+		if err := s.ValidateManagedSchema(validateCtx); err != nil {
+			return err
+		}
+		return s.ValidatePromotionDeadlineSchema(validateCtx)
+	}()
+	validateCancel()
 	grpcAddr, httpAddr := envOr("SECKILL_GRPC_ADDR", ":9113"), envOr("SECKILL_HTTP_ADDR", ":9114")
-	grpcLn, err := net.Listen("tcp", grpcAddr)
+	grpcLn, httpLn, err := openListeners(func() error {
+		return seckill.ValidateManagedIngressStartup(managedIngress, transport, !seckill.NilCmdable(rdb), managedLayoutErr, func() error {
+			if !managedIngress || transport != "rocketmq" {
+				return nil
+			}
+			routeCtx, routeCancel := context.WithTimeout(ctx, 5*time.Second)
+			defer routeCancel()
+			return seckill.CheckPromotionDeadlineRoute(routeCtx, os.Getenv)
+		}())
+	}, net.Listen, grpcAddr, httpAddr)
 	if err != nil {
-		return fmt.Errorf("gRPC 监听失败: %w", err)
+		return err
 	}
 	defer grpcLn.Close()
-	httpLn, err := net.Listen("tcp", httpAddr)
-	if err != nil {
-		return fmt.Errorf("HTTP 监听失败: %w", err)
-	}
 	defer httpLn.Close()
-	gs := grpc.NewServer()
-	mallv1.RegisterSeckillServiceServer(gs, app.NewGRPCServer(app.NewService(s, s, s, rdb, prod, goods, time.Now)))
+	svc := app.NewService(s, s, s, rdb, prod, goods, time.Now)
+	svc.SetManagedIngress(managedIngress)
+	gs := grpc.NewServer(grpc.UnaryInterceptor(app.SeckillControlTokenInterceptor(controlToken)))
+	mallv1.RegisterSeckillServiceServer(gs, app.NewGRPCServerWithAdmin(svc, s, controlToken, time.Now))
 	hs := health.NewServer()
 	healthpb.RegisterHealthServer(gs, hs)
 	ready := newReadiness(hs)
-	mux := http.NewServeMux()
-	mux.Handle("/healthz", ready)
+	mux := healthMux(ready)
 	httpSrv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
 	serveErr := make(chan error, 2)
 	go func() { serveErr <- gs.Serve(grpcLn) }()
@@ -126,6 +187,26 @@ func run() (result error) {
 	return errors.Join(result, shutdownServers(shutdownCtx, gs, httpSrv))
 }
 
+// openListeners runs the startup validation first and only then binds the two
+// listeners. The injected listen func lets a test prove that no port is bound
+// when the validator fails. A validation error is returned before any Listen
+// call, so an invalid managed schema/source never reaches a bound port.
+func openListeners(validate func() error, listen func(string, string) (net.Listener, error), grpcAddr, httpAddr string) (net.Listener, net.Listener, error) {
+	if err := validate(); err != nil {
+		return nil, nil, err
+	}
+	grpcLn, err := listen("tcp", grpcAddr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("gRPC 监听失败: %w", err)
+	}
+	httpLn, err := listen("tcp", httpAddr)
+	if err != nil {
+		_ = grpcLn.Close()
+		return nil, nil, fmt.Errorf("HTTP 监听失败: %w", err)
+	}
+	return grpcLn, httpLn, nil
+}
+
 // boundedDSN never returns the DSN (credentials) in an error. Clamp existing
 // longer timeouts too; gorm.Open performs a synchronous first connection.
 func boundedDSN(dsn string) (string, error) {
@@ -142,6 +223,13 @@ func boundedDSN(dsn string) (string, error) {
 		}
 	}
 	return cfg.FormatDSN(), nil
+}
+
+func healthMux(ready *readiness) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.Handle("/healthz", ready)
+	mux.Handle("/metrics", metrics.Handler())
+	return mux
 }
 
 type readiness struct {

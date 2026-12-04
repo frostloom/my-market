@@ -83,6 +83,23 @@ func (s *Store) ExistingVouchers(ctx context.Context, vouchers []string) (map[st
 	return result, nil
 }
 
+// GetTicketByBuyer uses the durable lifetime-unique (activity_id, tenant_id)
+// index to recover a voucher even when the original HTTP acknowledgement was lost.
+func (s *Store) GetTicketByBuyer(ctx context.Context, activityID, tenantID uint64) (*SeckillOrderRow, error) {
+	if activityID == 0 || tenantID == 0 {
+		return nil, errors.New("seckill tickets: activity and tenant required")
+	}
+	var row SeckillOrderRow
+	err := s.db.WithContext(ctx).Where("activity_id=? AND tenant_id=?", activityID, tenantID).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
 func (s *Store) GetTicket(ctx context.Context, voucher string) (*SeckillOrderRow, error) {
 	var row SeckillOrderRow
 	err := s.db.WithContext(ctx).Where("voucher_no = ?", voucher).First(&row).Error

@@ -26,6 +26,7 @@ import (
 	"math/big"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	mysqldrv "github.com/go-sql-driver/mysql"
@@ -35,6 +36,7 @@ import (
 
 	"github.com/frostloom/my-market/pkg/mallerr"
 	"github.com/frostloom/my-market/pkg/mallpage"
+	"github.com/frostloom/my-market/pkg/mallsale"
 )
 
 // 分页钳制口径（api-contract §0.3：page_size 默认 20、上限 50）。
@@ -87,25 +89,9 @@ func (orderRow) TableName() string { return "mall_orders" }
 
 // goodsRow goods 表行（db-schema.sql；本服务只在事务内条件更新 stock）。
 // 字段全集对齐 mall-goods 侧同名行（cart 视图 goods 保真——api-contract §4
-// 引用 §3 全形状），本服务不消费 detail 富文本故不载（*string NULL 列）。
-type goodsRow struct {
-	ID            uint64 `gorm:"column:id"`
-	Type          int8   `gorm:"column:type"`
-	CategoryID    uint64 `gorm:"column:category_id"`
-	Name          string `gorm:"column:name"`
-	Subtitle      string `gorm:"column:subtitle"`
-	PriceCent     int64  `gorm:"column:price_cent"`
-	OrigPriceCent int64  `gorm:"column:orig_price_cent"`
-	FaceValueCent int64  `gorm:"column:face_value_cent"`
-	BonusCent     int64  `gorm:"column:bonus_cent"`
-	ImageURL      string `gorm:"column:image_url"`
-	Stock         int    `gorm:"column:stock"`
-	Limited       int8   `gorm:"column:limited"`
-	RefPlanID     uint64 `gorm:"column:ref_plan_id"`
-	OnSale        int8   `gorm:"column:on_sale"`
-}
-
-func (goodsRow) TableName() string { return "goods" }
+// 引用 §3 全形状）；共享行保留 goods 详情能力，订单读取显式精简投影，
+// 不载 detail 富文本或未消费的 created_at/updated_at。
+type goodsRow = mallsale.GoodsRow
 
 // orderItemRow mall_order_items 表行（写入用）。
 type orderItemRow struct {
@@ -176,6 +162,8 @@ type Order struct {
 	FulfilledAt  *time.Time // 全行履约完成时间（nil=未履约）
 	CreatedAt    time.Time
 	Items        []OrderItem
+	// Quote is the current managed quotation view; nil for legacy/ordinary orders.
+	Quote *Quote
 }
 
 // PageReq 键集游标分页请求（api-contract §0.3，与 mall-goods 同口径）。
@@ -194,6 +182,18 @@ type OrderPage struct {
 // Store market 库访问（订单域：写 orders/items、条件扣 stock、购物车）。
 type Store struct {
 	db *gorm.DB
+	// Explicitly enabled only after startup validates the additive MQ layout.
+	// Zero preserves the original legacy SQL paths, including old schemas.
+	rocketMQTasks bool
+	// managedQuotes gates the Task6a immutable origin/quotation core. It defaults
+	// false; public ingress stays closed until Task6b/9. Legacy reads/writes never
+	// consult the additive quote columns while this is false.
+	managedQuotes bool
+	// quoteLayout caches the read-only schema capability (0 unknown, 1 old schema
+	// without the additive columns, 2 complete quote layout). Legacy paths consult
+	// it so an old schema is never queried for a column it does not have.
+	quoteLayout int8
+	quoteMu     sync.Mutex
 	// shipLine 单行履约执行接缝（worker 注入点）：nil = 进程内 mock（恒成功）。
 	// 仅覆盖 ship/subscribe 行；credit 行走 billing 真实入账通道（见 creditLine）。
 	// 测试注入桩/故障（见 worker_test.go）。
@@ -203,6 +203,35 @@ type Store struct {
 	// 退避/退款失败，fail-closed 不静默 mock）。生产由 main.go 从 env 拨号注入，
 	// 测试注入桩（stubBilling）或真子进程 client。
 	billing BillingClient
+	// now 是业务时钟接缝（测试注入确定性时间）；nil = time.Now。仅用于任务
+	// 截止/退避等业务判定，context 期限始终用真实墙钟。
+	now func() time.Time
+	// scanCursors 是恢复子扫描（缺 deadline / pending task / pending deadline /
+	// 待 promote）的每 Store 有界 keyset 游标，由 scanMu 保护。它是进程内调度
+	// 状态，不是跨进程业务执行权；事务绑定的临时 Store 不复制该状态。
+	scanMu      sync.Mutex
+	scanCursors map[string]uint64
+	// providerRefundEnabled gates the Task7a durable channel-refund core. It
+	// defaults false; only an explicit internal/owned test or 7b runtime flag
+	// enables it, and the layout is validated before any write. Public policy2
+	// ingress stays closed.
+	providerRefundEnabled bool
+	// providerRefunds maps a provider name to its refund adapter. It is never a
+	// global registry; an unknown provider is manual review, never a mock fallback.
+	providerRefunds map[string]ProviderRefund
+	// cutoverMu guards the one-time read-only capability probe of the additive
+	// mall_legacy_cutovers table. A missing table keeps old-schema compatibility
+	// ("no cutover"), never an error that breaks a legacy physical schema.
+	cutoverMu    sync.Mutex
+	cutoverKnown bool
+	cutoverTable bool
+}
+
+func (s *Store) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }
 
 // OpenStore 按 DSN 打开 MySQL 连接并 ping 通。
@@ -235,21 +264,64 @@ func (s *Store) Close() error {
 // GetGoodsRow 原样读商品行（无 on_sale 语义；详情展示与测试锚点用）。
 func (s *Store) GetGoodsRow(ctx context.Context, id uint64) (*goodsRow, error) {
 	var row goodsRow
-	err := s.db.WithContext(ctx).Where("id = ?", id).First(&row).Error
+	err := s.db.WithContext(ctx).Select(mallsale.OrderGoodsProjection).Where("id = ?", id).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, mallerr.E(mallerr.CodeGoodsNotFound, false, "商品不存在: %d", id)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("mall-order: get goods %d: %w", id, err)
 	}
-	return &row, nil
+	rows := []goodsRow{row}
+	if err := mallsale.PopulateViews(s.db.WithContext(ctx), rows, s.clock(), false); err != nil {
+		return nil, err
+	}
+	return &rows[0], nil
+}
+
+// validateOrdinaryIdempotencyKey keeps the trusted seckill namespace out of
+// user-supplied keys. Printable ASCII casing is checked without SQL; control
+// and Unicode keys use uk_tenant_idem's collation before any business mutation.
+// Unrelated Unicode keys remain valid instead of imposing a new ASCII-only API.
+func (s *Store) validateOrdinaryIdempotencyKey(ctx context.Context, key string) error {
+	if key == "" || len(key) > 64 {
+		return mallerr.E(mallerr.CodeInvalidParam, false, "幂等键必填且不超过 64 字符")
+	}
+	if strings.HasPrefix(strings.ToLower(key), "seckill:") {
+		return mallerr.E(mallerr.CodeInvalidParam, false, "幂等键使用了内部保留命名空间")
+	}
+	printableASCII := true
+	for i := range key {
+		if key[i] < 0x20 || key[i] > 0x7e {
+			printableASCII = false
+			break
+		}
+	}
+	if printableASCII {
+		return nil
+	}
+	var reserved bool
+	// LIKE applies wildcard matching character-by-character and misses decomposed
+	// combining marks even though the unique index treats them as equal. Compare
+	// bounded candidate prefixes by equality instead, using the exact index collation.
+	const reservedPrefixSQL = `WITH RECURSIVE lengths AS (
+		SELECT 1 AS n UNION ALL SELECT n+1 FROM lengths WHERE n<64
+	) SELECT EXISTS(SELECT 1 FROM lengths WHERE
+		LEFT(CONVERT(? USING utf8mb4), n) COLLATE utf8mb4_0900_ai_ci =
+		_utf8mb4'seckill:' COLLATE utf8mb4_0900_ai_ci)`
+	if err := s.db.WithContext(ctx).Raw(reservedPrefixSQL, key).Scan(&reserved).Error; err != nil {
+		return fmt.Errorf("mall-order: validate idempotency namespace: %w", err)
+	}
+	if reserved {
+		return mallerr.E(mallerr.CodeInvalidParam, false, "幂等键使用了内部保留命名空间")
+	}
+	return nil
 }
 
 // CreateCartOrder 购物车结算建单（kind=2，混合 general+subscription）。
 // 事务内校验 + 直扣库存 + 落单；幂等键作用域 (tenant_id, key)。
 func (s *Store) CreateCartOrder(ctx context.Context, tenantID uint64, idemKey string, lines []Line) (*Order, error) {
-	if idemKey == "" || len(idemKey) > 64 {
-		return nil, mallerr.E(mallerr.CodeInvalidParam, false, "幂等键必填且不超过 64 字符")
+	if err := s.validateOrdinaryIdempotencyKey(ctx, idemKey); err != nil {
+		return nil, err
 	}
 	norm, err := normalizeLines(lines)
 	if err != nil {
@@ -286,14 +358,22 @@ func (s *Store) CreateCartOrder(ctx context.Context, tenantID uint64, idemKey st
 func (s *Store) createCartOrderOnce(ctx context.Context, tenantID uint64, idemKey string, norm []Line) (*Order, error) {
 	var out *Order
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// 1) 校验商品并取价格快照（普通 SELECT 不加锁：竞态由第 2 步条件更新兜底）。
+		// 1) 按商品 ID 升序锁当前行，再锁管理活动；配置与普通成交共锁裁决。
 		ids := make([]uint64, len(norm))
 		for i, l := range norm {
 			ids[i] = l.GoodsID
 		}
-		var gs []goodsRow
-		if err := tx.Where("id IN ?", ids).Find(&gs).Error; err != nil {
-			return fmt.Errorf("mall-order: load goods: %w", err)
+		gs, err := mallsale.LockGoodsLean(tx, ids)
+		if err != nil {
+			return err
+		}
+		if err := mallsale.PopulateViews(tx, gs, s.clock(), true); err != nil {
+			return err
+		}
+		for _, g := range gs {
+			if err := mallsale.GuardOrdinary(g); err != nil {
+				return err
+			}
 		}
 		byID := make(map[uint64]goodsRow, len(gs))
 		for _, g := range gs {
@@ -343,7 +423,9 @@ func (s *Store) createCartOrderOnce(ctx context.Context, tenantID uint64, idemKe
 		}
 
 		// 4) 订单头（uk_order_no / uk_tenant_idem 撞键由上层按键名分流）。
-		now := time.Now()
+		// Old DATETIME columns keep the original driver-Loc wall clock; the new
+		// epoch-ms deadline/due is derived from this same instant.UnixMilli().
+		now := s.clock().Truncate(time.Millisecond)
 		row := orderRow{
 			OrderNo:    genOrderNo(),
 			TenantID:   tenantID,
@@ -382,6 +464,11 @@ func (s *Store) createCartOrderOnce(ctx context.Context, tenantID uint64, idemKe
 			return fmt.Errorf("mall-order: insert order items: %w", err)
 		}
 
+		if s.rocketMQTasks {
+			if err := s.scheduleOrdinaryDeadlineTx(ctx, tx, row); err != nil {
+				return err
+			}
+		}
 		out = assembleOrder(&row, itemRowsToFull(items, byID))
 		return nil
 	})
@@ -404,8 +491,8 @@ func (s *Store) createCartOrderOnce(ctx context.Context, tenantID uint64, idemKe
 // goods_id（复用 resolveIdempotent 行集比较，读回行集 {goods_id,1} 相同 →
 // 返回原单；不同 → MALL_30003）。
 func (s *Store) CreateRechargeOrder(ctx context.Context, tenantID uint64, goodsID uint64, idemKey string) (*Order, error) {
-	if idemKey == "" || len(idemKey) > 64 {
-		return nil, mallerr.E(mallerr.CodeInvalidParam, false, "幂等键必填且不超过 64 字符")
+	if err := s.validateOrdinaryIdempotencyKey(ctx, idemKey); err != nil {
+		return nil, err
 	}
 	if goodsID == 0 {
 		return nil, mallerr.E(mallerr.CodeInvalidParam, false, "recharge 下单须带 goods_id")
@@ -439,14 +526,17 @@ func (s *Store) CreateRechargeOrder(ctx context.Context, tenantID uint64, goodsI
 func (s *Store) createRechargeOrderOnce(ctx context.Context, tenantID uint64, goodsID uint64, idemKey string) (*Order, error) {
 	var out *Order
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// 1) 校验商品（普通 SELECT 不加锁：limited 竞态由第 2 步条件更新兜底）。
-		var g goodsRow
-		err := tx.Where("id = ?", goodsID).First(&g).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return mallerr.E(mallerr.CodeGoodsNotFound, false, "商品不存在: %d", goodsID)
-		}
+		// 1) 锁商品当前行，再核对管理活动模式；不在锁内等待 RPC。
+		gs, err := mallsale.LockGoodsLean(tx, []uint64{goodsID})
 		if err != nil {
-			return fmt.Errorf("mall-order: load goods %d: %w", goodsID, err)
+			return err
+		}
+		if err := mallsale.PopulateViews(tx, gs, s.clock(), true); err != nil {
+			return err
+		}
+		g := gs[0]
+		if err := mallsale.GuardOrdinary(g); err != nil {
+			return err
 		}
 		switch {
 		case g.Type != typeRecharge:
@@ -469,7 +559,9 @@ func (s *Store) createRechargeOrderOnce(ctx context.Context, tenantID uint64, go
 		}
 
 		// 3) 订单头（kind=1，amount = 价格快照）+ 单行（type=credit，行号 1）。
-		now := time.Now()
+		// Old DATETIME columns keep the original driver-Loc wall clock; the new
+		// epoch-ms deadline/due is derived from this same instant.UnixMilli().
+		now := s.clock().Truncate(time.Millisecond)
 		row := orderRow{
 			OrderNo:    genOrderNo(),
 			TenantID:   tenantID,
@@ -500,6 +592,11 @@ func (s *Store) createRechargeOrderOnce(ctx context.Context, tenantID uint64, go
 			return fmt.Errorf("mall-order: insert order items: %w", err)
 		}
 
+		if s.rocketMQTasks {
+			if err := s.scheduleOrdinaryDeadlineTx(ctx, tx, row); err != nil {
+				return err
+			}
+		}
 		out = assembleOrder(&row, itemRowsToFull([]orderItemRow{item}, map[uint64]goodsRow{g.ID: g}))
 		return nil
 	})
@@ -526,6 +623,11 @@ func (s *Store) resolveIdempotent(ctx context.Context, tenantID uint64, idemKey 
 	if err != nil {
 		return nil, fmt.Errorf("mall-order: load order by idem: %w", err)
 	}
+	// Legacy keys may predate namespace reservation. Never return a trusted
+	// kind3 order as an ordinary cart/recharge replay, even with matching lines.
+	if row.Kind == orderKindSeckill {
+		return nil, mallerr.E(mallerr.CodeIdempotencyConflict, false, "幂等键已绑定秒杀订单")
+	}
 	items, err := s.loadOrderItems(ctx, []uint64{row.ID})
 	if err != nil {
 		return nil, err
@@ -543,15 +645,27 @@ func (s *Store) resolveIdempotent(ctx context.Context, tenantID uint64, idemKey 
 }
 
 // GetOrder 单笔订单（契约 GET /orders/{no}）。tenant 不匹配视为不存在（MALL_30001）。
+// Managed orders re-adjudicate their quotation in one short transaction; a
+// managed marker seen while the switch is off fails closed (never legacy).
 func (s *Store) GetOrder(ctx context.Context, tenantID uint64, orderNo string) (*Order, error) {
-	var row orderRow
-	err := s.db.WithContext(ctx).
-		Where("order_no = ? AND tenant_id = ?", orderNo, tenantID).
-		First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, mallerr.E(mallerr.CodeOrderNotFound, false, "订单不存在: %s", orderNo)
-	}
+	probe, found, err := s.loadManagedProbe(ctx, "order_no = ? AND tenant_id = ?", orderNo, tenantID)
 	if err != nil {
+		return nil, err
+	}
+	if found {
+		managed, merr := s.requireManagedOrLegacy(probe)
+		if merr != nil {
+			return nil, merr
+		}
+		if managed {
+			return s.getOrderManaged(ctx, tenantID, orderNo)
+		}
+	}
+	var row orderRow
+	if err := s.db.WithContext(ctx).Where("order_no = ? AND tenant_id = ?", orderNo, tenantID).First(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, mallerr.E(mallerr.CodeOrderNotFound, false, "订单不存在: %s", orderNo)
+		}
 		return nil, fmt.Errorf("mall-order: get order %s: %w", orderNo, err)
 	}
 	items, err := s.loadOrderItems(ctx, []uint64{row.ID})
@@ -572,6 +686,24 @@ func (s *Store) ListOrders(ctx context.Context, tenantID uint64, page PageReq) (
 			return nil, mallerr.E(mallerr.CodeInvalidParam, false, "游标非法: %v", err)
 		}
 		q = q.Where("(created_at, id) < (?, ?)", at, id)
+	}
+	// A managed marker in this tenant must not be listed through the legacy row
+	// projection (it would expose a stale amount). A marker is a positive current
+	// version OR a surviving immutable origin for a kind3 row (version damaged to
+	// 0). The managed listing refreshes each candidate in its own short
+	// transaction while keeping the original (created_at,id) anchors.
+	if complete, cerr := s.quoteLayoutComplete(ctx); cerr != nil {
+		return nil, cerr
+	} else if complete {
+		var markers int64
+		if err := q.Session(&gorm.Session{}).Where(
+			"current_quote_version > 0 OR (kind = ? AND EXISTS (SELECT 1 FROM mall_order_origins o WHERE o.order_no = mall_orders.order_no))",
+			orderKindSeckill).Count(&markers).Error; err != nil {
+			return nil, fmt.Errorf("mall-order: probe managed listing: %w", err)
+		}
+		if markers > 0 {
+			return s.listOrdersManaged(ctx, tenantID, page, q.Session(&gorm.Session{}))
+		}
 	}
 
 	var rows []orderRow

@@ -10,6 +10,14 @@ x-market: &market
   GOODS_ADDR: mall-goods:9111
   ORDER_ADDR: mall-order:9112
   SECKILL_TOPIC: seckill.orders
+  # Declaration only; do not recreate existing owned apps for Task3.
+  SECKILL_TRANSPORT: ${SECKILL_TRANSPORT:-kafka}
+  MALLMQ_ENDPOINT: ${MALLMQ_ENDPOINT:-}
+  MALLMQ_PLAINTEXT: ${MALLMQ_PLAINTEXT:-false}
+  MALLMQ_ACCESS_KEY: ${MALLMQ_ACCESS_KEY:-}
+  MALLMQ_SECRET_KEY: ${MALLMQ_SECRET_KEY:-}
+  MALLMQ_TLS_SERVER_NAME: ${MALLMQ_TLS_SERVER_NAME:-}
+  MALLMQ_TLS_CA_FILE: ${MALLMQ_TLS_CA_FILE:-}
   CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?private token required}
 services:
   mysql:
@@ -147,6 +155,17 @@ services:
     environment:
       <<: *market
       BILLING_ADDR: billing:9101
+      # Candidate mode defaults legacy; runtime Task4b uses a random schema and
+      # separate local processes, never toggles this existing private API.
+      ORDER_TASK_TRANSPORT: ${ORDER_TASK_TRANSPORT:-legacy}
+      ORDER_MANAGED_QUOTES: ${ORDER_MANAGED_QUOTES:-off}
+      ORDER_PROVIDER_REFUNDS: ${ORDER_PROVIDER_REFUNDS:-off}
+      MALLMQ_ENDPOINT: ${MALLMQ_ENDPOINT:-}
+      MALLMQ_PLAINTEXT: ${MALLMQ_PLAINTEXT:-false}
+      MALLMQ_ACCESS_KEY: ${MALLMQ_ACCESS_KEY:-}
+      MALLMQ_SECRET_KEY: ${MALLMQ_SECRET_KEY:-}
+      MALLMQ_TLS_SERVER_NAME: ${MALLMQ_TLS_SERVER_NAME:-}
+      MALLMQ_TLS_CA_FILE: ${MALLMQ_TLS_CA_FILE:-}
     depends_on:
       mysql: {condition: service_healthy}
       billing: {condition: service_healthy}
@@ -155,6 +174,32 @@ services:
       interval: 5s
       timeout: 3s
       retries: 30
+  # Opt-in candidate; no SQL credentials in this worker.
+  mall-order-worker:
+    <<: *owned
+    profiles: [order-mq-worker]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/mall-service.Dockerfile
+      args: {SVC: mall-order, CMD: worker}
+    image: my-market-r4-verify/mall-order-worker:${R4_IMAGE_TAG:-020a775-task9}
+    environment:
+      ORDER_TASK_TRANSPORT: rocketmq
+      ORDER_ADDR: mall-order:9112
+      CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?private token required}
+      MALLMQ_ENDPOINT: ${MALLMQ_ENDPOINT:-}
+      MALLMQ_PLAINTEXT: ${MALLMQ_PLAINTEXT:-false}
+      MALLMQ_ACCESS_KEY: ${MALLMQ_ACCESS_KEY:-}
+      MALLMQ_SECRET_KEY: ${MALLMQ_SECRET_KEY:-}
+      MALLMQ_TLS_SERVER_NAME: ${MALLMQ_TLS_SERVER_NAME:-}
+      MALLMQ_TLS_CA_FILE: ${MALLMQ_TLS_CA_FILE:-}
+    depends_on:
+      mall-order: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -q, -O-, 'http://127.0.0.1:9121/healthz']
+      interval: 5s
+      timeout: 6s
+      retries: 30
   mall-seckill:
     <<: *owned
     build:
@@ -162,7 +207,10 @@ services:
       dockerfile: deploy/docker/mall-service.Dockerfile
       args: {SVC: mall-seckill}
     image: my-market-r4-verify/mall-seckill:${R4_IMAGE_TAG:-020a775-task9}
-    environment: *market
+    environment:
+      <<: *market
+      CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?CONTROL_PLANE_TOKEN is required for private seckill API}
+      SECKILL_MANAGED_INGRESS: ${SECKILL_MANAGED_INGRESS:-off}
     depends_on:
       mall-goods: {condition: service_healthy}
       redis: {condition: service_healthy}
@@ -179,7 +227,9 @@ services:
       dockerfile: deploy/docker/mall-service.Dockerfile
       args: {SVC: mall-seckill, CMD: consumer}
     image: my-market-r4-verify/mall-seckill-consumer:${R4_IMAGE_TAG:-020a775-task9}
-    environment: *market
+    environment:
+      <<: *market
+      SECKILL_MANAGED_TASKS: ${SECKILL_MANAGED_TASKS:-off}
     depends_on:
       mall-order: {condition: service_healthy}
       mall-seckill: {condition: service_healthy}
@@ -211,6 +261,8 @@ services:
       GATEWAY_ADDR: http://gateway:18080
       BILLING_ADDR: billing:9101
       BILLING_ADMIN_ADDR: http://billing:9103
+      MALL_ADMIN_ORIGIN: ${MALL_ADMIN_ORIGIN:-}
+      MALL_ADMIN_CSRF_SECRET: ${MALL_ADMIN_CSRF_SECRET:-}
       PAY_CALLBACK_URL: http://mall-bff:18090
       PAY_CALLBACK_SECRET: ${PAY_CALLBACK_SECRET:?private secret required}
     ports: ["127.0.0.1:${R4_BFF_PORT:-28090}:18090"]

@@ -1,0 +1,94 @@
+# Add only these four services to the already ownership-validated private project.
+# Never apply to my-market or recreate its existing Kafka/SQL/Redis/apps.
+name: my-market-r4-verify
+x-owned: &owned
+  image: my-market-r4-verify/rocketmq:5.5.1-arm64-task1
+  labels:
+    r4.verification.owner: task9-020a775-r4-seckill
+  environment:
+    R4_VERIFICATION_OWNER: task9-020a775-r4-seckill
+    R4_VERIFICATION_PROJECT: my-market-r4-verify
+  volumes:
+    - ../../scripts/rocketmq-verification-init.sh:/r4/rocketmq-verification-init.sh:ro
+  mem_limit: 1g
+services:
+  rmq-namesrv:
+    <<: *owned
+    command: [namesrv]
+    volumes:
+      - rmq-namesrv-private:/data
+      - ../../scripts/rocketmq-verification-init.sh:/r4/rocketmq-verification-init.sh:ro
+    healthcheck:
+      test: [CMD-SHELL, 'bash -c "exec 3<>/dev/tcp/127.0.0.1/9876"']
+      interval: 3s
+      timeout: 2s
+      retries: 40
+  rmq-broker:
+    <<: *owned
+    command: [broker]
+    depends_on:
+      rmq-namesrv: {condition: service_healthy}
+    volumes:
+      - rmq-broker-private:/data
+      - ../../scripts/rocketmq-verification-init.sh:/r4/rocketmq-verification-init.sh:ro
+    healthcheck:
+      test: [CMD-SHELL, 'bash -c "exec 3<>/dev/tcp/127.0.0.1/10911"']
+      interval: 3s
+      timeout: 2s
+      retries: 60
+  rmq-proxy:
+    <<: *owned
+    command: [proxy]
+    depends_on:
+      rmq-broker: {condition: service_healthy}
+    ports: ["127.0.0.1:28081:8081"]
+    volumes:
+      - rmq-proxy-private:/data
+      - ../../scripts/rocketmq-verification-init.sh:/r4/rocketmq-verification-init.sh:ro
+    healthcheck:
+      test: [CMD-SHELL, 'bash -c "exec 3<>/dev/tcp/127.0.0.1/8081"']
+      interval: 3s
+      timeout: 2s
+      retries: 60
+  rmq-init:
+    <<: *owned
+    command: [init]
+    depends_on:
+      rmq-proxy: {condition: service_healthy}
+  # Invoke only this one-shot owned resource init when probing Task3; no app boot.
+  rmq-seckill-init:
+    <<: *owned
+    profiles: [task3-diagnostic]
+    command: [init-seckill]
+    depends_on:
+      rmq-proxy: {condition: service_healthy}
+  rmq-order-init:
+    <<: *owned
+    profiles: [task4b-diagnostic]
+    command: [init-order]
+    depends_on:
+      rmq-proxy: {condition: service_healthy}
+  # Task9b1 declaration only. Creating the DELAY topic/group is an actual
+  # deployment action owned by Task10; this profile is never started now and
+  # never resets/purges existing offsets.
+  rmq-promotion-init:
+    <<: *owned
+    profiles: [task9b1-promotion]
+    command: [init-promotion]
+    depends_on:
+      rmq-proxy: {condition: service_healthy}
+  # One-shot creation+initialization of one brand-new never-used probe group.
+  # The launcher proves absence first; this role refuses existing groups.
+  rmq-order-verify-init:
+    <<: *owned
+    profiles: [task4b-verify]
+    command: [init-verify-group]
+    depends_on:
+      rmq-proxy: {condition: service_healthy}
+volumes:
+  rmq-namesrv-private:
+    labels: {r4.verification.owner: task9-020a775-r4-seckill}
+  rmq-broker-private:
+    labels: {r4.verification.owner: task9-020a775-r4-seckill}
+  rmq-proxy-private:
+    labels: {r4.verification.owner: task9-020a775-r4-seckill}

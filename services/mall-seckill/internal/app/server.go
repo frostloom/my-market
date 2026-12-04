@@ -33,6 +33,17 @@ func (s *grpcServer) ListActivities(ctx context.Context, _ *mallv1.ListActivitie
 	}
 	return &mallv1.ListActivitiesReply{Items: items}, nil
 }
+func (s *grpcServer) GetBuyerReservation(ctx context.Context, in *mallv1.BuyerReservationReq) (*mallv1.VoucherReply, error) {
+	if s.svc == nil {
+		return nil, mallerr.ToGRPC(unavailable("秒杀服务不可用"))
+	}
+	reply, err := s.svc.GetBuyerReservation(ctx, in.GetActivityId(), in.GetTenantId())
+	if err != nil {
+		return nil, mallerr.ToGRPC(err)
+	}
+	return reply, nil
+}
+
 func (s *grpcServer) GetVoucher(ctx context.Context, in *mallv1.VoucherReq) (*mallv1.VoucherReply, error) {
 	if s.svc == nil {
 		return nil, mallerr.ToGRPC(unavailable("秒杀服务不可用"))

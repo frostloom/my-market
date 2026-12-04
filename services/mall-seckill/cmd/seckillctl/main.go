@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
 	"github.com/go-sql-driver/mysql"
 	"github.com/redis/go-redis/v9"
@@ -27,11 +28,41 @@ type operations interface {
 }
 type opener func(context.Context) (operations, redis.Cmdable, func() error, error)
 
+// cutoverOperations is the management capability surface. It is separate from the
+// legacy operations so the old subcommands keep their exact resource contract.
+type cutoverOperations interface {
+	CutoverReport(context.Context, uint64, seckill.LegacyBoundarySource) (*store.CutoverReport, error)
+	FreezeLegacy(context.Context, uint64, string, string, time.Time) (*store.LegacyCutoverRow, error)
+	ConfirmLegacyDrain(context.Context, uint64, seckill.LegacyBoundarySource) (*store.LegacyCutoverRow, error)
+	GetLegacyCutover(context.Context, uint64) (*store.LegacyCutoverRow, error)
+}
+
+type cutoverOpener func(context.Context, func(string) string) (cutoverOperations, seckill.LegacyBoundarySource, func() error, error)
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	code := runCLI(ctx, os.Args[1:], os.Getenv, openConfigured, os.Stdout, os.Stderr)
+	var code int
+	switch {
+	case isCutoverCommand(os.Args[1:]):
+		code = runCutoverCLI(ctx, os.Args[1:], os.Getenv, openCutoverConfigured, os.Stdout, os.Stderr)
+	case isNormalizeCommand(os.Args[1:]):
+		code = runNormalizeCLI(ctx, os.Args[1:], os.Getenv, openNormalizeConfigured, os.Stdout, os.Stderr)
+	default:
+		code = runCLI(ctx, os.Args[1:], os.Getenv, openConfigured, os.Stdout, os.Stderr)
+	}
 	stop()
 	os.Exit(code)
+}
+
+func isCutoverCommand(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "cutover-report", "freeze-legacy", "confirm-drain":
+		return true
+	}
+	return false
 }
 
 // runCLI is injectable so tests cannot accidentally issue an operator command

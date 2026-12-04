@@ -16,12 +16,15 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/frostloom/my-market/pkg/mallerr"
+	"github.com/frostloom/my-market/pkg/metrics"
 )
 
 // rateLimitKeyFn 由路由组决定限流键（tenant 或 ip 维度）。
@@ -60,6 +63,20 @@ end
 return n
 `)
 
+// authedRateLimitMiddleware is installed after auth. Only the exact registered
+// buy route uses the combined script; ordinary routes retain their basic limiter.
+func authedRateLimitMiddleware(rdb *redis.Client, limit int, log *slog.Logger) gin.HandlerFunc {
+	basic := rateLimitMiddleware(rdb, "tenant", limit, tenantRateLimitKey, log)
+	combined := combinedSeckillRateLimitMiddleware(rdb, limit, 5, 10, log)
+	return func(c *gin.Context) {
+		if c.Request.Method == http.MethodPost && c.FullPath() == "/api/v1/seckill/:id/buy" {
+			combined(c)
+			return
+		}
+		basic(c)
+	}
+}
+
 // rateLimitMiddleware 分钟桶限流。keyFn 产出桶身份；超限 → 429 MALL_10006。
 func rateLimitMiddleware(rdb *redis.Client, scope string, limit int, keyFn rateLimitKeyFn, log *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -73,7 +90,16 @@ func rateLimitMiddleware(rdb *redis.Client, scope string, limit int, keyFn rateL
 			return
 		}
 		bucket := "mall:rl:" + scope + ":" + key
+		start := time.Now()
 		n, err := rateLimitScript.Run(context.Background(), rdb, []string{bucket}).Int64()
+		duration := time.Since(start)
+		outcome := "ok"
+		if err != nil || n < 0 {
+			outcome = "error"
+		} else if n > int64(limit) {
+			outcome = "rejected"
+		}
+		metrics.ObserveSeckillStage("bff", "basic_limiter", outcome, duration)
 		if err != nil || n < 0 {
 			// Redis 故障 / 过期设置失败：fail-open（限流器故障不应打死主链路）。
 			if err != nil {

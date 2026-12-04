@@ -174,6 +174,11 @@ func restockOrder(tx *gorm.DB, orderNo string) error {
 // 完成，直退会保留余额/自动续费订阅又退款，必须等 fulfilled 后走 RefundFulfilled
 // 冲退/退订路径（窗口 R2 及其 subscribe 面，见 refund.go 文件头分析）。
 func (s *Store) RefundPaid(ctx context.Context, tenantID uint64, orderNo string) error {
+	// Managed refunds wait for Task7 channel-refund ownership: reject explicitly
+	// before any billing/stock/payment write. Legacy ordinary semantics retained.
+	if err := s.managedRefundNotReady(ctx, orderNo); err != nil {
+		return err
+	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// 归属校验 + 锁订单行。
 		var row orderRow
@@ -190,6 +195,11 @@ func (s *Store) RefundPaid(ctx context.Context, tenantID uint64, orderNo string)
 		case orderStatusRefunded:
 			return nil // 幂等：已退款
 		case orderStatusPaid:
+			if s.rocketMQTasks {
+				if err := s.guardUnknownExecutionTx(tx, orderNo); err != nil {
+					return err
+				}
+			}
 			// 窗口 R2 防护（R2-T3 Fix Round 1 裁定；R2.5-T3 扩 subscribe 面）：
 			// 存在 done 的 credit/subscribe 行 = billing 已真实履约（入账/订阅
 			// 激活且将自动续费）而 promote 未完成（订单停留 paid）。直退会

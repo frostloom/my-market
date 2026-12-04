@@ -47,7 +47,7 @@ func kinds(d []store.Discrepancy) map[string]int {
 	return m
 }
 func TestReconcileReviewedPermanentMarkerAndCreditCeiling(t *testing.T) {
-	for _, tc := range []struct{ name, kind string }{{"empty_closed_marker", "closed_online"}, {"type2_combined_credit", "malformed_meta"}} {
+	for _, tc := range []struct{ name, kind string }{{"empty_closed_marker", "closed_online"}, {"type2_combined_credit", "malformed_meta"}, {"type2_zero_credit", "malformed_meta"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, rdb, _ := storetest.New(t)
 			ctx := context.Background()
@@ -58,7 +58,11 @@ func TestReconcileReviewedPermanentMarkerAndCreditCeiling(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				if err := rdb.HSet(ctx, seckill.MetaKey(id), "item_type", 2, "face_cent", int64(99999999999999), "bonus_cent", 1).Err(); err != nil {
+				face, bonus := int64(99999999999999), int64(1)
+				if tc.name == "type2_zero_credit" {
+					face, bonus = 0, 0
+				}
+				if err := rdb.HSet(ctx, seckill.MetaKey(id), "item_type", 2, "face_cent", face, "bonus_cent", bonus).Err(); err != nil {
 					t.Fatal(err)
 				}
 			}

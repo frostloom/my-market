@@ -2,6 +2,10 @@
 """Seed/run/SQL audit/cleanup a 10000 buyer burst; no silent workload downgrade."""
 from r4_verify_common import Private,ROOT,PROJECT
 import os,subprocess,sys,secrets
+# Explicit opt-in only; preserve the baseline generator for controlled comparisons.
+if sys.argv[1:] not in ([], ['--transport-prewarm']):
+ raise SystemExit('supported option: --transport-prewarm')
+transport_prewarm=bool(sys.argv[1:])
 p=Private();run='r4seed-'+secrets.token_hex(8)
 # SQL seed requires fixed clock and own run. Call the tracked seed exactly.
 seed="SET @r4_run='"+run+"';SET @r4_now=NOW(3);\n"+(ROOT/'scripts/seed-seckill.sql').read_text()
@@ -12,6 +16,7 @@ env=os.environ.copy();port=p.env.get('R4_SQL_PORT','23307');redis=p.env.get('R4_
 env.update(PYTHONUNBUFFERED='1',CGO_ENABLED='0',R4_VERIFY_PROJECT=PROJECT,R4_VERIFY_DSN=f"root:{p.env['MYSQL_ROOT_PASSWORD']}@tcp(127.0.0.1:{port})/ai_gateway?charset=utf8mb4&parseTime=true",R4_SQL_PORT=port,R4_REDIS_ADDR=f'127.0.0.1:{redis}',R4_REDIS_PORT=redis,R4_BFF_PORT=p.env.get('R4_BFF_PORT','28090'))
 report=ROOT/'.superpowers/sdd/2026-11-27-R4-秒杀系统'/('task-9-burst-'+run+'.json')
 cmd=['go','run','./tools/seckill-loadtest','-provision','-verify','-base='+p.base,'-activity='+str(activity),'-buyers=10000','-concurrency=10000','-report='+str(report)]
+if transport_prewarm:cmd.append('-transport-prewarm=true')
 print('COMMAND',' '.join(cmd),flush=True)
 print('PRIVATE CONTAINER RESOURCE SNAPSHOT',flush=True)
 subprocess.run(['docker','stats','--no-stream','--format','{{.Name}} CPU={{.CPUPerc}} memory={{.MemUsage}}',*subprocess.check_output(['docker','ps','-q','--filter','label=com.docker.compose.project='+PROJECT],text=True).split()],check=True)

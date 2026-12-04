@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
 )
 
 // SyncTicketStates moves forward only; refunded/user cancellation retains sold
@@ -30,6 +32,17 @@ func (s *Store) SyncTicketStates(ctx context.Context, orders OrderStateClient, n
 		if err := ctx.Err(); err != nil {
 			return count, errors.Join(result, err)
 		}
+		if err := s.legacyAuthorityPolicy(ctx, row); err != nil {
+			if errors.Is(err, seckill.ErrPolicyNotReady) {
+				// A policy2 ticket belongs to the managed loops; skip it silently
+				// instead of logging a permanent failure every pass.
+				scan.after = row.ID
+				continue
+			}
+			result = errors.Join(result, err)
+			scan.after = row.ID
+			continue
+		}
 		reply, err := authorityState(ctx, orders, row.VoucherNo)
 		if err == nil && reply.Exists {
 			target := row.Status
@@ -54,10 +67,10 @@ func (s *Store) SyncTicketStates(ctx context.Context, orders OrderStateClient, n
 				err = errors.New("seckill authority: unknown order state")
 			}
 			if err == nil && target == SeckillTimeout {
-				// A paid local snapshot cannot have legitimately timed out. Preserve evidence
-				// instead of compensating on an inconsistent authority response.
-				if row.Status == SeckillPaid {
-					err = errors.New("seckill sync: timeout contradicts paid ticket")
+				// Neither a paid nor fulfilled local snapshot can legitimately time
+				// out. Preserve contradictory evidence; never authorize restock.
+				if row.Status == SeckillPaid || row.Status == SeckillFulfilled {
+					err = errors.New("seckill sync: timeout contradicts paid or fulfilled ticket")
 				} else {
 					var expired bool
 					expired, err = authorityExpire(ctx, orders, row.VoucherNo)

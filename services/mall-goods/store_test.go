@@ -1,7 +1,7 @@
 // mall-goods 集成测试：连 dev MySQL（deploy/compose，宿主 3307，market 库）。
 // 只读断言 R1-T1 种子数据（scripts/seed-goods.sql：44 行商品、六品类、
 // 手机/服饰/穿搭/家居 各 10 件在售、301 subscription 月卡已上架——R2.5），
-// 不写库、可重复跑。
+// 不修改种子行；下架详情测试创建独立自增行并精确清理，可重复跑。
 //
 // DSN 来源：环境变量 MARKET_MYSQL_DSN 优先；未设置则从 deploy/compose/.env
 // 读 MYSQL_ROOT_PASSWORD 拼接（凭据不硬编码、不提交、不打日志）。
@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -362,8 +363,7 @@ func TestGetGoods_NotFound(t *testing.T) {
 
 // TestGetGoods_OffSaleReturned 未上架商品原样返回（on_sale=false），
 // 错误与 409 的裁量在 bff——goods 服务不吞下架行。
-// R2.5 起种子 44 件全部在售（301 月卡已上架），故临时下架 113 造未上架锚
-// （结束还原；基础设施套件禁并发，无跨包交错）。
+// 下架断言用独立自增商品行，不修改种子。
 func TestGetGoods_OffSaleReturned(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
@@ -378,19 +378,22 @@ func TestGetGoods_OffSaleReturned(t *testing.T) {
 			row.OnSale, row.RefPlanID)
 	}
 
-	// 未上架原样返回（不吞行）：临时下架 113。
-	if err := s.db.Exec("UPDATE goods SET on_sale = 0 WHERE id = 113").Error; err != nil {
-		t.Fatalf("临时下架 113: %v", err)
+	// 未上架原样返回：仅创建并删除本测试拥有的商品。
+	owned := goodsRow{Type: 1, CategoryID: row.CategoryID, Name: "goods-test-owned-offsale", PriceCent: 1, OnSale: 0}
+	if err := s.db.Create(&owned).Error; err != nil {
+		t.Fatal("create owned offsale fixture failed")
 	}
 	t.Cleanup(func() {
-		_ = s.db.Exec("UPDATE goods SET on_sale = 1 WHERE id = 113").Error
+		if err := s.db.Where("id = ?", owned.ID).Delete(&goodsRow{}).Error; err != nil {
+			t.Error("cleanup owned offsale fixture failed")
+		}
 	})
-	off, err := s.GetGoods(ctx, 113)
+	off, err := s.GetGoods(ctx, owned.ID)
 	if err != nil {
-		t.Fatalf("get 113（已下架）: %v", err)
+		t.Fatal("get owned offsale fixture failed")
 	}
 	if off.OnSale != 0 {
-		t.Fatalf("113 on_sale = %d，want 0（未上架原样返回）", off.OnSale)
+		t.Fatalf("owned on_sale = %d，want 0（未上架原样返回）", off.OnSale)
 	}
 }
 
@@ -412,6 +415,86 @@ func TestListCategories_SixSorted(t *testing.T) {
 		if r.Status != 1 {
 			t.Fatalf("品类 %q 未上架", r.Name)
 		}
+	}
+}
+
+func TestTask5aGoodsSQLProjection(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	srv := newGoodsServer(s)
+	owned := goodsRow{Type: 1, Name: "task5a goods view", PriceCent: 130, OnSale: 1, Stock: 3}
+	if e := s.db.Create(&owned).Error; e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { s.db.Exec("DELETE FROM seckill_activities WHERE goods_id=?", owned.ID); s.db.Delete(&owned) })
+	ordinary, e := srv.GetGoods(ctx, &mallv1.GetGoodsReq{Id: owned.ID})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if ordinary.GetSaleMode() != "ordinary" || ordinary.GetEffectivePriceCent() != 130 || ordinary.GetActivePromotionId() != 0 || ordinary.GetSaleModeVersion() != 0 || ordinary.GetPromotionDeadlineMs() != 0 {
+		t.Fatalf("default projection=%+v", ordinary)
+	}
+	deadline := time.Now().Truncate(time.Millisecond).Add(time.Hour)
+	if e := s.db.Exec("INSERT INTO seckill_activities (goods_id,seckill_price_cent,total_stock,start_at,end_at,policy_version,promotion_version,ordinary_price_cent,effective_deadline_ms,promotion_state,allocation_id,allocation_source) VALUES (?,80,7,?,?,2,1,100,?,1,1,'finite_goods')", owned.ID, deadline.Add(-time.Hour), deadline, deadline.UnixMilli()).Error; e != nil {
+		t.Fatal(e)
+	}
+	var aid uint64
+	if e := s.db.Table("seckill_activities").Select("id").Where("goods_id=?", owned.ID).Scan(&aid).Error; e != nil {
+		t.Fatal(e)
+	}
+	if e := s.db.Exec("UPDATE goods SET sale_mode=1,sale_mode_version=1,active_promotion_id=? WHERE id=?", aid, owned.ID).Error; e != nil {
+		t.Fatal(e)
+	}
+	for _, c := range []struct {
+		state, mode int
+		want        string
+		price       int64
+	}{{1, 1, "preparing", 130}, {2, 2, "promotion", 80}} {
+		s.db.Exec("UPDATE goods SET sale_mode=? WHERE id=?", c.mode, owned.ID)
+		s.db.Exec("UPDATE seckill_activities SET promotion_state=? WHERE id=?", c.state, aid)
+		item, e := srv.GetGoods(ctx, &mallv1.GetGoodsReq{Id: owned.ID})
+		if e != nil {
+			t.Fatal(e)
+		}
+		if item.GetSaleMode() != c.want || item.GetEffectivePriceCent() != c.price || item.GetPriceCent() != 130 || item.GetActivePromotionId() != aid || item.GetSaleModeVersion() != 1 || item.GetPromotionDeadlineMs() != deadline.UnixMilli() {
+			t.Fatalf("mode projection=%+v", item)
+		}
+		page, e := srv.ListGoods(ctx, &mallv1.ListGoodsReq{Page: &mallv1.PageReq{PageSize: 50}})
+		if e != nil {
+			t.Fatal(e)
+		}
+		found := false
+		for _, g := range page.GetItems() {
+			if g.GetId() == owned.ID {
+				found = true
+				if g.GetSaleMode() != c.want || g.GetEffectivePriceCent() != c.price {
+					t.Fatalf("list projection=%+v", g)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("list missing owned goods")
+		}
+	}
+	expired := time.Now().Truncate(time.Millisecond).Add(-time.Millisecond)
+	s.db.Exec("UPDATE seckill_activities SET start_at=?,end_at=?,effective_deadline_ms=? WHERE id=?", expired.Add(-time.Hour), expired, expired.UnixMilli(), aid)
+	item, e := srv.GetGoods(ctx, &mallv1.GetGoodsReq{Id: owned.ID})
+	if e != nil || item.GetSaleMode() != "ordinary" || item.GetEffectivePriceCent() != 130 || item.GetStock() != 3 {
+		t.Fatalf("worker-independent expiry=%+v %v", item, e)
+	}
+	if e := s.db.Exec("UPDATE seckill_activities SET promotion_state=3,stop_at_ms=? WHERE id=?", expired.UnixMilli(), aid).Error; e != nil {
+		t.Fatal(e)
+	}
+	if e := s.db.Exec("UPDATE goods SET sale_mode=0 WHERE id=?", owned.ID).Error; e != nil {
+		t.Fatal(e)
+	}
+	item, e = srv.GetGoods(ctx, &mallv1.GetGoodsReq{Id: owned.ID})
+	if e != nil || item.GetSaleMode() != "ordinary" || item.GetEffectivePriceCent() != 130 {
+		t.Fatalf("stopped current base projection=%+v %v", item, e)
+	}
+	s.db.Exec("UPDATE goods SET active_promotion_id=999999 WHERE id=?", owned.ID)
+	if _, e := srv.GetGoods(ctx, &mallv1.GetGoodsReq{Id: owned.ID}); e == nil {
+		t.Fatal("corrupt pointer silently ordinary")
 	}
 }
 

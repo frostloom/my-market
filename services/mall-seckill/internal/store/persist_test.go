@@ -232,7 +232,8 @@ func TestPersistOrderSemanticValidationBeforeSQL(t *testing.T) {
 	cases := map[string]func(*seckill.OrderEvent){
 		"voucher_length": func(e *seckill.OrderEvent) { e.Voucher = "bad" }, "voucher_date": func(e *seckill.OrderEvent) { e.Voucher = "M20260230120000000001" }, "voucher_zero_seq": func(e *seckill.OrderEvent) { e.Voucher = "M20261127120000000000" },
 		"activity": func(e *seckill.OrderEvent) { e.ActivityID = 0 }, "tenant": func(e *seckill.OrderEvent) { e.TenantID = 1 << 53 }, "goods": func(e *seckill.OrderEvent) { e.GoodsID = 0 },
-		"zero_price": func(e *seckill.OrderEvent) { e.PriceCent = 0 }, "negative_price": func(e *seckill.OrderEvent) { e.PriceCent = -1 }, "large_face": func(e *seckill.OrderEvent) { e.FaceCent = 100000000000000 }, "negative_bonus": func(e *seckill.OrderEvent) { e.BonusCent = -1 }, "credit_overflow": func(e *seckill.OrderEvent) { e.FaceCent = 99999999999999 }, "type": func(e *seckill.OrderEvent) { e.ItemType = 3 }, "created": func(e *seckill.OrderEvent) { e.CreatedAtMs = 0 }, "created_range": func(e *seckill.OrderEvent) { e.CreatedAtMs = 253402300800000 },
+		"zero_credit": func(e *seckill.OrderEvent) { e.ItemType, e.FaceCent, e.BonusCent = 2, 0, 0 },
+		"zero_price":  func(e *seckill.OrderEvent) { e.PriceCent = 0 }, "negative_price": func(e *seckill.OrderEvent) { e.PriceCent = -1 }, "large_face": func(e *seckill.OrderEvent) { e.FaceCent = 100000000000000 }, "negative_bonus": func(e *seckill.OrderEvent) { e.BonusCent = -1 }, "credit_overflow": func(e *seckill.OrderEvent) { e.FaceCent = 99999999999999 }, "type": func(e *seckill.OrderEvent) { e.ItemType = 3 }, "created": func(e *seckill.OrderEvent) { e.CreatedAtMs = 0 }, "created_range": func(e *seckill.OrderEvent) { e.CreatedAtMs = 253402300800000 },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

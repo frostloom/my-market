@@ -19,9 +19,15 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	SeckillService_ListActivities_FullMethodName = "/mall.v1.SeckillService/ListActivities"
-	SeckillService_Buy_FullMethodName            = "/mall.v1.SeckillService/Buy"
-	SeckillService_GetVoucher_FullMethodName     = "/mall.v1.SeckillService/GetVoucher"
+	SeckillService_ListActivities_FullMethodName          = "/mall.v1.SeckillService/ListActivities"
+	SeckillService_Buy_FullMethodName                     = "/mall.v1.SeckillService/Buy"
+	SeckillService_GetVoucher_FullMethodName              = "/mall.v1.SeckillService/GetVoucher"
+	SeckillService_GetBuyerReservation_FullMethodName     = "/mall.v1.SeckillService/GetBuyerReservation"
+	SeckillService_ConfigurePromotion_FullMethodName      = "/mall.v1.SeckillService/ConfigurePromotion"
+	SeckillService_ListPromotionActivities_FullMethodName = "/mall.v1.SeckillService/ListPromotionActivities"
+	SeckillService_StopPromotion_FullMethodName           = "/mall.v1.SeckillService/StopPromotion"
+	SeckillService_ListFailedSeckillTasks_FullMethodName  = "/mall.v1.SeckillService/ListFailedSeckillTasks"
+	SeckillService_RequeueSeckillTask_FullMethodName      = "/mall.v1.SeckillService/RequeueSeckillTask"
 )
 
 // SeckillServiceClient is the client API for SeckillService service.
@@ -33,6 +39,15 @@ type SeckillServiceClient interface {
 	ListActivities(ctx context.Context, in *ListActivitiesReq, opts ...grpc.CallOption) (*ListActivitiesReply, error)
 	Buy(ctx context.Context, in *BuyReq, opts ...grpc.CallOption) (*BuyReply, error)
 	GetVoucher(ctx context.Context, in *VoucherReq, opts ...grpc.CallOption) (*VoucherReply, error)
+	GetBuyerReservation(ctx context.Context, in *BuyerReservationReq, opts ...grpc.CallOption) (*VoucherReply, error)
+	// 管理端 RPC（仅 mall-bff 内部调用）。每个方法自身校验 exactly-one
+	// x-control-token metadata（bufconn 无拦截器也必须拒绝），operator 只来自
+	// BFF 已验证的管理员身份，绝不接受客户端 body 的 operator/tenant。
+	ConfigurePromotion(ctx context.Context, in *ConfigurePromotionReq, opts ...grpc.CallOption) (*PromotionReply, error)
+	ListPromotionActivities(ctx context.Context, in *ListPromotionActivitiesReq, opts ...grpc.CallOption) (*ListPromotionActivitiesReply, error)
+	StopPromotion(ctx context.Context, in *StopPromotionReq, opts ...grpc.CallOption) (*PromotionReply, error)
+	ListFailedSeckillTasks(ctx context.Context, in *ListFailedSeckillTasksReq, opts ...grpc.CallOption) (*ListFailedSeckillTasksReply, error)
+	RequeueSeckillTask(ctx context.Context, in *RequeueSeckillTaskReq, opts ...grpc.CallOption) (*SeckillTaskReply, error)
 }
 
 type seckillServiceClient struct {
@@ -73,6 +88,66 @@ func (c *seckillServiceClient) GetVoucher(ctx context.Context, in *VoucherReq, o
 	return out, nil
 }
 
+func (c *seckillServiceClient) GetBuyerReservation(ctx context.Context, in *BuyerReservationReq, opts ...grpc.CallOption) (*VoucherReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(VoucherReply)
+	err := c.cc.Invoke(ctx, SeckillService_GetBuyerReservation_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *seckillServiceClient) ConfigurePromotion(ctx context.Context, in *ConfigurePromotionReq, opts ...grpc.CallOption) (*PromotionReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PromotionReply)
+	err := c.cc.Invoke(ctx, SeckillService_ConfigurePromotion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *seckillServiceClient) ListPromotionActivities(ctx context.Context, in *ListPromotionActivitiesReq, opts ...grpc.CallOption) (*ListPromotionActivitiesReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListPromotionActivitiesReply)
+	err := c.cc.Invoke(ctx, SeckillService_ListPromotionActivities_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *seckillServiceClient) StopPromotion(ctx context.Context, in *StopPromotionReq, opts ...grpc.CallOption) (*PromotionReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PromotionReply)
+	err := c.cc.Invoke(ctx, SeckillService_StopPromotion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *seckillServiceClient) ListFailedSeckillTasks(ctx context.Context, in *ListFailedSeckillTasksReq, opts ...grpc.CallOption) (*ListFailedSeckillTasksReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFailedSeckillTasksReply)
+	err := c.cc.Invoke(ctx, SeckillService_ListFailedSeckillTasks_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *seckillServiceClient) RequeueSeckillTask(ctx context.Context, in *RequeueSeckillTaskReq, opts ...grpc.CallOption) (*SeckillTaskReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SeckillTaskReply)
+	err := c.cc.Invoke(ctx, SeckillService_RequeueSeckillTask_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SeckillServiceServer is the server API for SeckillService service.
 // All implementations must embed UnimplementedSeckillServiceServer
 // for forward compatibility.
@@ -82,6 +157,15 @@ type SeckillServiceServer interface {
 	ListActivities(context.Context, *ListActivitiesReq) (*ListActivitiesReply, error)
 	Buy(context.Context, *BuyReq) (*BuyReply, error)
 	GetVoucher(context.Context, *VoucherReq) (*VoucherReply, error)
+	GetBuyerReservation(context.Context, *BuyerReservationReq) (*VoucherReply, error)
+	// 管理端 RPC（仅 mall-bff 内部调用）。每个方法自身校验 exactly-one
+	// x-control-token metadata（bufconn 无拦截器也必须拒绝），operator 只来自
+	// BFF 已验证的管理员身份，绝不接受客户端 body 的 operator/tenant。
+	ConfigurePromotion(context.Context, *ConfigurePromotionReq) (*PromotionReply, error)
+	ListPromotionActivities(context.Context, *ListPromotionActivitiesReq) (*ListPromotionActivitiesReply, error)
+	StopPromotion(context.Context, *StopPromotionReq) (*PromotionReply, error)
+	ListFailedSeckillTasks(context.Context, *ListFailedSeckillTasksReq) (*ListFailedSeckillTasksReply, error)
+	RequeueSeckillTask(context.Context, *RequeueSeckillTaskReq) (*SeckillTaskReply, error)
 	mustEmbedUnimplementedSeckillServiceServer()
 }
 
@@ -100,6 +184,24 @@ func (UnimplementedSeckillServiceServer) Buy(context.Context, *BuyReq) (*BuyRepl
 }
 func (UnimplementedSeckillServiceServer) GetVoucher(context.Context, *VoucherReq) (*VoucherReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetVoucher not implemented")
+}
+func (UnimplementedSeckillServiceServer) GetBuyerReservation(context.Context, *BuyerReservationReq) (*VoucherReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetBuyerReservation not implemented")
+}
+func (UnimplementedSeckillServiceServer) ConfigurePromotion(context.Context, *ConfigurePromotionReq) (*PromotionReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method ConfigurePromotion not implemented")
+}
+func (UnimplementedSeckillServiceServer) ListPromotionActivities(context.Context, *ListPromotionActivitiesReq) (*ListPromotionActivitiesReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListPromotionActivities not implemented")
+}
+func (UnimplementedSeckillServiceServer) StopPromotion(context.Context, *StopPromotionReq) (*PromotionReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method StopPromotion not implemented")
+}
+func (UnimplementedSeckillServiceServer) ListFailedSeckillTasks(context.Context, *ListFailedSeckillTasksReq) (*ListFailedSeckillTasksReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListFailedSeckillTasks not implemented")
+}
+func (UnimplementedSeckillServiceServer) RequeueSeckillTask(context.Context, *RequeueSeckillTaskReq) (*SeckillTaskReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method RequeueSeckillTask not implemented")
 }
 func (UnimplementedSeckillServiceServer) mustEmbedUnimplementedSeckillServiceServer() {}
 func (UnimplementedSeckillServiceServer) testEmbeddedByValue()                        {}
@@ -176,6 +278,114 @@ func _SeckillService_GetVoucher_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SeckillService_GetBuyerReservation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BuyerReservationReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SeckillServiceServer).GetBuyerReservation(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SeckillService_GetBuyerReservation_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SeckillServiceServer).GetBuyerReservation(ctx, req.(*BuyerReservationReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SeckillService_ConfigurePromotion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConfigurePromotionReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SeckillServiceServer).ConfigurePromotion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SeckillService_ConfigurePromotion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SeckillServiceServer).ConfigurePromotion(ctx, req.(*ConfigurePromotionReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SeckillService_ListPromotionActivities_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListPromotionActivitiesReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SeckillServiceServer).ListPromotionActivities(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SeckillService_ListPromotionActivities_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SeckillServiceServer).ListPromotionActivities(ctx, req.(*ListPromotionActivitiesReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SeckillService_StopPromotion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StopPromotionReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SeckillServiceServer).StopPromotion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SeckillService_StopPromotion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SeckillServiceServer).StopPromotion(ctx, req.(*StopPromotionReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SeckillService_ListFailedSeckillTasks_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFailedSeckillTasksReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SeckillServiceServer).ListFailedSeckillTasks(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SeckillService_ListFailedSeckillTasks_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SeckillServiceServer).ListFailedSeckillTasks(ctx, req.(*ListFailedSeckillTasksReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SeckillService_RequeueSeckillTask_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RequeueSeckillTaskReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SeckillServiceServer).RequeueSeckillTask(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SeckillService_RequeueSeckillTask_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SeckillServiceServer).RequeueSeckillTask(ctx, req.(*RequeueSeckillTaskReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SeckillService_ServiceDesc is the grpc.ServiceDesc for SeckillService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -194,6 +404,30 @@ var SeckillService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetVoucher",
 			Handler:    _SeckillService_GetVoucher_Handler,
+		},
+		{
+			MethodName: "GetBuyerReservation",
+			Handler:    _SeckillService_GetBuyerReservation_Handler,
+		},
+		{
+			MethodName: "ConfigurePromotion",
+			Handler:    _SeckillService_ConfigurePromotion_Handler,
+		},
+		{
+			MethodName: "ListPromotionActivities",
+			Handler:    _SeckillService_ListPromotionActivities_Handler,
+		},
+		{
+			MethodName: "StopPromotion",
+			Handler:    _SeckillService_StopPromotion_Handler,
+		},
+		{
+			MethodName: "ListFailedSeckillTasks",
+			Handler:    _SeckillService_ListFailedSeckillTasks_Handler,
+		},
+		{
+			MethodName: "RequeueSeckillTask",
+			Handler:    _SeckillService_RequeueSeckillTask_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -15,6 +15,8 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/frostloom/my-market/pkg/mallerr"
+	"github.com/frostloom/my-market/pkg/mallsale"
+	"gorm.io/gorm/clause"
 )
 
 // 购物车上限（api-contract §4）。
@@ -65,42 +67,24 @@ func (s *Store) AddCart(ctx context.Context, tenantID uint64, goodsID uint64, qt
 		return nil, mallerr.E(mallerr.CodeGoodsQtyExceeded, false,
 			"商品数量越界: %d（1..99）", qty)
 	}
-	g, err := s.GetGoodsRow(ctx, goodsID)
-	if err != nil {
-		return nil, err // MALL_20001
-	}
-	if g.OnSale != 1 {
-		return nil, mallerr.E(mallerr.CodeGoodsOffSale, false, "商品已下架: %d", goodsID)
-	}
-	if g.Type != typeGeneral && g.Type != typeSubscription {
-		return nil, mallerr.E(mallerr.CodeGoodsTypeNotAllowed, false,
-			"商品 %d 不可加购（recharge 仅直购）", goodsID)
-	}
-	// 订阅商品限购 qty=1（R2.5 必改 1）：履约/任务模型是行级的——一行订阅商品
-	// 只开通一期，qty>1 会收双倍货款只开一期（资金缺口）。购物车、PATCH、下单
-	// 三处入口同口径拦截（防绕过）；真钱接入（P5）前必须闭合。
-	if g.Type == typeSubscription && qty != 1 {
-		return nil, mallerr.E(mallerr.CodeGoodsQtyExceeded, false,
-			"订阅商品限购 1 件: %d（qty=%d）", goodsID, qty)
-	}
-	// 秒杀商品不可加购（契约 §4「recharge/秒杀商品返回 MALL_30007」）：
-	// 存在 status=2（上线）活动的商品一律拒绝，不限时间窗——上线即拒，
-	// 避免加购后结算时点落入活动窗口造成双通道成交；草稿(1)/结束(3)不拒。
-	var seckillN int64
-	if err := s.db.WithContext(ctx).Table("seckill_activities").
-		Where("goods_id = ? AND status = 2", goodsID).
-		Count(&seckillN).Error; err != nil {
-		return nil, fmt.Errorf("mall-order: check seckill activity: %w", err)
-	}
-	if seckillN > 0 {
-		return nil, mallerr.E(mallerr.CodeGoodsTypeNotAllowed, false,
-			"商品 %d 为秒杀商品，不可加入购物车", goodsID)
-	}
-
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		gs, err := mallsale.LockGoodsLean(tx, []uint64{goodsID})
+		if err != nil {
+			return err
+		}
+		if err := mallsale.PopulateViews(tx, gs, s.clock(), true); err != nil {
+			return err
+		}
+		g := gs[0]
+		if err := mallsale.GuardOrdinary(g); err != nil {
+			return err
+		}
+		if err := ordinaryCartGoods(tx, g, qty); err != nil {
+			return err
+		}
 		now := time.Now()
 		var exist cartRow
-		err := tx.Where("tenant_id = ? AND goods_id = ?", tenantID, goodsID).
+		err = tx.Where("tenant_id = ? AND goods_id = ?", tenantID, goodsID).
 			First(&exist).Error
 		switch {
 		case err == nil:
@@ -203,28 +187,43 @@ func (s *Store) PatchCartQty(ctx context.Context, tenantID uint64, itemID uint64
 		return nil, mallerr.E(mallerr.CodeGoodsQtyExceeded, false,
 			"商品数量越界: %d（1..99，0 等价删除）", qty)
 	}
-	// 订阅商品限购 qty=1（与 AddCart 同口径，第三条绕过口）：目标行商品为
-	// 订阅类型时 PATCH 到 qty≠1 拒绝 MALL_20005（qty=1 本身是幂等放行——
-	// 统一口径"订阅行 qty 必须 =1"；删除仍走 qty=0）。
-	var gType int8
-	if err := s.db.WithContext(ctx).Raw(
-		"SELECT g.type FROM cart_items c JOIN goods g ON g.id = c.goods_id "+
-			"WHERE c.id = ? AND c.tenant_id = ?", itemID, tenantID).
-		Scan(&gType).Error; err != nil {
-		return nil, fmt.Errorf("mall-order: load cart goods type %d: %w", itemID, err)
+	// Discover the immutable goods ID without locking cart first. Recheck the
+	// tenant/item under cart lock after goods/activity locks (no stale mutation).
+	var candidate cartRow
+	if err := s.db.WithContext(ctx).Where("id=? AND tenant_id=?", itemID, tenantID).Take(&candidate).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, mallerr.E(mallerr.CodeInvalidParam, false, "购物车行不存在")
+		}
+		return nil, err
 	}
-	if gType == typeSubscription && qty != 1 {
-		return nil, mallerr.E(mallerr.CodeGoodsQtyExceeded, false,
-			"订阅商品限购 1 件（不可改数量，删除请用 qty=0）: 行 %d", itemID)
-	}
-	res := s.db.WithContext(ctx).Model(&cartRow{}).
-		Where("id = ? AND tenant_id = ?", itemID, tenantID).
-		Updates(map[string]any{"qty": qty, "updated_at": time.Now()})
-	if res.Error != nil {
-		return nil, fmt.Errorf("mall-order: patch cart row: %w", res.Error)
-	}
-	if res.RowsAffected == 0 {
-		return nil, mallerr.E(mallerr.CodeInvalidParam, false, "购物车行不存在: %d", itemID)
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		gs, err := mallsale.LockGoodsLean(tx, []uint64{candidate.GoodsID})
+		if err != nil {
+			return err
+		}
+		if err := mallsale.PopulateViews(tx, gs, s.clock(), true); err != nil {
+			return err
+		}
+		if err := mallsale.GuardOrdinary(gs[0]); err != nil {
+			return err
+		}
+		if err := ordinaryCartGoods(tx, gs[0], qty); err != nil {
+			return err
+		}
+		var current cartRow
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND tenant_id=?", itemID, tenantID).Take(&current).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return mallerr.E(mallerr.CodeInvalidParam, false, "购物车行不存在")
+			}
+			return err
+		}
+		if current.GoodsID != candidate.GoodsID {
+			return mallerr.E(mallerr.CodeInvalidParam, false, "购物车行已改变")
+		}
+		return tx.Model(&cartRow{}).Where("id=? AND tenant_id=?", itemID, tenantID).Updates(map[string]any{"qty": qty, "updated_at": time.Now()}).Error
+	})
+	if err != nil {
+		return nil, err
 	}
 	return s.loadCart(ctx, tenantID)
 }
@@ -236,6 +235,28 @@ func (s *Store) RemoveCart(ctx context.Context, tenantID uint64, itemID uint64) 
 		return nil, fmt.Errorf("mall-order: remove cart row: %w", err)
 	}
 	return s.loadCart(ctx, tenantID)
+}
+
+// ordinaryCartGoods preserves legacy online activity and existing type/qty rules.
+// Managed activities use mallsale's SQL deadline instead of legacy status gating.
+func ordinaryCartGoods(tx *gorm.DB, g goodsRow, qty int) error {
+	if g.OnSale != 1 {
+		return mallerr.E(mallerr.CodeGoodsOffSale, false, "商品已下架: %d", g.ID)
+	}
+	if g.Type != typeGeneral && g.Type != typeSubscription {
+		return mallerr.E(mallerr.CodeGoodsTypeNotAllowed, false, "商品不可加购（recharge 仅直购）")
+	}
+	if g.Type == typeSubscription && qty != 1 {
+		return mallerr.E(mallerr.CodeGoodsQtyExceeded, false, "订阅商品限购 1 件")
+	}
+	var n int64
+	if err := tx.Table("seckill_activities").Where("goods_id=? AND status=2 AND policy_version=0", g.ID).Count(&n).Error; err != nil {
+		return err
+	}
+	if n > 0 {
+		return mallerr.E(mallerr.CodeGoodsTypeNotAllowed, false, "商品为秒杀商品，不可加入购物车")
+	}
+	return nil
 }
 
 // loadCart 组装购物车视图：行按 id 升序（稳定序），联 goods 取名称/价格。
@@ -256,8 +277,11 @@ func (s *Store) loadCart(ctx context.Context, tenantID uint64) (*CartView, error
 		gids[i] = rows[i].GoodsID
 	}
 	var gs []goodsRow
-	if err := s.db.WithContext(ctx).Where("id IN ?", gids).Find(&gs).Error; err != nil {
+	if err := s.db.WithContext(ctx).Select(mallsale.OrderGoodsProjection).Where("id IN ?", gids).Find(&gs).Error; err != nil {
 		return nil, fmt.Errorf("mall-order: load cart goods: %w", err)
+	}
+	if err := mallsale.PopulateViews(s.db.WithContext(ctx), gs, s.clock(), false); err != nil {
+		return nil, err
 	}
 	gByID := make(map[uint64]goodsRow, len(gs))
 	for _, g := range gs {

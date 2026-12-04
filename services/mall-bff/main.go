@@ -12,6 +12,8 @@
 //	BILLING_ADMIN_ADDR  默认 http://127.0.0.1:9103（admin HTTP；流水最近 10 条）
 //	CONTROL_PLANE_TOKEN 必填——billing gRPC/admin HTTP 鉴权（compose 双侧注入）
 //	REDIS_ADDR          默认 127.0.0.1:6381（dev Redis 容器映射口）
+//	BFF_REDIS_POOL_SIZE 默认512，严格1..2048；同时限定idle和active上限
+//	BFF_REDIS_MIN_IDLE_CONNS 默认64，允许0，必须<=pool size
 //	PAY_CALLBACK_SECRET 必填——/payments/callback 验签与 mock provider 签名
 //	                    共用的 HMAC 密钥（openssl rand -hex 32；.env.example 有模板）
 //	PAY_CALLBACK_URL    默认 http://127.0.0.1:18090（mock 回调回打自身基址；
@@ -30,13 +32,17 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/frostloom/my-market/pkg/metrics"
 )
 
 func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
 
+	redisPool, err := bffRedisPoolConfigFromEnv(os.LookupEnv)
+	if err != nil {
+		log.Fatal("invalid BFF Redis pool configuration")
+	}
 	secret := os.Getenv("PAY_CALLBACK_SECRET")
 	if secret == "" {
 		log.Fatal("PAY_CALLBACK_SECRET 未设置（回调验签与 mock 签名共用密钥，形如 openssl rand -hex 32 输出）")
@@ -50,6 +56,11 @@ func main() {
 		RateLimitPerMin:   envIntOr("RATE_LIMIT_PER_MIN", 120),
 		AuthCacheTTL:      30 * time.Second,
 		CallbackDelay:     200 * time.Millisecond,
+		// 管理端三项：缺失/非法时管理接口 503，但不阻断旧 BFF 启动。
+		AdminOrigin:       os.Getenv("MALL_ADMIN_ORIGIN"),
+		AdminCSRFSecret:   []byte(os.Getenv("MALL_ADMIN_CSRF_SECRET")),
+		BillingAdminBase:  envOr("BILLING_ADMIN_ADDR", "http://127.0.0.1:9103"),
+		ControlPlaneToken: os.Getenv("CONTROL_PLANE_TOKEN"),
 	}
 
 	goods, closeGoods, err := dialGoods(envOr("GOODS_ADDR", "127.0.0.1:9111"))
@@ -71,22 +82,46 @@ func main() {
 		closeBilling()
 		log.Fatalf("配置 billing admin 失败: %v", err)
 	}
-	rdb := redis.NewClient(&redis.Options{
-		Addr: envOr("REDIS_ADDR", "127.0.0.1:6381"),
-	})
-	// 连接可用性早失败：限流层起不来只影响限流（fail-open），起服时探一次提示。
-	pingCtx, cancelPing := context.WithTimeout(context.Background(), 2*time.Second)
-	if err := rdb.Ping(pingCtx).Err(); err != nil {
+	rdb, err := newBFFRedisClientWithConfig(envOr("REDIS_ADDR", "127.0.0.1:6381"), redisPool)
+	if err != nil {
+		log.Fatal("invalid BFF Redis pool configuration")
+	}
+	if err := metrics.RegisterBFFRedisPool(rdb); err != nil {
+		log.Printf("警告：BFF Redis pool metrics registration failed (%v)", err)
+	}
+	// Readiness is bounded across the availability check, distinct-pool warmup
+	// and script preload. Redis failure remains nonfatal/fail-open.
+	redisReadyCtx, cancelRedisReady := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := rdb.Ping(redisReadyCtx).Err(); err != nil {
 		log.Printf("警告：Redis 不可达（%v）——限流 fail-open 运行", err)
 	}
-	cancelPing()
+	if err := warmBFFRedisPool(redisReadyCtx, rdb); err != nil {
+		log.Printf("警告：BFF Redis pool readiness incomplete; limiter fail-open retained")
+	}
+	// Warm the buy script before the first burst; failure is nonfatal and Run
+	// retains its NOSCRIPT fallback after Redis restart/flush.
+	if err := combinedSeckillLimiter.Load(redisReadyCtx, rdb).Err(); err != nil {
+		log.Printf("警告：combined limiter script preload failed (%v); runtime fallback retained", err)
+	}
+	cancelRedisReady()
 
-	seckill, closeSeckill, err := dialSeckill(envOr("SECKILL_ADDR", "127.0.0.1:9113"))
+	seckill, closeSeckill, err := dialSeckill(envOr("SECKILL_ADDR", "127.0.0.1:9113"), os.Getenv("CONTROL_PLANE_TOKEN"))
 	if err != nil {
 		log.Fatalf("连接 mall-seckill 失败: %v", err)
 	}
 	defer closeSeckill()
-	app := NewApp(cfg, goods, orders, billing, topups, rdb, seckill)
+	// 管理能力是独立 capability：同一控制面令牌，但接口不混入用户 client。
+	seckillAdmin, _, closeSeckillAdmin, err := DialSeckillAdmin(envOr("SECKILL_ADDR", "127.0.0.1:9113"), os.Getenv("CONTROL_PLANE_TOKEN"))
+	if err != nil {
+		log.Fatalf("连接 mall-seckill 管理接口失败: %v", err)
+	}
+	defer closeSeckillAdmin()
+	adminOrders, closeAdminOrders, err := DialAdminOrder(envOr("ORDER_ADDR", "127.0.0.1:9112"), os.Getenv("CONTROL_PLANE_TOKEN"))
+	if err != nil {
+		log.Fatalf("连接 mall-order 管理接口失败: %v", err)
+	}
+	defer closeAdminOrders()
+	app := NewAppWithAdmin(cfg, goods, orders, billing, topups, rdb, seckill, seckillAdmin, adminOrders)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,

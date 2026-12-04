@@ -2,10 +2,13 @@ package seckill
 
 import (
 	"context"
+	"crypto/rand"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/frostloom/my-market/pkg/quota"
@@ -48,6 +51,8 @@ var (
 	// ended. It is not an error to retry blindly: the caller must not reopen it.
 	ErrClosing = errors.New("seckill: activity is closing")
 )
+
+const maxTimestampMs int64 = 253402300799999
 
 // Meta is the warmup input snapshot written to MetaKey and read back by buy.lua.
 // It is deliberately not a row type: it carries only the fields the hot path needs.
@@ -116,15 +121,22 @@ func Warmup(ctx context.Context, rdb redis.Cmdable, m Meta, remain int) (created
 	}
 	// Match the consumer/authority total ceiling before even invoking Redis.
 	// Validate components first so subtraction never overflows signed arithmetic.
-	if m.ItemType == 2 && (m.FaceCent < 0 || m.FaceCent > quota.MaxCashLua || m.BonusCent < 0 || m.BonusCent > quota.MaxCashLua || m.FaceCent > quota.MaxCashLua-m.BonusCent) {
-		return false, fmt.Errorf("%w: seckill credit total exceeds cash ceiling", ErrCorruptState)
+	if m.ItemType == 2 && (m.FaceCent < 0 || m.FaceCent > quota.MaxCashLua || m.BonusCent < 0 || m.BonusCent > quota.MaxCashLua || m.FaceCent > quota.MaxCashLua-m.BonusCent || (m.FaceCent == 0 && m.BonusCent == 0)) {
+		return false, fmt.Errorf("%w: seckill credit total must be positive and within cash ceiling", ErrCorruptState)
+	}
+	if m.StartAtMs < 0 || m.StartAtMs > maxTimestampMs || m.EndAtMs < 0 || m.EndAtMs > maxTimestampMs || m.EndAtMs <= m.StartAtMs {
+		return false, fmt.Errorf("%w: seckill window exceeds timestamp range", ErrCorruptState)
 	}
 	if remain < 0 {
 		return false, fmt.Errorf("seckill: warmup remain %d is negative", remain)
 	}
+	var incarnation [16]byte
+	if _, err := rand.Read(incarnation[:]); err != nil {
+		return false, err
+	}
 	keys := []string{StockKey(m.ActivityID), BuyerKey(m.ActivityID), MetaKey(m.ActivityID), PendingKey(m.ActivityID), ClosedKey(m.ActivityID)}
 	vals, err := warmupScript.Run(ctx, rdb, keys, remain, m.Status, m.StartAtMs, m.EndAtMs,
-		m.GoodsID, m.PriceCent, m.FaceCent, m.BonusCent, m.ItemType).Result()
+		m.GoodsID, m.PriceCent, m.FaceCent, m.BonusCent, m.ItemType, hex.EncodeToString(incarnation[:])).Result()
 	if err != nil {
 		return false, err
 	}
@@ -162,8 +174,8 @@ func Reserve(ctx context.Context, rdb redis.Cmdable, activityID, tenantID uint64
 	if len(voucherPrefix) != voucherPrefixLen || voucherPrefix[0] != 'M' {
 		return Reservation{}, 0, fmt.Errorf("seckill: invalid voucher prefix %q", voucherPrefix)
 	}
-	if now.IsZero() {
-		return Reservation{}, 0, errors.New("seckill: reserve requires a timestamp")
+	if now.IsZero() || now.UnixMilli() <= 0 || now.UnixMilli() > maxTimestampMs {
+		return Reservation{}, 0, fmt.Errorf("%w: reserve timestamp outside MySQL DATETIME range", ErrCorruptState)
 	}
 
 	keys := []string{
@@ -290,7 +302,12 @@ func Compensate(ctx context.Context, rdb redis.Cmdable, activityID, tenantID uin
 		return false, errors.New("seckill: compensate requires activity, tenant, voucher and payload")
 	}
 	keys := []string{StockKey(activityID), BuyerKey(activityID), PendingKey(activityID), RestockKey(activityID)}
-	vals, err := compensateScript.Run(ctx, rdb, keys, tenantID, voucher, string(payload)).Result()
+	indexKey := ""
+	if ValidManagedVoucher(voucher) {
+		indexKey = VoucherIndexKey(voucher[:15])
+	}
+	keys = append(keys, indexKey)
+	vals, err := compensateScript.Run(ctx, rdb, keys, tenantID, voucher, string(payload), strconv.FormatUint(activityID, 10)).Result()
 	if err != nil {
 		return false, err
 	}
@@ -336,6 +353,10 @@ func transition(ctx context.Context, rdb redis.Cmdable, script *redis.Script, ac
 	code, err := intResult(vals, name)
 	if err != nil {
 		return err
+	}
+	if code == 3 && name == "opening" {
+		// A permanently frozen legacy cutover snapshot is never reopened.
+		return fmt.Errorf("%w: %s refused a frozen meta key for activity %d", ErrCorruptState, name, activityID)
 	}
 	if code < 0 {
 		return fmt.Errorf("%w: %s found a malformed meta key for activity %d", ErrCorruptState, name, activityID)

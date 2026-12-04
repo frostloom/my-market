@@ -25,12 +25,36 @@ var (
 // only while no buyer/pending state exists, so a retry after a failed DB write
 // cannot reset consumed inventory or double-initialize.
 func (s *Store) Warmup(ctx context.Context, rdb redis.Cmdable, id uint64, now time.Time) (created bool, err error) {
-	row, err := s.GetActivity(ctx, id)
+	if now.IsZero() || now.UnixMilli() <= 0 || now.UnixMilli() > 253402300799999 {
+		return false, fmt.Errorf("%w: invalid warmup timestamp", ErrWarmupState)
+	}
+	ctx, cancel := lifecycleContext(ctx)
+	defer cancel()
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var operationErr error
+		created, operationErr = s.warmupLocked(ctx, tx, rdb, id, now)
+		return operationErr
+	})
+	return created, err
+}
+
+func (s *Store) warmupLocked(ctx context.Context, tx *gorm.DB, rdb redis.Cmdable, id uint64, now time.Time) (created bool, err error) {
+	row, err := lockActivity(tx, id)
 	if err != nil {
 		return false, err
 	}
-	if row == nil {
-		return false, ErrNotFound
+	// A frozen legacy activity is permanently closed: no warmup may recreate or
+	// refresh its snapshot, because that would let the old producer mint new M
+	// vouchers after the cutover freeze.
+	cutover, err := s.legacyCutoverForActivity(ctx, tx, id)
+	if err != nil {
+		return false, err
+	}
+	if cutover != nil {
+		return false, fmt.Errorf("%w: activity %d is frozen for legacy cutover", ErrWarmupState, id)
+	}
+	if row.PolicyVersion != 0 || row.PromotionState != 0 {
+		return false, fmt.Errorf("%w: managed activity requires durable prepare", ErrWarmupState)
 	}
 	// start_at may already be past (load testing needs an immediately live
 	// activity). Status 2 is an idempotent retry of a warmup whose DB write or
@@ -55,7 +79,7 @@ func (s *Store) Warmup(ctx context.Context, rdb redis.Cmdable, id uint64, now ti
 		FaceCent  int64 `gorm:"column:face_value_cent"`
 		BonusCent int64 `gorm:"column:bonus_cent"`
 	}
-	if err := s.db.WithContext(ctx).Table("goods").Select("type, face_value_cent, bonus_cent").Where("id = ?", row.GoodsID).Take(&goods).Error; err != nil {
+	if err := tx.Table("goods").Select("type, face_value_cent, bonus_cent").Where("id = ?", row.GoodsID).Take(&goods).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return false, fmt.Errorf("%w: goods %d for activity %d", ErrNotFound, row.GoodsID, id)
 		}
@@ -66,8 +90,8 @@ func (s *Store) Warmup(ctx context.Context, rdb redis.Cmdable, id uint64, now ti
 	}
 	// Refuse an invalid SQL credit snapshot before Lua or the online transition.
 	// Components are bounded before subtraction; never add potentially huge cents.
-	if goods.ItemType == 2 && (goods.FaceCent < 0 || goods.FaceCent > quota.MaxCashLua || goods.BonusCent < 0 || goods.BonusCent > quota.MaxCashLua || goods.FaceCent > quota.MaxCashLua-goods.BonusCent) {
-		return false, fmt.Errorf("%w: seckill credit total exceeds cash ceiling", ErrWarmupState)
+	if goods.ItemType == 2 && (goods.FaceCent < 0 || goods.FaceCent > quota.MaxCashLua || goods.BonusCent < 0 || goods.BonusCent > quota.MaxCashLua || goods.FaceCent > quota.MaxCashLua-goods.BonusCent || (goods.FaceCent == 0 && goods.BonusCent == 0)) {
+		return false, fmt.Errorf("%w: seckill credit total must be positive and within cash ceiling", ErrWarmupState)
 	}
 	meta := seckill.Meta{
 		ActivityID: id,
@@ -87,16 +111,11 @@ func (s *Store) Warmup(ctx context.Context, rdb redis.Cmdable, id uint64, now ti
 		}
 		return false, err
 	}
-	if err := s.SetActivityOnline(ctx, id, seckill.StockKey(id)); err != nil {
-		// Never report success for a half-applied warmup. The DB refused to go
-		// online (typically because End won the race), so this warmup must not
-		// leave a live snapshot behind for an ended activity. DropState writes the
-		// permanent closed marker and is a no-op on an already-dropped activity.
-		if errors.Is(err, ErrEndBlocked) {
-			if dropped, dropErr := seckill.DropState(ctx, rdb, id); dropErr != nil || !dropped {
-				return false, fmt.Errorf("%w (rollback redis snapshot failed: dropped=%v err=%v)", err, dropped, dropErr)
-			}
-		}
+	// End cannot change this row while its lock is held. A failed write/commit
+	// leaves the snapshot for an idempotent retry; never drop recovery keys on
+	// ambiguous SQL failure.
+	if err := tx.Model(&ActivityRow{}).Where("id = ? AND status IN ?", id, []int8{1, 2}).
+		Updates(map[string]any{"status": int8(2), "redis_key": seckill.StockKey(id)}).Error; err != nil {
 		return false, err
 	}
 	return created, nil
@@ -110,63 +129,74 @@ func (s *Store) End(ctx context.Context, rdb redis.Cmdable, id uint64, now time.
 	if now.IsZero() {
 		return errors.New("seckill: end requires a timestamp")
 	}
-	row, err := s.GetActivity(ctx, id)
+	ctx, cancel := lifecycleContext(ctx)
+	defer cancel()
+	var blocked error
+	var owner string
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var operationErr error
+		owner, blocked, operationErr = s.endLocked(ctx, tx, rdb, id)
+		return operationErr
+	})
 	if err != nil {
 		return err
 	}
-	if row == nil {
-		return ErrNotFound
+	if blocked != nil {
+		return blocked
+	}
+	// SQL is durably ended before destructive cleanup. Commit errors above never
+	// reopen the gate, even when the transaction outcome was ambiguous.
+	dropped, err := dropActivityGate(ctx, rdb, id, owner)
+	if err != nil || !dropped {
+		return fmt.Errorf("%w: ended activity %d redis cleanup: %w", ErrEndBlocked, id, errors.Join(err, errors.New("cleanup incomplete")))
+	}
+	return nil
+}
+
+func (s *Store) endLocked(ctx context.Context, tx *gorm.DB, rdb redis.Cmdable, id uint64) (owner string, blocked, resultErr error) {
+	row, err := lockActivity(tx, id)
+	if err != nil {
+		return "", nil, err
+	}
+	// A frozen legacy activity keeps its closed gate and preserved keys as the
+	// cutover evidence. Refuse End BEFORE the gate CAS or any destructive drop;
+	// only a later explicitly scoped cleanup may remove that evidence.
+	cutover, err := s.legacyCutoverForActivity(ctx, tx, id)
+	if err != nil {
+		return "", nil, err
+	}
+	if cutover != nil {
+		return "", nil, fmt.Errorf("%w: activity %d is frozen for legacy cutover; evidence preserved", ErrEndBlocked, id)
+	}
+	// A managed recovery_blocked activity still needs its Redis keys for the stop
+	// census. Refuse End before the gate CAS or any destructive drop; the operator
+	// repairs and retries Stop instead. Legacy rows (policy/state 0) are untouched.
+	if row.PolicyVersion != 0 && row.PromotionState == 4 {
+		return "", nil, fmt.Errorf("%w: activity %d is recovery_blocked; retry Stop after repair", ErrEndBlocked, id)
 	}
 	ended := row.Status == 3
 	if row.Status != 2 && !ended {
-		return fmt.Errorf("%w: id=%d status=%d", ErrEndBlocked, id, row.Status)
+		return "", nil, fmt.Errorf("%w: id=%d status=%d", ErrEndBlocked, id, row.Status)
 	}
-
-	// Gate first: once meta.status=3 no new reservation can succeed, so the
-	// inspection below is a real upper bound rather than a moving target.
-	if err := seckill.MarkClosing(ctx, rdb, id); err != nil {
-		return err
-	}
-	// A missing/malformed meta means the gate was never established; from here
-	// on every failure keeps the activity closed instead of serving unsafely.
-	gated, err := s.metaStatus(ctx, rdb, id)
+	owner, gated, err := closeActivityGate(ctx, rdb, id)
 	if err != nil {
-		return fmt.Errorf("%w: inspect meta of activity %d: %w", seckill.ErrCorruptState, id, err)
+		return "", nil, err
 	}
 	if !gated && !ended {
-		return fmt.Errorf("%w: activity %d has no warmup snapshot to gate", ErrEndBlocked, id)
+		return "", nil, fmt.Errorf("%w: activity %d has no warmup snapshot to gate", ErrEndBlocked, id)
 	}
-
-	// blocker reports a proven reason the activity must stay live.
-	blocker := func(cause error) error {
-		// An ended SQL activity is never reopened, including a failed cleanup retry.
-		if ended {
-			return cause
+	blocker := func(cause error) (string, error, error) {
+		if !ended {
+			if err := reopenActivityGate(ctx, rdb, id, owner); err != nil {
+				return owner, nil, errors.Join(cause, err)
+			}
 		}
-		if openErr := seckill.MarkOpen(ctx, rdb, id); openErr != nil {
-			return fmt.Errorf("%w (reopen failed: %v)", cause, openErr)
-		}
-		return cause
+		return owner, cause, nil
 	}
-	// unsafe reports that safety could not be established: stay closed, retryable.
-	unsafe := func(cause error) error {
-		return fmt.Errorf("%w: activity %d left closing: %w", ErrEndBlocked, id, cause)
+	unsafe := func(cause error) (string, error, error) {
+		return owner, nil, fmt.Errorf("%w: activity %d left closing: %w", ErrEndBlocked, id, cause)
 	}
-
-	live, err := s.CountLiveTickets(ctx, id)
-	if err != nil {
-		return unsafe(fmt.Errorf("count live tickets: %w", err))
-	}
-	if live > 0 {
-		return blocker(fmt.Errorf("%w: id=%d has %d live tickets", ErrEndBlocked, id, live))
-	}
-	pending, err := s.CountPendingOutbox(ctx, id)
-	if err != nil {
-		return unsafe(fmt.Errorf("count outbox rows: %w", err))
-	}
-	if pending > 0 {
-		return blocker(fmt.Errorf("%w: id=%d has %d unfinished outbox rows", ErrEndBlocked, id, pending))
-	}
+	// A pending reservation cannot move into SQL while this activity lock is held.
 	pendingKeys, err := rdb.HLen(ctx, seckill.PendingKey(id)).Result()
 	if err != nil {
 		return unsafe(fmt.Errorf("inspect pending reservations: %w", err))
@@ -174,25 +204,26 @@ func (s *Store) End(ctx context.Context, rdb redis.Cmdable, id uint64, now time.
 	if pendingKeys > 0 {
 		return blocker(fmt.Errorf("%w: id=%d has %d pending reservations", ErrEndBlocked, id, pendingKeys))
 	}
-
-	// Durable state change before destructive Redis removal: a failed SQL write
-	// must not leave the only recovery keys deleted. The DB still says online in
-	// that case, so the gate is reopened to match it and the activity keeps serving.
+	var live int64
+	if err := tx.Model(&SeckillOrderRow{}).Where("activity_id=? AND status IN ?", id, []int8{SeckillQueued, SeckillPendingPayment, SeckillPaid, SeckillFulfilled}).Count(&live).Error; err != nil {
+		return unsafe(fmt.Errorf("count live tickets: %w", err))
+	}
+	if live > 0 {
+		return blocker(fmt.Errorf("%w: id=%d has %d live tickets", ErrEndBlocked, id, live))
+	}
+	pending, err := (&Store{db: tx}).CountPendingOutbox(ctx, id)
+	if err != nil {
+		return unsafe(fmt.Errorf("count unfinished outbox: %w", err))
+	}
+	if pending > 0 {
+		return blocker(fmt.Errorf("%w: id=%d has %d unfinished outbox rows", ErrEndBlocked, id, pending))
+	}
 	if !ended {
-		if err := s.SetActivityStatus(ctx, id, 3); err != nil {
-			return blocker(fmt.Errorf("%w: activity %d db transition failed: %w", ErrEndBlocked, id, err))
+		if err := tx.Model(&ActivityRow{}).Where("id = ? AND status = 2", id).Update("status", int8(3)).Error; err != nil {
+			return unsafe(fmt.Errorf("activity db transition failed: %w", err))
 		}
 	}
-	dropped, err := seckill.DropState(ctx, rdb, id)
-	if err != nil {
-		// The DB already says ended, so the gate must stay closed; DropState is
-		// idempotent and the operator retries without re-serving buyers.
-		return unsafe(fmt.Errorf("redis drop: %w", err))
-	}
-	if !dropped {
-		return unsafe(errors.New("redis keys could not be dropped safely"))
-	}
-	return nil
+	return owner, nil, nil
 }
 
 // metaStatus reports whether a warmup snapshot exists and is readable.

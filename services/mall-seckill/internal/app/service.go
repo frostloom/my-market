@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/frostloom/my-market/pkg/mallerr"
+	"github.com/frostloom/my-market/pkg/metrics"
 	"github.com/frostloom/my-market/services/mall-gen/mallv1"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
@@ -25,6 +26,11 @@ type TicketSource interface {
 	GetTicket(context.Context, string) (*store.SeckillOrderRow, error)
 }
 
+// BuyerTicketSource is a read-side recovery capability; Buy never calls it.
+type BuyerTicketSource interface {
+	GetTicketByBuyer(context.Context, uint64, uint64) (*store.SeckillOrderRow, error)
+}
+
 // IntentSource reports whether the durable create-order outbox intent has been
 // applied. It is the only proof that mall_orders exists, so a persisted ticket
 // whose intent is still pending must keep reporting queued.
@@ -34,6 +40,7 @@ type IntentSource interface {
 
 var _ ActivitySource = (*store.Store)(nil)
 var _ TicketSource = (*store.Store)(nil)
+var _ BuyerTicketSource = (*store.Store)(nil)
 var _ IntentSource = (*store.Store)(nil)
 
 // Service keeps Buy strictly Redis + producer only. Store and goods dependencies
@@ -46,6 +53,9 @@ type Service struct {
 	prod    seckill.Producer
 	goods   GoodsSource
 	now     func() time.Time
+	// managedIngress is the explicit policy2 API entry switch. It defaults off;
+	// the old constructor stays source-compatible and never opens the S path.
+	managedIngress bool
 }
 
 func NewService(acts ActivitySource, tickets TicketSource, intents IntentSource, rdb redis.Cmdable, prod seckill.Producer, goods GoodsSource, now func() time.Time) *Service {
@@ -54,6 +64,13 @@ func NewService(acts ActivitySource, tickets TicketSource, intents IntentSource,
 	}
 	return &Service{acts: acts, tickets: tickets, intents: intents, rdb: rdb, prod: prod, goods: goods, now: now}
 }
+
+// SetManagedIngress is the explicit startup/test seam. Callers must run the
+// deployment startup validator before passing true; it performs no I/O.
+func (s *Service) SetManagedIngress(enabled bool) { s.managedIngress = enabled }
+
+// ManagedIngressEnabled reports the explicit policy2 API entry switch.
+func (s *Service) ManagedIngressEnabled() bool { return s != nil && s.managedIngress }
 
 const maxExactID = 1<<53 - 1
 
@@ -78,19 +95,49 @@ func voucherNotFound() error {
 	return mallerr.E(mallerr.CodeVoucherNotFound, false, "抢购凭证不存在")
 }
 
-func (s *Service) Buy(ctx context.Context, activityID, tenantID uint64) (string, error) {
+func (s *Service) Buy(ctx context.Context, activityID, tenantID uint64) (voucher string, resultErr error) {
+	start := time.Now()
+	defer func() {
+		duration := time.Since(start)
+		outcome := "ok"
+		if resultErr != nil {
+			outcome = "error"
+			if status := mallerr.HTTPStatus(resultErr); status >= 400 && status < 500 {
+				outcome = "rejected"
+			}
+		}
+		metrics.ObserveSeckillStage("seckill", "buy_total", outcome, duration)
+	}()
 	if !validID(activityID) || !validID(tenantID) {
 		return "", invalid("活动与租户 ID 无效")
 	}
 	if s == nil || missing(s.rdb) || missing(s.prod) {
 		return "", unavailable("秒杀依赖不可用")
 	}
+	if s.managedIngress {
+		return s.buyManaged(ctx, activityID, tenantID)
+	}
+	if selected, ok := s.prod.(interface{ TransportVersion() uint32 }); ok && selected.TransportVersion() != seckill.TransportKafka {
+		return "", unavailable("RocketMQ ingress not ready: Task5/6/9 gates required")
+	}
 	now := s.now()
 	prefix := "M" + now.Format("20060102150405")
 	if now.IsZero() || len(prefix) != 15 {
 		return "", internal("秒杀时钟无效")
 	}
+	reserveStart := time.Now()
 	res, code, err := seckill.Reserve(ctx, s.rdb, activityID, tenantID, prefix, now)
+	reserveDuration := time.Since(reserveStart)
+	reserveOutcome := "error"
+	if err == nil {
+		switch code {
+		case seckill.ReserveOK:
+			reserveOutcome = "ok"
+		case seckill.ReserveNotReady, seckill.ReserveNotOpen, seckill.ReserveSoldOut, seckill.ReserveDuplicate:
+			reserveOutcome = "rejected"
+		}
+	}
+	metrics.ObserveSeckillStage("seckill", "reserve", reserveOutcome, reserveDuration)
 	if err != nil {
 		if errors.Is(err, seckill.ErrCorruptState) {
 			return "", internal("秒杀缓存状态损坏")
@@ -114,7 +161,15 @@ func (s *Service) Buy(ctx context.Context, activityID, tenantID uint64) (string,
 	if err != nil {
 		return "", internal("秒杀事件编码失败")
 	}
-	if err := s.prod.Publish(ctx, strconv.FormatUint(activityID, 10), body); err != nil {
+	publishStart := time.Now()
+	publishErr := s.prod.Publish(ctx, strconv.FormatUint(activityID, 10), body)
+	publishDuration := time.Since(publishStart)
+	publishOutcome := "ok"
+	if publishErr != nil {
+		publishOutcome = "error"
+	}
+	metrics.ObserveSeckillStage("seckill", "kafka_publish", publishOutcome, publishDuration)
+	if err := publishErr; err != nil {
 		result := unavailable("秒杀消息发布未确认，请查询凭证状态")
 		if seckill.IsDefinitelyNotSent(err) {
 			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
@@ -176,19 +231,77 @@ func (s *Service) ListActivities(ctx context.Context) ([]*mallv1.ActivityItem, e
 	return items, nil
 }
 
-func validVoucher(v string) bool {
-	if len(v) != 21 || v[0] != 'M' {
-		return false
+// GetBuyerReservation recovers the caller's reservation by known activity and
+// authenticated tenant, including after a lost/uncertain producer acknowledgement.
+// The durable ticket wins; Redis reads are exact keys, never a global SCAN. A
+// completed Redis miss is followed by another SQL read to cover commit+HDEL.
+func (s *Service) GetBuyerReservation(ctx context.Context, activityID, tenantID uint64) (*mallv1.VoucherReply, error) {
+	if !validID(activityID) || !validID(tenantID) {
+		return nil, invalid("活动与租户 ID 无效")
 	}
-	for _, c := range v[1:] {
-		if c < '0' || c > '9' {
-			return false
+	if s == nil || missing(s.tickets) {
+		return nil, unavailable("秒杀凭证存储不可用")
+	}
+	buyers, ok := s.tickets.(BuyerTicketSource)
+	if !ok || missing(buyers) {
+		return nil, unavailable("秒杀买家凭证查询不可用")
+	}
+	readTicket := func() (*mallv1.VoucherReply, error) {
+		row, err := buyers.GetTicketByBuyer(ctx, activityID, tenantID)
+		if err != nil {
+			return nil, unavailable("秒杀买家凭证存储查询失败")
+		}
+		if row == nil {
+			return nil, nil
+		}
+		if row.TenantID != tenantID {
+			return nil, voucherNotFound()
+		}
+		if row.ActivityID != activityID || !validVoucher(row.VoucherNo) {
+			return nil, internal("秒杀买家凭证存储状态损坏")
+		}
+		return s.persistedVoucher(ctx, row, row.VoucherNo, tenantID)
+	}
+	if reply, err := readTicket(); reply != nil || err != nil {
+		return reply, err
+	}
+	if missing(s.rdb) {
+		return nil, unavailable("秒杀待处理凭证查询不可用")
+	}
+	voucher, err := s.rdb.HGet(ctx, seckill.BuyerKey(activityID), strconv.FormatUint(tenantID, 10)).Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return nil, unavailable("秒杀买家预留标记查询失败")
+	}
+	hasBuyer := err == nil
+	if hasBuyer {
+		if !validVoucher(voucher) {
+			return nil, internal("秒杀买家预留标记损坏")
+		}
+		raw, err := s.rdb.HGet(ctx, seckill.PendingKey(activityID), voucher).Result()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return nil, unavailable("秒杀待处理凭证读取失败")
+		}
+		if err == nil {
+			ev, decodeErr := store.DecodeOrderEvent([]byte(raw))
+			if decodeErr != nil || ev.Voucher != voucher || ev.ActivityID != activityID || ev.TenantID != tenantID {
+				return nil, internal("秒杀待处理凭证数据损坏")
+			}
+			return &mallv1.VoucherReply{Voucher: voucher, Status: "queued"}, nil
 		}
 	}
-	if _, err := time.Parse("20060102150405", v[1:15]); err != nil {
-		return false
+	if reply, err := readTicket(); reply != nil || err != nil {
+		return reply, err
 	}
-	return v[15:] != "000000"
+	if hasBuyer {
+		return nil, unavailable("秒杀买家凭证交接尚未完成，请重试")
+	}
+	return nil, voucherNotFound()
+}
+
+func validVoucher(v string) bool {
+	// A managed S voucher and a legacy M voucher are both valid public shapes;
+	// any other 21-char string is rejected before SQL or Redis is touched.
+	return seckill.ValidSeckillVoucher(v)
 }
 func (s *Service) GetVoucher(ctx context.Context, voucher string, tenantID uint64) (*mallv1.VoucherReply, error) {
 	if !validVoucher(voucher) || !validID(tenantID) {
@@ -263,18 +376,18 @@ func (s *Service) persistedVoucher(ctx context.Context, row *store.SeckillOrderR
 	return reply, nil
 }
 
-// There is no voucher→activity index. This read-side-only fallback bounds both
-// wall time and work. SCAN is not a snapshot and COUNT is a hint: exhausting the
-// budget yields retryable unavailable, never a false not-found. The budget is a
-// hard capacity cliff: with more than pendingScanKeys pending activity hashes
-// (many activities or a stalled consumer) every not-yet-persisted voucher query
-// answers 503 until the keyspace shrinks. Persisted tickets use SQL and are
-// unaffected. Removing the cliff needs a durable voucher→activity index, which
-// is unreviewed global Redis state and deliberately out of R4; Buy never scans.
+// There is no legacy voucher→activity index. This read-side-only fallback bounds
+// both wall time and work. SCAN is not a snapshot and COUNT is a hint: exhausting
+// the budget yields retryable unavailable, never a false not-found. Managed S
+// vouchers use the exact per-prefix index and never enter this scan.
 const pendingScanCalls = 100
 const pendingScanKeys = 1000
 
 func (s *Service) pendingVoucher(ctx context.Context, voucher string, tenantID uint64) (*mallv1.VoucherReply, error) {
+	if seckill.ValidManagedVoucher(voucher) {
+		// S vouchers resolve through the exact per-prefix index; no global SCAN.
+		return s.managedPendingVoucher(ctx, voucher, tenantID)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	prefix := strings.TrimSuffix(seckill.PendingKey(0), "0")

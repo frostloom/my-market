@@ -12,6 +12,10 @@ const (
 	restockPrefix = "seckill:restocked:"
 	closedPrefix  = "seckill:closed:"
 	seqPrefix     = "seckill:voucher_seq:"
+	indexPrefix   = "seckill:voucher_index:"
+	// timeFloorKey is the global last-second fence. It has no TTL so a clock
+	// rollback cannot reuse a prefix whose 48h sequence key already expired.
+	timeFloorKey = "seckill:voucher_time_floor"
 )
 
 // StockKey is the remaining-inventory string key.
@@ -48,3 +52,16 @@ func ClosedKey(activityID uint64) string { return closedPrefix + strconv.FormatU
 // them earlier would have to be proven safe against in-flight vouchers for the
 // same second, which is a separate design; operators see them in the keyspace.
 func VoucherSeqKey(prefix string) string { return seqPrefix + prefix }
+
+// VoucherIndexKey maps one S15 prefix to a Hash of voucher→activity. It is
+// written atomically with the reservation and has no fixed TTL: the entry is
+// compare-deleted only after the SQL ticket/outbox commit. The dynamic key is
+// not hash-tagged together with the activity keys, so Redis Cluster cross-slot
+// execution is explicitly unsupported (standalone Redis is the verified target).
+func VoucherIndexKey(prefix string) string { return indexPrefix + prefix }
+
+// VoucherTimeFloorKey is the non-expiring last-used Unix second. Every managed
+// reservation reads it before minting a voucher: a lower second is a clock
+// rollback, and the same second with a missing sequence means the old 48h
+// sequence expired or was deleted, so restarting at 1 could reuse a voucher.
+func VoucherTimeFloorKey() string { return timeFloorKey }

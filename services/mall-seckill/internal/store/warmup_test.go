@@ -64,6 +64,14 @@ func failOn(t *testing.T, s *store.Store, table string) func() {
 	}
 }
 
+func TestStoreWarmupInvalidTimestampRejectsBeforeSQL(t *testing.T) {
+	for _, now := range []time.Time{time.Time{}, time.UnixMilli(0), time.UnixMilli(-1), time.UnixMilli(253402300800000)} {
+		if created, err := (*store.Store)(nil).Warmup(context.Background(), nil, 1, now); created || !errors.Is(err, store.ErrWarmupState) {
+			t.Fatalf("timestamp=%s created=%v err=%v", now, created, err)
+		}
+	}
+}
+
 func TestWarmupRejectsZeroPriceBeforeRedisAndOnline(t *testing.T) {
 	s, rdb, cleanup := storetest.New(t)
 	defer cleanup()
@@ -123,7 +131,7 @@ func TestWarmupCreditTotalRejectsBeforeRedisAndOnline(t *testing.T) {
 		face, bonus int64
 		valid       bool
 	}{
-		{"max_plus_one", quota.MaxCashLua, 1, false}, {"equal_max", quota.MaxCashLua - 1, 1, true}, {"normal_5300", 5000, 300, true},
+		{"max_plus_one", quota.MaxCashLua, 1, false}, {"equal_max", quota.MaxCashLua - 1, 1, true}, {"normal_5300", 5000, 300, true}, {"zero_total", 0, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, rdb, cleanup := storetest.New(t)
@@ -489,8 +497,9 @@ func TestEndSucceedsOnlyWhenCleanAndDropsEveryKey(t *testing.T) {
 }
 
 // TestEndPreservesRecoveryKeysOnDBFailure pins ruling 3: the DB transition is
-// committed before destructive Redis removal, and a failed SQL write must leave
-// stock/buyer/meta/pending intact and the activity reservable again.
+// committed before destructive Redis removal. A failed SQL write leaves every
+// recovery key intact but keeps the gate closed: commit ambiguity must not reopen.
+// Retrying End is the safe recovery, not admitting another buyer.
 func TestEndPreservesRecoveryKeysOnDBFailure(t *testing.T) {
 	s, rdb, cleanup := storetest.New(t)
 	defer cleanup()
@@ -518,11 +527,14 @@ func TestEndPreservesRecoveryKeysOnDBFailure(t *testing.T) {
 			t.Fatalf("failed end deleted %s: n=%d err=%v", key, n, err)
 		}
 	}
-	if status, err := rdb.HGet(ctx, seckill.MetaKey(id), "status").Result(); err != nil || status != "2" {
-		t.Fatalf("failed end did not reopen meta: %q %v", status, err)
+	if status, err := rdb.HGet(ctx, seckill.MetaKey(id), "status").Result(); err != nil || status != "3" {
+		t.Fatalf("failed end reopened meta: %q %v", status, err)
 	}
-	if _, code, err := seckill.Reserve(ctx, rdb, id, 920002, "M20261128123456", time.Now()); err != nil || code != seckill.ReserveOK {
-		t.Fatalf("activity not reservable after failed end: code=%d err=%v", code, err)
+	if _, code, _ := seckill.Reserve(ctx, rdb, id, 920002, "M20261128123456", time.Now()); code == seckill.ReserveOK {
+		t.Fatal("activity admitted buyer after failed end")
+	}
+	if err := s.End(ctx, rdb, id, time.Now()); err != nil {
+		t.Fatal("safe End retry failed", err)
 	}
 }
 

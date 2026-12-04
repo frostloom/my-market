@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/frostloom/my-market/pkg/quota"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
@@ -93,6 +94,112 @@ func mustReserve(t *testing.T, rdb *redis.Client, id, tenant uint64, now time.Ti
 		t.Fatalf("reserve: code=%d err=%v", code, err)
 	}
 	return res
+}
+
+// These codec regressions need only their own Redis, not a live SQL fixture.
+func TestReserveExactNumericJSONRoundTrip(t *testing.T) {
+	for _, id := range []uint64{100000000000001, 1<<53 - 1} {
+		t.Run(strconv.FormatUint(id, 10), func(t *testing.T) {
+			mr := miniredis.RunT(t)
+			rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+			t.Cleanup(func() { _ = rdb.Close() })
+			ctx := context.Background()
+			const maxTimestamp int64 = 253402300799999
+			now := time.UnixMilli(maxTimestamp - 1)
+			m := seckill.Meta{ActivityID: id, GoodsID: id, PriceCent: quota.MaxCashLua, FaceCent: quota.MaxCashLua - 1, BonusCent: 1, ItemType: 2, Status: 2, StartAtMs: maxTimestamp - 2, EndAtMs: maxTimestamp}
+			if created, err := seckill.Warmup(ctx, rdb, m, 2); !created || err != nil {
+				t.Fatalf("created=%v err=%v", created, err)
+			}
+			if got := rdb.HGet(ctx, seckill.MetaKey(id), "goods_id").Val(); got != strconv.FormatUint(id, 10) {
+				t.Fatalf("warmup lost exact goods ID: %q", got)
+			}
+			res, code, err := seckill.Reserve(ctx, rdb, id, id, "M99991231235959", now)
+			if err != nil || code != seckill.ReserveOK || res.Event.ActivityID != id || res.Event.TenantID != id || res.Event.GoodsID != id || res.Event.CreatedAtMs != now.UnixMilli() || res.Event.PriceCent != m.PriceCent || res.Event.FaceCent != m.FaceCent || res.Event.BonusCent != m.BonusCent || stockOf(t, rdb, id) != 1 {
+				t.Fatalf("code=%d err=%v reservation=%+v", code, err, res)
+			}
+			raw, err := rdb.HGet(ctx, seckill.PendingKey(id), res.Voucher).Result()
+			if err != nil {
+				t.Fatal(err)
+			}
+			decoded, err := store.DecodeOrderEvent([]byte(raw))
+			if err != nil || decoded != res.Event {
+				t.Fatalf("consumer cannot decode exact snapshot: %s err=%v", raw, err)
+			}
+			if got := rdb.HGet(ctx, seckill.BuyerKey(id), strconv.FormatUint(id, 10)).Val(); got != res.Voucher {
+				t.Fatal("exact buyer ownership was lost", got)
+			}
+		})
+	}
+}
+
+func TestDeliveryTimestampAndZeroCreditRejectBeforeMutation(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	ctx := context.Background()
+	buyScript, err := os.ReadFile("lua/buy.lua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	warmScript, err := os.ReadFile("lua/warmup.lua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const maxTimestamp int64 = 253402300799999
+	for i, tc := range []struct {
+		name            string
+		now, start, end int64
+		item            int8
+	}{
+		{"zero_credit", 1000, 1, 2000, 2},
+		{"zero_now", 0, 0, 1000, 1},
+		{"negative_now", -1, 0, 1000, 1},
+		{"overflow_now", maxTimestamp + 1, maxTimestamp - 1, maxTimestamp + 2, 1},
+		{"overflow_window", maxTimestamp - 1, maxTimestamp - 2, maxTimestamp + 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := uint64(9500 + i)
+			prefix := testPrefix
+			keys := []string{seckill.StockKey(id), seckill.BuyerKey(id), seckill.MetaKey(id), seckill.PendingKey(id), seckill.VoucherSeqKey(prefix), seckill.ClosedKey(id)}
+			m := seckill.Meta{ActivityID: id, GoodsID: 9113, PriceCent: 1, ItemType: tc.item, Status: 2, StartAtMs: tc.start, EndAtMs: tc.end}
+			// Zero now is a buy argument, not an invalid activity window.
+			if tc.name == "zero_credit" || tc.name == "overflow_now" || tc.name == "overflow_window" {
+				before := creditRedisSnapshot(t, rdb, keys)
+				if created, err := seckill.Warmup(ctx, rdb, m, 3); created || err == nil {
+					t.Errorf("invalid warmup created=%v err=%v", created, err)
+				}
+				if !reflect.DeepEqual(before, creditRedisSnapshot(t, rdb, keys)) {
+					t.Fatal("Go invalid warmup changed Redis")
+				}
+				if code, err := rdb.Eval(ctx, string(warmScript), []string{keys[0], keys[1], keys[2], keys[3], keys[5]}, 3, 2, m.StartAtMs, m.EndAtMs, m.GoodsID, 1, 0, 0, m.ItemType).Int(); err != nil || code != -2 {
+					t.Errorf("invalid Lua warmup code=%d err=%v", code, err)
+				}
+				if !reflect.DeepEqual(before, creditRedisSnapshot(t, rdb, keys)) {
+					t.Fatal("Lua invalid warmup changed Redis")
+				}
+			}
+			putMeta(t, rdb, id, map[string]string{"item_type": strconv.Itoa(int(tc.item)), "price_cent": "1", "start_at_ms": strconv.FormatInt(tc.start, 10), "end_at_ms": strconv.FormatInt(tc.end, 10)})
+			rdb.Set(ctx, keys[0], 3, 0)
+			rdb.Set(ctx, keys[4], 7, 0)
+			rdb.HSet(ctx, keys[1], "other", "owned-voucher")
+			rdb.HSet(ctx, keys[3], "other-voucher", "owned-snapshot")
+			before := creditRedisSnapshot(t, rdb, keys)
+			_, _, err = seckill.Reserve(ctx, rdb, id, 920798, prefix, time.UnixMilli(tc.now))
+			if err == nil {
+				t.Error("invalid timestamp or zero credit accepted")
+			}
+			if !reflect.DeepEqual(before, creditRedisSnapshot(t, rdb, keys)) {
+				t.Fatal("Go reserve changed keys")
+			}
+			vals, err := rdb.Eval(ctx, string(buyScript), keys[:5], 920798, tc.now, id, prefix).Slice()
+			if err != nil || len(vals) < 1 || vals[0] != int64(seckill.ReserveCorrupt) {
+				t.Errorf("raw reserve=%v err=%v", vals, err)
+			}
+			if !reflect.DeepEqual(before, creditRedisSnapshot(t, rdb, keys)) {
+				t.Fatal("Lua reserve changed keys")
+			}
+		})
+	}
 }
 
 func TestReserveDeductsAndSnapshots(t *testing.T) {
@@ -622,7 +729,7 @@ func TestWarmupCreditTotalGoRejectsBeforeRedis(t *testing.T) {
 		face, bonus int64
 	}{
 		{"max_plus_one", quota.MaxCashLua, 1}, {"large_bonus", 0, quota.MaxCashLua + 1},
-		{"negative_bonus", 1, -1}, {"signed_overflow", math.MaxInt64, math.MaxInt64},
+		{"negative_bonus", 1, -1}, {"signed_overflow", math.MaxInt64, math.MaxInt64}, {"zero_total", 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := seckill.Meta{ActivityID: 7901, GoodsID: 9113, PriceCent: 1, ItemType: 2, FaceCent: tc.face, BonusCent: tc.bonus, Status: 2}
@@ -689,7 +796,7 @@ func TestCreditTotalWarmupAndReserveBoundaries(t *testing.T) {
 		valid       bool
 	}{
 		{"equal_max", 2, quota.MaxCashLua - 1, 1, true}, {"max_plus_one", 2, quota.MaxCashLua, 1, false},
-		{"normal_5300", 2, 5000, 300, true}, {"general_zero", 1, 0, 0, true},
+		{"normal_5300", 2, 5000, 300, true}, {"general_zero", 1, 0, 0, true}, {"credit_zero", 2, 0, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id := uint64(7902 + i)

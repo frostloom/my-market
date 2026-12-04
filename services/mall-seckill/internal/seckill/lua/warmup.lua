@@ -17,6 +17,7 @@
 
 local MAX_EXACT = 9007199254740991
 local MAX_CENT = 99999999999999
+local MAX_TIMESTAMP = 253402300799999
 
 local function ktype(k)
   return redis.call('TYPE', k)['ok']
@@ -45,8 +46,8 @@ if redis.call('EXISTS', KEYS[5]) == 1 then return -3 end  -- ended: never rewarm
 
 local remain = int(ARGV[1], 0, MAX_EXACT)
 local status = int(ARGV[2], 0, 255)
-local start_at = int(ARGV[3], 0, MAX_EXACT)
-local end_at = int(ARGV[4], 0, MAX_EXACT)
+local start_at = int(ARGV[3], 0, MAX_TIMESTAMP)
+local end_at = int(ARGV[4], 0, MAX_TIMESTAMP)
 local goods = int(ARGV[5], 1, MAX_EXACT)
 local price = int(ARGV[6], 1, MAX_CENT)
 local face = int(ARGV[7], 0, MAX_CENT)
@@ -57,13 +58,22 @@ if remain == nil or status == nil or start_at == nil or end_at == nil or goods =
   return -2
 end
 -- Match consumer/authority total credit ceiling before stock/meta writes.
-if item == 2 and face > MAX_CENT - bonus then return -2 end
+if item == 2 and (face > MAX_CENT - bonus or (face == 0 and bonus == 0)) then return -2 end
 if end_at <= start_at or status ~= 2 then return -2 end
 
+-- Optional for legacy direct script callers; production always supplies a
+-- random incarnation. A refresh changes it, invalidating delayed lifecycle CAS.
+local incarnation = ARGV[10]
+if incarnation and (#incarnation ~= 32 or not string.match(incarnation, '^[0-9a-f]+$')) then return -2 end
+
+local function decimal(n) return string.format('%.0f', n) end
 local function writeMeta()
-  redis.call('HSET', KEYS[3], 'status', status, 'start_at_ms', start_at, 'end_at_ms', end_at,
-             'goods_id', goods, 'price_cent', price, 'face_cent', face,
-             'bonus_cent', bonus, 'item_type', item)
+  -- Explicit decimal strings also avoid implicit Lua number-to-string rounding
+  -- while materializing high exact IDs or the DATETIME(3) timestamp ceiling.
+  redis.call('HSET', KEYS[3], 'status', decimal(status), 'start_at_ms', decimal(start_at), 'end_at_ms', decimal(end_at),
+             'goods_id', decimal(goods), 'price_cent', decimal(price), 'face_cent', decimal(face),
+             'bonus_cent', decimal(bonus), 'item_type', decimal(item))
+  if incarnation then redis.call('HSET', KEYS[3], 'incarnation', incarnation) end
 end
 
 -- currentStatus returns the stored status, nil when meta/status is absent and

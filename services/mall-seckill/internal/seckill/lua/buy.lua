@@ -13,6 +13,7 @@
 
 local MAX_EXACT = 9007199254740991   -- 2^53-1: largest integer Lua numbers hold exactly
 local MAX_CENT = 99999999999999      -- 14-digit cash ceiling (pkg/quota.MaxCashLua)
+local MAX_TIMESTAMP = 253402300799999 -- MySQL DATETIME(3) upper bound
 local SEQ_LIMIT = 999999             -- 6-digit voucher suffix
 
 local function ktype(k)
@@ -42,19 +43,24 @@ end
 
 local prefix = ARGV[4]
 local tenant = int(ARGV[1], 1, MAX_EXACT)
-local now = int(ARGV[2], 1, MAX_EXACT)
+local now = int(ARGV[2], 1, MAX_TIMESTAMP)
 local activity = int(ARGV[3], 1, MAX_EXACT)
 if tenant == nil or now == nil or activity == nil or #prefix ~= 15 or string.sub(prefix, 1, 1) ~= 'M' then
   return {-6, 0}
 end
 
 local m = redis.call('HMGET', KEYS[3], 'status', 'start_at_ms', 'end_at_ms', 'goods_id',
-                     'price_cent', 'face_cent', 'bonus_cent', 'item_type')
+                     'price_cent', 'face_cent', 'bonus_cent', 'item_type', 'policy_version')
 if not m[1] then return {-3, 0} end  -- no meta: activity is not warmed up
 
+-- A managed (policy2) snapshot is not purchasable through the legacy ingress.
+-- Task6/9 must add the explicit managed reservation path; refuse before any
+-- mutation so an old caller can never consume a managed budget.
+if m[9] == '2' then return {-4, 0} end
+
 local status = int(m[1], 0, 255)
-local start_at = int(m[2], 0, MAX_EXACT)
-local end_at = int(m[3], 0, MAX_EXACT)
+local start_at = int(m[2], 0, MAX_TIMESTAMP)
+local end_at = int(m[3], 0, MAX_TIMESTAMP)
 local goods = int(m[4], 1, MAX_EXACT)
 -- Free orders cannot be paid: reject even manually injected zero meta before mutation.
 local price = int(m[5], 1, MAX_CENT)
@@ -67,7 +73,7 @@ if status == nil or start_at == nil or end_at == nil or goods == nil
 end
 -- Injected meta must obey the same credit total ceiling as warmup/consumer.
 -- Subtraction stays exact and rejects BEFORE sequence, inventory or ticket writes.
-if item == 2 and face > MAX_CENT - bonus then return {-6, 0} end
+if item == 2 and (face > MAX_CENT - bonus or (face == 0 and bonus == 0)) then return {-6, 0} end
 if end_at <= start_at then return {-6, 0} end
 if status ~= 2 or now < start_at or now > end_at then return {-4, 0} end
 
@@ -93,9 +99,16 @@ if nextSeq > SEQ_LIMIT then return {-5, 0} end
 local voucher = prefix .. string.format('%06d', nextSeq)
 if redis.call('HEXISTS', KEYS[4], voucher) == 1 then return {-5, 0} end
 
-local ev = cjson.encode({
-  voucher=voucher, activity_id=activity, tenant_id=tenant, goods_id=goods,
-  price_cent=price, face_cent=face, bonus_cent=bonus, item_type=item, created_ms=now})
+-- Redis cjson's default numeric precision is only 14 significant digits. Never
+-- pass integer snapshot fields through its number encoder: accepted exact IDs
+-- can be larger, and scientific notation is not decodable into Go integer fields.
+-- Fixed field names plus escaped voucher and decimal integer tokens remain JSON.
+local function decimal(n) return string.format('%.0f', n) end
+local ev = '{"voucher":' .. cjson.encode(voucher)
+  .. ',"activity_id":' .. decimal(activity) .. ',"tenant_id":' .. decimal(tenant)
+  .. ',"goods_id":' .. decimal(goods) .. ',"price_cent":' .. decimal(price)
+  .. ',"face_cent":' .. decimal(face) .. ',"bonus_cent":' .. decimal(bonus)
+  .. ',"item_type":' .. decimal(item) .. ',"created_ms":' .. decimal(now) .. '}'
 if type(ev) ~= 'string' or #ev == 0 then return {-6, 0} end
 
 -- First mutation happens only after every check above passed.

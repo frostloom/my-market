@@ -2,14 +2,20 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/frostloom/my-market/pkg/mallerr"
+	mysqldrv "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 )
 
@@ -160,6 +166,211 @@ func TestCreateSeckillOrderRejectsChangedImmutableSnapshot(t *testing.T) {
 	}
 	if got := stockOf(t, s, g); got != 17 {
 		t.Fatalf("stock=%d", got)
+	}
+}
+
+func TestOrdinaryOrdersRejectReservedSeckillIdempotencyBeforeSQL(t *testing.T) {
+	for _, key := range []string{"seckill:", "seckill:M20261128123456000001", "seckill:reserved", "SECKILL:M20261128123456000001", "Seckill:reserved", "sEcKiLl:", "SECKILL:M20261128123456000001 "} {
+		for _, kind := range []string{"cart", "recharge"} {
+			t.Run(kind+"/"+key, func(t *testing.T) {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Fatalf("reserved idempotency reached SQL: %v", r)
+					}
+				}()
+				var order *Order
+				var err error
+				if kind == "cart" {
+					order, err = (&Store{}).CreateCartOrder(context.Background(), seckillTestTenant, key, []Line{{GoodsID: 9113, Qty: 1}})
+				} else {
+					order, err = (&Store{}).CreateRechargeOrder(context.Background(), seckillTestTenant, 9113, key)
+				}
+				assertMallCode(t, err, mallerr.CodeInvalidParam)
+				if order != nil {
+					t.Fatal("reserved key returned an ordinary order")
+				}
+			})
+		}
+	}
+}
+
+// This fixture is a disposable owned schema, never the running market database.
+func deliveryOrderStore(t *testing.T) *Store {
+	t.Helper()
+	cfg, err := mysqldrv.ParseDSN(testDSN(t))
+	if err != nil {
+		t.Fatal("invalid delivery test DSN")
+	}
+	cfg.DBName = ""
+	cfg.MultiStatements = true
+	admin, err := sql.Open("mysql", cfg.FormatDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = admin.Close() })
+	var suffix [16]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		t.Fatal(err)
+	}
+	name := "market_delivery_" + hex.EncodeToString(suffix[:])
+	t.Cleanup(func() {
+		if _, err := admin.Exec("DROP DATABASE IF EXISTS `" + name + "`"); err != nil {
+			t.Error(err)
+		}
+	})
+	ddl, err := os.ReadFile(filepath.Join("..", "..", "docs", "spec", "db-schema.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(ddl)
+	for _, identifier := range []string{"CREATE DATABASE IF NOT EXISTS `market`", "USE `market`"} {
+		if strings.Count(text, identifier) != 1 {
+			t.Fatal("ambiguous delivery schema identifier")
+		}
+		text = strings.Replace(text, identifier, strings.Replace(identifier, "`market`", "`"+name+"`", 1), 1)
+	}
+	if _, err := admin.Exec(text); err != nil {
+		t.Fatal(err)
+	}
+	cfg.DBName = name
+	s, err := OpenStore(cfg.FormatDSN())
+	if err != nil {
+		t.Fatal("open owned delivery schema")
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func TestOrdinaryIdempotencyUnicodeCollationReservesOnlyInternalNamespace(t *testing.T) {
+	s := deliveryOrderStore(t)
+	ctx := context.Background()
+	for _, key := range []string{"séckill:M20261128123456000001", "ＳＥＣＫＩＬＬ：M20261128123456000001", "ſeckill:reserved", "séckill:reserved", "se\x00ckill:reserved", "se\x01ckill:reserved", "se\x7fckill:reserved", "seckiłł:reserved"} {
+		t.Run(key, func(t *testing.T) {
+			for _, kind := range []string{"cart", "recharge"} {
+				var order *Order
+				var err error
+				if kind == "cart" {
+					order, err = s.CreateCartOrder(ctx, seckillTestTenant, key, []Line{{GoodsID: 9999, Qty: 1}})
+				} else {
+					order, err = s.CreateRechargeOrder(ctx, seckillTestTenant, 9999, key)
+				}
+				assertMallCode(t, err, mallerr.CodeInvalidParam)
+				if order != nil {
+					t.Fatal("collation-equivalent internal key returned order")
+				}
+			}
+		})
+	}
+	for _, key := range []string{"购买-订单", "普通:é", "用户自定义"} {
+		if err := s.validateOrdinaryIdempotencyKey(ctx, key); err != nil {
+			t.Fatal("unrelated Unicode idempotency key rejected", key, err)
+		}
+	}
+	for _, table := range []string{"mall_orders", "mall_order_items", "goods"} {
+		var n int64
+		if err := s.db.Table(table).Count(&n).Error; err != nil || n != 0 {
+			t.Fatal("namespace validation performed business mutation", table, n, err)
+		}
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.validateOrdinaryIdempotencyKey(cancelled, "购买-订单"); err == nil {
+		t.Fatal("failed Unicode collation lookup must fail closed")
+	}
+	if order, err := s.CreateCartOrder(cancelled, seckillTestTenant, "购买-订单", []Line{{GoodsID: 9999, Qty: 1}}); err == nil || order != nil {
+		t.Fatal("SQL failure permitted cart creation", order, err)
+	}
+	if order, err := s.CreateRechargeOrder(cancelled, seckillTestTenant, 9999, "购买-订单"); err == nil || order != nil {
+		t.Fatal("SQL failure permitted recharge creation", order, err)
+	}
+	for _, table := range []string{"mall_orders", "mall_order_items", "goods"} {
+		var n int64
+		if err := s.db.Table(table).Count(&n).Error; err != nil || n != 0 {
+			t.Fatal("failed namespace SQL performed mutation", table, n, err)
+		}
+	}
+}
+
+func TestOrdinaryUnicodeKeyCanCreateOwnedOrder(t *testing.T) {
+	s := deliveryOrderStore(t)
+	ctx := context.Background()
+	g := goodsRow{Type: typeGeneral, CategoryID: 1, Name: "delivery-Unicode", PriceCent: 10, Stock: 2, Limited: 1, OnSale: 1}
+	if err := s.db.Create(&g).Error; err != nil {
+		t.Fatal(err)
+	}
+	order, err := s.CreateCartOrder(ctx, seckillTestTenant, "购买-订单", []Line{{GoodsID: g.ID, Qty: 1}})
+	if err != nil || order == nil || order.Kind != 2 || order.IdemKey != "购买-订单" {
+		t.Fatal("ordinary Unicode key no longer supported", order, err)
+	}
+	if stockOf(t, s, g.ID) != 1 {
+		t.Fatal("ordinary Unicode order has wrong stock deduction")
+	}
+}
+
+func TestResolveOrdinaryIdempotencyRejectsLegacySeckillOrder(t *testing.T) {
+	s := deliveryOrderStore(t)
+	g := goodsRow{Type: typeGeneral, CategoryID: 1, Name: "delivery-owned", Stock: 17, Limited: 1, OnSale: 1}
+	if err := s.db.Create(&g).Error; err != nil {
+		t.Fatal(err)
+	}
+	voucher := "M20261128123456000001"
+	order, err := s.CreateSeckillOrder(context.Background(), seckillTestTenant, voucher, g.ID, 123, 0, 0, typeGeneral)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a legacy caller that used this internal key before prefix reservation.
+	got, err := s.resolveIdempotent(context.Background(), seckillTestTenant, order.IdemKey, []Line{{GoodsID: g.ID, Qty: 1}})
+	assertMallCode(t, err, mallerr.CodeIdempotencyConflict)
+	if got != nil || stockOf(t, s, g.ID) != 17 {
+		t.Fatal("legacy resolution leaked a kind3 order or mutated stock")
+	}
+	var orders, items int64
+	if err := s.db.Table("mall_orders").Count(&orders).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Table("mall_order_items").Count(&items).Error; err != nil {
+		t.Fatal(err)
+	}
+	if orders != 1 || items != 1 {
+		t.Fatal("legacy resolution modified original order", orders, items)
+	}
+}
+
+func TestDeliverySeckillCreditValidationDoesNotWriteInvalidOrders(t *testing.T) {
+	s := deliveryOrderStore(t)
+	ctx := context.Background()
+	voucher := "M20261128123456000001"
+	if order, err := s.CreateSeckillOrder(ctx, seckillTestTenant, voucher, 1, 1, 0, 0, typeCredit); err == nil || order != nil {
+		t.Fatal("zero fulfillment value was accepted", order, err)
+	}
+	for _, table := range []string{"mall_orders", "mall_order_items"} {
+		var count int64
+		if err := s.db.Table(table).Count(&count).Error; err != nil || count != 0 {
+			t.Fatal("invalid snapshot wrote rows", table, count, err)
+		}
+	}
+	for i, tc := range []struct {
+		face, bonus int64
+		item        int8
+	}{{0, 0, typeGeneral}, {5000, 300, typeCredit}, {0, 1, typeCredit}, {99999999999998, 1, typeCredit}} {
+		v := fmt.Sprintf("M20261128123456%06d", i+1)
+		order, err := s.CreateSeckillOrder(ctx, seckillTestTenant, v, 1, 1, tc.face, tc.bonus, tc.item)
+		if err != nil || order == nil || order.Kind != orderKindSeckill {
+			t.Fatal("valid boundary rejected", tc, order, err)
+		}
+	}
+}
+
+func TestCreateSeckillOrderZeroCreditRejectedBeforeSQL(t *testing.T) {
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("zero credit reached SQL: %v", r)
+		}
+	}()
+	order, err := (&Store{}).CreateSeckillOrder(context.Background(), seckillTestTenant, "M20261128123456000001", 9113, 1, 0, 0, typeCredit)
+	assertMallCode(t, err, mallerr.CodeInvalidParam)
+	if order != nil {
+		t.Fatal("zero credit created a payable order")
 	}
 }
 

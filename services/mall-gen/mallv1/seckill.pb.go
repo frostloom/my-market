@@ -349,6 +349,58 @@ func (x *VoucherReq) GetTenantId() uint64 {
 	return 0
 }
 
+type BuyerReservationReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ActivityId    uint64                 `protobuf:"varint,1,opt,name=activity_id,json=activityId,proto3" json:"activity_id,omitempty"`
+	TenantId      uint64                 `protobuf:"varint,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BuyerReservationReq) Reset() {
+	*x = BuyerReservationReq{}
+	mi := &file_seckill_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BuyerReservationReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BuyerReservationReq) ProtoMessage() {}
+
+func (x *BuyerReservationReq) ProtoReflect() protoreflect.Message {
+	mi := &file_seckill_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BuyerReservationReq.ProtoReflect.Descriptor instead.
+func (*BuyerReservationReq) Descriptor() ([]byte, []int) {
+	return file_seckill_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *BuyerReservationReq) GetActivityId() uint64 {
+	if x != nil {
+		return x.ActivityId
+	}
+	return 0
+}
+
+func (x *BuyerReservationReq) GetTenantId() uint64 {
+	if x != nil {
+		return x.TenantId
+	}
+	return 0
+}
+
 type VoucherReply struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Voucher       string                 `protobuf:"bytes,1,opt,name=voucher,proto3" json:"voucher,omitempty"`
@@ -360,7 +412,7 @@ type VoucherReply struct {
 
 func (x *VoucherReply) Reset() {
 	*x = VoucherReply{}
-	mi := &file_seckill_proto_msgTypes[6]
+	mi := &file_seckill_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -372,7 +424,7 @@ func (x *VoucherReply) String() string {
 func (*VoucherReply) ProtoMessage() {}
 
 func (x *VoucherReply) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[6]
+	mi := &file_seckill_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -385,7 +437,7 @@ func (x *VoucherReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VoucherReply.ProtoReflect.Descriptor instead.
 func (*VoucherReply) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{6}
+	return file_seckill_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *VoucherReply) GetVoucher() string {
@@ -407,6 +459,726 @@ func (x *VoucherReply) GetOrderNo() string {
 		return x.OrderNo
 	}
 	return ""
+}
+
+// ConfigurePromotionReq 管理端创建/配置管理活动（goods 锁内校验期望销售版本）。
+// start_at_ms/end_at_ms 为 epoch 毫秒；server 拒绝 body operator/tenant。
+type ConfigurePromotionReq struct {
+	state                   protoimpl.MessageState `protogen:"open.v1"`
+	GoodsId                 uint64                 `protobuf:"varint,1,opt,name=goods_id,json=goodsId,proto3" json:"goods_id,omitempty"`
+	ExpectedSaleModeVersion uint64                 `protobuf:"varint,2,opt,name=expected_sale_mode_version,json=expectedSaleModeVersion,proto3" json:"expected_sale_mode_version,omitempty"`
+	SeckillPriceCent        int64                  `protobuf:"varint,3,opt,name=seckill_price_cent,json=seckillPriceCent,proto3" json:"seckill_price_cent,omitempty"`
+	Quantity                int32                  `protobuf:"varint,4,opt,name=quantity,proto3" json:"quantity,omitempty"`
+	StartAtMs               int64                  `protobuf:"varint,5,opt,name=start_at_ms,json=startAtMs,proto3" json:"start_at_ms,omitempty"`
+	EndAtMs                 int64                  `protobuf:"varint,6,opt,name=end_at_ms,json=endAtMs,proto3" json:"end_at_ms,omitempty"`
+	Operator                string                 `protobuf:"bytes,7,opt,name=operator,proto3" json:"operator,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
+}
+
+func (x *ConfigurePromotionReq) Reset() {
+	*x = ConfigurePromotionReq{}
+	mi := &file_seckill_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConfigurePromotionReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConfigurePromotionReq) ProtoMessage() {}
+
+func (x *ConfigurePromotionReq) ProtoReflect() protoreflect.Message {
+	mi := &file_seckill_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConfigurePromotionReq.ProtoReflect.Descriptor instead.
+func (*ConfigurePromotionReq) Descriptor() ([]byte, []int) {
+	return file_seckill_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *ConfigurePromotionReq) GetGoodsId() uint64 {
+	if x != nil {
+		return x.GoodsId
+	}
+	return 0
+}
+
+func (x *ConfigurePromotionReq) GetExpectedSaleModeVersion() uint64 {
+	if x != nil {
+		return x.ExpectedSaleModeVersion
+	}
+	return 0
+}
+
+func (x *ConfigurePromotionReq) GetSeckillPriceCent() int64 {
+	if x != nil {
+		return x.SeckillPriceCent
+	}
+	return 0
+}
+
+func (x *ConfigurePromotionReq) GetQuantity() int32 {
+	if x != nil {
+		return x.Quantity
+	}
+	return 0
+}
+
+func (x *ConfigurePromotionReq) GetStartAtMs() int64 {
+	if x != nil {
+		return x.StartAtMs
+	}
+	return 0
+}
+
+func (x *ConfigurePromotionReq) GetEndAtMs() int64 {
+	if x != nil {
+		return x.EndAtMs
+	}
+	return 0
+}
+
+func (x *ConfigurePromotionReq) GetOperator() string {
+	if x != nil {
+		return x.Operator
+	}
+	return ""
+}
+
+type ListPromotionActivitiesReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	After         uint64                 `protobuf:"varint,1,opt,name=after,proto3" json:"after,omitempty"`
+	Limit         int32                  `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
+	GoodsId       uint64                 `protobuf:"varint,3,opt,name=goods_id,json=goodsId,proto3" json:"goods_id,omitempty"` // 0 = 不过滤
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListPromotionActivitiesReq) Reset() {
+	*x = ListPromotionActivitiesReq{}
+	mi := &file_seckill_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPromotionActivitiesReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPromotionActivitiesReq) ProtoMessage() {}
+
+func (x *ListPromotionActivitiesReq) ProtoReflect() protoreflect.Message {
+	mi := &file_seckill_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPromotionActivitiesReq.ProtoReflect.Descriptor instead.
+func (*ListPromotionActivitiesReq) Descriptor() ([]byte, []int) {
+	return file_seckill_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *ListPromotionActivitiesReq) GetAfter() uint64 {
+	if x != nil {
+		return x.After
+	}
+	return 0
+}
+
+func (x *ListPromotionActivitiesReq) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *ListPromotionActivitiesReq) GetGoodsId() uint64 {
+	if x != nil {
+		return x.GoodsId
+	}
+	return 0
+}
+
+// PromotionReply 管理端活动视图。state ∈ preparing|active|stopped|recovery_blocked；
+// effective_deadline_ms = min(SQL end, stop)（无 stop 取 end）。
+type PromotionReply struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	ActivityId          uint64                 `protobuf:"varint,1,opt,name=activity_id,json=activityId,proto3" json:"activity_id,omitempty"`
+	GoodsId             uint64                 `protobuf:"varint,2,opt,name=goods_id,json=goodsId,proto3" json:"goods_id,omitempty"`
+	OrdinaryPriceCent   int64                  `protobuf:"varint,3,opt,name=ordinary_price_cent,json=ordinaryPriceCent,proto3" json:"ordinary_price_cent,omitempty"`
+	SeckillPriceCent    int64                  `protobuf:"varint,4,opt,name=seckill_price_cent,json=seckillPriceCent,proto3" json:"seckill_price_cent,omitempty"`
+	Quantity            int32                  `protobuf:"varint,5,opt,name=quantity,proto3" json:"quantity,omitempty"`
+	StartAtMs           int64                  `protobuf:"varint,6,opt,name=start_at_ms,json=startAtMs,proto3" json:"start_at_ms,omitempty"`
+	EndAtMs             int64                  `protobuf:"varint,7,opt,name=end_at_ms,json=endAtMs,proto3" json:"end_at_ms,omitempty"`
+	EffectiveDeadlineMs int64                  `protobuf:"varint,8,opt,name=effective_deadline_ms,json=effectiveDeadlineMs,proto3" json:"effective_deadline_ms,omitempty"`
+	StopAtMs            int64                  `protobuf:"varint,9,opt,name=stop_at_ms,json=stopAtMs,proto3" json:"stop_at_ms,omitempty"`
+	PromotionVersion    uint64                 `protobuf:"varint,10,opt,name=promotion_version,json=promotionVersion,proto3" json:"promotion_version,omitempty"`
+	SaleModeVersion     uint64                 `protobuf:"varint,11,opt,name=sale_mode_version,json=saleModeVersion,proto3" json:"sale_mode_version,omitempty"`
+	PromotionState      string                 `protobuf:"bytes,12,opt,name=promotion_state,json=promotionState,proto3" json:"promotion_state,omitempty"`
+	AllocationId        uint64                 `protobuf:"varint,13,opt,name=allocation_id,json=allocationId,proto3" json:"allocation_id,omitempty"`
+	AllocationSource    string                 `protobuf:"bytes,14,opt,name=allocation_source,json=allocationSource,proto3" json:"allocation_source,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *PromotionReply) Reset() {
+	*x = PromotionReply{}
+	mi := &file_seckill_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PromotionReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PromotionReply) ProtoMessage() {}
+
+func (x *PromotionReply) ProtoReflect() protoreflect.Message {
+	mi := &file_seckill_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PromotionReply.ProtoReflect.Descriptor instead.
+func (*PromotionReply) Descriptor() ([]byte, []int) {
+	return file_seckill_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *PromotionReply) GetActivityId() uint64 {
+	if x != nil {
+		return x.ActivityId
+	}
+	return 0
+}
+
+func (x *PromotionReply) GetGoodsId() uint64 {
+	if x != nil {
+		return x.GoodsId
+	}
+	return 0
+}
+
+func (x *PromotionReply) GetOrdinaryPriceCent() int64 {
+	if x != nil {
+		return x.OrdinaryPriceCent
+	}
+	return 0
+}
+
+func (x *PromotionReply) GetSeckillPriceCent() int64 {
+	if x != nil {
+		return x.SeckillPriceCent
+	}
+	return 0
+}
+
+func (x *PromotionReply) GetQuantity() int32 {
+	if x != nil {
+		return x.Quantity
+	}
+	return 0
+}
+
+func (x *PromotionReply) GetStartAtMs() int64 {
+	if x != nil {
+		return x.StartAtMs
+	}
+	return 0
+}
+
+func (x *PromotionReply) GetEndAtMs() int64 {
+	if x != nil {
+		return x.EndAtMs
+	}
+	return 0
+}
+
+func (x *PromotionReply) GetEffectiveDeadlineMs() int64 {
+	if x != nil {
+		return x.EffectiveDeadlineMs
+	}
+	return 0
+}
+
+func (x *PromotionReply) GetStopAtMs() int64 {
+	if x != nil {
+		return x.StopAtMs
+	}
+	return 0
+}
+
+func (x *PromotionReply) GetPromotionVersion() uint64 {
+	if x != nil {
+		return x.PromotionVersion
+	}
+	return 0
+}
+
+func (x *PromotionReply) GetSaleModeVersion() uint64 {
+	if x != nil {
+		return x.SaleModeVersion
+	}
+	return 0
+}
+
+func (x *PromotionReply) GetPromotionState() string {
+	if x != nil {
+		return x.PromotionState
+	}
+	return ""
+}
+
+func (x *PromotionReply) GetAllocationId() uint64 {
+	if x != nil {
+		return x.AllocationId
+	}
+	return 0
+}
+
+func (x *PromotionReply) GetAllocationSource() string {
+	if x != nil {
+		return x.AllocationSource
+	}
+	return ""
+}
+
+type ListPromotionActivitiesReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*PromotionReply      `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListPromotionActivitiesReply) Reset() {
+	*x = ListPromotionActivitiesReply{}
+	mi := &file_seckill_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPromotionActivitiesReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPromotionActivitiesReply) ProtoMessage() {}
+
+func (x *ListPromotionActivitiesReply) ProtoReflect() protoreflect.Message {
+	mi := &file_seckill_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPromotionActivitiesReply.ProtoReflect.Descriptor instead.
+func (*ListPromotionActivitiesReply) Descriptor() ([]byte, []int) {
+	return file_seckill_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ListPromotionActivitiesReply) GetItems() []*PromotionReply {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+// StopPromotionReq stop 时刻由服务端时钟决定，不接受客户端 now/stop_at。
+type StopPromotionReq struct {
+	state                    protoimpl.MessageState `protogen:"open.v1"`
+	ActivityId               uint64                 `protobuf:"varint,1,opt,name=activity_id,json=activityId,proto3" json:"activity_id,omitempty"`
+	ExpectedPromotionVersion uint64                 `protobuf:"varint,2,opt,name=expected_promotion_version,json=expectedPromotionVersion,proto3" json:"expected_promotion_version,omitempty"`
+	Operator                 string                 `protobuf:"bytes,3,opt,name=operator,proto3" json:"operator,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
+}
+
+func (x *StopPromotionReq) Reset() {
+	*x = StopPromotionReq{}
+	mi := &file_seckill_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StopPromotionReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StopPromotionReq) ProtoMessage() {}
+
+func (x *StopPromotionReq) ProtoReflect() protoreflect.Message {
+	mi := &file_seckill_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StopPromotionReq.ProtoReflect.Descriptor instead.
+func (*StopPromotionReq) Descriptor() ([]byte, []int) {
+	return file_seckill_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *StopPromotionReq) GetActivityId() uint64 {
+	if x != nil {
+		return x.ActivityId
+	}
+	return 0
+}
+
+func (x *StopPromotionReq) GetExpectedPromotionVersion() uint64 {
+	if x != nil {
+		return x.ExpectedPromotionVersion
+	}
+	return 0
+}
+
+func (x *StopPromotionReq) GetOperator() string {
+	if x != nil {
+		return x.Operator
+	}
+	return ""
+}
+
+// ListFailedSeckillTasksReq kind 仅支持 managed_create。
+type ListFailedSeckillTasksReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	After         uint64                 `protobuf:"varint,2,opt,name=after,proto3" json:"after,omitempty"`
+	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListFailedSeckillTasksReq) Reset() {
+	*x = ListFailedSeckillTasksReq{}
+	mi := &file_seckill_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListFailedSeckillTasksReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListFailedSeckillTasksReq) ProtoMessage() {}
+
+func (x *ListFailedSeckillTasksReq) ProtoReflect() protoreflect.Message {
+	mi := &file_seckill_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListFailedSeckillTasksReq.ProtoReflect.Descriptor instead.
+func (*ListFailedSeckillTasksReq) Descriptor() ([]byte, []int) {
+	return file_seckill_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ListFailedSeckillTasksReq) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *ListFailedSeckillTasksReq) GetAfter() uint64 {
+	if x != nil {
+		return x.After
+	}
+	return 0
+}
+
+func (x *ListFailedSeckillTasksReq) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+// FailedSeckillTask original_payload 仅 admin 内部 RPC 可见；HTTP 只回原文
+// SHA256 + 字节数，不转发大 payload。
+type FailedSeckillTask struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	TaskId          uint64                 `protobuf:"varint,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Kind            string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	ActivityId      uint64                 `protobuf:"varint,3,opt,name=activity_id,json=activityId,proto3" json:"activity_id,omitempty"`
+	Voucher         string                 `protobuf:"bytes,4,opt,name=voucher,proto3" json:"voucher,omitempty"`
+	Generation      uint64                 `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"`
+	LastError       string                 `protobuf:"bytes,6,opt,name=last_error,json=lastError,proto3" json:"last_error,omitempty"`
+	OriginalPayload []byte                 `protobuf:"bytes,7,opt,name=original_payload,json=originalPayload,proto3" json:"original_payload,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *FailedSeckillTask) Reset() {
+	*x = FailedSeckillTask{}
+	mi := &file_seckill_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FailedSeckillTask) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FailedSeckillTask) ProtoMessage() {}
+
+func (x *FailedSeckillTask) ProtoReflect() protoreflect.Message {
+	mi := &file_seckill_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FailedSeckillTask.ProtoReflect.Descriptor instead.
+func (*FailedSeckillTask) Descriptor() ([]byte, []int) {
+	return file_seckill_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *FailedSeckillTask) GetTaskId() uint64 {
+	if x != nil {
+		return x.TaskId
+	}
+	return 0
+}
+
+func (x *FailedSeckillTask) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *FailedSeckillTask) GetActivityId() uint64 {
+	if x != nil {
+		return x.ActivityId
+	}
+	return 0
+}
+
+func (x *FailedSeckillTask) GetVoucher() string {
+	if x != nil {
+		return x.Voucher
+	}
+	return ""
+}
+
+func (x *FailedSeckillTask) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+func (x *FailedSeckillTask) GetLastError() string {
+	if x != nil {
+		return x.LastError
+	}
+	return ""
+}
+
+func (x *FailedSeckillTask) GetOriginalPayload() []byte {
+	if x != nil {
+		return x.OriginalPayload
+	}
+	return nil
+}
+
+type ListFailedSeckillTasksReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*FailedSeckillTask   `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListFailedSeckillTasksReply) Reset() {
+	*x = ListFailedSeckillTasksReply{}
+	mi := &file_seckill_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListFailedSeckillTasksReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListFailedSeckillTasksReply) ProtoMessage() {}
+
+func (x *ListFailedSeckillTasksReply) ProtoReflect() protoreflect.Message {
+	mi := &file_seckill_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListFailedSeckillTasksReply.ProtoReflect.Descriptor instead.
+func (*ListFailedSeckillTasksReply) Descriptor() ([]byte, []int) {
+	return file_seckill_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *ListFailedSeckillTasksReply) GetItems() []*FailedSeckillTask {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+type RequeueSeckillTaskReq struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Kind               string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	TaskId             uint64                 `protobuf:"varint,2,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	ExpectedGeneration uint64                 `protobuf:"varint,3,opt,name=expected_generation,json=expectedGeneration,proto3" json:"expected_generation,omitempty"`
+	Operator           string                 `protobuf:"bytes,4,opt,name=operator,proto3" json:"operator,omitempty"`
+	Reason             string                 `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *RequeueSeckillTaskReq) Reset() {
+	*x = RequeueSeckillTaskReq{}
+	mi := &file_seckill_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RequeueSeckillTaskReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RequeueSeckillTaskReq) ProtoMessage() {}
+
+func (x *RequeueSeckillTaskReq) ProtoReflect() protoreflect.Message {
+	mi := &file_seckill_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RequeueSeckillTaskReq.ProtoReflect.Descriptor instead.
+func (*RequeueSeckillTaskReq) Descriptor() ([]byte, []int) {
+	return file_seckill_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *RequeueSeckillTaskReq) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *RequeueSeckillTaskReq) GetTaskId() uint64 {
+	if x != nil {
+		return x.TaskId
+	}
+	return 0
+}
+
+func (x *RequeueSeckillTaskReq) GetExpectedGeneration() uint64 {
+	if x != nil {
+		return x.ExpectedGeneration
+	}
+	return 0
+}
+
+func (x *RequeueSeckillTaskReq) GetOperator() string {
+	if x != nil {
+		return x.Operator
+	}
+	return ""
+}
+
+func (x *RequeueSeckillTaskReq) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+type SeckillTaskReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SeckillTaskReply) Reset() {
+	*x = SeckillTaskReply{}
+	mi := &file_seckill_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SeckillTaskReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SeckillTaskReply) ProtoMessage() {}
+
+func (x *SeckillTaskReply) ProtoReflect() protoreflect.Message {
+	mi := &file_seckill_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SeckillTaskReply.ProtoReflect.Descriptor instead.
+func (*SeckillTaskReply) Descriptor() ([]byte, []int) {
+	return file_seckill_proto_rawDescGZIP(), []int{17}
 }
 
 var File_seckill_proto protoreflect.FileDescriptor
@@ -435,16 +1207,88 @@ const file_seckill_proto_rawDesc = "" +
 	"\n" +
 	"VoucherReq\x12\x18\n" +
 	"\avoucher\x18\x01 \x01(\tR\avoucher\x12\x1b\n" +
+	"\ttenant_id\x18\x02 \x01(\x04R\btenantId\"S\n" +
+	"\x13BuyerReservationReq\x12\x1f\n" +
+	"\vactivity_id\x18\x01 \x01(\x04R\n" +
+	"activityId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\x04R\btenantId\"[\n" +
 	"\fVoucherReply\x12\x18\n" +
 	"\avoucher\x18\x01 \x01(\tR\avoucher\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x19\n" +
-	"\border_no\x18\x03 \x01(\tR\aorderNo2\xc1\x01\n" +
+	"\border_no\x18\x03 \x01(\tR\aorderNo\"\x91\x02\n" +
+	"\x15ConfigurePromotionReq\x12\x19\n" +
+	"\bgoods_id\x18\x01 \x01(\x04R\agoodsId\x12;\n" +
+	"\x1aexpected_sale_mode_version\x18\x02 \x01(\x04R\x17expectedSaleModeVersion\x12,\n" +
+	"\x12seckill_price_cent\x18\x03 \x01(\x03R\x10seckillPriceCent\x12\x1a\n" +
+	"\bquantity\x18\x04 \x01(\x05R\bquantity\x12\x1e\n" +
+	"\vstart_at_ms\x18\x05 \x01(\x03R\tstartAtMs\x12\x1a\n" +
+	"\tend_at_ms\x18\x06 \x01(\x03R\aendAtMs\x12\x1a\n" +
+	"\boperator\x18\a \x01(\tR\boperator\"c\n" +
+	"\x1aListPromotionActivitiesReq\x12\x14\n" +
+	"\x05after\x18\x01 \x01(\x04R\x05after\x12\x14\n" +
+	"\x05limit\x18\x02 \x01(\x05R\x05limit\x12\x19\n" +
+	"\bgoods_id\x18\x03 \x01(\x04R\agoodsId\"\xa8\x04\n" +
+	"\x0ePromotionReply\x12\x1f\n" +
+	"\vactivity_id\x18\x01 \x01(\x04R\n" +
+	"activityId\x12\x19\n" +
+	"\bgoods_id\x18\x02 \x01(\x04R\agoodsId\x12.\n" +
+	"\x13ordinary_price_cent\x18\x03 \x01(\x03R\x11ordinaryPriceCent\x12,\n" +
+	"\x12seckill_price_cent\x18\x04 \x01(\x03R\x10seckillPriceCent\x12\x1a\n" +
+	"\bquantity\x18\x05 \x01(\x05R\bquantity\x12\x1e\n" +
+	"\vstart_at_ms\x18\x06 \x01(\x03R\tstartAtMs\x12\x1a\n" +
+	"\tend_at_ms\x18\a \x01(\x03R\aendAtMs\x122\n" +
+	"\x15effective_deadline_ms\x18\b \x01(\x03R\x13effectiveDeadlineMs\x12\x1c\n" +
+	"\n" +
+	"stop_at_ms\x18\t \x01(\x03R\bstopAtMs\x12+\n" +
+	"\x11promotion_version\x18\n" +
+	" \x01(\x04R\x10promotionVersion\x12*\n" +
+	"\x11sale_mode_version\x18\v \x01(\x04R\x0fsaleModeVersion\x12'\n" +
+	"\x0fpromotion_state\x18\f \x01(\tR\x0epromotionState\x12#\n" +
+	"\rallocation_id\x18\r \x01(\x04R\fallocationId\x12+\n" +
+	"\x11allocation_source\x18\x0e \x01(\tR\x10allocationSource\"M\n" +
+	"\x1cListPromotionActivitiesReply\x12-\n" +
+	"\x05items\x18\x01 \x03(\v2\x17.mall.v1.PromotionReplyR\x05items\"\x8d\x01\n" +
+	"\x10StopPromotionReq\x12\x1f\n" +
+	"\vactivity_id\x18\x01 \x01(\x04R\n" +
+	"activityId\x12<\n" +
+	"\x1aexpected_promotion_version\x18\x02 \x01(\x04R\x18expectedPromotionVersion\x12\x1a\n" +
+	"\boperator\x18\x03 \x01(\tR\boperator\"[\n" +
+	"\x19ListFailedSeckillTasksReq\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x14\n" +
+	"\x05after\x18\x02 \x01(\x04R\x05after\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\x05R\x05limit\"\xe5\x01\n" +
+	"\x11FailedSeckillTask\x12\x17\n" +
+	"\atask_id\x18\x01 \x01(\x04R\x06taskId\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1f\n" +
+	"\vactivity_id\x18\x03 \x01(\x04R\n" +
+	"activityId\x12\x18\n" +
+	"\avoucher\x18\x04 \x01(\tR\avoucher\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x05 \x01(\x04R\n" +
+	"generation\x12\x1d\n" +
+	"\n" +
+	"last_error\x18\x06 \x01(\tR\tlastError\x12)\n" +
+	"\x10original_payload\x18\a \x01(\fR\x0foriginalPayload\"O\n" +
+	"\x1bListFailedSeckillTasksReply\x120\n" +
+	"\x05items\x18\x01 \x03(\v2\x1a.mall.v1.FailedSeckillTaskR\x05items\"\xa9\x01\n" +
+	"\x15RequeueSeckillTaskReq\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x17\n" +
+	"\atask_id\x18\x02 \x01(\x04R\x06taskId\x12/\n" +
+	"\x13expected_generation\x18\x03 \x01(\x04R\x12expectedGeneration\x12\x1a\n" +
+	"\boperator\x18\x04 \x01(\tR\boperator\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\"\x12\n" +
+	"\x10SeckillTaskReply2\xbd\x05\n" +
 	"\x0eSeckillService\x12J\n" +
 	"\x0eListActivities\x12\x1a.mall.v1.ListActivitiesReq\x1a\x1c.mall.v1.ListActivitiesReply\x12)\n" +
 	"\x03Buy\x12\x0f.mall.v1.BuyReq\x1a\x11.mall.v1.BuyReply\x128\n" +
 	"\n" +
-	"GetVoucher\x12\x13.mall.v1.VoucherReq\x1a\x15.mall.v1.VoucherReplyB@Z>github.com/frostloom/my-market/services/mall-gen/mallv1;mallv1b\x06proto3"
+	"GetVoucher\x12\x13.mall.v1.VoucherReq\x1a\x15.mall.v1.VoucherReply\x12J\n" +
+	"\x13GetBuyerReservation\x12\x1c.mall.v1.BuyerReservationReq\x1a\x15.mall.v1.VoucherReply\x12M\n" +
+	"\x12ConfigurePromotion\x12\x1e.mall.v1.ConfigurePromotionReq\x1a\x17.mall.v1.PromotionReply\x12e\n" +
+	"\x17ListPromotionActivities\x12#.mall.v1.ListPromotionActivitiesReq\x1a%.mall.v1.ListPromotionActivitiesReply\x12C\n" +
+	"\rStopPromotion\x12\x19.mall.v1.StopPromotionReq\x1a\x17.mall.v1.PromotionReply\x12b\n" +
+	"\x16ListFailedSeckillTasks\x12\".mall.v1.ListFailedSeckillTasksReq\x1a$.mall.v1.ListFailedSeckillTasksReply\x12O\n" +
+	"\x12RequeueSeckillTask\x12\x1e.mall.v1.RequeueSeckillTaskReq\x1a\x19.mall.v1.SeckillTaskReplyB@Z>github.com/frostloom/my-market/services/mall-gen/mallv1;mallv1b\x06proto3"
 
 var (
 	file_seckill_proto_rawDescOnce sync.Once
@@ -458,31 +1302,56 @@ func file_seckill_proto_rawDescGZIP() []byte {
 	return file_seckill_proto_rawDescData
 }
 
-var file_seckill_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_seckill_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_seckill_proto_goTypes = []any{
-	(*ListActivitiesReq)(nil),   // 0: mall.v1.ListActivitiesReq
-	(*ActivityItem)(nil),        // 1: mall.v1.ActivityItem
-	(*ListActivitiesReply)(nil), // 2: mall.v1.ListActivitiesReply
-	(*BuyReq)(nil),              // 3: mall.v1.BuyReq
-	(*BuyReply)(nil),            // 4: mall.v1.BuyReply
-	(*VoucherReq)(nil),          // 5: mall.v1.VoucherReq
-	(*VoucherReply)(nil),        // 6: mall.v1.VoucherReply
-	(*GoodsItem)(nil),           // 7: mall.v1.GoodsItem
+	(*ListActivitiesReq)(nil),            // 0: mall.v1.ListActivitiesReq
+	(*ActivityItem)(nil),                 // 1: mall.v1.ActivityItem
+	(*ListActivitiesReply)(nil),          // 2: mall.v1.ListActivitiesReply
+	(*BuyReq)(nil),                       // 3: mall.v1.BuyReq
+	(*BuyReply)(nil),                     // 4: mall.v1.BuyReply
+	(*VoucherReq)(nil),                   // 5: mall.v1.VoucherReq
+	(*BuyerReservationReq)(nil),          // 6: mall.v1.BuyerReservationReq
+	(*VoucherReply)(nil),                 // 7: mall.v1.VoucherReply
+	(*ConfigurePromotionReq)(nil),        // 8: mall.v1.ConfigurePromotionReq
+	(*ListPromotionActivitiesReq)(nil),   // 9: mall.v1.ListPromotionActivitiesReq
+	(*PromotionReply)(nil),               // 10: mall.v1.PromotionReply
+	(*ListPromotionActivitiesReply)(nil), // 11: mall.v1.ListPromotionActivitiesReply
+	(*StopPromotionReq)(nil),             // 12: mall.v1.StopPromotionReq
+	(*ListFailedSeckillTasksReq)(nil),    // 13: mall.v1.ListFailedSeckillTasksReq
+	(*FailedSeckillTask)(nil),            // 14: mall.v1.FailedSeckillTask
+	(*ListFailedSeckillTasksReply)(nil),  // 15: mall.v1.ListFailedSeckillTasksReply
+	(*RequeueSeckillTaskReq)(nil),        // 16: mall.v1.RequeueSeckillTaskReq
+	(*SeckillTaskReply)(nil),             // 17: mall.v1.SeckillTaskReply
+	(*GoodsItem)(nil),                    // 18: mall.v1.GoodsItem
 }
 var file_seckill_proto_depIdxs = []int32{
-	7, // 0: mall.v1.ActivityItem.goods:type_name -> mall.v1.GoodsItem
-	1, // 1: mall.v1.ListActivitiesReply.items:type_name -> mall.v1.ActivityItem
-	0, // 2: mall.v1.SeckillService.ListActivities:input_type -> mall.v1.ListActivitiesReq
-	3, // 3: mall.v1.SeckillService.Buy:input_type -> mall.v1.BuyReq
-	5, // 4: mall.v1.SeckillService.GetVoucher:input_type -> mall.v1.VoucherReq
-	2, // 5: mall.v1.SeckillService.ListActivities:output_type -> mall.v1.ListActivitiesReply
-	4, // 6: mall.v1.SeckillService.Buy:output_type -> mall.v1.BuyReply
-	6, // 7: mall.v1.SeckillService.GetVoucher:output_type -> mall.v1.VoucherReply
-	5, // [5:8] is the sub-list for method output_type
-	2, // [2:5] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	18, // 0: mall.v1.ActivityItem.goods:type_name -> mall.v1.GoodsItem
+	1,  // 1: mall.v1.ListActivitiesReply.items:type_name -> mall.v1.ActivityItem
+	10, // 2: mall.v1.ListPromotionActivitiesReply.items:type_name -> mall.v1.PromotionReply
+	14, // 3: mall.v1.ListFailedSeckillTasksReply.items:type_name -> mall.v1.FailedSeckillTask
+	0,  // 4: mall.v1.SeckillService.ListActivities:input_type -> mall.v1.ListActivitiesReq
+	3,  // 5: mall.v1.SeckillService.Buy:input_type -> mall.v1.BuyReq
+	5,  // 6: mall.v1.SeckillService.GetVoucher:input_type -> mall.v1.VoucherReq
+	6,  // 7: mall.v1.SeckillService.GetBuyerReservation:input_type -> mall.v1.BuyerReservationReq
+	8,  // 8: mall.v1.SeckillService.ConfigurePromotion:input_type -> mall.v1.ConfigurePromotionReq
+	9,  // 9: mall.v1.SeckillService.ListPromotionActivities:input_type -> mall.v1.ListPromotionActivitiesReq
+	12, // 10: mall.v1.SeckillService.StopPromotion:input_type -> mall.v1.StopPromotionReq
+	13, // 11: mall.v1.SeckillService.ListFailedSeckillTasks:input_type -> mall.v1.ListFailedSeckillTasksReq
+	16, // 12: mall.v1.SeckillService.RequeueSeckillTask:input_type -> mall.v1.RequeueSeckillTaskReq
+	2,  // 13: mall.v1.SeckillService.ListActivities:output_type -> mall.v1.ListActivitiesReply
+	4,  // 14: mall.v1.SeckillService.Buy:output_type -> mall.v1.BuyReply
+	7,  // 15: mall.v1.SeckillService.GetVoucher:output_type -> mall.v1.VoucherReply
+	7,  // 16: mall.v1.SeckillService.GetBuyerReservation:output_type -> mall.v1.VoucherReply
+	10, // 17: mall.v1.SeckillService.ConfigurePromotion:output_type -> mall.v1.PromotionReply
+	11, // 18: mall.v1.SeckillService.ListPromotionActivities:output_type -> mall.v1.ListPromotionActivitiesReply
+	10, // 19: mall.v1.SeckillService.StopPromotion:output_type -> mall.v1.PromotionReply
+	15, // 20: mall.v1.SeckillService.ListFailedSeckillTasks:output_type -> mall.v1.ListFailedSeckillTasksReply
+	17, // 21: mall.v1.SeckillService.RequeueSeckillTask:output_type -> mall.v1.SeckillTaskReply
+	13, // [13:22] is the sub-list for method output_type
+	4,  // [4:13] is the sub-list for method input_type
+	4,  // [4:4] is the sub-list for extension type_name
+	4,  // [4:4] is the sub-list for extension extendee
+	0,  // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_seckill_proto_init() }
@@ -497,7 +1366,7 @@ func file_seckill_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_seckill_proto_rawDesc), len(file_seckill_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

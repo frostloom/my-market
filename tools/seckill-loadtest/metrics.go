@@ -4,6 +4,7 @@ import (
 	"net/http/httptrace"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Wire is an observed attempt lifecycle, not a count of goroutines or sockets:
@@ -28,6 +29,12 @@ type AttemptMetrics struct {
 	WriteErrors         int    `json:"write_errors"`
 	FirstResponseByte   bool   `json:"first_response_byte"`
 	RetiredBy           string `json:"retired_by,omitempty"`
+	// Nullable offsets from the actual Do start; nil means the callback or Do
+	// was not observed. These are trace callbacks, not kernel delivery timings.
+	GetConnMS           *float64 `json:"get_conn_ms"`
+	GotConnMS           *float64 `json:"got_conn_ms"`
+	WroteRequestMS      *float64 `json:"wrote_request_ms"`
+	FirstResponseByteMS *float64 `json:"first_response_byte_ms"`
 }
 type TransportMetrics struct {
 	ConnectionRequests      int              `json:"connection_requests"`
@@ -53,9 +60,29 @@ type requestMetrics struct {
 	gauge            *wireGauge
 	stats            TransportMetrics
 	active, finished bool
+	now              func() time.Time
+	doStart          time.Time
 }
 
-func newRequestMetrics(g *wireGauge) *requestMetrics { return &requestMetrics{gauge: g} }
+func newRequestMetrics(g *wireGauge) *requestMetrics {
+	return &requestMetrics{gauge: g, now: time.Now}
+}
+func (m *requestMetrics) startCall(at time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.doStart = at
+}
+
+// Called under the existing metrics lock, using the time captured at hook entry.
+// Preserve zero/negative observations and callback reordering rather than clamp
+// or infer an unobserved event. The injected clock is configured before use.
+func (m *requestMetrics) offset(at time.Time) *float64 {
+	if m.doStart.IsZero() {
+		return nil
+	}
+	ms := float64(at.Sub(m.doStart)) / float64(time.Millisecond)
+	return &ms
+}
 func (m *requestMetrics) attempt() *AttemptMetrics {
 	if len(m.stats.Attempts) == 0 {
 		m.stats.Attempts = append(m.stats.Attempts, AttemptMetrics{})
@@ -74,6 +101,7 @@ func (m *requestMetrics) retire(reason string) {
 func (m *requestMetrics) trace() *httptrace.ClientTrace {
 	return &httptrace.ClientTrace{
 		GetConn: func(_ string) {
+			at := m.now()
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			m.retire("next_connection_request")
@@ -81,14 +109,18 @@ func (m *requestMetrics) trace() *httptrace.ClientTrace {
 			if m.stats.ConnectionRequests > 1 {
 				m.stats.RetryConnectionRequests++
 			}
-			m.stats.Attempts = append(m.stats.Attempts, AttemptMetrics{ConnectionRequested: true})
+			m.stats.Attempts = append(m.stats.Attempts, AttemptMetrics{ConnectionRequested: true, GetConnMS: m.offset(at)})
 		},
 		GotConn: func(info httptrace.GotConnInfo) {
+			at := m.now()
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			m.stats.Assignments++
 			a := m.attempt()
 			a.Assignments++
+			if a.GotConnMS == nil {
+				a.GotConnMS = m.offset(at)
+			}
 			if m.stats.Assignments > 1 {
 				m.stats.Reassignments++
 			}
@@ -98,6 +130,7 @@ func (m *requestMetrics) trace() *httptrace.ClientTrace {
 			}
 		},
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			at := m.now()
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			m.stats.WriteAttempts++
@@ -114,15 +147,23 @@ func (m *requestMetrics) trace() *httptrace.ClientTrace {
 			}
 			m.stats.SuccessfulWrites++
 			a.SuccessfulWrites++
+			if a.WroteRequestMS == nil {
+				a.WroteRequestMS = m.offset(at)
+			}
 			if !m.active && !m.finished && !a.FirstResponseByte && a.RetiredBy == "" {
 				m.active = true
 				updatePeak(&m.gauge.peak, m.gauge.current.Add(1))
 			}
 		},
 		GotFirstResponseByte: func() {
+			at := m.now()
 			m.mu.Lock()
 			defer m.mu.Unlock()
-			m.attempt().FirstResponseByte = true
+			a := m.attempt()
+			a.FirstResponseByte = true
+			if a.FirstResponseByteMS == nil {
+				a.FirstResponseByteMS = m.offset(at)
+			}
 			m.retire("first_response_byte")
 		},
 	}

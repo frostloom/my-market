@@ -85,6 +85,9 @@ type Callback struct {
 	// SignatureVerified 验签来源标记（按入口如实落 payment_records）：
 	// HTTP 回调经 Verifier 验签后为 true；gRPC 内部/mock 受信通道为 false。
 	SignatureVerified bool
+	// TenantID is the internal callback ownership assertion for the managed path
+	// only; legacy direct-internal callers leave it 0 (trusted, non-tenant entry).
+	TenantID uint64
 }
 
 // Verifier 回调验签函数（HTTP 回调路径注入；mock 为 HMAC-SHA256 占位）。
@@ -178,11 +181,44 @@ func (s *Store) MarkPaidTx(ctx context.Context, cb Callback) error {
 	if cb.OrderNo == "" || cb.Provider == "" {
 		return mallerr.E(mallerr.CodeInvalidParam, false, "回调缺 order_no/provider")
 	}
+	// Managed adjudication branches BEFORE the legacy order lock. The legacy
+	// body's unknowntrade acceptance and fake-refunded terminal handling are
+	// never extended to managed trades.
+	probe, found, perr := s.loadManagedProbe(ctx, "order_no=?", cb.OrderNo)
+	if perr != nil {
+		return perr
+	}
+	if found && (probe.managedMarker || probe.CurrentQuoteVersion > 0) {
+		if !s.managedReady() {
+			return ErrQuoteNotReady
+		}
+		if s.providerRefundOn() {
+			_, err := s.markPaidWithCompensation(ctx, cb, true)
+			return err
+		}
+		return s.markPaidManaged(ctx, cb)
+	}
+	// Feature-on routing branches BEFORE the legacy body. The legacy body's
+	// late-success fake-refund (status4 without any channel call) is never
+	// reachable while the durable refund core is on.
+	if s.providerRefundOn() {
+		_, err := s.markPaidWithCompensation(ctx, cb, false)
+		return err
+	}
 	payloadJSON, err := json.Marshal(cb)
 	if err != nil {
 		payloadJSON = []byte("{}") // 同 SignCallback：标量载荷不可达此分支
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// A legacy kind3 order of a frozen/cutover activity that is not yet
+		// normalized must not settle a trade against the old amount. The prefix
+		// locks goods→activity→cutover BEFORE the order row; the gate is then
+		// re-evaluated from CURRENT rows because a normalization may win while the
+		// probe looked legacy. A contradiction/terminal callback keeps its existing
+		// manual/refund policy below (the gate only blocks a still-created order).
+		if _, err := s.lockLegacyTradePrefixTx(ctx, tx, cb.OrderNo); err != nil {
+			return err
+		}
 		// 1) 锁订单行（并发回调串行化；不存在 → MALL_30001）。
 		var row orderRow
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -192,6 +228,14 @@ func (s *Store) MarkPaidTx(ctx context.Context, cb Callback) error {
 		}
 		if err != nil {
 			return fmt.Errorf("mall-order: lock order %s: %w", cb.OrderNo, err)
+		}
+		// A still-created legacy kind3 order under a pending migration is blocked
+		// with the retryable MALL_50003 migration error. An already-terminal order
+		// keeps its existing idempotent/manual-callback handling below.
+		if row.Kind == orderKindSeckill && row.Status == orderStatusCreated {
+			if err := s.recheckLegacyMigrationGate(ctx, tx, cb.OrderNo); err != nil {
+				return err
+			}
 		}
 
 		// 2) 幂等判定：同 (order_no, provider, trade_no) 已 paid → no-op
@@ -355,13 +399,19 @@ func (s *Store) MarkPaidTx(ctx context.Context, cb Callback) error {
 		//    订单已 paid/终态 → 只补流水（上方已写），不重复投递。
 		//    paid_at 用 Go 侧时钟（与 created_at 同源，避免 dev 容器 UTC 会话
 		//    的 NOW(3) 与 Go 本地时间 8h 视差）。
+		// paid_at is the legacy DATETIME wall clock; the MQ fulfillment/deadline
+		// epoch instants are derived from this same instant.UnixMilli().
+		paidAt := s.clock().Truncate(time.Millisecond)
 		res := tx.Exec(
 			"UPDATE mall_orders SET status = ?, paid_at = ? WHERE order_no = ? AND status = ?",
-			orderStatusPaid, time.Now(), cb.OrderNo, orderStatusCreated)
+			orderStatusPaid, paidAt, cb.OrderNo, orderStatusCreated)
 		if res.Error != nil {
 			return fmt.Errorf("mall-order: mark order paid %s: %w", cb.OrderNo, res.Error)
 		}
 		if res.RowsAffected == 1 {
+			if s.rocketMQTasks {
+				return s.enqueueFulfillmentTx(ctx, tx, cb.OrderNo, paidAt)
+			}
 			// INSERT IGNORE：uk_order_line 兜底，重放不炸唯一键。
 			// next_run_at 用 SQL NOW(3)：worker 拉取比较同为 NOW(3)，两侧同钟自洽。
 			if err := tx.Exec(
@@ -394,7 +444,26 @@ func (s *Store) BeginPaymentTx(ctx context.Context, tenantID uint64, orderNo, pr
 	if amountCent <= 0 {
 		return "", false, mallerr.E(mallerr.CodeInvalidParam, false, "创建支付单金额非法: %d", amountCent)
 	}
+	// Legacy wrapper: a managed marker must confirm an expected quote version
+	// through BeginPaymentAtQuote; it is never paid through this path.
+	probe, found, perr := s.loadManagedProbe(ctx, "order_no=?", orderNo)
+	if perr != nil {
+		return "", false, perr
+	}
+	if found && (probe.managedMarker || probe.CurrentQuoteVersion > 0) {
+		return "", false, mallerr.E(mallerr.CodeQuoteChanged, true,
+			"managed 订单须经确认报价版本建单: %s", orderNo)
+	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// A legacy kind3 order of a frozen/cutover activity that is not yet
+		// normalized must not start a trade against the old amount. The prefix
+		// locks goods→activity→cutover BEFORE the order row; the gate is then
+		// re-evaluated from CURRENT rows because a normalization may win while the
+		// probe looked legacy. Ordinary kind1/2 orders take no prefix and are
+		// unaffected.
+		if _, err := s.lockLegacyTradePrefixTx(ctx, tx, orderNo); err != nil {
+			return err
+		}
 		var row orderRow
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("order_no = ?", orderNo).First(&row).Error
@@ -404,6 +473,11 @@ func (s *Store) BeginPaymentTx(ctx context.Context, tenantID uint64, orderNo, pr
 		if err != nil {
 			return fmt.Errorf("mall-order: lock order %s: %w", orderNo, err)
 		}
+		if row.Kind == orderKindSeckill {
+			if err := s.recheckLegacyMigrationGate(ctx, tx, orderNo); err != nil {
+				return err
+			}
+		}
 		if row.TenantID != tenantID {
 			return mallerr.E(mallerr.CodeOrderNotFound, false, "订单不存在: %s", orderNo)
 		}
@@ -411,10 +485,22 @@ func (s *Store) BeginPaymentTx(ctx context.Context, tenantID uint64, orderNo, pr
 			return mallerr.E(mallerr.CodeOrderStateInvalid, false,
 				"订单状态不允许支付: %s（当前 %s）", orderNo, statusName(row.Status))
 		}
+		// Ordinary orders also confirm the exact SQL amount; a caller cannot
+		// start a payment for a different amount than the stored order.
+		if amountCent != row.AmountCent {
+			return mallerr.E(mallerr.CodeInvalidParam, false,
+				"支付金额与订单金额不一致: %d != %d", amountCent, row.AmountCent)
+		}
 		var inflight paymentRecordRow
 		err = tx.Where("order_no = ? AND status = ?", orderNo, paymentStatusCreated).
 			Order("id DESC").First(&inflight).Error
 		if err == nil {
+			// Reuse only the same provider/amount in flight; a foreign provider's
+			// trade is a conflict, never a silent takeover.
+			if inflight.Provider != provider || inflight.AmountCent != amountCent {
+				return mallerr.E(mallerr.CodeQuoteChanged, true,
+					"订单存在其他渠道的在途支付单: %s", orderNo)
+			}
 			tradeNo, reused = inflight.ProviderTradeNo, true
 			return nil
 		}
@@ -442,12 +528,24 @@ func (s *Store) BeginPaymentTx(ctx context.Context, tenantID uint64, orderNo, pr
 
 // getOrderByNo 按单号读订单（无租户过滤；回调路径无租户语境用）。
 func (s *Store) getOrderByNo(ctx context.Context, orderNo string) (*Order, error) {
-	var row orderRow
-	err := s.db.WithContext(ctx).Where("order_no = ?", orderNo).First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, mallerr.E(mallerr.CodeOrderNotFound, false, "订单不存在: %s", orderNo)
-	}
+	probe, found, err := s.loadManagedProbe(ctx, "order_no = ?", orderNo)
 	if err != nil {
+		return nil, err
+	}
+	if found {
+		managed, merr := s.requireManagedOrLegacy(probe)
+		if merr != nil {
+			return nil, merr
+		}
+		if managed {
+			return s.getOrderManaged(ctx, probe.TenantID, orderNo)
+		}
+	}
+	var row orderRow
+	if err := s.db.WithContext(ctx).Where("order_no = ?", orderNo).First(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, mallerr.E(mallerr.CodeOrderNotFound, false, "订单不存在: %s", orderNo)
+		}
 		return nil, fmt.Errorf("mall-order: get order %s: %w", orderNo, err)
 	}
 	items, err := s.loadOrderItems(ctx, []uint64{row.ID})

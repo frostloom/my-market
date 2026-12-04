@@ -2,15 +2,39 @@ package main
 
 import (
 	"context"
-	"github.com/frostloom/my-market/pkg/mallerr"
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
-	"github.com/gin-gonic/gin"
 	"net/http"
 	"regexp"
 	"time"
+
+	"github.com/frostloom/my-market/pkg/mallerr"
+	"github.com/frostloom/my-market/pkg/metrics"
+	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/gin-gonic/gin"
+	"google.golang.org/grpc/status"
 )
 
-var seckillVoucherPattern = regexp.MustCompile(`^M[0-9]{20}$`)
+// A managed S voucher and a legacy M voucher are both accepted; the timestamp
+// and non-zero sequence checks below still reject a random ordinary order number.
+var seckillVoucherPattern = regexp.MustCompile(`^[MS][0-9]{20}$`)
+
+// Fixed outcomes only; neither error messages nor transport details are labels.
+func seckillStageOutcome(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	httpStatus := mallerr.HTTPStatus(err)
+	if code, _, ok := mallerr.FromGRPC(err); ok {
+		if info, exists := mallerr.Codes[code]; exists {
+			httpStatus = info.HTTP
+		}
+	} else if st, ok := status.FromError(err); ok {
+		httpStatus, _ = coarseMap(st.Code())
+	}
+	if httpStatus >= 400 && httpStatus < 500 {
+		return "rejected"
+	}
+	return "error"
+}
 
 func (a *App) seckillAvailable(c *gin.Context) bool {
 	if a.seckill == nil {
@@ -50,12 +74,38 @@ func (a *App) handleSeckillBuy() gin.HandlerFunc {
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), rpcTimeout)
 		defer cancel()
+		start := time.Now()
 		r, err := a.seckill.Buy(ctx, &mallv1.BuyReq{ActivityId: id, TenantId: tenantID(c)})
+		duration := time.Since(start)
+		metrics.ObserveSeckillStage("bff", "grpc_buy", seckillStageOutcome(err), duration)
 		if err != nil {
 			abortWith(c, err)
 			return
 		}
 		c.JSON(http.StatusAccepted, gin.H{"voucher": r.GetVoucher(), "status": "queued"})
+	}
+}
+
+// Recover the caller's activity reservation after a lost or uncertain response.
+// The tenant is always obtained from server-side session auth, never input JSON.
+func (a *App) handleSeckillBuyerReservation() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !a.seckillAvailable(c) {
+			return
+		}
+		id, err := parseUintStr(c.Param("id"))
+		if err != nil || id == 0 || id > 1<<53-1 {
+			abortWith(c, mallerr.E(mallerr.CodeInvalidParam, false, "活动号须为正整数"))
+			return
+		}
+		ctx, cancel := context.WithTimeout(c.Request.Context(), rpcTimeout)
+		defer cancel()
+		reply, err := a.seckill.GetBuyerReservation(ctx, &mallv1.BuyerReservationReq{ActivityId: id, TenantId: tenantID(c)})
+		if err != nil {
+			abortWith(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"voucher": reply.GetVoucher(), "status": reply.GetStatus(), "order_no": reply.GetOrderNo()})
 	}
 }
 func (a *App) handleSeckillVoucher() gin.HandlerFunc {
@@ -71,6 +121,16 @@ func (a *App) handleSeckillVoucher() gin.HandlerFunc {
 		if _, err := time.Parse("20060102150405", voucher[1:15]); err != nil || voucher[15:] == "000000" {
 			abortWith(c, mallerr.E(mallerr.CodeInvalidParam, false, "凭证日期或序列不正确"))
 			return
+		}
+		if voucher[0] == 'S' {
+			seq := 0
+			for _, ch := range voucher[15:] {
+				seq = seq*10 + int(ch-'0')
+			}
+			if seq < 1 || seq > 999999 {
+				abortWith(c, mallerr.E(mallerr.CodeInvalidParam, false, "凭证序列超出范围"))
+				return
+			}
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), rpcTimeout)
 		defer cancel()

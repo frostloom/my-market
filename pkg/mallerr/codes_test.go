@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// contractCodes 与 docs/spec/api-contract.md §1 错误码全表逐项硬对齐（27 码）。
+// contractCodes 与 docs/spec/api-contract.md §1 错误码全表逐项硬对齐（28 码）。
 // 这里刻意使用码字符串字面量而非常量，保证与契约文本逐字核对。
 var contractCodes = map[string]struct {
 	HTTP      int
@@ -18,6 +18,7 @@ var contractCodes = map[string]struct {
 	"MALL_10004": {401, false}, // 用户名或密码错误
 	"MALL_10005": {400, false}, // 参数校验失败
 	"MALL_10006": {429, true},  // 请求过于频繁
+	"MALL_10007": {403, false}, // 管理员权限不足（管理会话有效但角色非 admin）
 	"MALL_20001": {404, false}, // 商品不存在
 	"MALL_20002": {409, false}, // 商品已下架
 	"MALL_20003": {409, false}, // 库存不足
@@ -31,6 +32,7 @@ var contractCodes = map[string]struct {
 	"MALL_30005": {400, false}, // 回调验签失败
 	"MALL_30007": {400, false}, // 订单含不可购类型组合
 	"MALL_30008": {409, true},  // 履约进行中，稍后再试
+	"MALL_30009": {409, true},  // 报价已变更，需按当前报价重新确认
 	"MALL_40001": {409, false}, // 秒杀活动未开始/已结束
 	"MALL_40002": {409, false}, // 已抢完
 	"MALL_40003": {409, false}, // 不可重复抢购

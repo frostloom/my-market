@@ -22,6 +22,27 @@ import (
 	"google.golang.org/grpc"
 )
 
+type task3SelectedRocketProducer struct{ fakeProducer }
+
+func (*task3SelectedRocketProducer) TransportVersion() uint32 { return 2 }
+func TestTask3RocketAPIRejectsBeforeReserve(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer rdb.Close()
+	// A warm cache makes a post-reserve transport rejection observable.
+	if _, err := seckill.Warmup(context.Background(), rdb, seckill.Meta{ActivityID: activity, GoodsID: 9113, PriceCent: 100, ItemType: 1, Status: 2, StartAtMs: testNow.Add(-time.Minute).UnixMilli(), EndAtMs: testNow.Add(time.Hour).UnixMilli()}, 2); err != nil {
+		t.Fatal(err)
+	}
+	p := &task3SelectedRocketProducer{}
+	svc := app.NewService(nil, nil, nil, rdb, p, nil, func() time.Time { return testNow })
+	if _, err := svc.Buy(context.Background(), activity, tenant); err == nil {
+		t.Fatal("Task3 rocketmq ingress accepted")
+	}
+	if p.calls != 0 || rdb.Get(context.Background(), seckill.StockKey(activity)).Val() != "2" || rdb.HLen(context.Background(), seckill.PendingKey(activity)).Val() != 0 {
+		t.Fatal("gate ran after Reserve", p.calls)
+	}
+}
+
 var testNow = time.Date(2026, 11, 28, 12, 34, 56, 0, time.UTC)
 
 const tenant = uint64(920001)
@@ -74,6 +95,16 @@ func (s *countingSource) GetTicket(ctx context.Context, v string) (*store.Seckil
 	s.tickets++
 	if s.inner != nil {
 		return s.inner.GetTicket(ctx, v)
+	}
+	return s.ticket, s.err
+}
+func (s *countingSource) GetTicketByBuyer(ctx context.Context, activityID, tenantID uint64) (*store.SeckillOrderRow, error) {
+	s.tickets++
+	if s.inner != nil {
+		return s.inner.GetTicketByBuyer(ctx, activityID, tenantID)
+	}
+	if s.ticket != nil && (s.ticket.ActivityID != activityID || s.ticket.TenantID != tenantID) {
+		return nil, s.err
 	}
 	return s.ticket, s.err
 }

@@ -30,6 +30,80 @@ func message(e seckill.OrderEvent, offset int64) kafka.Message {
 	return kafka.Message{Topic: "seckill.orders", Partition: 0, Offset: offset, Value: b}
 }
 func logger(b io.Writer) *slog.Logger { return slog.New(slog.NewJSONHandler(b, nil)) }
+
+type fix1AuditFetcher struct {
+	scriptedFetcher
+	log     *bytes.Buffer
+	st      *store.Store
+	foreign kafka.Message
+}
+
+func (f *fix1AuditFetcher) CommitMessages(ctx context.Context, msgs ...kafka.Message) error {
+	if len(msgs) == 1 && msgs[0].Offset == f.foreign.Offset {
+		var audit map[string]any
+		if err := json.NewDecoder(strings.NewReader(f.log.String())).Decode(&audit); err != nil {
+			f.t.Fatal("commit before quarantine audit", err)
+		}
+		if audit["category"] != "transport_mismatch" || audit["topic"] != f.foreign.Topic || audit["partition"] != float64(f.foreign.Partition) || audit["offset"] != float64(f.foreign.Offset) || audit["payload"] != string(f.foreign.Value) {
+			f.t.Fatal("incomplete foreign transport audit", audit)
+		}
+		ev, err := store.DecodeOrderEvent(f.foreign.Value)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		ticket, err := f.st.GetTicket(ctx, ev.Voucher)
+		if err != nil || ticket != nil {
+			f.t.Fatal("foreign record persisted before commit", err)
+		}
+	}
+	return f.scriptedFetcher.CommitMessages(ctx, msgs...)
+}
+func TestTask3Fix1KafkaForeignTransportAuditsCommitsAndProgresses(t *testing.T) {
+	s, rdb, _ := storetest.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	id := storetest.SeedActivity(t, s, 3, 0)
+	foreign := event(id, '1')
+	foreign.EventID = "seckill.reservation:" + foreign.Voucher
+	foreign.TransportVersion = 2
+	foreign.PolicyVersion = 1
+	msg := message(foreign, 2)
+	msg.Partition = 7
+	rdb.HSet(ctx, seckill.PendingKey(id), foreign.Voucher, msg.Value)
+	rdb.Set(ctx, seckill.StockKey(id), 2, 0)
+	var logs bytes.Buffer
+	h := consumer.NewHandler(s, rdb, logger(&logs))
+	legacy := event(id, '2')
+	attempts := 0
+	if err := s.DB().Callback().Create().Before("gorm:create").Register("fix1:dependency", func(tx *gorm.DB) {
+		if tx.Statement.Table == "seckill_orders" {
+			attempts++
+			if attempts == 1 {
+				tx.AddError(errors.New("temporary SQL dependency"))
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB().Callback().Create().Remove("fix1:dependency")
+	f := &fix1AuditFetcher{scriptedFetcher: scriptedFetcher{t: t, failCommit: true, cancel: cancel, msgs: []kafka.Message{msg, message(legacy, 3)}}, log: &logs, st: s, foreign: msg}
+	if err := h.Run(ctx, f); !errors.Is(err, context.Canceled) {
+		t.Fatalf("run=%v fetches=%d commits=%v", err, f.fetches, f.commits)
+	}
+	if !reflect.DeepEqual(f.commits, []int64{2, 3}) || !reflect.DeepEqual(f.commitAttempts, []int64{2, 2, 3}) || attempts != 2 {
+		t.Fatalf("foreign pinned/commit skipped/dependency not retried: commits=%v attempts=%v SQL=%d", f.commits, f.commitAttempts, attempts)
+	}
+	if ticket, err := s.GetTicket(context.Background(), legacy.Voucher); err != nil || ticket == nil {
+		t.Fatal("following legacy not persisted", err)
+	}
+	if rdb.HGet(context.Background(), seckill.PendingKey(id), foreign.Voucher).Val() != string(msg.Value) || rdb.Get(context.Background(), seckill.StockKey(id)).Val() != "2" {
+		t.Fatal("foreign audit touched pending/stock")
+	}
+	if h.Stats().Quarantined != 1 || h.Stats().Persisted != 1 {
+		t.Fatal(h.Stats())
+	}
+}
+
 func TestHandleClearsPendingOnlyAfterCommit(t *testing.T) {
 	s, rdb, _ := storetest.New(t)
 	ev := event(storetest.SeedActivity(t, s, 3, 0), '1')
@@ -355,20 +429,32 @@ func TestOutboxPayloadQuarantineAndGuardedDone(t *testing.T) {
 	if len(client.reqs) != 0 || outbox(t, s).Status != 3 || !strings.Contains(log.String(), "outbox_payload") {
 		t.Fatalf("row=%+v log=%s", outbox(t, s), log.String())
 	}
-	// Fresh intent: a concurrent worker marks it done while this RPC fails.
+	// A candidate may complete after Pull but before the worker acquires execution
+	// ownership. Re-read under the row lock and skip it without invoking the RPC.
 	s2, r2, _ := storetest.New(t)
 	ev = event(storetest.SeedActivity(t, s2, 2, 0), '2')
 	if _, err := s2.PersistOrder(ctx, ev); err != nil {
 		t.Fatal(err)
 	}
 	row = outbox(t, s2)
-	client = &fakeOrders{err: errors.New("late failure"), onCreate: func() {
-		if err := s2.MarkOutboxDone(ctx, row.ID); err != nil {
-			t.Fatal(err)
+	marked := false
+	if err := s2.DB().Callback().Query().After("gorm:query").Register("test:completed-after-pull", func(tx *gorm.DB) {
+		if tx.Statement.Table == "seckill_outbox" && !marked && !strings.Contains(tx.Statement.SQL.String(), "FOR UPDATE") {
+			marked = true
+			if err := s2.MarkOutboxDone(ctx, row.ID); err != nil {
+				t.Error(err)
+			}
 		}
-	}}
-	if err := consumer.NewHandler(s2, r2, logger(io.Discard)).ProcessOutbox(ctx, client, time.Now().Add(time.Minute)); !errors.Is(err, store.ErrOutboxState) {
-		t.Fatalf("guard error=%v", err)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer s2.DB().Callback().Query().Remove("test:completed-after-pull")
+	client = &fakeOrders{err: errors.New("must not execute")}
+	if err := consumer.NewHandler(s2, r2, logger(io.Discard)).ProcessOutbox(ctx, client, time.Now().Add(time.Minute)); err != nil {
+		t.Fatalf("completed candidate: %v", err)
+	}
+	if len(client.reqs) != 0 {
+		t.Fatal("completed candidate invoked authority")
 	}
 	if got := outbox(t, s2); got.Status != 2 || got.RetryCount != 0 {
 		t.Fatalf("done reopened: %+v", got)

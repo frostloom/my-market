@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
 	"gorm.io/gorm"
 )
 
@@ -37,7 +38,9 @@ func (s *Store) scanTickets(ctx context.Context, scan *ticketScan, now time.Time
 	if timeout {
 		query = query.Where("status=? AND created_at < ?", SeckillPendingPayment, now.Add(-15*time.Minute))
 	} else {
-		query = query.Where("status IN ?", []int8{SeckillPendingPayment, SeckillPaid})
+		// Fulfilled is still observable: a later authority refund must advance the
+		// ticket to cancelled, without reversing inventory or starving later IDs.
+		query = query.Where("status IN ?", []int8{SeckillPendingPayment, SeckillPaid, SeckillFulfilled})
 	}
 	var rows []SeckillOrderRow
 	if err := query.Order("id ASC").Limit(limit).Find(&rows).Error; err != nil {
@@ -139,6 +142,17 @@ func (s *Store) CloseTimedOutSeckill(ctx context.Context, orders OrderStateClien
 	for _, row := range rows {
 		if err := ctx.Err(); err != nil {
 			return count, errors.Join(result, err)
+		}
+		if err := s.legacyAuthorityPolicy(ctx, row); err != nil {
+			if errors.Is(err, seckill.ErrPolicyNotReady) {
+				// A policy2 ticket belongs to the managed loops; skip it silently
+				// instead of logging a permanent failure every pass.
+				scan.after = row.ID
+				continue
+			}
+			result = errors.Join(result, err)
+			scan.after = row.ID
+			continue
 		}
 		reply, err := authorityState(ctx, orders, row.VoucherNo)
 		var expired bool

@@ -1,6 +1,6 @@
 -- R1-T1: market 商品种子（scripts/seed-goods.sql）。
 --
--- 前置：bash scripts/schema-apply.sh 已执行（market 库 10 张表 + 六品类就绪）；
+-- 前置：bash scripts/schema-apply.sh 已执行（market 库 22 张表 + 六品类就绪）；
 -- **必须先跑 scripts/seed-plans.sql**（billing ai_gateway.plans 套餐）——
 -- goods 301 的 ref_plan_id 按套餐名「月度·标准」解析，套餐缺失则本脚本
 -- 写入 NULL 撞 NOT NULL 报错（依赖显式化，不静默落 0）。
@@ -20,7 +20,7 @@
 --   - 精选 = 运营位聚合、福利 = 秒杀入口，均不直接挂商品；
 --   - recharge/subscription 不属浏览品类，category_id=0（走充值/订阅独立入口）。
 -- 金额单位：分（BIGINT）。图片：占位路径 /img/goods/{id}.png。
--- 文件末尾附自检 SELECT（type=1 ≥32、categories=6、表 10 张等），输出 PASS/FAIL。
+-- 文件末尾附自检 SELECT（type=1 ≥32、categories=6、表 22 张等），输出 PASS/FAIL。
 
 SET NAMES utf8mb4;
 USE `market`;
@@ -118,8 +118,8 @@ SELECT
   (SELECT COUNT(*) FROM categories) AS categories_count;
 
 SELECT
-  CASE WHEN (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'market') = 10 THEN 'PASS' ELSE 'FAIL' END
-    AS chk_tables_10,
+  CASE WHEN (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'market') = 22 THEN 'PASS' ELSE 'FAIL' END
+    AS chk_tables_22,
   (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'market') AS tables_count;
 
 SELECT

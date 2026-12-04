@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -62,14 +63,119 @@ type fixture struct {
 var owned sync.Map // *redis.Client -> fixture
 var schemaName = regexp.MustCompile(`^market_test_[0-9a-f]{32}$`)
 
+// VerificationProject/VerificationOwner are the private-stack ownership marker
+// this fixture requires before it creates any schema. They mirror
+// scripts/r4-verification-bootstrap.sql; a mismatch fails closed.
+const (
+	VerificationProject = "my-market-r4-verify"
+	VerificationOwner   = "task9-020a775-r4-seckill"
+)
+
+// TestAdminOpen is the connector seam used after validation. Tests replace it to
+// prove the boundary refuses before any connection is attempted.
+var TestAdminOpen = func(dsn string) (*sql.DB, error) { return sql.Open("mysql", dsn) }
+
+// ValidateTestDSN is the pure resource boundary: it never connects. It requires
+// an explicit loopback TCP endpoint on a high port (>=20000) whose target is the
+// admin schema (empty DBName) or this fixture's own random market_test_<32hex>.
+// The default 3307 endpoint, the live `market` schema and any remote/named
+// target are refused so a missing/incorrect env can never touch the original
+// instance.
+func ValidateTestDSN(endpoint string) error {
+	if strings.TrimSpace(endpoint) == "" {
+		return errors.New("SECKILL_TEST_MYSQL_DSN is required (no default endpoint)")
+	}
+	cfg, err := mysql.ParseDSN(endpoint)
+	if err != nil {
+		return errors.New("SECKILL_TEST_MYSQL_DSN is not a valid DSN")
+	}
+	if cfg.Net != "tcp" {
+		return errors.New("SECKILL_TEST_MYSQL_DSN must use tcp")
+	}
+	host, portText, err := net.SplitHostPort(cfg.Addr)
+	if err != nil {
+		return errors.New("SECKILL_TEST_MYSQL_DSN must be host:port")
+	}
+	if host != "127.0.0.1" && host != "::1" && host != "localhost" {
+		return errors.New("SECKILL_TEST_MYSQL_DSN must be loopback")
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 20000 || port > 65535 {
+		return errors.New("SECKILL_TEST_MYSQL_DSN must use a high private port (>=20000)")
+	}
+	if cfg.DBName == "market" || cfg.DBName == "ai_gateway" {
+		return errors.New("SECKILL_TEST_MYSQL_DSN must not target a live schema")
+	}
+	if cfg.DBName != "" && !schemaName.MatchString(cfg.DBName) {
+		return errors.New("SECKILL_TEST_MYSQL_DSN DBName must be empty or an owned market_test_<32hex>")
+	}
+	return nil
+}
+
+// CheckTestEndpoint validates the endpoint first (no connection) and only then
+// opens the admin connection, pings it and verifies the private ownership marker
+// BEFORE any schema is created. A bad endpoint therefore never reaches the
+// network, and a reachable but unowned server is refused.
+func CheckTestEndpoint(ctx context.Context, endpoint string, open func(string) (*sql.DB, error)) (*sql.DB, error) {
+	if err := ValidateTestDSN(endpoint); err != nil {
+		return nil, err
+	}
+	cfg, err := mysql.ParseDSN(endpoint)
+	if err != nil {
+		return nil, errors.New("SECKILL_TEST_MYSQL_DSN is not a valid DSN")
+	}
+	cfg.DBName = ""
+	cfg.MultiStatements = true
+	cfg.ParseTime = true
+	cfg.Loc = time.Local
+	cfg.Timeout = 2 * time.Second
+	cfg.ReadTimeout = 5 * time.Second
+	cfg.WriteTimeout = 5 * time.Second
+	if open == nil {
+		open = TestAdminOpen
+	}
+	admin, err := open(cfg.FormatDSN())
+	if err != nil {
+		return nil, err
+	}
+	if err := admin.PingContext(ctx); err != nil {
+		_ = admin.Close()
+		return nil, err
+	}
+	var owner string
+	if err := admin.QueryRowContext(ctx, "SELECT owner FROM ai_gateway.r4_verification_ownership WHERE project=?", VerificationProject).Scan(&owner); err != nil {
+		_ = admin.Close()
+		return nil, errors.New("private verification ownership marker unavailable")
+	}
+	if owner != VerificationOwner {
+		_ = admin.Close()
+		return nil, errors.New("private verification ownership marker mismatch")
+	}
+	return admin, nil
+}
+
 // New provisions a collision-resistant disposable schema and a private Redis server.
-// Only an unreachable MySQL endpoint skips; authentication and all DDL errors fail.
+// It requires an explicit private endpoint (SECKILL_TEST_MYSQL_DSN) and verifies
+// the ownership marker before any connection or DDL. A missing env is skipped
+// without connecting; an invalid/unowned endpoint fails closed.
 func New(t *testing.T) (*store.Store, *redis.Client, func()) {
 	t.Helper()
-	// Task9 private verification override; default fixture behavior is unchanged.
 	endpoint := os.Getenv("SECKILL_TEST_MYSQL_DSN")
-	if endpoint == "" {
-		endpoint = "root:root@tcp(127.0.0.1:3307)/?charset=utf8mb4&parseTime=true"
+	if strings.TrimSpace(endpoint) == "" {
+		t.Skip("SECKILL_TEST_MYSQL_DSN not set: private SQL fixture disabled (no default endpoint)")
+	}
+	if err := ValidateTestDSN(endpoint); err != nil {
+		t.Fatalf("SECKILL_TEST_MYSQL_DSN refused before connecting: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	admin, err := CheckTestEndpoint(ctx, endpoint, TestAdminOpen)
+	cancel()
+	if err != nil {
+		var network *net.OpError
+		if errors.As(err, &network) || errors.Is(err, context.DeadlineExceeded) {
+			t.Skipf("private MySQL unreachable (infrastructure): %v", err)
+		}
+		t.Fatalf("private SQL preflight: %v", err)
 	}
 	cfg, err := mysql.ParseDSN(endpoint)
 	if err != nil {
@@ -82,25 +188,11 @@ func New(t *testing.T) (*store.Store, *redis.Client, func()) {
 	cfg.Timeout = 2 * time.Second
 	cfg.ReadTimeout = 5 * time.Second
 	cfg.WriteTimeout = 5 * time.Second
-	admin, err := sql.Open("mysql", cfg.FormatDSN())
-	if err != nil {
-		t.Fatal(err)
-	}
 	t.Cleanup(func() {
 		if err := admin.Close(); err != nil {
 			t.Errorf("close admin: %v", err)
 		}
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	err = admin.PingContext(ctx)
-	cancel()
-	if err != nil {
-		var network *net.OpError
-		if errors.As(err, &network) || errors.Is(err, context.DeadlineExceeded) {
-			t.Skipf("MySQL unreachable (infrastructure): %v", err)
-		}
-		t.Fatalf("MySQL preflight: %v", err)
-	}
 	mr, err := miniredis.Run()
 	if err != nil {
 		t.Fatalf("start private Redis: %v", err)

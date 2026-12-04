@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"net"
@@ -25,11 +24,21 @@ func run() (code int) {
 	activity := flag.Uint64("activity", 0, "owned activity id")
 	buyers := flag.Int("buyers", 10000, "distinct authenticated buyers")
 	concurrency := flag.Int("concurrency", 10000, "configured concurrent HTTP calls")
+	authConcurrency := flag.Int("auth-warmup-concurrency", defaultAuthWarmupConcurrency, "BFF authentication warmup workers (1..200)")
 	prov := flag.Bool("provision", false, "provision owned private fixtures")
 	check := flag.Bool("verify", false, "verify SQL/Redis before cleanup")
 	report := flag.String("report", "", "raw JSON evidence path")
 	preTCP := flag.Bool("preload", true, "preload one HTTP/1.1 connection per concurrent call")
+	transportPrewarm := flag.Bool("transport-prewarm", false, "opt-in per-buyer HTTP transport health prewarm (requires preload)")
 	flag.Parse()
+	if err := validateTransportPrewarm(*transportPrewarm, *preTCP); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	if err := validateAuthWarmupConcurrency(*authConcurrency); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
 	bffPort := os.Getenv("R4_BFF_PORT")
 	if bffPort == "" {
 		bffPort = "28090"
@@ -49,7 +58,7 @@ func run() (code int) {
 	defer cancel()
 	r, e := r4verify.Open(ctx)
 	if e != nil {
-		fmt.Fprintln(os.Stderr, e)
+		fmt.Fprintln(os.Stderr, "verification resources open failed")
 		return 2
 	}
 	defer func() {
@@ -82,21 +91,41 @@ func run() (code int) {
 	fmt.Printf("provisioned run=%s buyers=%d; tokens stay memory-only\n", f.Run, len(f.Buyers))
 	stage = time.Now()
 	var preparationWarnings []string
-	authCounts, authError := warmAuthMeasured(ctx, *base, f.Buyers)
+	authResult, authError := warmAuthConfigured(ctx, *base, f.Buyers, *authConcurrency)
 	if authError != nil {
 		preparationWarnings = append(preparationWarnings, "auth warmup: "+authError.Error())
 		fmt.Fprintln(os.Stderr, "preparation warning:", authError)
 	}
-	// Never skip the required 10000 POST attempts after a failed prewarm. Each
-	// still presents its real bearer and traverses unchanged production auth.
-	if ctx.Err() != nil {
-		fmt.Fprintln(os.Stderr, "workload context expired before burst")
-		return 2
-	}
 	preparation["auth_warmup"] = float64(time.Since(stage).Microseconds()) / 1000
+	// Auth failure alone still permits real POST attempts; cancellation does
+	// not. Persist its exact warmup evidence before any early return.
+	if handled, exit := reportCancelledPreparation(ctx, *report, *buyers, *concurrency, authResult, preparation, preparationWarnings); handled {
+		return exit
+	}
 	stage = time.Now()
 	var pre chan net.Conn
-	if *preTCP {
+	var warmPool *transportWarmPool
+	var warmStats *transportWarmStats
+	var transportPrepHeap, transportPrepSys uint64
+	var transportPrepGoroutines int
+	if *transportPrewarm {
+		warmPool, e = prepareTransportPool(ctx, *base, len(f.Buyers))
+		if warmPool != nil {
+			defer warmPool.close()
+			stats := warmPool.snapshot()
+			warmStats = &stats
+		}
+		if e != nil {
+			preparationWarnings = append(preparationWarnings, "transport prewarm incomplete or failed")
+			fmt.Fprintln(os.Stderr, "preload warning: transport prewarm incomplete or failed")
+			warmPool = nil // Non-cancelled failure still runs all buyers, with warning.
+		}
+		preparation["transport_prewarm"] = float64(time.Since(stage).Microseconds()) / 1000
+		var prepMemory runtime.MemStats
+		runtime.ReadMemStats(&prepMemory)
+		transportPrepHeap, transportPrepSys = prepMemory.HeapAlloc, prepMemory.Sys
+		transportPrepGoroutines = runtime.NumGoroutine()
+	} else if *preTCP {
 		pre, e = preload(ctx, *base, *concurrency)
 		// Preload failure is evidence, not permission to skip/downgrade the burst.
 		// Closed preloaded sockets fall back to normal bounded dialing below.
@@ -106,53 +135,76 @@ func run() (code int) {
 			pre = nil
 		}
 	}
-	preparation["tcp_preload"] = float64(time.Since(stage).Microseconds()) / 1000
+	if !*transportPrewarm {
+		preparation["tcp_preload"] = float64(time.Since(stage).Microseconds()) / 1000
+	}
+	if warmStats != nil {
+		counts := fmt.Sprintf("transport prewarm configured=%d created=%d ready=%d health_attempts=%d health_errors=%d not_started=%d preparation_dials=%d preparation_connections=%d", warmStats.ConfiguredClients, warmStats.CreatedClients, warmStats.ReadyClients, warmStats.HealthAttempts, warmStats.HealthErrors, warmStats.NotStarted, warmStats.PreparationDials, warmStats.PreparationConnections)
+		fmt.Println(counts)
+		if ctx.Err() != nil {
+			// The existing cancelled report has no measured POST lifecycle. Keep
+			// exact preparation counts in its warnings, not in preparation_ms.
+			preparationWarnings = append(preparationWarnings, counts)
+		}
+	}
+	if ctx.Err() != nil {
+		for len(pre) > 0 {
+			_ = (<-pre).Close()
+		}
+		_, exit := reportCancelledPreparation(ctx, *report, *buyers, *concurrency, authResult, preparation, preparationWarnings)
+		return exit
+	}
 	preloaded := len(pre)
-	out, metrics, duration, spread := burstMeasured(ctx, *base, *activity, f.Buyers, *concurrency, pre)
+	if warmPool != nil {
+		preloaded = warmStats.ReadyClients
+	}
+	var actualBurstStart time.Time
+	onStart := func(at time.Time) { actualBurstStart = at }
+	var out []Outcome
+	var metrics BurstMetrics
+	var duration time.Duration
+	var spread float64
+	if warmPool != nil {
+		out, metrics, duration, spread = burstTransportWarm(ctx, *base, *activity, f.Buyers, *concurrency, warmPool, onStart)
+	} else {
+		out, metrics, duration, spread = burstMeasuredWithStart(ctx, *base, *activity, f.Buyers, *concurrency, pre, onStart)
+		metrics.TransportPrewarm = warmStats
+	}
 	peak, wire := int(metrics.HTTPCallPeak), metrics.WireAttemptPeak
 	rep := summarize(out, *buyers, *concurrency, peak, duration, spread)
 	rep.Metrics = &metrics
-	rep.AuthWarmupCounts = authCounts
 	rep.PreparationWarnings = preparationWarnings
+	rep.applyAuthWarmup(authResult, actualBurstStart)
+	fmt.Printf("AUTH_WARMUP configured=%d attempts=%d not_started=%d errors=%d counts=%v\n", *authConcurrency, authResult.Attempts, authResult.NotStarted, authResult.Errors, authResult.Counts)
+	if rep.AuthWarmupOldestValidationAgeMS != nil {
+		fmt.Printf("AUTH_WARMUP oldest_validation_age_at_burst_start_ms=%.3f (conservative request-start age)\n", *rep.AuthWarmupOldestValidationAgeMS)
+	}
+	for _, warning := range rep.PreparationWarnings {
+		fmt.Fprintln(os.Stderr, "preparation warning:", warning)
+	}
 	rep.Preparation = preparation
 	rep.PreloadedConnections = preloaded
 	rep.WirePeak = wire
 	rep.Environment = environment()
+	rep.Environment["transport_prewarm"] = strconv.FormatBool(*transportPrewarm)
+	if *transportPrewarm {
+		rep.Environment["transport_prewarm_heap_alloc_bytes"] = fmt.Sprint(transportPrepHeap)
+		rep.Environment["transport_prewarm_sys_bytes"] = fmt.Sprint(transportPrepSys)
+		rep.Environment["transport_prewarm_goroutines"] = fmt.Sprint(transportPrepGoroutines)
+	}
 	var memory runtime.MemStats
 	runtime.ReadMemStats(&memory)
 	rep.Environment["go_heap_alloc_bytes"] = fmt.Sprint(memory.HeapAlloc)
 	rep.Environment["go_sys_bytes"] = fmt.Sprint(memory.Sys)
 	rep.Environment["go_goroutines_after_burst"] = fmt.Sprint(runtime.NumGoroutine())
 	rep.DB, e = verify(ctx, r, *activity, out)
-	rep.Pass = rep.HTTPPass && len(preparationWarnings) == 0 && wire == 10000 && e == nil && rep.DB != nil && rep.DB.Pass
+	rep.Pass = rep.overallPass(e)
 	if e != nil {
-		fmt.Fprintln(os.Stderr, "verification failed:", e)
+		fmt.Fprintln(os.Stderr, "verification failed")
 	}
-	var target *os.File = os.Stdout
-	if *report != "" {
-		target, e = os.OpenFile(*report, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if e != nil {
-			fmt.Fprintln(os.Stderr, "report create failed")
-			return 2
-		}
-		defer func() {
-			if err := target.Close(); err != nil {
-				fmt.Fprintln(os.Stderr, "report close failed")
-				code = 2
-			}
-		}()
-	}
-	enc := json.NewEncoder(target)
-	enc.SetIndent("", "  ")
-	if e = enc.Encode(rep); e != nil {
-		fmt.Fprintln(os.Stderr, "report write failed")
+	if err := writeReport(*report, &rep); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		return 2
-	}
-	if *report != "" {
-		if err := target.Sync(); err != nil {
-			fmt.Fprintln(os.Stderr, "report sync failed")
-			return 2
-		}
 	}
 	fmt.Printf("counts=%v configured=%d observed_calls=%d observed_wire=%d preloaded=%d spread_ms=%.3f db=%+v PASS=%v\n", rep.Counts, *concurrency, peak, wire, preloaded, spread, rep.DB, rep.Pass)
 	if !rep.Pass {

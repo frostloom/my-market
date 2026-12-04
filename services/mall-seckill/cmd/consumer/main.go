@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/frostloom/my-market/pkg/controlplane"
+	"github.com/frostloom/my-market/pkg/mallmq"
 	"github.com/frostloom/my-market/services/mall-gen/mallv1"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/consumer"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
@@ -38,6 +39,14 @@ func main() {
 	}
 }
 func run() (result error) {
+	transport, err := seckill.ParseTransport(os.Getenv)
+	if err != nil {
+		return err
+	}
+	managedTasks, err := seckill.ParseManagedTasks(os.Getenv)
+	if err != nil {
+		return err
+	}
 	token := strings.TrimSpace(os.Getenv(controlplane.Env))
 	if token == "" {
 		return errors.New("CONTROL_PLANE_TOKEN is required")
@@ -65,12 +74,32 @@ func run() (result error) {
 	db.SetConnMaxLifetime(5 * time.Minute)
 	rdb := redis.NewClient(&redis.Options{Addr: envOr("REDIS_ADDR", "127.0.0.1:6379"), Password: os.Getenv("REDIS_PASSWORD"), DialTimeout: 2 * time.Second, ReadTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second, MaxRetries: -1, ContextTimeoutEnabled: true})
 	closers = append(closers, rdb.Close)
-	fetcher, err := consumer.NewKafkaFetcher(strings.Split(os.Getenv("KAFKA_BROKERS"), ","), envOr("KAFKA_CONSUMER_GROUP", "seckill-persist"), envOr("SECKILL_TOPIC", "seckill.orders"))
+	var fetcher *consumer.KafkaFetcher
+	var receiver mallmq.Receiver
+	var receivePing func(context.Context) error
+	if transport == "kafka" {
+		fetcher, err = consumer.NewKafkaFetcher(strings.Split(os.Getenv("KAFKA_BROKERS"), ","), envOr("KAFKA_CONSUMER_GROUP", "seckill-persist"), envOr("SECKILL_TOPIC", "seckill.orders"))
+		if err != nil {
+			return err
+		}
+		closers = append(closers, fetcher.Close)
+		receivePing = fetcher.Ping
+	} else {
+		cfg, configErr := seckill.RocketMQConfig(os.Getenv)
+		if configErr != nil {
+			return configErr
+		}
+		receiver, err = mallmq.NewReceiver(cfg)
+		if err != nil {
+			return err
+		}
+		closers = append(closers, receiver.Close)
+		receivePing = func(ctx context.Context) error { return mallmq.QueryRoute(ctx, cfg, seckill.RocketMQTopic) }
+	}
+	producer, err := seckill.NewSelectedProducer(os.Getenv, slog.Default())
 	if err != nil {
 		return err
 	}
-	closers = append(closers, fetcher.Close)
-	producer := seckill.NewKafkaProducer(strings.Split(os.Getenv("KAFKA_BROKERS"), ","), envOr("SECKILL_TOPIC", "seckill.orders"), slog.Default())
 	closers = append(closers, producer.Close)
 	conn, err := dialOrders(envOr("ORDER_ADDR", "127.0.0.1:9112"), token)
 	if err != nil {
@@ -83,7 +112,7 @@ func run() (result error) {
 		}
 		_, err := st.CountUnfinishedOutbox(ctx, store.OutboxCreateOrder)
 		return err
-	}, func(ctx context.Context) error { return rdb.Ping(ctx).Err() }, fetcher.Ping, producer.Ping, func(ctx context.Context) error {
+	}, func(ctx context.Context) error { return rdb.Ping(ctx).Err() }, receivePing, producer.Ping, func(ctx context.Context) error {
 		reply, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{})
 		if err != nil {
 			return err
@@ -96,33 +125,123 @@ func run() (result error) {
 	if err := checkDependencies(ctx, 5*time.Second, checks...); err != nil {
 		return fmt.Errorf("consumer dependency startup check: %w", err)
 	}
+	// Legacy Kafka retains its log audit; RocketMQ isolates raw broker messages in SQL.
+	handler := consumer.NewHandler(st, rdb, slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	// Managed promotion lifecycle (prepare/stop/return) uses this explicit Redis
+	// dependency only. It is injected for both transports so a stop/census can run
+	// from the operator path; the prepare relay below starts only for RocketMQ.
+	st.SetPromotionRedis(rdb)
+	// The managed create-lease worker stays off unless the deployment explicitly
+	// enabled it. Enabling requires RocketMQ, the injected managed Redis and the
+	// complete quote+lease schema layout; a partial layout refuses to start.
+	if err := seckill.ValidateManagedTasksStartup(managedTasks, transport, rdb != nil, func() error {
+		if !managedTasks {
+			return nil
+		}
+		return st.ValidateManagedSchema(ctx)
+	}()); err != nil {
+		return err
+	}
+	if managedTasks {
+		st.SetManagedTasksEnabled(true)
+	}
+	var promotionPublisher mallmq.Publisher
+	if transport == "rocketmq" {
+		if selected, ok := producer.(interface{ MQPublisher() mallmq.Publisher }); ok {
+			promotionPublisher = selected.MQPublisher()
+		}
+	}
+	// The natural promotion-deadline worker is an independent DELAY topic/group.
+	// It stays off unless the managed switch is on, and then it refuses to start
+	// without the read-only receipt layout and a writable DELAY route.
+	var deadlinePublisher mallmq.Publisher
+	var deadlineReceiver mallmq.Receiver
+	deadlineWorker := managedTasks && transport == "rocketmq"
+	if deadlineWorker {
+		if err := st.ValidatePromotionDeadlineSchema(ctx); err != nil {
+			return err
+		}
+		deadlinePublisher, err = seckill.NewPromotionDeadlinePublisher(os.Getenv)
+		if err != nil {
+			return err
+		}
+		closers = append(closers, deadlinePublisher.Close)
+		deadlineReceiver, err = seckill.NewPromotionDeadlineReceiver(os.Getenv)
+		if err != nil {
+			return err
+		}
+		closers = append(closers, deadlineReceiver.Close)
+		cfg, cfgErr := seckill.PromotionDeadlineConfig(os.Getenv)
+		if cfgErr != nil {
+			return cfgErr
+		}
+		if err := mallmq.QueryRoute(ctx, cfg, seckill.PromotionDeadlineTopic); err != nil {
+			return fmt.Errorf("consumer promotion deadline route check: %w", err)
+		}
+		// A past-due wake can arrive on the NORMAL receiver; fetch one delivery at a
+		// time so its three 5s phases never share a 16-message batch lease.
+		handler.SetManagedDeadlineWorker(true)
+	}
+	// The listener opens only after every startup capability (managed schema,
+	// natural-deadline layout and DELAY route) has been proven read-only.
 	ln, err := net.Listen("tcp", envOr("SECKILL_CONSUMER_HTTP_ADDR", ":9115"))
 	if err != nil {
 		return err
 	}
 	defer ln.Close()
-	// Structured quarantine logs are the audit sink; payloads are never silently dropped.
-	handler := consumer.NewHandler(st, rdb, slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	ready := &readiness{}
 	mux := http.NewServeMux()
 	mux.Handle("/healthz", ready)
 	mux.Handle("/status", statusHandler(st, handler, ready))
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
-	errs := make(chan error, 8) // seven workers plus the HTTP server can all exit together
+	errs := make(chan error, workerErrorCapacity(managedTasks, promotionPublisher != nil, deadlineWorker))
 	var wg, httpWG sync.WaitGroup
 	wg.Add(7)
+	if promotionPublisher != nil {
+		wg.Add(1)
+	}
+	if managedTasks {
+		// The three managed loops replace the legacy authority loops for managed
+		// tickets; they run alongside them because legacy tickets keep their path.
+		wg.Add(3)
+	}
+	if deadlineWorker {
+		// Independent DELAY receiver + relay + bounded recovery pass.
+		wg.Add(3)
+	}
 	start := func(work func() error) {
 		go func() { defer wg.Done(); err := work(); ready.ready.Store(false); cancel(); errs <- err }()
 	}
 	ready.ready.Store(true)
 	orders := mallv1.NewOrderServiceClient(conn)
-	start(func() error { return handler.Run(ctx, fetcher) })
+	start(func() error {
+		if transport == "rocketmq" {
+			return handler.RunRocketMQ(ctx, receiver)
+		}
+		return handler.Run(ctx, fetcher)
+	})
 	start(func() error { handler.RunOutboxLoop(ctx, orders, time.Second); return ctx.Err() })
 	start(func() error { handler.RunRestockLoop(ctx, orders, time.Second); return ctx.Err() })
 	start(func() error { handler.RunSyncLoop(ctx, orders, 10*time.Second); return ctx.Err() })
 	start(func() error { handler.RunRepublishLoop(ctx, producer, 30*time.Second); return ctx.Err() })
 	start(func() error { handler.RunTimeoutLoop(ctx, orders, 60*time.Second); return ctx.Err() })
 	start(func() error { handler.RunCompensateLoop(ctx, time.Second); return ctx.Err() })
+	if promotionPublisher != nil {
+		start(func() error { handler.RunPromotionRelayLoop(ctx, promotionPublisher, time.Second); return ctx.Err() })
+	}
+	if managedTasks {
+		start(func() error { handler.RunManagedOutboxLoop(ctx, orders, time.Second); return ctx.Err() })
+		start(func() error { handler.RunManagedSyncLoop(ctx, orders, 10*time.Second); return ctx.Err() })
+		start(func() error { handler.RunManagedTimeoutLoop(ctx, orders, 60*time.Second); return ctx.Err() })
+	}
+	if deadlineWorker {
+		start(func() error { return handler.RunPromotionDeadlineReceiver(ctx, deadlineReceiver) })
+		start(func() error {
+			handler.RunPromotionDeadlineRelayLoop(ctx, deadlinePublisher, promotionPublisher, time.Second)
+			return ctx.Err()
+		})
+		start(func() error { handler.RunPromotionDeadlineRecoveryLoop(ctx, 30*time.Second); return ctx.Err() })
+	}
 	httpWG.Add(1)
 	go func() { defer httpWG.Done(); err := srv.Serve(ln); ready.ready.Store(false); cancel(); errs <- err }()
 	ticker := time.NewTicker(5 * time.Second)
@@ -164,6 +283,24 @@ func run() (result error) {
 		}
 	}
 }
+
+// workerErrorCapacity sizes the shutdown error channel so every sender can
+// deliver without blocking wg.Wait: seven base workers + the optional promotion
+// relay + three managed workers + three deadline workers + the HTTP server.
+func workerErrorCapacity(managedTasks, relay, deadline bool) int {
+	capacity := 7 + 1 // seven base workers + the HTTP server
+	if relay {
+		capacity++
+	}
+	if managedTasks {
+		capacity += 3
+	}
+	if deadline {
+		capacity += 3
+	}
+	return capacity
+}
+
 func unexpectedExit(err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, http.ErrServerClosed) {
 		return nil

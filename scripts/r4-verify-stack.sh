@@ -57,6 +57,6 @@ DC=(docker compose --env-file "$ENVFILE" -p "$PROJECT" -f "$COMPOSE")
 "${DC[@]}" exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot --default-character-set=utf8mb4' < "$ROOT/scripts/seed-plans.sql"
 "${DC[@]}" exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot --default-character-set=utf8mb4' < "$ROOT/scripts/seed-goods.sql"
 "${DC[@]}" exec -T redis redis-cli SET r4:verification:owner "$OWNER"
-"${DC[@]}" exec -T mysql sh -c 'n=$(MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=\"market\""); [ "$n" = 10 ] || exit 1'
+"${DC[@]}" exec -T mysql sh -c 'n=$(MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=\"market\""); [ "$n" = 22 ] || exit 1'
 "${DC[@]}" ps --format json
 printf 'PRIVATE R4 STACK READY\n'
