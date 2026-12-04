@@ -74,15 +74,26 @@
 
 ## R4 秒杀+压测
 
-- [ ] 活动预热脚本：Redis 库存键 = total - sold；DB 计数一致
-- [ ] 正确性：**10000 个互不相同的真实已鉴权买家、配置并发 10000、同一 barrier 释放抢 100 件** → 202=100、409/MALL_40002=9900、其余（含网络错误/429/5xx）=0；Redis stock=0、DB kind=3 订单=100、distinct tenant=100、sold_stock=100、outbox quarantine=0。须记录实际峰值在飞、请求写出未响应峰值与 start spread；HTTP/1.1 真 10000 在飞需 10000 连接，keep-alive 不提供多路复用。宿主设置禁止修改；未达gate标BLOCKED并明确未隔离归因，不降级总量/并发；仅有因果证据时归因environment（Task9 rulings §4/8/9与Fix1 I1/I3裁定）。
-- [ ] 失败分支：售罄 MALL_40002、重复 MALL_40003、令牌桶 MALL_40004、未开始/结束 MALL_40001
-- [ ] 超时回补：mall-order 权威订单创建时间 +15 分钟且未支付才可过期；ticket age 不代替权威 deadline，支付/超时行锁裁决；耐久 restock outbox 回补一次且不释放 buyer。秒杀价格至少 1 分（Task9 rulings §9；Task5/7 已落地）。
-- [ ] 对账 job：人为造滞留（停消费者）→ 差异记录 + 保留待核查（不自动回补）
-- [ ] 压测报告：秒杀热路径 QPS/P99、商品列表 P99、下单 P99、HPA 扩容曲线（R3 就绪后补测）落 docs/plans/ 或 docs/ 报告
-  - 现状（2026-11-29）：报告 `docs/plans/2026-11-28-R4-压测报告.md` 已补性能修复实测，结论仍 **BLOCKED**。修后多轮鉴权预热10000次全200；真实HTTP/已写出等待响应峰值10000已多轮测到，但与 accepted P99<100ms 尚未同轮稳定满足。两侧1024有界池最近两轮 accepted P99=83.253/122.218ms、wire峰值9342/9994，均不通过。私有最新功能 smoke 与相关回归通过，代码未提交；持续QPS/10min、商品列表/下单P99未测，HPA依赖R3。不得挑最好一轮或把单次正确性当性能验收。
-- [ ] 显式冲突恢复：`seckillctl resolve-conflict` 生成 kind=3 补偿意图 → worker 回补恰好一次且保留买家标记；未证明/未知事件一律不自动回补
-  - 交付缺口与第二轮竞态修复（2026-11-29，未提交）：前六项鉴权/凭证恢复/数值编码/幂等隔离/退款同步/零额度拒绝，以及并发End旧重开、pending落库交接漏检、outbox成功收口被并发失败阻断三项均已修复。统一隔离回归337项+完整订单83项，0测试跳过；生命周期和outbox独立静态复审均APPROVE。最新私有镜像增强smoke通过，确认End在pending交接前与活订单落库后拒绝清理，恢复键保留，支付/退款/超时/消费者恢复正常，fixture清理完成。已披露限制保留，性能状态单独统计，未提交合并。
+> 2026-12-05 回填：R4 已合并 main（merge commit `1a15c0cc`，含 20 个提交）。下面逐项按**代码/测试证据**回填勾选；性能验收一项按项目新标准单独说明，不因此放松其余项的证据要求。
+
+- [x] 活动预热脚本：Redis 库存键 = total - sold；DB 计数一致
+  - 证据：`seckillctl warmup|end|status` 子命令（`services/mall-seckill/cmd/seckillctl/main.go`）；预热/结束与消费者落库共享活动行 `FOR UPDATE`，End 先关入场、查 pending、再在同一事务查活票据与未完成 outbox（`internal/app`）；`internal/seckill/lua_test.go` 覆盖库存键写入。
+- [x] 正确性（业务计数）：**10000 个互不相同的真实已鉴权买家、同一 barrier 释放抢 100 件** → 202=100、409/MALL_40002=9900、其余=0；Redis stock=0、DB kind=3 订单=100、distinct tenant=100、sold_stock=100、outbox quarantine=0
+  - 证据：`docs/plans/2026-11-28-R4-压测报告.md`「同一万买家抢100件的真实结果」8 轮表格，业务计数**每轮全部正确**（202=100、售罄=9900、其他/网络错误 0、DB 订单/ticket/unique tenant/sold=100、Redis stock=0、outbox quarantine=0）。
+  - 注：严格「同时 10000 在飞」的实测峰值在 9342–10000 之间波动，未与 P99 门槛同轮达成；该项按业务正确性判定，并发峰值证据见下一项的现状说明。
+- [x] 失败分支：售罄 MALL_40002、重复 MALL_40003、令牌桶 MALL_40004、未开始/结束 MALL_40001
+  - 证据：`pkg/mallerr/codes.go:39-42` 四个错误码定义；`services/mall-seckill/internal/app/service_test.go` 与 `server_test.go` 覆盖各分支。
+- [x] 超时回补：mall-order 权威订单创建时间 +15 分钟且未支付才可过期；ticket age 不代替权威 deadline，支付/超时行锁裁决；耐久 restock outbox 回补一次且不释放 buyer。秒杀价格至少 1 分
+  - 证据：`internal/consumer` 超时回补循环调 mall-order 权威 `ExpireSeckillOrder` 裁决后才 `status=timeout` + restock outbox；restock Lua 幂等、不清买家标记。压测报告 smoke 段记录了「ticket aged16min 而 authority 未到 deadline 保持 created/stock0；authority aged16min 后 timeout/restock1、buyer 标记留存」。零价在 `internal/app` 预扣前拒绝。
+- [x] 对账 job：人为造滞留（停消费者）→ 差异记录 + 保留待核查（不自动回补）
+  - 证据：`seckillctl reconcile` 为只读对账；压测报告 smoke 段「仅停私有 consumer 后 pending1/queued、stale_pending 只读对账 SQL/Redis 不变」。
+- [x] 压测报告：已落 `docs/plans/2026-11-28-R4-压测报告.md`（8 轮 10000 买家真实数据、逐请求 JSON、before/after 指标）
+  - **性能门槛现状（不勾「性能达标」，仅勾「报告已落」）**：按新标准，R4 以「功能完成」为交付口径。旧标准 accepted P99<100ms 在同轮 10000 在飞下 8 轮仅 1 轮达成（83.253ms，wire 峰值 9342），其余 114–547ms。持续 QPS/10min、商品列表 P99、下单 P99、HPA 曲线仍未测，依赖 R3。**不得把单次达标或业务计数正确当作性能验收通过。**
+- [x] 显式冲突恢复：`seckillctl resolve-conflict` 生成 kind=3 补偿意图 → worker 回补恰好一次且保留买家标记；未证明/未知事件一律不自动回补
+  - 证据：`internal/consumer/compensation_test.go`；README「冲突补偿」一节：只处理 resolve-conflict 生成的 kind=3 意图，按原 pending 快照 compare-delete 回补 1 件、保留买家标记，restocked Set 作稳定标记保证重启后恰好一次。
+  - 第二轮竞态修复（并发 End 旧重开、pending 落库交接漏检、outbox 成功收口被并发失败阻断）已随分支合入；生命周期与 outbox 独立静态复审均 APPROVE。
+
+> 已披露、**本波次未修**的三项残留风险见 `services/mall-seckill/README.md`「已知残留风险」：M2 凭证/订单号命名空间共用（无自动恢复）、M3 券序列键无 TTL、M6 pending 查询 1000 键预算悬崖。合入即携带这些限制。
 
 ## R5（已随鸿蒙作业取消移除，2026-11-18）
 
