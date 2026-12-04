@@ -291,3 +291,29 @@ class FailedLoadTest(unittest.TestCase):
         with self.assertRaises(report.ReportError) as ctx:
             report.build(self.root)
         self.assertIn("every request failed", str(ctx.exception).lower())
+
+
+class OutlierTest(unittest.TestCase):
+    """A median hides a group whose runs disagreed. The report must not hide it.
+
+    A range of 1k–50k /s is not a measurement of anything: either the stack was
+    unstable or one run was not comparable. Reporting the median as if it were
+    the group's throughput would be the "pick the best run" failure with extra
+    steps.
+    """
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="bench-outlier-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def test_flags_group_whose_runs_disagree(self):
+        for i, tput in enumerate([1000, 1000, 1000, 1000, 50000], 1):
+            make_run(self.root, i, throughput=tput)
+        with self.assertRaises(report.ReportError) as ctx:
+            report.build(self.root)
+        self.assertIn("spread", str(ctx.exception).lower())
+
+    def test_accepts_a_tight_group(self):
+        for i in range(1, 6):
+            make_run(self.root, i, throughput=1000 + i)
+        report.build(self.root)  # must not raise

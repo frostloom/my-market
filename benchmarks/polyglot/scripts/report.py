@@ -22,6 +22,11 @@ REQUIRED_RUNS = 5
 MIN_WARMUP_SECONDS = 120
 PROFILE_EXTENSIONS = (".pprof", ".jfr", ".prof")
 
+# Five runs of the same system should not differ by more than this. A wider
+# spread means the runs measured different states, and a median over them is
+# not a number anyone should act on.
+MAX_THROUGHPUT_SPREAD = 2.0
+
 
 class ReportError(Exception):
     """The evidence cannot support a conclusion."""
@@ -138,7 +143,9 @@ def build(root):
                 f"{runtime}/{scenario}: {len(members)} run(s); the protocol requires "
                 f"five independent runs"
             )
-        summaries.append(_summarise(runtime, scenario, members))
+        summary = _summarise(runtime, scenario, members)
+        _assert_consistent(runtime, scenario, summary)
+        summaries.append(summary)
 
     return {
         "root": root,
@@ -146,6 +153,23 @@ def build(root):
         "resources": json.loads(next(iter(envelopes))),
         "runs": summaries,
     }
+
+
+def _assert_consistent(runtime, scenario, summary):
+    """A group whose runs disagree is not a measurement, whatever its median.
+
+    Five runs exist so the spread is visible. If throughput varies by more than
+    a factor of two across them, the median describes neither the best run nor
+    a stable system — it is an average of two different things. That has to be
+    investigated, not summarised.
+    """
+    lo, hi = summary["throughput"]["range"]
+    if lo > 0 and hi / lo > MAX_THROUGHPUT_SPREAD:
+        raise ReportError(
+            f"{runtime}/{scenario}: throughput spread is {hi / lo:.1f}x "
+            f"({lo:.0f}–{hi:.0f} /s), above the {MAX_THROUGHPUT_SPREAD}x limit; "
+            "the runs did not measure the same system"
+        )
 
 
 def _summarise(runtime, scenario, members):
