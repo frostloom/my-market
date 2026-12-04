@@ -72,5 +72,22 @@ preconditions did not hold.
 
 ## Prerequisites not yet installed here
 
-Task 4 needs Java 21 (this machine has 17) and a Gradle wrapper; Task 5 needs
-`k6` and `ghz`. Tasks 2–3 (contract and Go adapter) do not.
+Task 5 needs `k6` and `ghz`. Tasks 2–4 do not.
+
+The Java adapter targets Java 21 (virtual threads). Any JDK can run the Gradle
+wrapper — `settings.gradle.kts` registers the foojay toolchain resolver, so a 21
+toolchain is downloaded on first build if the machine has none. Here that means
+`JAVA_HOME=/opt/homebrew/opt/openjdk@17 ./gradlew :java:test`, because the
+installed JDK 27 is too new for Gradle 8.10.2 to launch.
+
+The Java integration tests skip unless the benchmark stack is reachable:
+
+```bash
+BENCH_REDIS_ADDR=127.0.0.1:16379 \
+BENCH_MYSQL_JDBC_URL="jdbc:mysql://127.0.0.1:13306/?user=root&password=..." \
+  ./gradlew :java:test
+```
+
+`BENCH_MYSQL_JDBC_URL` is separate from the Go side's `BENCH_MYSQL_DSN` because
+a JDBC URL is a different grammar; one string cannot honestly serve both.
+

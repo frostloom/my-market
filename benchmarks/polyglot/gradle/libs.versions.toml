@@ -1,0 +1,28 @@
+# Pinned versions for the Java adapter. The benchmark is a fixed experiment, so
+# these do not follow the product's Java dependencies.
+[versions]
+grpc = "1.68.1"
+# 3.25.5 is what grpc 1.68.1 and proto-google-common-protos 2.41.0 are built
+# against. protoc must match the runtime exactly: a 4.x runtime has no
+# GeneratedMessageV3, which their generated code still extends.
+protobuf = "3.25.5"
+junit = "5.11.3"
+lettuce = "6.5.0.RELEASE"
+mysql = "9.1.0"
+kafka = "3.9.0"
+logback = "1.5.12"
+
+[libraries]
+grpc-netty-shaded = { module = "io.grpc:grpc-netty-shaded", version.ref = "grpc" }
+grpc-stub = { module = "io.grpc:grpc-stub", version.ref = "grpc" }
+grpc-protobuf = { module = "io.grpc:grpc-protobuf", version.ref = "grpc" }
+grpc-services = { module = "io.grpc:grpc-services", version.ref = "grpc" }
+protobuf-java = { module = "com.google.protobuf:protobuf-java", version.ref = "protobuf" }
+lettuce = { module = "io.lettuce:lettuce-core", version.ref = "lettuce" }
+mysql = { module = "com.mysql:mysql-connector-j", version.ref = "mysql" }
+kafka = { module = "org.apache.kafka:kafka-clients", version.ref = "kafka" }
+logback = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
+# grpc-java's generated stubs carry @javax.annotation.Generated, which left the
+# JDK after 8. Compile-only: it is an annotation, not runtime behaviour.
+javax-annotation = { module = "javax.annotation:javax.annotation-api", version = "1.3.2" }

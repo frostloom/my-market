@@ -15,6 +15,13 @@ package bench.v1;
 
 option go_package = "github.com/frostloom/my-market/benchmarks/polyglot/gen;benchv1";
 
+// Java generation options. They change only how the Java adapter's sources are
+// laid out (one file per message instead of a single outer class); the Go
+// output and the wire format are unaffected.
+option java_package = "bench.v1";
+option java_multiple_files = true;
+option java_outer_classname = "BenchmarkProto";
+
 // ReserveCode mirrors the product seckill codes so a result is comparable with
 // the R4 baseline. Values are explicit and must never be renumbered.
 enum ReserveCode {

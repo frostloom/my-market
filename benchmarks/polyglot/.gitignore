@@ -1,0 +1,6 @@
+# Gradle's own working directories and every module's build output. The wrapper
+# jar and gradle-wrapper.properties ARE committed so the benchmark builds with
+# no system Gradle install; everything else here is regenerable.
+.gradle/
+build/
+*/build/
