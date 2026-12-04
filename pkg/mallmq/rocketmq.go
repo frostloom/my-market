@@ -209,6 +209,14 @@ func (r *receiver) Receive(ctx context.Context, max int32, invisible time.Durati
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		// The server can observe the stream cancellation before the caller's local
+		// timer flips ctx.Err(), surfacing as CANCEL/RST_STREAM. Once the caller's
+		// deadline has elapsed, that is the caller's deadline, not a transport fault
+		// — report it as such instead of leaking a raw gRPC error. Checked against
+		// wall clock so the mapping does not depend on which side noticed first.
+		if dl, ok := ctx.Deadline(); ok && !time.Now().Before(dl) {
+			return nil, context.DeadlineExceeded
+		}
 		if callCtx.Err() != nil {
 			// The long-poll window expired while the caller is still live: this is a
 			// normal empty poll, not an error (otherwise every empty cycle logs and
