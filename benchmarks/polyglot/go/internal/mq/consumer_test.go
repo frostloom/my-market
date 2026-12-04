@@ -216,6 +216,45 @@ func TestConsumerSurvivesConcurrentRedelivery(t *testing.T) {
 	}
 }
 
+// TestConsumerTrustsAlreadyApplied proves the consumer does not double-apply
+// when the store reports an event committed, which is what makes the ACK-failure
+// redelivery safe. If it applied anyway, the effect would run twice.
+func TestConsumerTrustsAlreadyApplied(t *testing.T) {
+	broker := &fakeBroker{pending: []*benchv1.Envelope{envelope("e1")}}
+	store := &memStore{applied: map[string]bool{"e1": true}}
+	c := mq.NewConsumer(broker, store)
+	if err := c.RunOnce(context.Background()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if got := store.appliedCount("e1"); got != 0 {
+		t.Fatalf("applied an already-committed event %d times", got)
+	}
+	if len(broker.acked) != 1 {
+		t.Fatalf("did not ACK the already-committed event")
+	}
+}
+
+// TestConsumerDoesNotAckWhenAlreadyAppliedErrors proves a store read failure
+// leaves the message unACKed: the consumer cannot know whether to apply.
+func TestConsumerDoesNotAckWhenAlreadyAppliedErrors(t *testing.T) {
+	broker := &fakeBroker{pending: []*benchv1.Envelope{envelope("e1")}}
+	c := mq.NewConsumer(broker, errStore{})
+	if err := c.RunOnce(context.Background()); err == nil {
+		t.Fatal("RunOnce hid the store read failure")
+	}
+	if len(broker.acked) != 0 {
+		t.Fatalf("ACKed after an unreadable store: %v", broker.acked)
+	}
+}
+
+type errStore struct{}
+
+func (errStore) AlreadyApplied(context.Context, string) (bool, error) {
+	return false, errors.New("store unavailable")
+}
+
+func (errStore) Apply(context.Context, *benchv1.Envelope) error { return nil }
+
 // failingStore is a store whose effect always fails and which never records
 // anything, so AlreadyApplied stays false.
 type failingStore struct{}
