@@ -39,7 +39,8 @@
         "docs/evidence/r4-freeze/freeze-r4-tests.log"
       ],
       "unverified": [
-        "scope: tools/freeze-r4 only; not the R4 business gate"
+        "scope: tools/freeze-r4 only; not the R4 business gate",
+        "re-run at the re-freeze SHA"
       ]
     },
     {
@@ -50,7 +51,8 @@
         "docs/evidence/r4-freeze/stack-boot.log"
       ],
       "unverified": [
-        "single host, single arch; 12 containers healthy; no production TLS/HA"
+        "single host, single arch; 12 containers healthy; no production TLS/HA",
+        "stack evidence from the 642d3125 run, not re-executed: product trees, go.mod, go.sum and Dockerfile inputs are byte-identical at the re-freeze SHA, and the running containers use the same 642d3125-freeze images"
       ]
     },
     {
@@ -127,7 +129,8 @@
         "docs/evidence/r4-freeze/build.log"
       ],
       "unverified": [
-        "build only; no runtime behaviour"
+        "build only; no runtime behaviour",
+        "re-run at the re-freeze SHA; product trees identical to 642d3125"
       ]
     },
     {
@@ -138,7 +141,8 @@
         "docs/evidence/r4-freeze/verify-platform-plans.log"
       ],
       "unverified": [
-        "document/schema structure only; no business proof"
+        "document/schema structure only; no business proof",
+        "re-run at the re-freeze SHA"
       ]
     }
   ],
