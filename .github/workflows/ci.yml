@@ -196,5 +196,10 @@ jobs:
         run: go test ./tools/buildcheck -count=1 -v
       - name: configure gradle
         run: ./gradlew projects
+      # Plan 2 起 Java 模块有了真实测试（身份映射、ArchUnit 边界、健康面）。
+      # `projects` 只证明构建脚本能解析；不跑 test 的 CI 会在所有 Java 测试
+      # 都红的时候保持绿。
+      - name: test
+        run: ./gradlew test --console=plain
       - name: verify platform plan documents
         run: make verify-platform-plans
