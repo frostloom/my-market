@@ -176,3 +176,25 @@ jobs:
           cache-dependency-path: services/gateway/web/package-lock.json
       - name: verify
         run: npm ci && npm run verify
+
+  # Java/前端 polyglot 根工程：只验证构建可复现，不跑业务测试（Plan 2 起才有业务）。
+  # 工具版本由 gradle/libs.versions.toml 与 wrapper properties 固定，
+  # tools/buildcheck 断言没有 latest/范围/动态版本。
+  polyglot-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: verify build is reproducible
+        run: go test ./tools/buildcheck -count=1 -v
+      - name: configure gradle
+        run: ./gradlew projects
+      - name: verify platform plan documents
+        run: make verify-platform-plans

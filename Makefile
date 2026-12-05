@@ -57,3 +57,18 @@ verify-platform-plans:
 	python3 -m unittest tools.verify.tests.test_post_r4_plan_materializer -v
 	python3 -m unittest tools.verify.tests.test_platform_plan_docs -v
 	python3 tools/verify/platform_plan_docs.py "docs/superpowers/plans/2026-12-01-R4前设计与验收准备.md" "docs/architecture/migrations/R4-rocketmq-merge-gate.md" "docs/architecture/migrations/r4-freeze-manifest.schema.json" "docs/architecture/migrations/existing-assets-preservation.md" "docs/architecture/migrations/path-move-checklist.md" "docs/specs/identity-workspace-model.md" "docs/specs/commerce-aggregate-model.md" "docs/specs/state-machines.md" "docs/specs/authorization-matrix.md" "docs/contracts/README.md" "docs/contracts/principal-context.proto.txt" "docs/contracts/commerce-boundaries.proto.txt" "docs/contracts/async-envelope.schema.json" "docs/contracts/bindings.kafka.yaml.example" "docs/contracts/bindings.rocketmq.yaml.example" "analytics/contracts/event-catalog.yaml" "analytics/semantics/metrics/v1.yaml" "analytics/semantics/dimensions/v1.yaml" "analytics/semantics/attribution/v1.yaml" "analytics/quality/rules.yaml" "docs/architecture/build/java-build-standard.md" "docs/architecture/build/frontend-workspace-standard.md" "docs/architecture/build/kustomize-standard.md" "docs/architecture/testing/test-pyramid.md" "docs/architecture/planning/post-r4-plan-template.md" "docs/architecture/planning/review-focus-ownership.schema.json"
+
+# --- Java / 前端 polyglot 根工程 -------------------------------------------
+# 工具版本固定在 gradle/libs.versions.toml 与 gradle-wrapper.properties；
+# buildcheck 断言没有 latest、版本范围或动态解析。
+
+.PHONY: build-check
+build-check:
+	go test ./tools/buildcheck -count=1 -v
+
+.PHONY: gradle-projects
+gradle-projects:
+	./gradlew projects
+
+.PHONY: polyglot-verify
+polyglot-verify: build-check gradle-projects

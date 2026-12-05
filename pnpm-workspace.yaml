@@ -1,0 +1,7 @@
+# pnpm Workspace：两个前端应用共享同一份依赖解析。
+#
+# 应用目录尚未创建时，packages 为空匹配是合法的——`pnpm -r` 会以零个包成功
+# 退出，不会让 CI 因为"还没有前端"而红。
+packages:
+  - "apps/customer-web"
+  - "apps/operations-web"
