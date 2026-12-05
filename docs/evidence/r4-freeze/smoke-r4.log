@@ -1,0 +1,109 @@
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'redis']
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+registered owned buyer a user 1 tenant 1208001
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+registered owned buyer b user 2 tenant 1208002
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+registered owned buyer c user 3 tenant 1208003
+POST /orders 400 {"code": "MALL_10005", "error": "幂等键使用了内部保留命名空间", "retryable": false}
+POST /orders 400 {"code": "MALL_10005", "error": "幂等键使用了内部保留命名空间", "retryable": false}
+POST /orders 400 {"code": "MALL_10005", "error": "幂等键使用了内部保留命名空间", "retryable": false}
+POST /orders 400 {"code": "MALL_10005", "error": "幂等键使用了内部保留命名空间", "retryable": false}
+ordinary orders reject reserved seckill idempotency prefix
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+owned activity smoke 45
+time="2026-12-05T02:32:38+08:00" level=warning msg="Found orphan containers (my-market-r4-verify-rmq-promotion-init-1, my-market-r4-verify-rmq-order-init-1, my-market-r4-verify-rmq-seckill-init-1, my-market-r4-verify-rmq-init-1, my-market-r4-verify-rmq-proxy-1, my-market-r4-verify-rmq-broker-1, my-market-r4-verify-rmq-namesrv-1) for this project. If you removed or renamed this service in your compose file, you can run this command with the --remove-orphans flag to clean it up."
+ Container my-market-r4-verify-seckillctl-run-61c40cc2c00d Creating 
+ Container my-market-r4-verify-seckillctl-run-61c40cc2c00d Created 
+PRIVATE_COMMAND_EXIT=0 operation=['run', '--rm', '--no-deps']
+seckillctl ('warmup', '-activity=45') exit 0 {"activity_id": 45, "created": true}
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+owned activity future 46
+time="2026-12-05T02:32:38+08:00" level=warning msg="Found orphan containers (my-market-r4-verify-rmq-promotion-init-1, my-market-r4-verify-rmq-order-init-1, my-market-r4-verify-rmq-seckill-init-1, my-market-r4-verify-rmq-init-1, my-market-r4-verify-rmq-proxy-1, my-market-r4-verify-rmq-broker-1, my-market-r4-verify-rmq-namesrv-1) for this project. If you removed or renamed this service in your compose file, you can run this command with the --remove-orphans flag to clean it up."
+ Container my-market-r4-verify-seckillctl-run-04c3b7539310 Creating 
+ Container my-market-r4-verify-seckillctl-run-04c3b7539310 Created 
+PRIVATE_COMMAND_EXIT=0 operation=['run', '--rm', '--no-deps']
+seckillctl ('warmup', '-activity=46') exit 0 {"activity_id": 46, "created": true}
+GET /seckill/activities 200 {"items": [{"end_at": "2026-12-04T20:32:38Z", "goods": {"id": 113, "type": "general", "name": "重磅纯棉圆领 T 恤", "subtitle": "260g 面料 | 不透不变形", "price_cent": 6900, "orig_price_cent": 9900, "image_url": "/img/goods/113.png", "stock": 800, "on_sale": true, "category_id": 3, "sale_mode": "ordinary", "active_promotion_id": 0, "sale_mode_version": 0, "effective_price_cent": 6900, "promotion_deadline_ms": 0}, "id": 45, "remain": 2, "seckill_price_cent": 100, "start_at": "2026-12-04T18:31:38Z", "status": "ongoing"}, {"end_at": "2026-12-04T21:32:38Z", "goods": {"id": 113, "type": "general", "name": "重磅纯棉圆领 T 恤", "subtitle": "260g 面料 | 不透不变形", "price_cent": 6900, "orig_price_cent": 9900, "image_url": "/img/goods/113.png", "stock": 800, "on_sale": true, "category_id": 3, "sale_mode": "ordinary", "active_promotion_id": 0, "sale_mode_version": 0, "effective_price_cent": 6900, "promotion_deadline_ms": 0}, "id": 46, "remain": 5, "seckill_price_cent": 100, "start_at": "2026-12-04T19:32:38Z", "status": "upcoming"}]}
+POST /seckill/45/buy 401 {"code": "MALL_10001", "error": "未登录或会话无效", "retryable": false}
+POST /seckill/not-an-id/buy 400 {"code": "MALL_10005", "error": "活动号须为正整数", "retryable": false}
+time="2026-12-05T02:32:39+08:00" level=warning msg="Found orphan containers (my-market-r4-verify-rmq-promotion-init-1, my-market-r4-verify-rmq-order-init-1, my-market-r4-verify-rmq-seckill-init-1, my-market-r4-verify-rmq-init-1, my-market-r4-verify-rmq-proxy-1, my-market-r4-verify-rmq-broker-1, my-market-r4-verify-rmq-namesrv-1) for this project. If you removed or renamed this service in your compose file, you can run this command with the --remove-orphans flag to clean it up."
+ Container my-market-r4-verify-seckillctl-run-53d5c7dd8aef Creating 
+ Container my-market-r4-verify-seckillctl-run-53d5c7dd8aef Created 
+PRIVATE_COMMAND_EXIT=0 operation=['run', '--rm', '--no-deps']
+seckillctl ('reconcile',) exit 0 []
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'redis']
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+time="2026-12-05T02:32:40+08:00" level=warning msg="Found orphan containers (my-market-r4-verify-rmq-promotion-init-1, my-market-r4-verify-rmq-order-init-1, my-market-r4-verify-rmq-seckill-init-1, my-market-r4-verify-rmq-init-1, my-market-r4-verify-rmq-proxy-1, my-market-r4-verify-rmq-broker-1, my-market-r4-verify-rmq-namesrv-1) for this project. If you removed or renamed this service in your compose file, you can run this command with the --remove-orphans flag to clean it up."
+ Container my-market-r4-verify-seckillctl-run-5aed9bf205b8 Creating 
+ Container my-market-r4-verify-seckillctl-run-5aed9bf205b8 Created 
+PRIVATE_COMMAND_EXIT=0 operation=['run', '--rm', '--no-deps']
+seckillctl ('end', '-activity=45') exit 0 {"activity_id": 45, "ended": true}
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'redis']
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'redis']
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+time="2026-12-05T02:32:41+08:00" level=warning msg="Found orphan containers (my-market-r4-verify-rmq-promotion-init-1, my-market-r4-verify-rmq-order-init-1, my-market-r4-verify-rmq-seckill-init-1, my-market-r4-verify-rmq-init-1, my-market-r4-verify-rmq-proxy-1, my-market-r4-verify-rmq-broker-1, my-market-r4-verify-rmq-namesrv-1) for this project. If you removed or renamed this service in your compose file, you can run this command with the --remove-orphans flag to clean it up."
+ Container my-market-r4-verify-seckillctl-run-598b4cf55a4c Creating 
+ Container my-market-r4-verify-seckillctl-run-598b4cf55a4c Created 
+PRIVATE_COMMAND_EXIT=0 operation=['run', '--rm', '--no-deps']
+seckillctl ('end', '-activity=46') exit 0 {"activity_id": 46, "ended": true}
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'redis']
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'redis']
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'redis']
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'redis']
+owned smoke fixtures cleaned
+Traceback (most recent call last):
+  File "/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/scripts/r4_smoke.py", line 147, in <module>
+    if __name__=='__main__':main()
+  File "/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/scripts/r4_smoke.py", line 28, in main
+    va=p.http('POST',f'/seckill/{smoke}/buy',a,expected=202)['voucher']
+  File "/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/scripts/r4_verify_common.py", line 51, in http
+    if status!=expected or (code is not None and b.get('code')!=code):raise RuntimeError('HTTP '+path+' got '+str(status)+' '+str({k:v for k,v in b.items() if k not in ('token','session_token')}))
+RuntimeError: HTTP /seckill/45/buy got 409 {'code': 'MALL_40001', 'error': '秒杀活动未开始或已结束', 'retryable': False}

@@ -10,6 +10,10 @@
 logs/
 *.log
 
+# R4 冻结证据例外：manifest 的 evidence_paths 必须指向入库的真实输出，
+# 否则那些路径就是虚构证据。这些日志已确认不含凭据/DSN/token。
+!docs/evidence/r4-freeze/*.log
+
 # 系统文件
 .DS_Store
 

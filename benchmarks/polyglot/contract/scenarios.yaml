@@ -1,0 +1,59 @@
+# The four benchmark scenarios. Each one states what must be true BEFORE any
+# number from it may be reported, and the single metric that scenario exists to
+# measure. A run that fails its correctness preconditions is discarded, never
+# averaged in — that rule is enforced again in scripts/report.py.
+#
+# Both the Go and Java adapter must pass the same preconditions and report the
+# same metric name; the comparison is only fair if the definition is identical.
+
+scenarios:
+  - name: lua_admission
+    description: >
+      Redis Lua reservation under contention. Exercises the shared reserve.lua:
+      one buyer wins, every other buyer sees sold_out or duplicate, and the
+      stock counter never goes negative.
+    correctness:
+      - exactly one RESERVE_OK per activity when stock is 1
+      - every loser gets SOLD_OUT or DUPLICATE, never a second OK
+      - redis stock key equals remaining units after the burst
+      - replaying the same request_id returns the original voucher with replayed=true
+      - no voucher is minted twice for the same (activity, tenant)
+    throughput_metric: reservations_per_second
+    latency_metric: reserve_p99_ms
+
+  - name: order_query
+    description: >
+      Point read of one order by order number, tenant-scoped. Measures the query
+      path without any write, so cache and index behaviour dominate.
+    correctness:
+      - the returned order_no and tenant_id match the seeded row
+      - a query with a different tenant_id returns not-found, not another tenant's row
+      - amount_cent and status match the seeded row exactly
+      - repeated queries are byte-identical (no mutation on read)
+    throughput_metric: queries_per_second
+    latency_metric: get_order_p99_ms
+
+  - name: mq_consume
+    description: >
+      Consume from RocketMQ and apply one idempotent effect per event. Measures
+      consumer throughput including the commit, under redelivery.
+    correctness:
+      - each event_id produces exactly one effect even when delivered twice
+      - an ACK failure causes redelivery, and the redelivery is still one effect
+      - no message is ACKed before its effect is committed
+      - consumer lag returns to zero within the drain window
+    throughput_metric: events_per_second
+    latency_metric: consume_p99_ms
+
+  - name: stream
+    description: >
+      Server-streaming probe with a deliberately slow client. Measures how the
+      runtime behaves when the producer outruns the consumer and when the client
+      cancels mid-stream.
+    correctness:
+      - the client receives exactly the requested number of frames when it reads fast
+      - a slow client back-pressures rather than dropping frames
+      - cancelling mid-stream stops the server promptly with no goroutine or thread leak
+      - frames arrive in order with no gaps
+    throughput_metric: chunks_per_second
+    latency_metric: first_chunk_ms

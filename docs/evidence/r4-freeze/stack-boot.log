@@ -1,0 +1,440 @@
+ Image my-market-r4-verify/seckillctl:642d3125-freeze Building 
+ Image my-market-r4-verify/mall-seckill:642d3125-freeze Building 
+ Image my-market-r4-verify/mall-bff:642d3125-freeze Building 
+ Image my-market-r4-verify/mall-goods:642d3125-freeze Building 
+ Image my-market-r4-verify/mall-seckill-consumer:642d3125-freeze Building 
+ Image my-market-r4-verify/billing:642d3125-freeze Building 
+ Image my-market-r4-verify/gateway:642d3125-freeze Building 
+ Image my-market-r4-verify/mall-order:642d3125-freeze Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 5.18kB done
+#1 DONE 0.0s
+
+#2 [gateway internal] load build definition from go-service.Dockerfile
+#2 transferring dockerfile: 2.24kB done
+#2 DONE 0.0s
+
+#3 [mall-order internal] load build definition from mall-service.Dockerfile
+#3 transferring dockerfile: 2.69kB done
+#3 DONE 0.0s
+
+#4 [billing internal] load metadata for docker.m.daocloud.io/library/alpine:3.20
+#4 DONE 0.0s
+
+#5 [seckillctl internal] load metadata for docker.m.daocloud.io/library/golang:1.26-alpine
+#5 DONE 0.2s
+
+#6 [gateway internal] load .dockerignore
+#6 transferring context: 465B done
+#6 DONE 0.0s
+
+#7 [mall-seckill-consumer build 1/8] FROM docker.m.daocloud.io/library/golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab
+#7 resolve docker.m.daocloud.io/library/golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab done
+#7 DONE 0.0s
+
+#8 [mall-order stage-1 1/3] FROM docker.m.daocloud.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+#8 resolve docker.m.daocloud.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc done
+#8 DONE 0.0s
+
+#9 [mall-order internal] load build context
+#9 transferring context: 49.59kB 0.0s done
+#9 DONE 0.0s
+
+#10 [billing build 6/8] COPY proto ./proto
+#10 CACHED
+
+#11 [billing build 8/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app ./services/billing/cmd/billing
+#11 CACHED
+
+#12 [billing stage-1 2/3] COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+#12 CACHED
+
+#13 [billing build 4/8] RUN go mod download
+#13 CACHED
+
+#14 [billing build 7/8] COPY services ./services
+#14 CACHED
+
+#15 [billing build 5/8] COPY pkg ./pkg
+#15 CACHED
+
+#16 [billing stage-1 3/3] COPY --from=build /out/app /usr/local/bin/app
+#16 CACHED
+
+#17 [gateway build 4/8] RUN go mod download
+#17 CACHED
+
+#18 [gateway build 7/8] COPY services ./services
+#18 CACHED
+
+#19 [gateway stage-1 2/3] COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+#19 CACHED
+
+#20 [gateway build 8/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app ./services/gateway/cmd/gateway
+#20 CACHED
+
+#21 [gateway build 6/8] COPY proto ./proto
+#21 CACHED
+
+#22 [gateway build 5/8] COPY pkg ./pkg
+#22 CACHED
+
+#23 [gateway stage-1 3/3] COPY --from=build /out/app /usr/local/bin/app
+#23 CACHED
+
+#24 [mall-goods build 8/8] RUN TARGET="./services/mall-goods"; [ -n "" ] && TARGET="$TARGET/cmd/"; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app "$TARGET"
+#24 CACHED
+
+#25 [mall-goods build 5/8] COPY pkg ./pkg
+#25 CACHED
+
+#26 [mall-goods stage-1 2/3] COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+#26 CACHED
+
+#27 [mall-goods build 4/8] RUN go mod download
+#27 CACHED
+
+#28 [mall-goods build 6/8] COPY proto ./proto
+#28 CACHED
+
+#29 [mall-goods build 7/8] COPY services ./services
+#29 CACHED
+
+#30 [mall-bff build 8/8] RUN TARGET="./services/mall-bff"; [ -n "" ] && TARGET="$TARGET/cmd/"; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app "$TARGET"
+#30 CACHED
+
+#31 [mall-bff build 4/8] RUN go mod download
+#31 CACHED
+
+#32 [mall-bff build 7/8] COPY services ./services
+#32 CACHED
+
+#33 [mall-bff build 6/8] COPY proto ./proto
+#33 CACHED
+
+#34 [mall-bff stage-1 2/3] COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+#34 CACHED
+
+#35 [mall-bff build 5/8] COPY pkg ./pkg
+#35 CACHED
+
+#36 [mall-goods stage-1 3/3] COPY --from=build /out/app /usr/local/bin/app
+#36 CACHED
+
+#37 [mall-bff stage-1 3/3] COPY --from=build /out/app /usr/local/bin/app
+#37 CACHED
+
+#38 [mall-order build 6/8] COPY proto ./proto
+#38 CACHED
+
+#39 [mall-order build 8/8] RUN TARGET="./services/mall-order"; [ -n "" ] && TARGET="$TARGET/cmd/"; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app "$TARGET"
+#39 CACHED
+
+#40 [mall-order build 4/8] RUN go mod download
+#40 CACHED
+
+#41 [mall-order stage-1 2/3] COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+#41 CACHED
+
+#42 [mall-order build 5/8] COPY pkg ./pkg
+#42 CACHED
+
+#43 [mall-order build 7/8] COPY services ./services
+#43 CACHED
+
+#44 [seckillctl stage-1 2/3] COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+#44 CACHED
+
+#45 [seckillctl build 5/8] COPY pkg ./pkg
+#45 CACHED
+
+#46 [seckillctl build 7/8] COPY services ./services
+#46 CACHED
+
+#47 [seckillctl build 6/8] COPY proto ./proto
+#47 CACHED
+
+#48 [seckillctl build 8/8] RUN TARGET="./services/mall-seckill"; [ -n "seckillctl" ] && TARGET="$TARGET/cmd/seckillctl"; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app "$TARGET"
+#48 CACHED
+
+#49 [seckillctl build 4/8] RUN go mod download
+#49 CACHED
+
+#50 [mall-order stage-1 3/3] COPY --from=build /out/app /usr/local/bin/app
+#50 CACHED
+
+#51 [mall-seckill-consumer build 8/8] RUN TARGET="./services/mall-seckill"; [ -n "consumer" ] && TARGET="$TARGET/cmd/consumer"; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app "$TARGET"
+#51 CACHED
+
+#52 [mall-seckill-consumer build 4/8] RUN go mod download
+#52 CACHED
+
+#53 [mall-seckill-consumer stage-1 2/3] COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+#53 CACHED
+
+#54 [mall-seckill-consumer build 5/8] COPY pkg ./pkg
+#54 CACHED
+
+#55 [mall-seckill-consumer build 6/8] COPY proto ./proto
+#55 CACHED
+
+#56 [mall-seckill-consumer build 7/8] COPY services ./services
+#56 CACHED
+
+#57 [seckillctl stage-1 3/3] COPY --from=build /out/app /usr/local/bin/app
+#57 CACHED
+
+#58 [mall-seckill-consumer stage-1 3/3] COPY --from=build /out/app /usr/local/bin/app
+#58 CACHED
+
+#59 [mall-seckill build 2/8] WORKDIR /src
+#59 CACHED
+
+#60 [mall-seckill build 8/8] RUN TARGET="./services/mall-seckill"; [ -n "" ] && TARGET="$TARGET/cmd/"; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app "$TARGET"
+#60 CACHED
+
+#61 [mall-seckill build 7/8] COPY services ./services
+#61 CACHED
+
+#62 [mall-seckill build 3/8] COPY go.mod go.sum ./
+#62 CACHED
+
+#63 [mall-seckill build 4/8] RUN go mod download
+#63 CACHED
+
+#64 [mall-seckill stage-1 2/3] COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+#64 CACHED
+
+#65 [mall-seckill build 5/8] COPY pkg ./pkg
+#65 CACHED
+
+#66 [mall-seckill build 6/8] COPY proto ./proto
+#66 CACHED
+
+#67 [mall-seckill stage-1 3/3] COPY --from=build /out/app /usr/local/bin/app
+#67 CACHED
+
+#68 [billing] exporting to image
+#68 exporting layers done
+#68 exporting manifest sha256:e10d52fe4071892fd9181b090c4f61ade3bd3bc71b5ba02f1107fb86914806b0 done
+#68 exporting config sha256:e904d784194ae666097cb2da199e5095a76178a15c76e60d097befa56798d7d3 done
+#68 ...
+
+#69 [mall-seckill-consumer] exporting to image
+#69 exporting layers done
+#69 exporting manifest sha256:0896d60266737812ac10aeefeb560bbfda792f4144485294da51f1f80b6ae502 done
+#69 exporting config sha256:47e622745ab84ba83b7f8a764e0b2b3702ffa4dc308fb3f1180c95ad3ff141f3 done
+#69 exporting attestation manifest sha256:acdaf1d4e06d266e16848170183e0e781cde9ac93b4bacbec8dfc8710b4b74d9 0.0s done
+#69 exporting manifest list sha256:61d3f9653397e97ce6342a0d8839cc6afac95486aa7940aca5334e1e03e9246a 0.0s done
+#69 naming to docker.io/my-market-r4-verify/mall-seckill-consumer:642d3125-freeze done
+#69 unpacking to docker.io/my-market-r4-verify/mall-seckill-consumer:642d3125-freeze done
+#69 DONE 0.1s
+
+#70 [gateway] exporting to image
+#70 exporting layers done
+#70 exporting manifest sha256:c2db73d7a3e999c5003b986bc72f8d5186f56ba7ff9e19c9da3e30c5ce65c47b done
+#70 exporting config sha256:1ad009f8adb56e82778c832ab438c7b3824276356dc9140df7b00240a6aef970 done
+#70 exporting attestation manifest sha256:eb1e89144e91820166191ef66c5de2798eab7a74112984882a353c06ad57cac3 0.0s done
+#70 exporting manifest list sha256:ce62f6ed367a58029c20c2de4a927c4200df72a047794883301b415d4a83bb7e 0.0s done
+#70 naming to docker.io/my-market-r4-verify/gateway:642d3125-freeze done
+#70 unpacking to docker.io/my-market-r4-verify/gateway:642d3125-freeze done
+#70 DONE 0.1s
+
+#68 [billing] exporting to image
+#68 exporting attestation manifest sha256:481b46cb9cc6b00942e580b9844832cd0aa99fc273750a16c3d754415475540a 0.0s done
+#68 exporting manifest list sha256:90bdc8c87005310a3fa2274042c05dac50e20b691a6ce34d698401d18b12b66e 0.0s done
+#68 naming to docker.io/my-market-r4-verify/billing:642d3125-freeze done
+#68 unpacking to docker.io/my-market-r4-verify/billing:642d3125-freeze done
+#68 DONE 0.1s
+
+#71 [mall-seckill] exporting to image
+#71 exporting layers done
+#71 exporting manifest sha256:2a63594fc27cceba0ee0a48322f2289cc2673a296b6c2fc3e4e7a31fc72782d2 done
+#71 exporting config sha256:447db033ce79d57322fb5dec09593c6b81bfabecf07f1ae31387528c71accf3c done
+#71 exporting attestation manifest sha256:290510dde6eff7f5cafc5e99e0af46bc463c2fa6660ee7078a3a48017c965bb7 0.0s done
+#71 exporting manifest list sha256:f75a72b1cdd6e4339be35060434364a654c1cbaf6a73b99c408ab6d784db0e39 0.0s done
+#71 naming to docker.io/my-market-r4-verify/mall-seckill:642d3125-freeze done
+#71 unpacking to docker.io/my-market-r4-verify/mall-seckill:642d3125-freeze done
+#71 DONE 0.1s
+
+#72 [mall-order] exporting to image
+#72 exporting layers done
+#72 exporting manifest sha256:4d948bd557a0c3765a81b98f5d110b518b358dac3b269d5c007082a74c566ed6 done
+#72 exporting config sha256:c89a8ce02673637294d16fe83ef4e58d67e3df49d7494034939622fa837cfab7 done
+#72 exporting attestation manifest sha256:783f325b640746c70bcff3ef48d8931dad3cb6edf0d66efaa6a2443dc9e84ce3 0.0s done
+#72 exporting manifest list sha256:de0985cbe9dcb0559d3e6bca1595ced84c734d69957ee34c261393e587ddf38b 0.0s done
+#72 naming to docker.io/my-market-r4-verify/mall-order:642d3125-freeze done
+#72 unpacking to docker.io/my-market-r4-verify/mall-order:642d3125-freeze done
+#72 DONE 0.1s
+
+#73 [mall-bff] exporting to image
+#73 exporting layers done
+#73 exporting manifest sha256:e93a3858b58c3a7fbec91e2bc137931d45b85ea8ac541db06ae92155212f7e6e done
+#73 exporting config sha256:99d6db7f583d4fdb0e3890067b96f70aea324be92fb16938dd5d41a432f8a1d0 done
+#73 exporting attestation manifest sha256:2c6474d8e71534c4ef6cbba680656f3ecb71d662b0d4cdcb02223dc71d37366d 0.0s done
+#73 exporting manifest list sha256:40d47085b04341b763a1053cb70daa8f8fc187844ba5884575d6f60d1cb44dc4 0.0s done
+#73 naming to docker.io/my-market-r4-verify/mall-bff:642d3125-freeze done
+#73 unpacking to docker.io/my-market-r4-verify/mall-bff:642d3125-freeze done
+#73 DONE 0.1s
+
+#74 [mall-goods] exporting to image
+#74 exporting layers done
+#74 exporting manifest sha256:3baa4d1e9d537827fd772962ed09f0efcc23e60f55003523ecc1746c3dce73eb done
+#74 exporting config sha256:d203904b96f3c59304247645e4a2af1eb2a6ec977384ee03b3da2556d9d4ac09 done
+#74 exporting attestation manifest sha256:59e05f5e3451a9dfb59e8865acd5142770b75a7171970f9d13fc594a1ba42468 0.0s done
+#74 exporting manifest list sha256:4348f2ef8cead4501a9f365ffcd01f6a0c4319178b315dd68c948a3bf0fd0fb1 0.0s done
+#74 naming to docker.io/my-market-r4-verify/mall-goods:642d3125-freeze done
+#74 unpacking to docker.io/my-market-r4-verify/mall-goods:642d3125-freeze done
+#74 DONE 0.1s
+
+#75 [seckillctl] exporting to image
+#75 exporting layers done
+#75 exporting manifest sha256:3f5551a8d7286c2f884782dad4564c737a78333178523260ebf3f8bffd99f4db done
+#75 exporting config sha256:826ea9692deda0b666974444c195c63ef0d0e6c9c12c9937b74b01132d02b9b2 done
+#75 exporting attestation manifest sha256:aa78ba7566be6e2e04067a0642dcac41290b6e132e2baf02e853ee199075e9fb 0.0s done
+#75 exporting manifest list sha256:116d60e4cc92340c67dfe3831a54d2abe1becdef1f93bbec002bbd96387dd926 0.0s done
+#75 naming to docker.io/my-market-r4-verify/seckillctl:642d3125-freeze done
+#75 unpacking to docker.io/my-market-r4-verify/seckillctl:642d3125-freeze 0.0s done
+#75 DONE 0.1s
+
+#76 [mall-seckill-consumer] resolving provenance for metadata file
+#76 DONE 0.1s
+
+#77 [gateway] resolving provenance for metadata file
+#77 DONE 0.0s
+
+#78 [mall-goods] resolving provenance for metadata file
+#78 DONE 0.1s
+
+#79 [mall-seckill] resolving provenance for metadata file
+#79 DONE 0.1s
+
+#80 [mall-order] resolving provenance for metadata file
+#80 DONE 0.1s
+
+#81 [seckillctl] resolving provenance for metadata file
+#81 DONE 0.1s
+
+#82 [mall-bff] resolving provenance for metadata file
+#82 DONE 0.1s
+
+#83 [billing] resolving provenance for metadata file
+#83 DONE 0.0s
+ Image my-market-r4-verify/seckillctl:642d3125-freeze Built 
+ Image my-market-r4-verify/mall-goods:642d3125-freeze Built 
+ Image my-market-r4-verify/mall-bff:642d3125-freeze Built 
+ Image my-market-r4-verify/mall-order:642d3125-freeze Built 
+ Image my-market-r4-verify/mall-seckill:642d3125-freeze Built 
+ Image my-market-r4-verify/mall-seckill-consumer:642d3125-freeze Built 
+ Image my-market-r4-verify/billing:642d3125-freeze Built 
+ Image my-market-r4-verify/gateway:642d3125-freeze Built 
+ Volume my-market-r4-verify_kafka-private Creating 
+ Volume my-market-r4-verify_kafka-private Creating 
+ Volume my-market-r4-verify_redis-private Creating 
+ Volume my-market-r4-verify_redis-private Creating 
+ Volume my-market-r4-verify_sql-private Creating 
+ Volume my-market-r4-verify_sql-private Creating 
+ Volume my-market-r4-verify_sql-private Created 
+ Volume my-market-r4-verify_sql-private Created 
+ Container my-market-r4-verify-mysql-1 Creating 
+ Volume my-market-r4-verify_kafka-private Created 
+ Volume my-market-r4-verify_kafka-private Created 
+ Container my-market-r4-verify-kafka-1 Creating 
+ Volume my-market-r4-verify_redis-private Created 
+ Volume my-market-r4-verify_redis-private Created 
+ Container my-market-r4-verify-redis-1 Creating 
+ Container my-market-r4-verify-mysql-1 Created 
+ Container my-market-r4-verify-kafka-1 Created 
+ Container my-market-r4-verify-redis-1 Created 
+ Container my-market-r4-verify-kafka-1 Starting 
+ Container my-market-r4-verify-redis-1 Starting 
+ Container my-market-r4-verify-mysql-1 Starting 
+ Container my-market-r4-verify-kafka-1 Started 
+ Container my-market-r4-verify-kafka-1 Waiting 
+ Container my-market-r4-verify-redis-1 Started 
+ Container my-market-r4-verify-redis-1 Waiting 
+ Container my-market-r4-verify-mysql-1 Started 
+ Container my-market-r4-verify-mysql-1 Waiting 
+ Container my-market-r4-verify-redis-1 Healthy 
+ Container my-market-r4-verify-mysql-1 Healthy 
+ Container my-market-r4-verify-mall-goods-1 Starting 
+ Container my-market-r4-verify-mall-goods-1 Started 
+ Container my-market-r4-verify-mall-goods-1 Waiting 
+ Container my-market-r4-verify-kafka-1 Healthy 
+ Container my-market-r4-verify-kafka-init-1 Starting 
+ Container my-market-r4-verify-kafka-init-1 Started 
+ Container my-market-r4-verify-kafka-init-1 Waiting 
+ Container my-market-r4-verify-mall-goods-1 Healthy 
+ Container my-market-r4-verify-kafka-init-1 Exited 
+ Container my-market-r4-verify-billing-1 Starting 
+ Container my-market-r4-verify-mall-seckill-1 Starting 
+ Container my-market-r4-verify-billing-1 Started 
+ Container my-market-r4-verify-billing-1 Waiting 
+ Container my-market-r4-verify-mall-seckill-1 Started 
+ Container my-market-r4-verify-mall-seckill-1 Waiting 
+ Container my-market-r4-verify-billing-1 Healthy 
+ Container my-market-r4-verify-gateway-1 Starting 
+ Container my-market-r4-verify-mall-order-1 Starting 
+ Container my-market-r4-verify-mall-seckill-1 Healthy 
+ Container my-market-r4-verify-gateway-1 Started 
+ Container my-market-r4-verify-gateway-1 Waiting 
+ Container my-market-r4-verify-mall-order-1 Started 
+ Container my-market-r4-verify-mall-order-1 Waiting 
+ Container my-market-r4-verify-gateway-1 Healthy 
+ Container my-market-r4-verify-mall-order-1 Healthy 
+ Container my-market-r4-verify-mall-seckill-consumer-1 Starting 
+ Container my-market-r4-verify-mall-bff-1 Starting 
+ Container my-market-r4-verify-mall-seckill-consumer-1 Started 
+ Container my-market-r4-verify-mall-bff-1 Started 
+ Container my-market-r4-verify-mall-bff-1 Waiting 
+ Container my-market-r4-verify-mall-seckill-consumer-1 Waiting 
+ Container my-market-r4-verify-billing-1 Waiting 
+ Container my-market-r4-verify-mall-seckill-1 Waiting 
+ Container my-market-r4-verify-mysql-1 Waiting 
+ Container my-market-r4-verify-mall-goods-1 Waiting 
+ Container my-market-r4-verify-gateway-1 Waiting 
+ Container my-market-r4-verify-kafka-1 Waiting 
+ Container my-market-r4-verify-mall-order-1 Waiting 
+ Container my-market-r4-verify-kafka-init-1 Waiting 
+ Container my-market-r4-verify-redis-1 Waiting 
+ Container my-market-r4-verify-kafka-init-1 Exited 
+ Container my-market-r4-verify-redis-1 Healthy 
+ Container my-market-r4-verify-mall-goods-1 Healthy 
+ Container my-market-r4-verify-kafka-1 Healthy 
+ Container my-market-r4-verify-mall-seckill-1 Healthy 
+ Container my-market-r4-verify-gateway-1 Healthy 
+ Container my-market-r4-verify-mall-order-1 Healthy 
+ Container my-market-r4-verify-mysql-1 Healthy 
+ Container my-market-r4-verify-billing-1 Healthy 
+ Container my-market-r4-verify-mall-bff-1 Healthy 
+ Container my-market-r4-verify-mall-seckill-consumer-1 Healthy 
+chk_plan_exists	chk_plan_recurring	chk_plan_onsale	chk_plan_30d	chk_plan_80yuan	id	name	price_money	validity_days	refresh_hours	status
+PASS	PASS	PASS	PASS	PASS	1	月度·标准	80	30	5	0
+chk_general_ge_32	general_count
+PASS	40
+chk_categories_6	categories_count
+PASS	6
+chk_tables_22	tables_count
+PASS	22
+chk_recharge_3tiers	recharge_count
+PASS	3
+chk_subscription_onsale	subscription_count
+PASS	1
+chk_goods301_plan_linkage
+PASS
+chk_general_onsale_stock	general_in_4_real_cats
+PASS	40
+chk_total_rows_44	goods_total
+PASS	44
+OK
+{"Command":"\"app\"","CreatedAt":"2026-12-05 02:04:09 +0800 CST","Engine":"","ExitCode":0,"Health":"healthy","ID":"d89b0de18922","Image":"sha256:e8c7cfd70500dd1970d6ee061ed3f2c59f5f11b6add01700742e7567f5de6100","Labels":"com.docker.compose.service=billing,com.docker.compose.config-hash=c4893f8a131a0387df1415f30c9328f9e4bf0b4a6ede6d5a528535d59ff75197,com.docker.compose.depends_on=redis:service_healthy:false,kafka-init:service_completed_successfully:false,mysql:service_healthy:false,com.docker.compose.image=sha256:e10d52fe4071892fd9181b090c4f61ade3bd3bc71b5ba02f1107fb86914806b0,com.docker.compose.project=my-market-r4-verify,com.docker.compose.version=5.7.0,desktop.docker.io/ports.scheme=v2,r4.verification.owner=task9-020a775-r4-seckill,com.docker.compose.container-number=1,com.docker.compose.oneoff=False,com.docker.compose.project.config_files=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/docker-compose.r4-verify.yml,com.docker.compose.project.environment_file=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/.env.r4-verify,com.docker.compose.project.working_dir=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose","LocalVolumes":"0","Mounts":"","Name":"my-market-r4-verify-billing-1","Names":"my-market-r4-verify-billing-1","Networks":"my-market-r4-verify_default","Ports":"","Project":"my-market-r4-verify","Publishers":[],"RunningFor":"About a minute ago","Service":"billing","Size":"0B","State":"running","Status":"Up 16 seconds (healthy)"}
+{"Command":"\"app\"","CreatedAt":"2026-12-05 02:04:09 +0800 CST","Engine":"","ExitCode":0,"Health":"healthy","ID":"e94045aa35e1","Image":"sha256:d8885ba00b1595ef0236f37f967b4a6b3996666a2689e4c48301ec30f6e30688","Labels":"com.docker.compose.oneoff=False,com.docker.compose.project.environment_file=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/.env.r4-verify,com.docker.compose.version=5.7.0,r4.verification.owner=task9-020a775-r4-seckill,com.docker.compose.depends_on=billing:service_healthy:false,com.docker.compose.image=sha256:c2db73d7a3e999c5003b986bc72f8d5186f56ba7ff9e19c9da3e30c5ce65c47b,com.docker.compose.project=my-market-r4-verify,com.docker.compose.project.config_files=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/docker-compose.r4-verify.yml,com.docker.compose.project.working_dir=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose,com.docker.compose.service=gateway,desktop.docker.io/ports.scheme=v2,desktop.docker.io/ports/18080/tcp=127.0.0.1:28080,com.docker.compose.config-hash=332d8da6b1e3cfb1d0fc5e20f7dad98d303f4a779aec4a31ee5c0c143280fdd2,com.docker.compose.container-number=1","LocalVolumes":"0","Mounts":"","Name":"my-market-r4-verify-gateway-1","Names":"my-market-r4-verify-gateway-1","Networks":"my-market-r4-verify_default","Ports":"127.0.0.1:28080-\u003e18080/tcp","Project":"my-market-r4-verify","Publishers":[{"URL":"127.0.0.1","TargetPort":18080,"PublishedPort":28080,"Protocol":"tcp"}],"RunningFor":"About a minute ago","Service":"gateway","Size":"0B","State":"running","Status":"Up 11 seconds (healthy)"}
+{"Command":"\"/__cacert_entrypoin…\"","CreatedAt":"2026-12-05 02:05:21 +0800 CST","Engine":"","ExitCode":0,"Health":"healthy","ID":"eb624cddd270","Image":"docker.m.daocloud.io/apache/kafka:3.7.0","Labels":"com.docker.compose.version=5.7.0,org.label-schema.build-date=2024-02-09,org.label-schema.description=Apache Kafka,com.docker.compose.container-number=1,com.docker.compose.project.working_dir=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose,maintainer=Apache Kafka,com.docker.compose.image=sha256:4ee934b528014d9f9382c87f3349cfa11d8b4afa08ed0fcc9bee82d87126c43d,com.docker.compose.oneoff=False,com.docker.compose.service=kafka,desktop.docker.io/ports.scheme=v2,com.docker.compose.config-hash=43128bdd94e5648e46abf872f32ae05dc77c6c90ff59faebf93c7031645b373f,com.docker.compose.project=my-market-r4-verify,org.label-schema.name=kafka,org.label-schema.vcs-url=https://github.com/apache/kafka,r4.verification.owner=task9-020a775-r4-seckill,desktop.docker.io/ports/39092/tcp=127.0.0.1:39092,com.docker.compose.depends_on=,com.docker.compose.project.config_files=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/docker-compose.r4-verify.yml,com.docker.compose.project.environment_file=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/.env.r4-verify","LocalVolumes":"3","Mounts":"cc43f52adfe656…,f229010667ae81…,my-market-r4-v…","Name":"my-market-r4-verify-kafka-1","Names":"my-market-r4-verify-kafka-1","Networks":"my-market-r4-verify_default","Ports":"127.0.0.1:39092-\u003e39092/tcp","Project":"my-market-r4-verify","Publishers":[{"URL":"127.0.0.1","TargetPort":39092,"PublishedPort":39092,"Protocol":"tcp"}],"RunningFor":"36 seconds ago","Service":"kafka","Size":"0B","State":"running","Status":"Up 35 seconds (healthy)"}
+{"Command":"\"app\"","CreatedAt":"2026-12-05 02:04:09 +0800 CST","Engine":"","ExitCode":0,"Health":"healthy","ID":"de31384072ec","Image":"sha256:b32a408c16459e34473ca6e338febb0be8ae9e3a874901d4641d9e633b21af9e","Labels":"com.docker.compose.config-hash=98c5518a99914f88782f5bb84d824a9a672774f6d54075d7f4c3a969efeaa6bf,com.docker.compose.container-number=1,com.docker.compose.depends_on=mall-seckill:service_healthy:false,gateway:service_healthy:false,mall-order:service_healthy:false,com.docker.compose.project=my-market-r4-verify,com.docker.compose.project.config_files=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/docker-compose.r4-verify.yml,com.docker.compose.project.environment_file=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/.env.r4-verify,com.docker.compose.project.working_dir=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose,desktop.docker.io/ports.scheme=v2,com.docker.compose.image=sha256:e93a3858b58c3a7fbec91e2bc137931d45b85ea8ac541db06ae92155212f7e6e,com.docker.compose.oneoff=False,com.docker.compose.service=mall-bff,com.docker.compose.version=5.7.0,desktop.docker.io/ports/18090/tcp=127.0.0.1:28090,r4.verification.owner=task9-020a775-r4-seckill","LocalVolumes":"0","Mounts":"","Name":"my-market-r4-verify-mall-bff-1","Names":"my-market-r4-verify-mall-bff-1","Networks":"my-market-r4-verify_default","Ports":"127.0.0.1:28090-\u003e18090/tcp","Project":"my-market-r4-verify","Publishers":[{"URL":"127.0.0.1","TargetPort":18090,"PublishedPort":28090,"Protocol":"tcp"}],"RunningFor":"About a minute ago","Service":"mall-bff","Size":"0B","State":"running","Status":"Up 5 seconds (healthy)"}
+{"Command":"\"app\"","CreatedAt":"2026-12-05 02:04:09 +0800 CST","Engine":"","ExitCode":0,"Health":"healthy","ID":"1fdc7ccc518a","Image":"sha256:d9a6c1a241865a88daf5c5265815e95fdb04aabaae5beb7e8e05b28f351c3fa5","Labels":"com.docker.compose.oneoff=False,com.docker.compose.project=my-market-r4-verify,com.docker.compose.project.environment_file=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/.env.r4-verify,com.docker.compose.project.working_dir=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose,desktop.docker.io/ports.scheme=v2,com.docker.compose.config-hash=98ce28dfa9bdd9d16da58895cca65178461a9bd382893206aff3249ed651b982,com.docker.compose.depends_on=mysql:service_healthy:false,com.docker.compose.image=sha256:3baa4d1e9d537827fd772962ed09f0efcc23e60f55003523ecc1746c3dce73eb,com.docker.compose.project.config_files=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/docker-compose.r4-verify.yml,com.docker.compose.service=mall-goods,com.docker.compose.version=5.7.0,r4.verification.owner=task9-020a775-r4-seckill,com.docker.compose.container-number=1","LocalVolumes":"0","Mounts":"","Name":"my-market-r4-verify-mall-goods-1","Names":"my-market-r4-verify-mall-goods-1","Networks":"my-market-r4-verify_default","Ports":"","Project":"my-market-r4-verify","Publishers":[],"RunningFor":"About a minute ago","Service":"mall-goods","Size":"0B","State":"running","Status":"Up 24 seconds (healthy)"}
+{"Command":"\"app\"","CreatedAt":"2026-12-05 02:04:09 +0800 CST","Engine":"","ExitCode":0,"Health":"healthy","ID":"334fcd6038cc","Image":"sha256:3368bd085e51a294b1d911e56c169956b5778aedb446466e097d36c3a316f1f4","Labels":"com.docker.compose.config-hash=39732f812d84b7d19f69cb019c9e79f87db7695427c5db02035f2ce514886dab,com.docker.compose.oneoff=False,com.docker.compose.project=my-market-r4-verify,com.docker.compose.project.environment_file=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/.env.r4-verify,com.docker.compose.project.working_dir=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose,com.docker.compose.service=mall-order,desktop.docker.io/ports.scheme=v2,r4.verification.owner=task9-020a775-r4-seckill,com.docker.compose.container-number=1,com.docker.compose.depends_on=mysql:service_healthy:false,billing:service_healthy:false,com.docker.compose.image=sha256:4d948bd557a0c3765a81b98f5d110b518b358dac3b269d5c007082a74c566ed6,com.docker.compose.project.config_files=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/docker-compose.r4-verify.yml,com.docker.compose.version=5.7.0","LocalVolumes":"0","Mounts":"","Name":"my-market-r4-verify-mall-order-1","Names":"my-market-r4-verify-mall-order-1","Networks":"my-market-r4-verify_default","Ports":"","Project":"my-market-r4-verify","Publishers":[],"RunningFor":"About a minute ago","Service":"mall-order","Size":"0B","State":"running","Status":"Up 11 seconds (healthy)"}
+{"Command":"\"app\"","CreatedAt":"2026-12-05 02:04:09 +0800 CST","Engine":"","ExitCode":0,"Health":"healthy","ID":"b5e4c1497734","Image":"sha256:999e7b1de32823520fa73388f9879df828d53638fb0f69400b11205910316f86","Labels":"com.docker.compose.version=5.7.0,desktop.docker.io/ports.scheme=v2,com.docker.compose.config-hash=79d5ce6a08e5410e938ce404d118d80e708f899f2369aae0e589d4c602e590a3,com.docker.compose.container-number=1,com.docker.compose.image=sha256:2a63594fc27cceba0ee0a48322f2289cc2673a296b6c2fc3e4e7a31fc72782d2,com.docker.compose.oneoff=False,com.docker.compose.project.config_files=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/docker-compose.r4-verify.yml,com.docker.compose.project.environment_file=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/.env.r4-verify,com.docker.compose.service=mall-seckill,r4.verification.owner=task9-020a775-r4-seckill,com.docker.compose.depends_on=kafka-init:service_completed_successfully:false,mall-goods:service_healthy:false,redis:service_healthy:false,com.docker.compose.project=my-market-r4-verify,com.docker.compose.project.working_dir=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose","LocalVolumes":"0","Mounts":"","Name":"my-market-r4-verify-mall-seckill-1","Names":"my-market-r4-verify-mall-seckill-1","Networks":"my-market-r4-verify_default","Ports":"","Project":"my-market-r4-verify","Publishers":[],"RunningFor":"About a minute ago","Service":"mall-seckill","Size":"0B","State":"running","Status":"Up 16 seconds (healthy)"}
+{"Command":"\"app\"","CreatedAt":"2026-12-05 02:04:09 +0800 CST","Engine":"","ExitCode":0,"Health":"healthy","ID":"afda9ab72e4e","Image":"sha256:413e034ee4ce6853ff74ed033593ce904980dd4b3a97d88de1cff68bff202302","Labels":"com.docker.compose.service=mall-seckill-consumer,r4.verification.owner=task9-020a775-r4-seckill,com.docker.compose.config-hash=0dbb2df36bf28200a909ab8510010088c9d3ad6b30ba8c12d4379ead75d5d2d3,com.docker.compose.image=sha256:0896d60266737812ac10aeefeb560bbfda792f4144485294da51f1f80b6ae502,com.docker.compose.oneoff=False,com.docker.compose.project.config_files=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/docker-compose.r4-verify.yml,com.docker.compose.project.environment_file=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/.env.r4-verify,com.docker.compose.version=5.7.0,desktop.docker.io/ports.scheme=v2,com.docker.compose.container-number=1,com.docker.compose.depends_on=mall-seckill:service_healthy:false,mall-order:service_healthy:false,com.docker.compose.project=my-market-r4-verify,com.docker.compose.project.working_dir=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose","LocalVolumes":"0","Mounts":"","Name":"my-market-r4-verify-mall-seckill-consumer-1","Names":"my-market-r4-verify-mall-seckill-consumer-1","Networks":"my-market-r4-verify_default","Ports":"","Project":"my-market-r4-verify","Publishers":[],"RunningFor":"About a minute ago","Service":"mall-seckill-consumer","Size":"0B","State":"running","Status":"Up 5 seconds (healthy)"}
+{"Command":"\"docker-entrypoint.s…\"","CreatedAt":"2026-12-05 02:05:21 +0800 CST","Engine":"","ExitCode":0,"Health":"healthy","ID":"2ed6ad7686d7","Image":"docker.m.daocloud.io/library/mysql:8.0.40","Labels":"desktop.docker.io/ports.scheme=v2,com.docker.compose.config-hash=f0d05ce893b21daaaecbaa52d161908b81b5b8b6d117d145b6e3c8dae31ae194,com.docker.compose.oneoff=False,com.docker.compose.project.config_files=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/docker-compose.r4-verify.yml,com.docker.compose.project.environment_file=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/.env.r4-verify,com.docker.compose.project.working_dir=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose,com.docker.compose.service=mysql,desktop.docker.io/binds/4/Source=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/services/billing/scripts/schema.sql,desktop.docker.io/binds/4/Target=/r4-init/billing.sql,desktop.docker.io/binds/0/SourceKind=hostFile,desktop.docker.io/binds/0/Target=/r4-init/market.sql,r4.verification.owner=task9-020a775-r4-seckill,com.docker.compose.depends_on=,com.docker.compose.image=sha256:8f440d72abf5fe4b62b257bd2eeafcd44876502e6475b4b9561c35e10fe174f3,com.docker.compose.project=my-market-r4-verify,com.docker.compose.version=5.7.0,desktop.docker.io/binds/1/Source=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/scripts/r4-verification-bootstrap.sql,desktop.docker.io/binds/1/SourceKind=hostFile,desktop.docker.io/ports/3306/tcp=127.0.0.1:23307,com.docker.compose.container-number=1,desktop.docker.io/binds/0/Source=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/docs/spec/db-schema.sql,desktop.docker.io/binds/1/Target=/r4-init/owner.sql,desktop.docker.io/binds/3/Source=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/scripts/r4-verification-init.sh,desktop.docker.io/binds/3/SourceKind=hostFile,desktop.docker.io/binds/3/Target=/docker-entrypoint-initdb.d/01-r4.sh,desktop.docker.io/binds/4/SourceKind=hostFile","LocalVolumes":"1","Mounts":"/host_mnt/User…,/host_mnt/User…,/host_mnt/User…,/host_mnt/User…,my-market-r4-v…","Name":"my-market-r4-verify-mysql-1","Names":"my-market-r4-verify-mysql-1","Networks":"my-market-r4-verify_default","Ports":"127.0.0.1:23307-\u003e3306/tcp","Project":"my-market-r4-verify","Publishers":[{"URL":"127.0.0.1","TargetPort":3306,"PublishedPort":23307,"Protocol":"tcp"}],"RunningFor":"36 seconds ago","Service":"mysql","Size":"0B","State":"running","Status":"Up 35 seconds (healthy)"}
+{"Command":"\"docker-entrypoint.s…\"","CreatedAt":"2026-12-05 02:05:21 +0800 CST","Engine":"","ExitCode":0,"Health":"healthy","ID":"0a92664dffa5","Image":"docker.m.daocloud.io/library/redis:7-alpine","Labels":"com.docker.compose.project=my-market-r4-verify,com.docker.compose.project.environment_file=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/.env.r4-verify,com.docker.compose.version=5.7.0,desktop.docker.io/ports.scheme=v2,desktop.docker.io/ports/6379/tcp=127.0.0.1:26381,r4.verification.owner=task9-020a775-r4-seckill,com.docker.compose.config-hash=62679c22698a347b74ceab03c056cb7b67311d6e797e8c11de1e28d83c361b40,com.docker.compose.container-number=1,com.docker.compose.depends_on=,com.docker.compose.image=sha256:52d1ea8a654b10f06af3ecda4e9dbcd035c7868b5c49ee7975de917f81de13db,com.docker.compose.oneoff=False,com.docker.compose.project.config_files=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose/docker-compose.r4-verify.yml,com.docker.compose.project.working_dir=/Users/bytedance/项目/my-market/.claude/worktrees/r4-freeze/deploy/compose,com.docker.compose.service=redis","LocalVolumes":"1","Mounts":"my-market-r4-v…","Name":"my-market-r4-verify-redis-1","Names":"my-market-r4-verify-redis-1","Networks":"my-market-r4-verify_default","Ports":"127.0.0.1:26381-\u003e6379/tcp","Project":"my-market-r4-verify","Publishers":[{"URL":"127.0.0.1","TargetPort":6379,"PublishedPort":26381,"Protocol":"tcp"}],"RunningFor":"36 seconds ago","Service":"redis","Size":"0B","State":"running","Status":"Up 35 seconds (healthy)"}
+PRIVATE R4 STACK READY

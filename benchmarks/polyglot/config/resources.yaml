@@ -1,0 +1,51 @@
+# The one resource contract both runtimes are held to. The contract test
+# (tests/contract_test.go) reads this file and asserts that compose.yml gives
+# go-bench and java-bench exactly these values, so changing a limit in one
+# runtime's service definition without changing it here fails the build.
+#
+# Nothing here may point at a product resource: the project, schema prefix,
+# Redis prefix, topics and groups are all benchmark-only names.
+
+project: polyglot-bench
+
+resources:
+  cpus: 2
+  memory_mb: 1024
+  pids_limit: 512
+
+network:
+  # Same dependency endpoints for both runtimes; served by the compose services
+  # in compose.yml, never by the product stack.
+  redis_addr: redis:6379
+  mysql_addr: mysql:3306
+  mq_endpoint: rmq-proxy:8081
+
+pools:
+  redis_pool: 32
+  mysql_max_open: 32
+  mysql_max_idle: 32
+
+timeouts:
+  connect_ms: 2000
+  request_ms: 5000
+  stream_ms: 30000
+
+features:
+  # The secret is injected at run time; this names the variable, never its value.
+  jwt_key_env: BENCH_JWT_KEY
+  log_level: info
+  metrics_enabled: true
+
+isolation:
+  schema_prefix: bench_
+  redis_prefix: "bench:"
+  rocketmq_topics:
+    - bench_reserve_v1
+    - bench_order_v1
+  rocketmq_groups:
+    - bench_consumer_v1
+
+# The single shared script both adapters load. The digest is asserted by the
+# contract test against the file content, so a silent edit fails loudly.
+lua: lua/reserve.lua
+lua_sha256: 37424d03c18436c949882065aa6ecd817f0a2d308e6ab4e3260d78f0ff8e01ed

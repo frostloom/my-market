@@ -1,0 +1,99 @@
+// Benchmark contract shared by the Go and Java adapters.
+//
+// Both runtimes implement exactly these three services against the same Redis,
+// MySQL and RocketMQ resources, with the same Lua script and the same limits.
+// The contract lives here, outside both adapters, so neither can drift from the
+// other without a visible change to this file.
+//
+// The error taxonomy is deliberate: a benchmark that cannot distinguish "sold
+// out" from "duplicate" from "not open" cannot prove the two runtimes behave
+// the same way, and a throughput number from such a run is meaningless.
+
+syntax = "proto3";
+
+package bench.v1;
+
+option go_package = "github.com/frostloom/my-market/benchmarks/polyglot/gen;benchv1";
+
+// Java generation options. They change only how the Java adapter's sources are
+// laid out (one file per message instead of a single outer class); the Go
+// output and the wire format are unaffected.
+option java_package = "bench.v1";
+option java_multiple_files = true;
+option java_outer_classname = "BenchmarkProto";
+
+// ReserveCode mirrors the product seckill codes so a result is comparable with
+// the R4 baseline. Values are explicit and must never be renumbered.
+enum ReserveCode {
+  RESERVE_CODE_UNSPECIFIED = 0;
+  RESERVE_OK = 1;
+  RESERVE_SOLD_OUT = 2;
+  RESERVE_DUPLICATE = 3;
+  RESERVE_NOT_OPEN = 4;
+  RESERVE_NOT_READY = 5;
+  RESERVE_CORRUPT = 6;
+}
+
+message ReserveRequest {
+  string request_id = 1;   // caller idempotency key; same id must not double-reserve
+  uint64 activity_id = 2;
+  uint64 tenant_id = 3;
+}
+
+message ReserveReply {
+  ReserveCode code = 1;
+  string voucher = 2;      // set only when code == RESERVE_OK
+  int32 remain = 3;        // remaining stock after the attempt
+  bool replayed = 4;       // true when request_id was already reserved
+}
+
+service AdmissionService {
+  rpc Reserve(ReserveRequest) returns (ReserveReply);
+}
+
+message GetOrderRequest {
+  string order_no = 1;
+  uint64 tenant_id = 2;    // the query is tenant-scoped; a cross-tenant read is not found
+}
+
+message OrderReply {
+  string order_no = 1;
+  uint64 tenant_id = 2;
+  string status = 3;       // created | paid | fulfilled | closed
+  int64 amount_cent = 4;
+  int64 created_at_ms = 5;
+}
+
+service OrderQueryService {
+  rpc GetOrder(GetOrderRequest) returns (OrderReply);
+}
+
+message StreamRequest {
+  uint64 activity_id = 1;
+  int32 chunks = 2;        // how many frames the server should emit
+  int32 chunk_bytes = 3;   // payload size per frame
+}
+
+message Chunk {
+  int32 index = 1;
+  bytes payload = 2;
+}
+
+// Stream is a slow-client probe: the server must keep producing until the
+// client cancels, and a cancelled stream must stop promptly rather than leak.
+service StreamService {
+  rpc Stream(StreamRequest) returns (stream Chunk);
+}
+
+// Envelope is the message shape both adapters publish and consume. It carries a
+// stable event id so a redelivered message is a no-op, which is what the
+// mq_consume scenario's idempotency precondition asserts.
+message Envelope {
+  string event_id = 1;
+  string event_type = 2;
+  uint32 schema_version = 3;
+  string aggregate_id = 4;
+  uint64 aggregate_version = 5;
+  int64 occurred_at_ms = 6;
+  bytes payload = 7;
+}
