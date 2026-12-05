@@ -1,5 +1,5 @@
 {
-  "git_sha": "8194da33176c83471a674b00003b22808e3e3559",
+  "git_sha": "8203d480e272ac0e63203957a7416cf992d67a25",
   "schema_sha256": "3412d6a28fcafbb38c938e4bfd8c79c4f96cc07309cef385194cc9ce797cc2ec",
   "proto_sha256": "b4ea293f28e7e2c63631231c6e413c7532132cd8c551e332ce86a6487d58c99a",
   "go_sum_sha256": "2119bb7e3e0c04cff674aa4db7b58576f24ccad8c6519bc9aa9daa0f10b51722",
@@ -33,16 +33,16 @@
     "seckill-persist"
   ],
   "test_commands": [
-    "CGO_ENABLED=0 go build ./...",
-    "bash scripts/r4-verify-stack.sh",
-    "bash scripts/smoke-r4.sh",
-    "go test ./services/mall-seckill/... ./services/mall-order/ -count=1 (owned random schema)",
     "go test ./tools/freeze-r4 -count=1",
-    "make verify-platform-plans",
+    "bash scripts/r4-verify-stack.sh",
     "python3 scripts/r4_verify_deploy.py --deploy",
     "python3 scripts/r4_verify_order_worker.py freeze2",
     "python3 scripts/r4_verify_rocketmq_bridge.py freeze2",
-    "python3 scripts/r4_verify_suite.py"
+    "python3 scripts/r4_verify_suite.py",
+    "go test ./services/mall-seckill/... ./services/mall-order/ -count=1 (owned random schema)",
+    "bash scripts/smoke-r4.sh",
+    "CGO_ENABLED=0 go build ./...",
+    "make verify-platform-plans"
   ],
   "test_results": [
     {
