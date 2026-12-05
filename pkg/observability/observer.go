@@ -97,7 +97,7 @@ func New(ctx context.Context, c Config) (*Observer, error) {
 		return nil, err
 	}
 	processor := newProcessorWithDurable(exp, c.QueueSize, c.ExportTimeout, durable)
-	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(processor), sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(c.SampleRate))), sdktrace.WithResource(resource.NewSchemaless(attribute.String("service.name", "ai-gateway-agent"))), sdktrace.WithSpanLimits(sdktrace.SpanLimits{AttributeCountLimit: 48, AttributeValueLengthLimit: 4096, EventCountLimit: 0, LinkCountLimit: 0, AttributePerEventCountLimit: 0, AttributePerLinkCountLimit: 0}))
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(processor), sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(c.SampleRate))), sdktrace.WithResource(resource.NewSchemaless(attribute.String("service.name", c.serviceNameOrDefault()))), sdktrace.WithSpanLimits(sdktrace.SpanLimits{AttributeCountLimit: 48, AttributeValueLengthLimit: 4096, EventCountLimit: 0, LinkCountLimit: 0, AttributePerEventCountLimit: 0, AttributePerLinkCountLimit: 0}))
 	o := &Observer{durable: durable, durableExporter: exp, cfg: c, provider: provider, tracer: provider.Tracer("ai-gateway/langfuse"), processor: processor, registry: prometheus.NewRegistry()}
 	for name, read := range map[string]func() float64{"accepted": func() float64 { return float64(processor.counts.accepted.Load()) }, "dropped": func() float64 { return float64(processor.counts.dropped.Load()) }, "exported": func() float64 { return float64(processor.counts.exported.Load()) }, "failed": func() float64 { return float64(processor.counts.failed.Load()) }, "batches": func() float64 { return float64(processor.counts.batches.Load()) }, "turns": func() float64 { return float64(processor.counts.turns.Load()) }, "sampled_turns": func() float64 { return float64(processor.counts.sampledTurns.Load()) }} {
 		o.registry.MustRegister(prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "agent_langfuse_" + name + "_total", Help: "Local telemetry counter: " + name}, read))
@@ -199,7 +199,13 @@ func (o *Observer) StartTurn(ctx context.Context, routing string) (context.Conte
 		return ctx, nil
 	}
 	common := []attribute.KeyValue{attribute.String("langfuse.version", "agent-observability.v1"), attribute.String("langfuse.release", o.cfg.Release), attribute.String("langfuse.environment", o.cfg.Environment), attribute.StringSlice("langfuse.trace.tags", []string{o.cfg.Environment}), meta("routing_mode", routing)}
-	opts := []trace.SpanStartOption{trace.WithNewRoot()}
+	// Only a turn with no inbound trace is a new root. A turn that arrives
+	// inside an existing trace must continue it, or the trace breaks at every
+	// service boundary.
+	opts := []trace.SpanStartOption{}
+	if !trace.SpanContextFromContext(ctx).IsValid() {
+		opts = append(opts, trace.WithNewRoot())
+	}
 	if evaluation, ok := ctx.Value(evaluationKey{}).(*EvaluationRun); ok {
 		common = append(common, evaluation.common...)
 		common = append(common, meta("turn_index", strconv.FormatInt(evaluation.turns.Add(1), 10)))

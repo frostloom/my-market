@@ -26,3 +26,4 @@ include(":services:commerce:trade-service")
 // 的"第一消费者用服务内实现"以最小模块存在；第二个消费者出现时再决定
 // 是提升为正式共享库还是收回。其余 starter 目录仍不 include。
 include(":libs:java:security-starter")
+include(":libs:java:telemetry-starter")

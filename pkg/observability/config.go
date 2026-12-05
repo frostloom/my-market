@@ -14,9 +14,24 @@ type Config struct {
 	CaptureContent                                                bool
 	Enabled                                                       bool
 	Endpoint, PublicKey, SecretKey, HashKey, Release, Environment string
-	SampleRate                                                    float64
-	QueueSize                                                     int
-	ExportTimeout                                                 time.Duration
+	// ServiceName is the name this process reports as service.name. Empty
+	// keeps the historical default so an un-updated deployment does not
+	// silently lose its attribution.
+	ServiceName   string `json:"-"`
+	SampleRate    float64
+	QueueSize     int
+	ExportTimeout time.Duration
+}
+
+// defaultServiceName is the name this package reported before it was
+// configurable. Kept so existing deployments keep their trace attribution.
+const defaultServiceName = "ai-gateway-agent"
+
+func (c Config) serviceNameOrDefault() string {
+	if c.ServiceName != "" {
+		return c.ServiceName
+	}
+	return defaultServiceName
 }
 
 func ConfigFromEnv(get func(string) string) (Config, error) {
@@ -44,6 +59,9 @@ func ConfigFromEnv(get func(string) string) (Config, error) {
 	}
 	if env := get("AGENT_LANGFUSE_ENVIRONMENT"); env != "" {
 		c.Environment = env
+	}
+	if name := strings.TrimSpace(get("OTEL_SERVICE_NAME")); name != "" {
+		c.ServiceName = name
 	}
 	if sample := get("AGENT_LANGFUSE_SAMPLE_RATE"); sample != "" {
 		v, err := strconv.ParseFloat(sample, 64)
