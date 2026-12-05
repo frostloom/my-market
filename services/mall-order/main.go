@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/frostloom/my-market/libs/go/authcontext"
 	"github.com/frostloom/my-market/pkg/mallmq"
 	"github.com/frostloom/my-market/services/mall-gen/mallv1"
 	"github.com/frostloom/my-market/services/mall-order/internal/taskworker"
@@ -99,7 +100,7 @@ func runOrderAPI(parent context.Context) error {
 	}
 	defer closeBilling()
 	store.billing = billingClient
-	gs := grpc.NewServer()
+	gs := grpc.NewServer(grpc.UnaryInterceptor(authcontext.UnaryServerInterceptor(grpcAuthConfig())))
 	defer gs.Stop()
 	mallv1.RegisterOrderServiceServer(gs, newOrderServer(store, os.Getenv(billingTokenEnv)))
 	healthSrv := health.NewServer()

@@ -20,6 +20,7 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
 
+	"github.com/frostloom/my-market/libs/go/authcontext"
 	"github.com/frostloom/my-market/services/mall-gen/mallv1"
 )
 
@@ -41,7 +42,7 @@ func main() {
 
 	// gRPC：业务服务 + 标准 grpc_health_v1（探活语义，T7 compose 用 wget HTTP 探活，
 	// gRPC 健康检查供服务网格/运维工具使用）。
-	gs := grpc.NewServer()
+	gs := grpc.NewServer(grpc.UnaryInterceptor(authcontext.UnaryServerInterceptor(grpcAuthConfig())))
 	mallv1.RegisterGoodsServiceServer(gs, newGoodsServer(store))
 	healthSrv := health.NewServer()
 	healthpb.RegisterHealthServer(gs, healthSrv)

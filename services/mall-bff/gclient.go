@@ -148,16 +148,24 @@ var (
 
 // dialGoods / dialOrder 建立 gRPC 连接（进程内复用单连接；非阻塞握手，
 // 首个 RPC 时才真正建连——下游暂不可达不阻塞 bff 起服）。
-func dialGoods(addr string) (GoodsClient, func(), error) {
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+//
+// 两个下游都要求业务调用带服务身份，所以连接挂 serviceAuthUnaryClient：
+// token 来自 Keycloak client-credentials，缓存到临近过期。health/reflection
+// 在服务端匿名，BFF 不调它们。
+func dialGoods(addr string, token func(context.Context) (string, error)) (GoodsClient, func(), error) {
+	conn, err := grpc.NewClient(addr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithUnaryInterceptor(serviceAuthUnaryClient(token)))
 	if err != nil {
 		return nil, nil, err
 	}
 	return mallv1.NewGoodsServiceClient(conn), func() { _ = conn.Close() }, nil
 }
 
-func dialOrder(addr string) (OrderClient, func(), error) {
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+func dialOrder(addr string, token func(context.Context) (string, error)) (OrderClient, func(), error) {
+	conn, err := grpc.NewClient(addr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithUnaryInterceptor(serviceAuthUnaryClient(token)))
 	if err != nil {
 		return nil, nil, err
 	}

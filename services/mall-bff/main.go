@@ -63,11 +63,24 @@ func main() {
 		ControlPlaneToken: os.Getenv("CONTROL_PLANE_TOKEN"),
 	}
 
-	goods, closeGoods, err := dialGoods(envOr("GOODS_ADDR", "127.0.0.1:9111"))
+	// 下游要求服务身份。缺少 OIDC 配置时 BFF 仍然起服（旧 API Key 路径不受影响），
+	// 但每个下游调用会带着一个明确的错误失败，而不是悄悄不带 token 发出去。
+	serviceTokens, tokenErr := serviceTokenSourceFromEnv(os.Getenv)
+	if tokenErr != nil {
+		log.Printf("警告：服务身份未配置，下游 gRPC 调用将失败（%v）", tokenErr)
+	}
+	tokenFor := func(ctx context.Context) (string, error) {
+		if serviceTokens == nil {
+			return "", tokenErr
+		}
+		return serviceTokens.Token(ctx)
+	}
+
+	goods, closeGoods, err := dialGoods(envOr("GOODS_ADDR", "127.0.0.1:9111"), tokenFor)
 	if err != nil {
 		log.Fatalf("连接 mall-goods 失败: %v", err)
 	}
-	orders, closeOrder, err := dialOrder(envOr("ORDER_ADDR", "127.0.0.1:9112"))
+	orders, closeOrder, err := dialOrder(envOr("ORDER_ADDR", "127.0.0.1:9112"), tokenFor)
 	if err != nil {
 		log.Fatalf("连接 mall-order 失败: %v", err)
 	}

@@ -66,6 +66,11 @@ type Principal struct {
 	// ServiceAccount reports whether this is a service identity rather than
 	// a person. Keycloak names these service-account-<client>.
 	ServiceAccount bool
+	// ServiceSubjectID is the calling service's client id, taken from the
+	// token's azp. It is empty for a human principal. The value is derived
+	// from a signed claim, so a caller cannot name another service by putting
+	// one in a request body.
+	ServiceSubjectID string
 }
 
 // IsServiceAccount reports whether the principal is a service identity.
@@ -139,11 +144,12 @@ func (v *Verifier) Verify(ctx context.Context, token string) (Principal, error) 
 	}
 
 	var claims struct {
-		Issuer      string          `json:"iss"`
-		Subject     string          `json:"sub"`
-		Audience    json.RawMessage `json:"aud"`
-		Expiry      int64           `json:"exp"`
-		RealmAccess struct {
+		Issuer          string          `json:"iss"`
+		Subject         string          `json:"sub"`
+		AuthorizedParty string          `json:"azp"`
+		Audience        json.RawMessage `json:"aud"`
+		Expiry          int64           `json:"exp"`
+		RealmAccess     struct {
 			Roles []string `json:"roles"`
 		} `json:"realm_access"`
 		PreferredUsername string `json:"preferred_username"`
@@ -171,14 +177,28 @@ func (v *Verifier) Verify(ctx context.Context, token string) (Principal, error) 
 		return Principal{}, fmt.Errorf("%w: expired", ErrInvalidToken)
 	}
 
+	serviceAccount := strings.HasPrefix(claims.PreferredUsername, "service-account-")
 	return Principal{
 		SubjectID:      claims.Subject,
 		Issuer:         v.issuer,
 		Audience:       v.audience,
 		PlatformRoles:  filterPlatformRoles(claims.RealmAccess.Roles),
 		ExpiresAt:      expiresAt,
-		ServiceAccount: strings.HasPrefix(claims.PreferredUsername, "service-account-"),
+		ServiceAccount: serviceAccount,
+		// azp is the client that requested the token. It is a signed claim, so
+		// it names the caller reliably; a human token has an azp too (the web
+		// client), so it only becomes a service identity when the username
+		// says service-account-.
+		ServiceSubjectID: serviceSubject(serviceAccount, claims.AuthorizedParty),
 	}, nil
+}
+
+// serviceSubject returns azp for a service account and "" for a person.
+func serviceSubject(isServiceAccount bool, azp string) string {
+	if !isServiceAccount {
+		return ""
+	}
+	return azp
 }
 
 func decodeSegment(segment string, into any) error {
