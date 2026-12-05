@@ -203,7 +203,7 @@ func buildManifest(in Inputs) (Manifest, error) {
 		KafkaTopics:         sortedUnique(in.KafkaTopics),
 		RocketMQTopics:      sortedUnique(in.RocketMQTopics),
 		ConsumerGroups:      sortedUnique(in.ConsumerGroups),
-		TestCommands:        sortedUnique(commands),
+		TestCommands:        commands,
 		TestResults:         in.TestResults,
 		KnownLimits:         in.KnownLimits,
 		RollbackEntrypoints: in.RollbackEntrypoints,

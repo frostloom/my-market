@@ -244,3 +244,58 @@ func TestR4OwnedSetsIgnoreBenchmarkFiles(t *testing.T) {
 }
 
 func ptrInt(v int) *int { return &v }
+
+// TestManifestRecordsCommandsInResultOrder: test_commands and test_results
+// describe one sequence, so sorting only one of them makes every consumer that
+// compares the two fail. The real manifest read back as two different orders
+// for exactly this reason.
+func TestManifestRecordsCommandsInResultOrder(t *testing.T) {
+	in := validInputs()
+	in.TestResults = []TestResult{
+		{Command: "go test ./pkg/importguard/...", ExitCode: ptrInt(0), Status: "PASS",
+			EvidencePaths: []string{"docs/evidence/a.log"}, Unverified: []string{"scope: pkg/importguard"}},
+		{Command: "bash scripts/r4-verify-stack.sh", ExitCode: ptrInt(0), Status: "PASS",
+			EvidencePaths: []string{"docs/evidence/b.log"}, Unverified: []string{"single host"}},
+		{Command: "python3 scripts/r4_verify_suite.py", ExitCode: ptrInt(0), Status: "PASS",
+			EvidencePaths: []string{"docs/evidence/c.log"}, Unverified: []string{"owned-schema guards"}},
+	}
+	m, err := buildManifest(in)
+	if err != nil {
+		t.Fatalf("buildManifest: %v", err)
+	}
+	// Alphabetical order would be r4-verify-stack, r4_verify_suite, then pkg;
+	// the submission order below is the one the results actually ran in.
+	want := []string{
+		"go test ./pkg/importguard/...",
+		"bash scripts/r4-verify-stack.sh",
+		"python3 scripts/r4_verify_suite.py",
+	}
+	if strings.Join(m.TestCommands, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("test_commands = %v, want submission order %v", m.TestCommands, want)
+	}
+}
+
+// TestManifestKeepsHonestFailures: the Manifest schema enumerates
+// PASS/FAIL/NOT_RUN/UNVERIFIED, so a FAIL is a legal, honest result. A
+// collector that demanded only PASS would force it to lie or freeze nothing.
+func TestManifestKeepsHonestFailures(t *testing.T) {
+	in := validInputs()
+	in.TestResults = append(in.TestResults, TestResult{
+		Command:       "bash scripts/smoke-r4.sh",
+		ExitCode:      ptrInt(1),
+		Status:        "FAIL",
+		EvidencePaths: []string{"docs/evidence/r4-freeze/smoke-r4.log"},
+		Unverified:    []string{"MALL_40001 under managed ingress"},
+	})
+	m, err := buildManifest(in)
+	if err != nil {
+		t.Fatalf("an honest FAIL was rejected: %v", err)
+	}
+	if len(m.TestResults) != 2 || m.TestResults[1].Status != "FAIL" {
+		t.Fatalf("FAIL result was dropped: %+v", m.TestResults)
+	}
+	if m.TestResults[1].ExitCode == nil || *m.TestResults[1].ExitCode != 1 {
+		t.Fatal("FAIL result lost its exit code")
+	}
+}
+

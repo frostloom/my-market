@@ -369,6 +369,92 @@ class PostR4MaterializerTest(unittest.TestCase):
                 materialize(self.manifest_path, [self.template], folder / "bound")
             self.assertFalse((folder / "bound").exists())
 
+    def test_manifest_may_record_honest_failures(self):
+        """A FAIL result is legal evidence, so binding must not demand all PASS.
+
+        The Manifest schema enumerates PASS/FAIL/NOT_RUN/UNVERIFIED. A real
+        baseline recorded three FAILs — the seckill suite, the owned-schema
+        run and smoke-r4 — and the gate rejected the whole manifest for it.
+        Demanding every result be PASS would force the collector to either
+        drop evidence or lie, which is the opposite of what a freeze is for.
+        """
+        altered = copy.deepcopy(self.manifest)
+        altered["test_results"].append({
+            "command": "bash scripts/smoke-r4.sh",
+            "exit_code": 1,
+            "status": "FAIL",
+            "evidence_paths": ["synthetic.log"],
+            "unverified": ["MALL_40001 under managed ingress"],
+        })
+        altered["test_commands"] = [r["command"] for r in altered["test_results"]]
+        self.manifest_path.write_text(json.dumps(altered))
+        paths = self.run_materialize()
+        self.assertEqual(validate_documents(paths), [])
+
+    def test_manifest_known_limits_are_prose_not_placeholders(self):
+        """known_limits and rollback_entrypoints quote real commands verbatim.
+
+        A rollback entrypoint like `seckillctl end -activity=<id>` uses a
+        metavariable because the id is supplied at run time, and a known limit
+        may quote `./services/mall-seckill/...` because that is the package
+        pattern the command took. Neither is an unfilled binding. The
+        placeholder scan applies to the plan's own bindings; the manifest is
+        checked by its schema and by the census, not by that rule.
+        """
+        altered = copy.deepcopy(self.manifest)
+        altered["known_limits"] = [
+            "CI never ran ./services/mall-seckill/... so the package landed red",
+            "performance gate not met; see load report",
+        ]
+        altered["rollback_entrypoints"] = [
+            "scripts/seckillctl end -activity=<id> (private project only)",
+            "git revert <sha> on main for a code-level rollback",
+        ]
+        self.manifest_path.write_text(json.dumps(altered))
+        paths = self.run_materialize()
+        self.assertEqual(validate_documents(paths), [])
+
+    def test_manifest_is_not_part_of_its_own_census(self):
+        """A manifest cannot be hashed by the census it defines.
+
+        r4_base_sha is Manifest.git_sha, and the census is the tree at that
+        commit. Once a manifest has been committed, re-freezing it changes its
+        bytes — so the next manifest records a census containing the PREVIOUS
+        manifest's hash, and the validator compares that stale hash against the
+        new file and reports drift on the one file that is guaranteed to have
+        changed. The freeze is then impossible to perform twice.
+
+        The fixture reproduces exactly that: commit a manifest, re-freeze on top
+        of it, and require the second freeze to bind.
+        """
+        manifest = dict(self.manifest)
+        env = dict(os.environ, GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
+                   GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid")
+
+        def commit(message, parent=None):
+            subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
+            tree = git(self.root, "write-tree", text=True).strip()
+            args = ["commit-tree", tree] + (["-p", parent] if parent else [])
+            sha = git(self.root, *args, input=message, text=True, env=env).strip()
+            subprocess.run(["git", "-C", str(self.root), "update-ref", "HEAD", sha], check=True)
+            return sha
+
+        # First freeze: the manifest is committed, so it is in the tree.
+        first = commit("first manifest\n")
+        manifest["git_sha"] = first
+        self.manifest_path.write_text(json.dumps(manifest))
+        # Second freeze: HEAD now contains the first manifest, so the census
+        # for `second` includes a manifest whose bytes are about to change.
+        second = commit("second manifest\n", parent=first)
+        manifest["git_sha"] = second
+        self.manifest_path.write_text(json.dumps(manifest))
+
+        paths = self.run_materialize()
+        bound = read_block(paths[0], paths[0].read_text(), "post-r4-plan")
+        self.assertIn(self.manifest_path.name, git(self.root, "ls-tree", "-r", "--name-only", second, text=True))
+        self.assertNotIn(self.manifest_path.name, bound["r4_owned_hashes"])
+        self.assertEqual(validate_documents(paths), [])
+
     def test_consistent_unresolved_test_identifiers_fail_materialization_and_offline(self):
         from tools.verify.post_r4_plan_materializer import read_block
         from tools.verify.platform_plan_docs import validate_materialized_plan

@@ -2781,7 +2781,15 @@ def validate_materialized_plan(plan, repo):
         except UnicodeError:
             error("Manifest must be UTF-8 JSON")
     if manifest is not None:
-        scan(manifest)
+        # known_limits and rollback_entrypoints are prose that quotes real
+        # commands verbatim: a rollback like `seckillctl end -activity=<id>`
+        # uses a metavariable because the id is supplied at run time, and a
+        # limit may quote the package pattern `./services/mall-seckill/...` a
+        # command actually took. Neither is an unfilled binding, so those two
+        # fields are exempt. Every binding-bearing field — topics, groups,
+        # digests, checksums, commands, results — is still scanned.
+        scan({k: v for k, v in manifest.items()
+              if k not in ("known_limits", "rollback_entrypoints")})
         # Validate the instance fields without modifying or extending Task 2's
         # schema. Runtime truth/signoff still require an independent reviewer.
         if set(manifest) != set(MANIFEST_TYPES):
@@ -2804,8 +2812,21 @@ def validate_materialized_plan(plan, repo):
         for result in results:
             if not isinstance(result, dict):
                 error("Freeze Manifest test_results must be objects"); continue
-            if set(result) != {"command", "exit_code", "status", "evidence_paths", "unverified"} or not nonblank(result.get("command")) or result.get("status") != "PASS" or type(result.get("exit_code")) is not int or result["exit_code"] != 0 or not strings(result.get("evidence_paths")) or not strings(result.get("unverified")):
-                error("Freeze Manifest test_results require PASS/exit 0 and explicit evidence/unverified")
+            # FAIL/NOT_RUN/UNVERIFIED are legal, honest outcomes the schema
+            # enumerates. The rule is that the status and exit code agree and
+            # that the result says what it did not verify — not that every
+            # result passed. Demanding PASS everywhere would force the
+            # collector to drop evidence or lie about it.
+            status, code = result.get("status"), result.get("exit_code")
+            consistent = ((status == "PASS" and code == 0)
+                          or (status == "FAIL" and type(code) is int and code != 0)
+                          or (status in ("NOT_RUN", "UNVERIFIED") and (code is None or type(code) is int)))
+            if (set(result) != {"command", "exit_code", "status", "evidence_paths", "unverified"}
+                    or not nonblank(result.get("command"))
+                    or not consistent
+                    or not strings(result.get("evidence_paths"))
+                    or not strings(result.get("unverified"))):
+                error("Freeze Manifest test_results require a status consistent with its exit code and explicit evidence/unverified")
             commands.append(result.get("command"))
         if commands != manifest.get("test_commands"):
             error("Freeze Manifest test_results must correspond to test_commands in order")
@@ -2821,6 +2842,15 @@ def validate_materialized_plan(plan, repo):
         census = set(census_raw.decode("utf-8").rstrip("\0").split("\0")) if census_raw else set()
     except UnicodeError:
         census = set(); error("R4-owned paths must be UTF-8")
+    # A manifest cannot be part of the census it defines. Once committed,
+    # re-freezing changes its bytes, so the next manifest would record the
+    # PREVIOUS manifest's hash and then fail against itself — making the freeze
+    # impossible to repeat. Exclude the manifest's own path on both sides.
+    manifest_path = plan.get("manifest_path")
+    if isinstance(manifest_path, str) and manifest_path:
+        census.discard(manifest_path)
+        if isinstance(hashes, dict):
+            hashes = {k: v for k, v in hashes.items() if k != manifest_path}
     if not isinstance(hashes, dict) or not hashes or set(hashes) != census:
         error("R4-owned hashes require full census of tracked baseline files")
     if isinstance(hashes, dict):

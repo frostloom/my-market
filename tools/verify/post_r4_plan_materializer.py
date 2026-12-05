@@ -135,7 +135,12 @@ def placeholder_errors(path, text):
                 elif isinstance(value, list):
                     for child in value:
                         scan(child, context)
-            scan(node)
+            # The embedded freeze manifest is provenance, not a binding: its
+            # known_limits and rollback_entrypoints quote real commands, and a
+            # rollback like `seckillctl end -activity=<id>` uses a metavariable
+            # because the id is supplied at run time. Scanning it here would
+            # reject an honest freeze. Its own schema and census already gate it.
+            scan({key: value for key, value in node.items() if key != "freeze_manifest"})
     return errors
 
 
@@ -419,7 +424,12 @@ def materialize(manifest_path, template_paths, output_dir) -> list[Path]:
         except ValueError as exc:
             raise ValueError("non-ancestor/invalid r4_base_sha (Manifest.git_sha)") from exc
         names = _git(repo, "ls-tree", "-r", "--name-only", "-z", sha).decode("utf-8").rstrip("\0").split("\0")
-        hashes = {name: checksum(_git(repo, "show", f"{sha}:{name}")) for name in names}
+        # The manifest cannot be in the census it defines: re-freezing changes
+        # its bytes, so including it would make the next freeze fail against
+        # its own previous hash. Exclude the manifest's own path.
+        manifest_rel = manifest_path.relative_to(repo).as_posix()
+        hashes = {name: checksum(_git(repo, "show", f"{sha}:{name}"))
+                  for name in names if name != manifest_rel}
         if not template_paths:
             raise ValueError("nonempty template_paths required")
         templates = [_regular_path(p, "template") for p in template_paths]
