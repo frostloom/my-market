@@ -1,0 +1,35 @@
+# Dev overlay：本地/开发集群的最小差异。
+#
+# 它只做三件事：镜像 tag、命名空间、以及一个可验证的数据库 Secret 形状。
+# 生产 overlay 不在这里；本阶段只要求 dev 能 `kubectl kustomize` 出完整清单。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: my-market-dev
+
+resources:
+  - ../../base
+
+# 镜像 tag 在 dev 用可变 tag 便于本地反复构建；生产 overlay 必须用 digest。
+images:
+  - name: my-market/commerce-edge
+    newTag: dev
+  - name: my-market/commerce-core
+    newTag: dev
+  - name: my-market/trade-service
+    newTag: dev
+
+# 数据库 Secret 的 dev 形状。
+#
+# 这里刻意只有占位值：仓库不是存凭据的地方，dev 集群的真实口令由
+# 部署者用 `kubectl create secret` 或外部 Secret 管理器注入，再 patch 掉本对象。
+# 保留这个对象是为了让 Deployment 的 secretKeyRef 在 `kubectl kustomize`
+# 时有可解析的目标，并且让"缺哪个键"在清单层面就可见。
+secretGenerator:
+  - name: commerce-db
+    literals:
+      - url=jdbc:mysql://mysql.my-market-dev.svc:3306/commerce
+      - username=commerce
+      - password=CHANGEME-dev-only
+    options:
+      disableNameSuffixHash: true

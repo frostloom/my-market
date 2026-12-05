@@ -1,0 +1,37 @@
+# Migration Job 占位。
+#
+# 本阶段没有可执行的 Flyway 迁移：baseline 与迁移顺序由后续计划物化
+# （java-build-standard.md "Flyway baseline" 一节）。这个 Job 存在是为了
+# 固定"迁移与应用就绪分开验证"的形状：
+#
+#   - 它不是一个会成功的空壳：命令是 `false`，任何 apply 后 Job 都是 Failed，
+#     不会被误认为迁移已跑过；
+#   - 真实实现必须换成 pinned 的 Flyway 镜像，并先 validate 再 migrate；
+#   - 应用 readiness 不依赖本 Job 的成功（Job 失败与应用 UP 是两件事）。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: commerce-migrate
+  labels:
+    app.kubernetes.io/name: commerce-migrate
+    app.kubernetes.io/component: migration
+spec:
+  # 占位 Job 不应被自动重试放大成 CrashLoop。
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: commerce-migrate
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          # pinned tag；真实实现换成 Flyway 镜像后仍要固定版本。
+          image: eclipse-temurin:21-jre
+          command: ["/bin/sh", "-c", "echo 'migration job is a placeholder; see docs/architecture/build/java-build-standard.md'; false"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi

@@ -1,0 +1,20 @@
+spring:
+  application:
+    name: commerce-edge
+
+# readiness 的 fail-closed 检查：没有身份提供方就不能验签，也就不能接流量。
+# 值由部署时注入（K8s ConfigMap / 本地环境变量），不写进仓库。
+commerce:
+  health:
+    required-config-keys:
+      - spring.security.oauth2.resourceserver.jwt.issuer-uri
+
+management:
+  endpoints:
+    web:
+      # /metrics 是平台约定的抓取路径；actuator 默认在 /actuator/prometheus。
+      base-path: /
+      path-mapping:
+        prometheus: metrics
+      exposure:
+        include: prometheus

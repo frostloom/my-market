@@ -1,0 +1,59 @@
+# edge：面向顾客的入口。
+#
+# 探针路径与 application.yml 一致：/health/liveness 永远不碰基础设施，
+# /health/readiness 在缺少必需配置时返回 503。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: commerce-edge
+  labels:
+    app.kubernetes.io/name: commerce-edge
+    app.kubernetes.io/component: edge
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: commerce-edge
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: commerce-edge
+        app.kubernetes.io/component: edge
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: app
+          image: my-market/commerce-edge:0.1.0
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: commerce-config
+          # startup 允许冷启动：JVM 起来之前 liveness 不应判死。
+          startupProbe:
+            httpGet:
+              path: /health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /health/liveness
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health/readiness
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi

@@ -1,0 +1,20 @@
+spring:
+  application:
+    name: commerce-core
+
+# core 的领域读写依赖数据库；后续任务的 MQ 出口依赖 Broker。两者缺一，
+# readiness 保持 DOWN，流量不会打到一个连不上存储的进程。
+commerce:
+  health:
+    required-config-keys:
+      - spring.datasource.url
+      - rocketmq.name-server
+
+management:
+  endpoints:
+    web:
+      base-path: /
+      path-mapping:
+        prometheus: metrics
+      exposure:
+        include: prometheus

@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: commerce-edge
+  labels:
+    app.kubernetes.io/name: commerce-edge
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: commerce-edge
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

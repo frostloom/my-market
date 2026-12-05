@@ -27,3 +27,6 @@ include(":services:commerce:trade-service")
 // 是提升为正式共享库还是收回。其余 starter 目录仍不 include。
 include(":libs:java:security-starter")
 include(":libs:java:telemetry-starter")
+// health-starter 有三个消费者（edge / commerce-core / trade-service），
+// 满足"至少两个真实消费者"的门槛。
+include(":libs:java:health-starter")

@@ -1,0 +1,20 @@
+spring:
+  application:
+    name: trade-service
+
+# trade 是库存与订单的唯一写入方：没有数据库就不能接单，没有 Broker 就不能
+# 可靠投递，两者缺一 readiness 保持 DOWN。
+commerce:
+  health:
+    required-config-keys:
+      - spring.datasource.url
+      - rocketmq.name-server
+
+management:
+  endpoints:
+    web:
+      base-path: /
+      path-mapping:
+        prometheus: metrics
+      exposure:
+        include: prometheus
