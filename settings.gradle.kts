@@ -22,4 +22,7 @@ include(":services:commerce:commerce-core")
 include(":services:commerce:trade-service")
 
 // 共享库在至少两个真实消费者出现前不抽取（java-build-standard.md）。
-// 目录已预留，但这里不 include，避免空模块进入构建图。
+// 例外：security-starter 目前只有一个消费者（commerce-edge），先按该标准
+// 的"第一消费者用服务内实现"以最小模块存在；第二个消费者出现时再决定
+// 是提升为正式共享库还是收回。其余 starter 目录仍不 include。
+include(":libs:java:security-starter")
