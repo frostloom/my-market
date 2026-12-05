@@ -23,6 +23,10 @@ node_modules/
 # 本地 compose 覆盖配置
 deploy/compose/.env
 
+# 本地调试用的临时凭据文件（Keycloak 管理员密码、smoke 用户密码、token）
+.tmp-*
+tmp-*
+
 # R2.7 起 langfuse 部署迁根 deploy/langfuse/：密钥与运行期数据只留本地
 # （承接 services/ai-gateway/.gitignore 的同名规则；.env* 已被上方规则覆盖）
 deploy/langfuse/data/

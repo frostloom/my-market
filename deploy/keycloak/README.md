@@ -1,0 +1,92 @@
+# 本地 Keycloak
+
+Plan 2 Task 2 的本地身份服务。Keycloak 是唯一的授权服务器：登录、MFA、
+Token、Session 与 JWKS 都由它提供，Commerce 不自研任何一套。
+
+## 起停
+
+```bash
+export KC_BOOTSTRAP_ADMIN_PASSWORD='<选一个本地密码>'
+bash scripts/dev/seed-keycloak.sh
+```
+
+停止并删除全部本地状态：
+
+```bash
+bash scripts/dev/seed-keycloak.sh down
+```
+
+`start-dev` 用 H2 内存库：停掉即清空。这只适用于本地开发；任何共享环境
+必须用 `start --optimized` 配外部数据库，本仓库不提供那条路径的配置。
+
+## Realm 里有什么
+
+`realm/my-market-realm.json` 由 Keycloak 启动时导入，包含：
+
+| 对象 | 内容 |
+|---|---|
+| realm roles | `customer`、`merchant-user`、`platform-operator`、`admin` |
+| 默认角色 | `customer`——新用户不需要额外授权就能买东西 |
+| client `commerce-edge` | 公开客户端，Authorization Code + PKCE（S256），无隐式流、无密码流 |
+| client `commerce-edge-service` | 机密客户端，仅 Service Account，用于服务间身份 |
+
+**Realm 里没有 secret。** 机密客户端的 secret 在 Keycloak 首次启动时生成，
+之后从管理台或 Admin API 读取；它不进仓库，也不进这份导出。导出文件里如果
+出现 secret 字段，那是错误的，应当删掉而不是填一个占位值——Keycloak 会把
+占位字符串当成真 secret 使用。
+
+## 身份模型
+
+- `subject_id` 是 Keycloak 的 `sub`，realm 内唯一。Commerce 只保存这个引用
+  和自己的业务数据，不保存密码、不保存 token。
+- `workspace_id` 只表示 AI 的 Key、余额、套餐与账单隔离单位，不是所有权。
+  普通实体商品买家不需要 workspace。
+- 店铺角色（OWNER、STAFF）**不进 token**：它们是 `ShopMembership`，每次请求
+  从领域数据解析。把店铺角色写进 JWT 会让"移除成员"要等到 token 过期才生效。
+
+## 为什么会话 cookie 带 `Secure`，而 http 仍然可用
+
+本地 compose 只把 8080 绑在 `127.0.0.1`，走的是明文 http。Keycloak 26 仍然给
+会话 cookie 打 `Secure` 标记：它的 `SecureContextResolver` 把回环地址当作
+"安全上下文"（浏览器也是这么做的——`http://127.0.0.1` 属于 trustworthy
+origin，Secure cookie 照常收发）。所以浏览器里走 `http://127.0.0.1:8080`
+一切正常。
+
+**写脚本时要注意**：Python `http.cookiejar`、curl 之类严格按 RFC 处理 cookie
+的客户端不会在明文连接上回传 `Secure` cookie，登录会卡在
+`cookie_not_found`。这不是 Keycloak 配置错误，也不要为此去关
+`spi-cookie-secure`（26.4.2 已经不认这个开关）。用真实浏览器验收，或者在
+测试客户端里显式允许把 Secure cookie 发到回环 http 地址。
+
+**共享环境**必须走 TLS：`--proxy-headers` + 真实证书终止，或者直接 https
+暴露。端口只绑回环是本地这份 compose 唯一的补偿控制，改端口映射前先想清楚。
+
+## MFA
+
+`platform-operator` 与 `admin` 必须配置 TOTP 才能完成登录；`customer` 首版
+不强制。策略在 realm 的 `otpPolicy` 与浏览器流里，不在应用代码里——应用只
+校验 token，不重复实现一遍 MFA 判断。
+
+## 本地验收
+
+只读地确认 OIDC 元数据：
+
+```bash
+curl -fsS http://127.0.0.1:8080/realms/my-market/.well-known/openid-configuration
+```
+
+完整 Smoke（Authorization Code + PKCE、Refresh、Logout、Client Credentials、
+JWKS，外加三条反向断言：无 verifier 的 code、密码流、shop 角色不进 token）
+一条命令跑完，脚本自己起环境、建一次性用户、跑完拆环境：
+
+```bash
+bash scripts/dev/oidc/run-smoke.sh
+```
+
+它输出的 17 条断言全部 PASS 才算过。密码随机生成，只写在 `mktemp -d` 的
+0600 文件里，随环境一起删除。
+
+`deploy/keycloak/README.md` 里说明的 cookie 行为也适用于脚本：Keycloak 会把
+回环地址当作安全上下文，因此会话 cookie 带 `Secure`。Python 的
+`http.cookiejar` 默认拒绝在明文连接上回传这种 cookie，`oidc_smoke.py` 显式
+放宽了这一点（只对 `127.0.0.1`/`localhost`/`::1`），浏览器则本来就会这么发。
