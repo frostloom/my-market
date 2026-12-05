@@ -2,12 +2,21 @@
 #
 # 这里不放任何凭据：issuer 与数据库地址本身不是秘密，但数据库口令、
 # OAuth client secret 必须来自 Secret（见 overlays 里的 secretGenerator 引用）。
+#
+# 键名是 Spring 的 environment 绑定：SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI
+# 绑定到 spring.security.oauth2.resourceserver.jwt.issuer-uri，
+# ROCKETMQ_NAME_SERVER 绑定到 rocketmq.name-server。edge 的 readiness 检查
+# 前者，core/trade 检查后两者——所以每个键都必须在这里出现，否则对应服务的
+# readiness 永远 503、Pod 永远不 Ready。
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: commerce-config
 data:
-  # readiness 的 fail-closed 检查读取这两个键；缺一个，探针就是 503。
-  # 真实值由 overlay 覆盖。
+  # edge：本地验签的 issuer 与 audience。audience 必须与 Go 侧一致（my-market-api），
+  # 只配 issuer 会接受 realm 签发的任意 client token。
   MARKET_OIDC_ISSUER: "http://keycloak.my-market.svc:8080/realms/my-market"
-  MARKET_OIDC_AUDIENCE: "commerce-edge"
+  MARKET_OIDC_AUDIENCE: "my-market-api"
+  SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: "http://keycloak.my-market.svc:8080/realms/my-market"
+  # core / trade：Broker 地址。没有它，两个服务的 readiness 保持 DOWN。
+  ROCKETMQ_NAME_SERVER: "rocketmq-namesrv.my-market.svc:9876"

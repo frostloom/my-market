@@ -15,9 +15,14 @@ BIN_DIR := $(shell $(GO) env GOPATH)/bin
 
 # 版本固定：生成物入库，两个开发者用不同版本重新生成会产出不同字节，
 # 漂移就藏在"都能编译"里。升级这三个值要同时重生成并跑 make proto-check。
+#
+# 这里的值必须与 gen/go 的生成头一致：contractcheck 会读取生成头里的
+# `protoc-gen-go vX` / `protoc-gen-go-grpc vX` 并和这三行比对。提交时的树是
+# 用 v1.36.12 / v1.6.2 生成的，所以 pin 也随之对齐；v1.36.10 / v1.5.1 生成
+# 的字节只差版本注释行，但那正是漂移检测要抓的东西。
 BUF_VERSION ?= v1.47.2
-PROTOC_GEN_GO_VERSION ?= v1.36.10
-PROTOC_GEN_GO_GRPC_VERSION ?= v1.5.1
+PROTOC_GEN_GO_VERSION ?= v1.36.12
+PROTOC_GEN_GO_GRPC_VERSION ?= v1.6.2
 
 BUF := $(BIN_DIR)/buf
 PROTOC_GEN_GO := $(BIN_DIR)/protoc-gen-go
@@ -26,9 +31,14 @@ PROTOC_GEN_GO_GRPC := $(BIN_DIR)/protoc-gen-go-grpc
 .PHONY: proto proto-billing proto-tools proto-check
 
 # 生成商城契约的 Go 代码（消息 + gRPC stub）。契约源在 contracts/proto，
-# 生成配置在 contracts/buf.gen.yaml，输出到 gen/go。
+# 生成配置在 contracts/buf.gen.yaml，输出到仓库根 gen/go。
+#
+# 从仓库根运行：contracts/buf.gen.yaml 的 `out: gen/go` 由 buf 相对 CWD 解析，
+# 所以 `cd contracts && buf generate` 会把产物写到 contracts/gen/go —— 那是
+# 一个没人构建、也没人比对的目录，生成看起来成功、树却从未更新。根 buf.yaml
+# 与根 buf.gen.yaml 指向同一模块，从根运行才落到真正的 gen/go。
 proto: $(BUF) $(PROTOC_GEN_GO) $(PROTOC_GEN_GO_GRPC)
-	cd contracts && PATH="$(BIN_DIR):$$PATH" $(BUF) generate --template buf.gen.yaml
+	PATH="$(BIN_DIR):$$PATH" $(BUF) generate --template buf.gen.yaml
 
 # 生成漂移检查：重新生成并逐字节比对，不改工作树。RED/GREEN 由
 # tools/contractcheck 覆盖（它在临时目录生成后比对）。

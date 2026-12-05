@@ -70,7 +70,23 @@ func (*tokenOrders) GetSeckillOrderState(context.Context, *mallv1.GetSeckillOrde
 func (*tokenOrders) ExpireSeckillOrder(context.Context, *mallv1.ExpireSeckillOrderReq) (*mallv1.ExpireSeckillOrderReply, error) {
 	return &mallv1.ExpireSeckillOrderReply{}, nil
 }
+// serviceIdentity configures the process env so dialOrders can mint a service
+// token. The token endpoint answers any client; the test asserts the control
+// token fence, not the realm.
+func serviceIdentity(t *testing.T) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"svc-token","token_type":"Bearer","expires_in":60}`))
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("MARKET_OIDC_ISSUER", srv.URL)
+	t.Setenv("MARKET_SERVICE_CLIENT_ID", "seckill-consumer")
+	t.Setenv("MARKET_SERVICE_CLIENT_SECRET", "test-secret")
+}
+
 func TestConsumerSignedDialExactlyOneTokenAllThreeRPCs(t *testing.T) {
+	serviceIdentity(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

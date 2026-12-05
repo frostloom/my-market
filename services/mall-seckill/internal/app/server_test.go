@@ -3,6 +3,8 @@ package app_test
 import (
 	"context"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -89,7 +91,23 @@ type goodsServer struct {
 func (goodsServer) GetGoods(_ context.Context, in *mallv1.GetGoodsReq) (*mallv1.GoodsItem, error) {
 	return &mallv1.GoodsItem{Id: in.Id, Name: "RPC goods", Type: 1}, nil
 }
+// serviceIdentity configures the process env so DialGoods can mint a service
+// token. The token endpoint answers any client; this test asserts the dial and
+// readiness behaviour, not the realm.
+func serviceIdentity(t *testing.T) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"svc-token","token_type":"Bearer","expires_in":60}`))
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("MARKET_OIDC_ISSUER", srv.URL)
+	t.Setenv("MARKET_SERVICE_CLIENT_ID", "mall-seckill")
+	t.Setenv("MARKET_SERVICE_CLIENT_SECRET", "test-secret")
+}
+
 func TestDialGoodsAndReadiness(t *testing.T) {
+	serviceIdentity(t)
 	if _, close, err := app.DialGoods(""); err == nil {
 		if close != nil {
 			close()

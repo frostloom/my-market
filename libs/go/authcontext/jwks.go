@@ -34,21 +34,33 @@ type JWKS struct {
 	client *http.Client
 
 	maxAge time.Duration
-	now    func() time.Time
+	// minRefresh is the cooldown between refresh *attempts*. maxAge says how
+	// long a fetched key is trusted; minRefresh says how often a miss may cost
+	// a network call. Without it, every token with an unknown kid causes a
+	// fetch — an unauthenticated client can drive one Keycloak request per
+	// request it sends, and the fetch runs under the cache lock, so the same
+	// client also serializes every legitimate verification behind it.
+	minRefresh time.Duration
+	now        func() time.Time
 
 	mu        sync.Mutex
 	keys      map[string]*rsa.PublicKey
 	fetchedAt time.Time
+	// lastAttempt is the time of the most recent refresh attempt, successful
+	// or not. A failed attempt must also start the cooldown: otherwise a
+	// realm outage turns into one dial per request.
+	lastAttempt time.Time
 }
 
 // NewJWKS builds a key source backed by the JWKS endpoint at url.
 func NewJWKS(url string) *JWKS {
 	return &JWKS{
-		url:    url,
-		client: &http.Client{Timeout: 5 * time.Second},
-		maxAge: 5 * time.Minute,
-		now:    time.Now,
-		keys:   map[string]*rsa.PublicKey{},
+		url:        url,
+		client:     &http.Client{Timeout: 5 * time.Second},
+		maxAge:     5 * time.Minute,
+		minRefresh: 30 * time.Second,
+		now:        time.Now,
+		keys:       map[string]*rsa.PublicKey{},
 	}
 }
 
@@ -61,8 +73,22 @@ func (j *JWKS) Key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 		return key, nil
 	}
 
+	// A miss may cost a network call, but only one per cooldown. An unknown
+	// kid is indistinguishable from a rotated one until the realm answers, so
+	// the first miss refreshes; the next ones within minRefresh fail closed
+	// from the cache instead of dialing. Without this, a client that mints
+	// tokens with random kids drives one Keycloak fetch per request, each
+	// holding the lock every other verification needs.
+	if !j.lastAttempt.IsZero() && j.now().Sub(j.lastAttempt) < j.minRefresh {
+		if key, ok := j.keys[kid]; ok {
+			return key, nil
+		}
+		return nil, fmt.Errorf("%w: kid %q (refresh cooldown)", ErrUnknownKey, kid)
+	}
+
 	// One refresh per call, holding the lock. Concurrent callers wait for the
 	// in-flight fetch rather than each issuing their own.
+	j.lastAttempt = j.now()
 	if err := j.refreshLocked(ctx); err != nil {
 		// A known key that is merely stale still works while the realm is
 		// unreachable: the alternative is that a realm restart takes every

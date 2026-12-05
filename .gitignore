@@ -55,6 +55,15 @@ __pycache__/
 /eval/ai-gateway/project-load-2026-11-02/
 
 # Gradle 构建产物与本地缓存（wrapper jar 与 properties 入库，dist 与缓存不入库）
+#
+# `build/` 不带前导斜杠会匹配任意层级的 build 目录——包括 docs/architecture/build/，
+# 于是新加到该目录的文档会静默地不被 git 跟踪。这里按 Gradle 模块的已知根列举：
+# 根 build/ 与 services/、libs/ 下的模块 build/。新增 Gradle 模块若落在别的目录，
+# 需要同步加一行；docs 与其它同名目录不再被误伤。
 .gradle/
-build/
+/build/
+/services/*/build/
+/services/*/*/build/
+/libs/*/build/
+/libs/*/*/build/
 !gradle/wrapper/gradle-wrapper.jar

@@ -41,8 +41,11 @@ class EdgeSecurityConfiguration {
                 });
 
         if (canVerifyTokens) {
-            http.oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt -> {
-            }));
+            // The converter is what turns the verified Jwt into a PrincipalContext
+            // carrying realm roles. Without it Spring's default converter maps only
+            // scopes, so every caller arrives with no authorities.
+            http.oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt ->
+                    jwt.jwtAuthenticationConverter(new PrincipalAuthenticationConverter())));
         }
         return http.build();
     }

@@ -103,6 +103,35 @@ services:
     entrypoint: ["/bin/bash", "-c"]
     command: ["/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic billing.events --partitions 3 --replication-factor 1 --config min.insync.replicas=1 --config flush.messages=1 --config flush.ms=0 && /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic billing.events.dlq --partitions 3 --replication-factor 1 --config min.insync.replicas=1 --config flush.messages=1 --config flush.ms=0 && /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic seckill.orders --partitions 3 --replication-factor 1 --config min.insync.replicas=1"]
 
+  # ================= identity =================
+  # 本地 Keycloak：mall 的 gRPC 服务从 Task 4 起要求每个业务调用带一个本 realm
+  # 签发的 token（libs/go/authcontext）。compose 里的 issuer 必须与容器内可解析的
+  # 地址一致，所以这里用服务名 keycloak:8080，而不是 deploy/keycloak/compose.yml
+  # 的 127.0.0.1:8080（那是给宿主 OIDC smoke 用的）。
+  #
+  # 与 deploy/keycloak/compose.yml 同镜像、同 realm 导入目录，但独立一份服务定义：
+  # 那份 compose 是给宿主调试/脚本用的（端口绑 127.0.0.1），这份是给栈内服务互访用的。
+  # 真正的共享环境用 start --optimized + 外部库，不在这里。
+  keycloak:
+    profiles: [identity, mall]
+    image: quay.io/keycloak/keycloak:26.4.2
+    command: ["start-dev", "--import-realm", "--http-port=8080", "--hostname-strict=false"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?set KC_BOOTSTRAP_ADMIN_PASSWORD - see deploy/compose/.env.example}
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ../keycloak/realm:/opt/keycloak/data/import:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      # Keycloak 26 健康端点在管理端口 9000。
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && cat <&3 | grep -q 'UP'"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+
   # ================= ai =================
   # billing 先于 gateway（gateway gRPC 拨号虽是惰性，但保持启动次序清晰）。
   billing:
@@ -295,6 +324,10 @@ services:
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       MARKET_MYSQL_DSN: root:${MYSQL_ROOT_PASSWORD:-root}@tcp(mysql:3306)/market?charset=utf8mb4&parseTime=true&loc=Local
+      # 入站验签：Task 4 起每个业务 gRPC 调用必须带本 realm 的 token，未配置时
+      # 服务失败关闭（除 health/reflection 外全部 Unauthenticated）。
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
       # gRPC 业务口 9111 / HTTP 健康口 9110（容器内探活，不发布宿主）
     ports:
       - "9111:9111" # gRPC（grpcurl 宿主调试用；9110 健康口不发布，注释说明）
@@ -321,6 +354,9 @@ services:
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       MARKET_MYSQL_DSN: root:${MYSQL_ROOT_PASSWORD:-root}@tcp(mysql:3306)/market?charset=utf8mb4&parseTime=true&loc=Local
+      # 入站验签同 mall-goods。
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
       # R2：credit 行履约/退款冲退走 billing gRPC（容器内服务名 + 容器端口；
       # 宿主映射口 9101 与容器内 9101 同值）。CONTROL_PLANE_TOKEN 与 ai 组
       # 同源共享（billing 全方法 X-Control-Token 门禁），未设置解析期即报错。
@@ -497,6 +533,13 @@ services:
       BILLING_ADDR: billing:9101
       BILLING_ADMIN_ADDR: http://billing:9103
       CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?CONTROL_PLANE_TOKEN is required - see deploy/compose/.env.example}
+      # 出站服务身份：mall-goods / mall-order 要求每个业务调用带本 realm 的 token。
+      # BFF 用 client-credentials 换短期 token（不共享静态密钥），所以这里需要
+      # issuer + 服务账号的 client id/secret。缺任一项时 BFF 拒绝启动——静默退化成
+      # 不带 token 的调用会让"看起来健康、每次调用都失败"。
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      MARKET_SERVICE_CLIENT_ID: ${MARKET_SERVICE_CLIENT_ID:?MARKET_SERVICE_CLIENT_ID is required - see deploy/compose/.env.example}
+      MARKET_SERVICE_CLIENT_SECRET: ${MARKET_SERVICE_CLIENT_SECRET:?MARKET_SERVICE_CLIENT_SECRET is required - see deploy/compose/.env.example}
       # per-tenant 限流走契约默认 120 req/min（api-contract §8），不沿用 ai 组
       # 的 RATE_LIMIT_PER_MIN（那是 gateway 数据面阈值，语义不同）
     ports:

@@ -20,10 +20,12 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/frostloom/my-market/libs/go/servicecall"
 	"github.com/frostloom/my-market/pkg/controlplane"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
 	"github.com/go-sql-driver/mysql"
@@ -245,12 +247,19 @@ func dialNormalizeOrders(addr, token string) (*grpc.ClientConn, error) {
 	if strings.TrimSpace(token) == "" {
 		return nil, errors.New("CONTROL_PLANE_TOKEN is required")
 	}
-	return grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithUnaryInterceptor(func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
-		md, _ := metadata.FromOutgoingContext(ctx)
-		md = md.Copy()
-		md.Set(controlplane.MetadataKey, token)
-		return invoke(metadata.NewOutgoingContext(ctx, md), method, req, reply, cc, opts...)
-	}))
+	// The order service verifies the realm token on every business call; the
+	// control token is a second, separate fence.
+	service, err := servicecall.FromEnv(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	return grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithChainUnaryInterceptor(service.UnaryClientInterceptor(), func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+			md, _ := metadata.FromOutgoingContext(ctx)
+			md = md.Copy()
+			md.Set(controlplane.MetadataKey, token)
+			return invoke(metadata.NewOutgoingContext(ctx, md), method, req, reply, cc, opts...)
+		}))
 }
 
 // isNormalizeCommand reports whether the args name the normalize subcommand.

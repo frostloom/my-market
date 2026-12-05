@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 
 	"github.com/frostloom/my-market/gen/go/commerce"
+	"github.com/frostloom/my-market/libs/go/servicecall"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -40,7 +42,16 @@ func DialGoods(addr string) (GoodsSource, func(), error) {
 	if strings.TrimSpace(addr) == "" {
 		return nil, nil, errors.New("goods address is required")
 	}
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	// The goods service verifies every business call, so the seckill service
+	// presents its own service identity rather than calling unauthenticated.
+	// Health checks stay anonymous and are unaffected by the interceptor.
+	service, err := servicecall.FromEnv(os.Getenv)
+	if err != nil {
+		return nil, nil, err
+	}
+	conn, err := grpc.NewClient(addr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithUnaryInterceptor(service.UnaryClientInterceptor()))
 	if err != nil {
 		return nil, nil, err
 	}

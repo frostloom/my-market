@@ -1,9 +1,20 @@
 spring:
   application:
     name: commerce-edge
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # 由部署注入（K8s ConfigMap / 本地环境变量），不写进仓库。
+          issuer-uri: ${MARKET_OIDC_ISSUER:}
+
+# 与 Go 验签方一致的 audience。只配 issuer 会接受 realm 签发的任何 token，
+# 包括发给其他 client 的；Go 侧要求 my-market-api，客户入口不能更松。
+market:
+  oidc:
+    audience: ${MARKET_OIDC_AUDIENCE:my-market-api}
 
 # readiness 的 fail-closed 检查：没有身份提供方就不能验签，也就不能接流量。
-# 值由部署时注入（K8s ConfigMap / 本地环境变量），不写进仓库。
 commerce:
   health:
     required-config-keys:

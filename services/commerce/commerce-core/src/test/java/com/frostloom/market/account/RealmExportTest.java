@@ -77,6 +77,55 @@ class RealmExportTest {
     }
 
     /**
+     * Privileged roles must be behind TOTP, and plain customers must not be.
+     *
+     * <p>The realm's role descriptions claim MFA is enforced by the browser
+     * flow. That claim is only true if a flow exists, the realm's browserFlow
+     * names it, and it conditionally requires OTP for platform-operator and
+     * admin. A CONFIGURE_TOTP required action with defaultAction=false is not
+     * enforcement: it lets an operator opt in, which is the opposite of a
+     * control.
+     *
+     * <p>A customer must stay out of it. Forcing OTP on every buyer is a
+     * different product decision, and silently making it would be as wrong as
+     * silently skipping it for admins.
+     */
+    @Test
+    void privilegedRolesRequireOtpAndCustomersDoNot() throws IOException {
+        String text = realmText();
+
+        assertTrue(text.contains("\"browserFlow\""), "realm must bind a browser flow");
+        assertTrue(text.contains("\"conditional-user-role\""),
+                "the browser flow must branch on the user's role");
+        assertTrue(text.contains("\"auth-otp-form\""),
+                "the browser flow must include an OTP step");
+
+        // The role condition is the whole point: it must name the privileged
+        // roles and must not name customer.
+        int config = text.indexOf("\"condUserRole\"");
+        assertTrue(config >= 0, "the conditional-user-role authenticator needs a role list");
+        int valueStart = text.indexOf('"', text.indexOf(':', config));
+        int valueEnd = text.indexOf('"', valueStart + 1);
+        String roles = text.substring(valueStart + 1, valueEnd);
+        assertTrue(roles.contains("platform-operator"),
+                "MFA must cover platform-operator, role list was: " + roles);
+        assertTrue(roles.contains("admin"),
+                "MFA must cover admin, role list was: " + roles);
+        assertFalse(roles.contains("customer"),
+                "customers must not be forced through OTP, role list was: " + roles);
+
+        // And the OTP step must be REQUIRED, not OPTIONAL/ALTERNATIVE: a
+        // conditional sub-flow that may be skipped enforces nothing.
+        int otp = text.indexOf("\"auth-otp-form\"");
+        int requirement = text.indexOf("\"requirement\"", otp);
+        int requirementEnd = text.indexOf('"', text.indexOf('"', requirement + 15) + 1);
+        String requirementValue = text.substring(
+                text.indexOf('"', text.indexOf(':', requirement)) + 1, requirementEnd);
+        assertEquals("REQUIRED", requirementValue,
+                "the OTP step must be REQUIRED once the role condition matches");
+    }
+
+    /**
      * Reads role names out of the {@code roles.realm} array without a JSON
      * library: the build has none on the test classpath, and adding one just
      * for this would be a dependency the production code does not need.

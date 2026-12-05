@@ -12,9 +12,11 @@
 package contractcheck_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -196,6 +198,86 @@ func filesEqual(a, b string) (bool, error) {
 		return false, err
 	}
 	return string(left) == string(right), nil
+}
+
+// TestCommittedCodeNamesThePinnedGeneratorVersion is the guard the drift test
+// cannot be.
+//
+// generatedDrift regenerates with whatever protoc-gen-go happens to be in
+// GOBIN, so a developer with a newer plugin produces a tree that differs from
+// the one the Makefile pins — and the drift test passes anyway, because it
+// regenerated with the same newer plugin. The committed header records the
+// version that actually produced it, so comparing the header to the pin is the
+// only offline check that the tree and the pin agree.
+func TestCommittedCodeNamesThePinnedGeneratorVersion(t *testing.T) {
+	root := repoRoot(t)
+	pins := map[string]string{
+		"protoc-gen-go":      makefilePin(t, root, "PROTOC_GEN_GO_VERSION"),
+		"protoc-gen-go-grpc": makefilePin(t, root, "PROTOC_GEN_GO_GRPC_VERSION"),
+	}
+
+	var bad []string
+	for _, dir := range []string{"gen/go/commerce", "pkg/proto/billing/v1"} {
+		entries, err := os.ReadDir(filepath.Join(root, dir))
+		if err != nil {
+			bad = append(bad, dir+": "+err.Error())
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(root, dir, entry.Name()))
+			if err != nil {
+				bad = append(bad, entry.Name()+": "+err.Error())
+				continue
+			}
+			header := string(raw)
+			for tool, want := range pins {
+				marker := "// \t" + tool + " v"
+				if !strings.Contains(header, marker) {
+					continue // this file was not produced by that plugin
+				}
+				got := versionAfter(header, marker)
+				if "v"+got != want {
+					bad = append(bad, fmt.Sprintf("%s/%s: produced by %s %s, Makefile pins %s",
+							dir, entry.Name(), tool, "v"+got, want))
+				}
+			}
+		}
+	}
+	if len(bad) != 0 {
+		t.Fatalf("generated tree does not match the pinned generator versions "+
+			"(run make proto-tools then make proto):\n  %s", strings.Join(bad, "\n  "))
+	}
+}
+
+// makefilePin reads an exact-version pin from the root Makefile.
+func makefilePin(t *testing.T, root, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(root, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	match := regexp.MustCompile(name + `\s*\?=\s*(v[0-9]+\.[0-9]+\.[0-9]+)`).
+		FindStringSubmatch(string(raw))
+	if match == nil {
+		t.Fatalf("Makefile does not pin %s to an exact release", name)
+	}
+	return match[1]
+}
+
+// versionAfter returns the token following marker on its line.
+func versionAfter(text, marker string) string {
+	i := strings.Index(text, marker)
+	if i < 0 {
+		return ""
+	}
+	rest := text[i+len(marker):]
+	if end := strings.IndexAny(rest, "\r\n"); end >= 0 {
+		rest = rest[:end]
+	}
+	return strings.TrimSpace(rest)
 }
 
 // legacyContractPaths are the contract imports the migration retires. Until

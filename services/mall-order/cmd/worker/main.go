@@ -13,8 +13,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/frostloom/my-market/pkg/mallmq"
 	"github.com/frostloom/my-market/gen/go/commerce"
+	"github.com/frostloom/my-market/libs/go/servicecall"
+	"github.com/frostloom/my-market/pkg/mallmq"
 	"github.com/frostloom/my-market/services/mall-order/internal/taskworker"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -50,7 +51,17 @@ func run(parent context.Context) error {
 	if err != nil {
 		return err
 	}
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	// The order service verifies every business call. Without a service token
+	// the worker would be rejected as unauthenticated at the first RPC, so the
+	// credential is resolved before dialing and a missing one is a startup
+	// error rather than a runtime surprise.
+	service, err := servicecall.FromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	conn, err := grpc.NewClient(addr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithUnaryInterceptor(service.UnaryClientInterceptor()))
 	if err != nil {
 		return err
 	}

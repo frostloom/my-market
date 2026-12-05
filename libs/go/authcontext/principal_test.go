@@ -289,6 +289,45 @@ func TestJWKSUnknownKidFailsClosed(t *testing.T) {
 	}
 }
 
+// An unknown kid must not turn the verifier into an amplifier against the
+// realm. A burst of tokens with random kids would otherwise cause one JWKS
+// fetch per request — a 5s network call under the cache lock — which is a
+// denial of service that any unauthenticated client can trigger. The refresh
+// attempt itself is rate-limited: within the cooldown an unknown kid fails
+// closed without a fetch, and a warm cache still serves.
+func TestJWKSUnknownKidRefreshesAtMostOncePerCooldown(t *testing.T) {
+	key := newSigningKey(t, testKID)
+	srv, fetches := jwksServer(t, key)
+	v := newTestVerifier(t, srv)
+	jwks := v.keys.(*JWKS)
+	jwks.now = v.now
+
+	now := v.now()
+	if _, err := v.Verify(context.Background(), key.sign(t, claimsFor("customer-1", now))); err != nil {
+		t.Fatalf("warm-up Verify: %v", err)
+	}
+	if got := fetches.Load(); got != 1 {
+		t.Fatalf("fetches after warm-up = %d, want 1", got)
+	}
+
+	// Ten forged kids in the same second. The first may attempt one refresh;
+	// the rest must be refused from the cooldown, not by hitting the network.
+	rogue := newSigningKey(t, "rogue-key")
+	for i := 0; i < 10; i++ {
+		if _, err := v.Verify(context.Background(), rogue.sign(t, claimsFor("customer-1", now))); err == nil {
+			t.Fatal("an unknown kid was accepted")
+		}
+	}
+	if got := fetches.Load(); got > 2 {
+		t.Fatalf("fetches after 10 unknown-kid verifies = %d, want at most 2 (warm-up + one refresh)", got)
+	}
+
+	// A known key still verifies from cache while the cooldown is active.
+	if _, err := v.Verify(context.Background(), key.sign(t, claimsFor("customer-1", now))); err != nil {
+		t.Fatalf("known key during cooldown: %v", err)
+	}
+}
+
 // Keycloak being unreachable must not take the service down: a key already
 // fetched and still inside the cache window keeps working, and an unknown kid
 // still fails closed.

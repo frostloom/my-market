@@ -108,6 +108,11 @@ jobs:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
+      # tools/contractcheck 重新生成并逐字节比对，它需要 buf 与两个 protoc 插件
+      # 在 PATH 上；不装就是 "buf generate failed" 这一条新的、非基线失败。
+      # 版本来自 Makefile 的 pin，和开发者本地、和提交的生成树是同一组。
+      - name: Install pinned proto tools
+        run: make proto-tools
       - name: Install mysql client and init schema
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq mysql-client

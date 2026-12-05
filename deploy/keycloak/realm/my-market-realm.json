@@ -13,10 +13,22 @@
   "ssoSessionMaxLifespan": 36000,
   "roles": {
     "realm": [
-      { "name": "customer", "description": "Buys physical goods and AI capacity" },
-      { "name": "merchant-user", "description": "Belongs to at least one shop; shop roles are resolved per request, never carried in the token" },
-      { "name": "platform-operator", "description": "Operations staff; MFA enforced by the browser flow" },
-      { "name": "admin", "description": "Platform administrator; MFA enforced by the browser flow" }
+      {
+        "name": "customer",
+        "description": "Buys physical goods and AI capacity"
+      },
+      {
+        "name": "merchant-user",
+        "description": "Belongs to at least one shop; shop roles are resolved per request, never carried in the token"
+      },
+      {
+        "name": "platform-operator",
+        "description": "Operations staff; MFA enforced by the browser flow"
+      },
+      {
+        "name": "admin",
+        "description": "Platform administrator; MFA enforced by the browser flow"
+      }
     ]
   },
   "defaultRole": {
@@ -24,6 +36,58 @@
     "composite": false,
     "clientRole": false
   },
+  "authenticationFlows": [
+    {
+      "alias": "browser",
+      "description": "browser login with conditional OTP for privileged roles",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-cookie",
+          "requirement": "ALTERNATIVE",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-username-password-form",
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "conditional-user-role",
+          "requirement": "REQUIRED",
+          "priority": 30,
+          "userSetupAllowed": false,
+          "authenticationConfig": "mfa-role-condition"
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "requirement": "REQUIRED",
+          "priority": 40,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "mfa-role-condition",
+      "description": "OTP required for platform-operator and admin",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-otp-form",
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false
+        }
+      ]
+    }
+  ],
+  "browserFlow": "browser",
   "clients": [
     {
       "clientId": "commerce-edge",
@@ -35,8 +99,14 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
-      "redirectUris": ["http://127.0.0.1:5173/*", "http://localhost:5173/*"],
-      "webOrigins": ["http://127.0.0.1:5173", "http://localhost:5173"],
+      "redirectUris": [
+        "http://127.0.0.1:5173/*",
+        "http://localhost:5173/*"
+      ],
+      "webOrigins": [
+        "http://127.0.0.1:5173",
+        "http://localhost:5173"
+      ],
       "attributes": {
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "http://127.0.0.1:5173/*##http://localhost:5173/*"
@@ -97,6 +167,14 @@
       "enabled": true,
       "defaultAction": false,
       "priority": 10
+    }
+  ],
+  "authenticatorConfig": [
+    {
+      "alias": "mfa-role-condition",
+      "config": {
+        "condUserRole": "platform-operator,admin"
+      }
     }
   ]
 }

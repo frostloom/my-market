@@ -15,6 +15,8 @@ WORKDIR /src
 COPY gradlew settings.gradle.kts build.gradle.kts ./
 COPY gradle ./gradle
 COPY libs/java ./libs/java
+# Java 契约由 contracts/proto 生成（与 gen/go 同一份源），构建需要它。
+COPY contracts/proto ./contracts/proto
 COPY services/commerce ./services/commerce
 ARG SVC
 # --no-daemon：容器里没有常驻守护进程的意义，且守护进程会占住构建层内存。
