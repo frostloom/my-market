@@ -1,5 +1,5 @@
 {
-  "git_sha": "642d3125e9c8c8fcbe6ad84720fdd2886f233646",
+  "git_sha": "8194da33176c83471a674b00003b22808e3e3559",
   "schema_sha256": "3412d6a28fcafbb38c938e4bfd8c79c4f96cc07309cef385194cc9ce797cc2ec",
   "proto_sha256": "b4ea293f28e7e2c63631231c6e413c7532132cd8c551e332ce86a6487d58c99a",
   "go_sum_sha256": "2119bb7e3e0c04cff674aa4db7b58576f24ccad8c6519bc9aa9daa0f10b51722",
@@ -53,7 +53,8 @@
         "docs/evidence/r4-freeze/freeze-r4-tests.log"
       ],
       "unverified": [
-        "scope: tools/freeze-r4 only; not the R4 business gate"
+        "scope: tools/freeze-r4 only; not the R4 business gate",
+        "re-run at the re-freeze SHA"
       ]
     },
     {
@@ -64,7 +65,8 @@
         "docs/evidence/r4-freeze/stack-boot.log"
       ],
       "unverified": [
-        "single host, single arch; 12 containers healthy; no production TLS/HA"
+        "single host, single arch; 12 containers healthy; no production TLS/HA",
+        "stack evidence from the 642d3125 run, not re-executed: product trees, go.mod, go.sum and Dockerfile inputs are byte-identical at the re-freeze SHA, and the running containers use the same 642d3125-freeze images"
       ]
     },
     {
@@ -141,7 +143,8 @@
         "docs/evidence/r4-freeze/build.log"
       ],
       "unverified": [
-        "build only; no runtime behaviour"
+        "build only; no runtime behaviour",
+        "re-run at the re-freeze SHA; product trees identical to 642d3125"
       ]
     },
     {
@@ -152,7 +155,8 @@
         "docs/evidence/r4-freeze/verify-platform-plans.log"
       ],
       "unverified": [
-        "document/schema structure only; no business proof"
+        "document/schema structure only; no business proof",
+        "re-run at the re-freeze SHA"
       ]
     }
   ],
