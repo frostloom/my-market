@@ -20,7 +20,7 @@ import (
 	"github.com/frostloom/my-market/pkg/controlplane"
 	"github.com/frostloom/my-market/pkg/mallerr"
 	"github.com/frostloom/my-market/pkg/mallsale"
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )

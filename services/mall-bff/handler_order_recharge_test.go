@@ -17,7 +17,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/frostloom/my-market/pkg/mallerr"
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 )
 
 // rpcRecorder 记录 createRech/createCart 收到的请求（并发安全）。

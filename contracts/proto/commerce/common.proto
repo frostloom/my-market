@@ -5,7 +5,7 @@ syntax = "proto3";
 // 变更先改契约文档，再改这里并 `make proto` 重新生成。
 package mall.v1;
 
-option go_package = "github.com/frostloom/my-market/services/mall-gen/mallv1;mallv1";
+option go_package = "github.com/frostloom/my-market/gen/go/commerce;mallv1";
 
 // PageReq 键集游标分页请求（api-contract §0.3）。
 // 首页不传 cursor；page_size 默认 20、上限 50（BFF 侧裁剪）。

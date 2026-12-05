@@ -1,0 +1,8 @@
+version: v2
+# 根 buf 配置：契约源唯一权威在 contracts/proto。
+#
+# contracts/buf.yaml 是模块级配置（lint/breaking 规则在这里生效）；
+# 这个文件让仓库根的 buf 命令找到同一个模块。
+modules:
+  - path: contracts/proto
+    name: buf.build/frostloom/my-market

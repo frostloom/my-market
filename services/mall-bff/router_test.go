@@ -29,7 +29,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/frostloom/my-market/pkg/mallerr"
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 )
 
 // ---------------------------------------------------------------------------

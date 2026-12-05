@@ -1,0 +1,14 @@
+version: v2
+# 契约源唯一权威目录：contracts/proto/{common,commerce}。
+#
+# 生成物入库、构建不依赖本目标；`make proto-check` 用 buf 重新生成并逐字节
+# 比对，所以手改生成物会在这里暴露。工具版本在根 Makefile 固定，禁止 latest。
+modules:
+  - path: proto
+    name: buf.build/frostloom/my-market
+lint:
+  use:
+    - STANDARD
+breaking:
+  use:
+    - FILE

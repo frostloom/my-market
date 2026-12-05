@@ -32,7 +32,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 )
 
 // normalizeFlags is the parsed, purely validated normalize command intent.

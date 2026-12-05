@@ -114,8 +114,11 @@ EXISTING_ASSETS = (
     "services/agent", "services/billing/internal/outbox", "services/billing/internal/consumer",
     "services/gateway/web/src/portal", "services/gateway/web/src/dashboard",
     "services/gateway/web/src/shared", "deploy/langfuse", "eval/ai-gateway",
-    "proto/mall/v1", "pkg/proto/billing/v1", "services/mall-gen",
+    "pkg/proto/billing/v1",
 )
+# A move that has already run leaves its source path gone. The matrix keeps the
+# row (it records the move), and the target must exist in its place.
+MOVED_ASSETS = {"proto/mall/v1": "contracts/proto/commerce", "services/mall-gen": "gen/go"}
 MOVE_UPDATES = ("CI", "Docker", "go:embed", "Buf", "Import Guard", "scripts", "documentation links")
 MOVE_PROOF_CASES = (
     ("Move Principles", "separate-behavior", ("路径移动与行为修改分开", "独立变更")),
@@ -605,7 +608,13 @@ class PlatformPlanDocsTest(unittest.TestCase):
     def test_asset_matrix_covers_existing_systems(self):
         for current in EXISTING_ASSETS:
             with self.subTest(current_path=current):
-                self.assertTrue((ROOT / current).is_dir(), f"required path does not exist: {current}")
+                if current in MOVED_ASSETS:
+                    # The move ran; the source is gone and the target exists.
+                    self.assertFalse((ROOT / current).exists(), f"moved path still present: {current}")
+                    self.assertTrue((ROOT / MOVED_ASSETS[current]).is_dir(),
+                                    f"move target missing: {MOVED_ASSETS[current]}")
+                else:
+                    self.assertTrue((ROOT / current).is_dir(), f"required path does not exist: {current}")
         self.assertTrue(ASSET_MATRIX.is_file(), "existing asset matrix does not exist")
         self.assertEqual(validate_documents([ASSET_MATRIX]), [])
         text = ASSET_MATRIX.read_text(encoding="utf-8")
@@ -621,7 +630,10 @@ class PlatformPlanDocsTest(unittest.TestCase):
                 self.assertEqual(len(cells), len(ASSET_COLUMNS))
                 self.assertTrue(all(cells))
                 self.assertIn(cells[1], ("retain", "move", "extract", "extend", "replace", "new"))
-                self.assertTrue((ROOT / cells[0]).exists(), f"matrix path does not exist: {cells[0]}")
+                if cells[0] in MOVED_ASSETS:
+                    self.assertTrue((ROOT / cells[2]).exists(), f"matrix move target missing: {cells[2]}")
+                else:
+                    self.assertTrue((ROOT / cells[0]).exists(), f"matrix path does not exist: {cells[0]}")
                 if cells[0] in ("eval/ai-gateway", "docs/ai-gateway", "deploy/langfuse"):
                     self.assertEqual(cells[1], "retain")
                     self.assertEqual(cells[2], cells[0])

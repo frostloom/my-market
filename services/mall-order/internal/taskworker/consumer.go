@@ -12,7 +12,7 @@ import (
 
 	"github.com/frostloom/my-market/pkg/controlplane"
 	"github.com/frostloom/my-market/pkg/mallmq"
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"

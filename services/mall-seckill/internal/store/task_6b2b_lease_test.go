@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store/storetest"

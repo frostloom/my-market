@@ -8,7 +8,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/frostloom/my-market/pkg/mallerr"
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 )
 
 // goodsServer mallv1.GoodsService 实现（读路径，无状态，全部走 Store）。

@@ -14,7 +14,7 @@ import (
 
 	"github.com/frostloom/my-market/pkg/mallerr"
 	"github.com/frostloom/my-market/pkg/mallpage"
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 )
 
 // goodsJSON 契约 §3 Goods 视图。type 以字符串出（proto int32 1/2/3 →

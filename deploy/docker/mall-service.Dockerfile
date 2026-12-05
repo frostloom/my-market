@@ -34,10 +34,11 @@ ARG SVC
 ARG CMD=""
 COPY go.mod go.sum ./
 RUN go mod download
-# 根模块构建面：pkg/（mallerr/mallpage 公共库）+ proto/（契约 .proto 源）+
-# services/（mallv1 生成码 + 各服务入口）。
+# 根模块构建面：pkg/（mallerr/mallpage 公共库）+ gen/go/（契约生成码，
+# Task 6 起唯一落点）+ services/（各服务入口）。契约源 contracts/proto
+# 不参与构建：生成物入库，构建不需要 buf。
 COPY pkg ./pkg
-COPY proto ./proto
+COPY gen ./gen
 COPY services ./services
 RUN TARGET="./services/${SVC}"; [ -n "$CMD" ] && TARGET="$TARGET/cmd/$CMD"; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app "$TARGET"
 

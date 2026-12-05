@@ -2,9 +2,9 @@ syntax = "proto3";
 
 package mall.v1;
 
-import "common.proto";
+import "commerce/common.proto";
 
-option go_package = "github.com/frostloom/my-market/services/mall-gen/mallv1;mallv1";
+option go_package = "github.com/frostloom/my-market/gen/go/commerce;mallv1";
 
 // OrderService 订单域服务（mall-order 实现）：订单、支付、购物车。
 // 错误统一以 mallerr 码（MALL_xxxxx）承载，gRPC details / BFF 映射见 api-contract §1。

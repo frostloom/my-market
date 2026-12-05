@@ -1,9 +1,12 @@
 version: v2
-# 生成器：protoc-gen-go / protoc-gen-go-grpc（纯 Go 工具链，见根 Makefile make proto）。
+# 根生成配置已退役：契约生成的唯一配置是 contracts/buf.gen.yaml。
+#
+# 保留这个文件是为了让根 `buf generate` 有一个明确的落点而不是报"找不到配置"；
+# 它指向同一份契约源，输出与 contracts/buf.gen.yaml 相同。
 plugins:
   - local: protoc-gen-go
-    out: services/mall-gen/mallv1
+    out: gen/go
     opt: paths=source_relative
   - local: protoc-gen-go-grpc
-    out: services/mall-gen/mallv1
+    out: gen/go
     opt: paths=source_relative

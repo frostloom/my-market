@@ -18,7 +18,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/frostloom/my-market/pkg/controlplane"
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 )
 
 // GoodsClient 商品域下游（mall-goods :9111）。签名与 mallv1.GoodsServiceClient 一致。

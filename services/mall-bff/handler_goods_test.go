@@ -2,7 +2,7 @@ package main
 
 import (
 	"encoding/json"
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"testing"
 )

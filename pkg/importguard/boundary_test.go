@@ -41,8 +41,8 @@ func TestRule_SentinelCases(t *testing.T) {
 			"services/router/cmd/router/main.go", mod + "services/router/router", true},
 		{"mall 的唯一 AI 契约面 pkg/proto/billing/v1（allowedPrefix 语义保留）",
 			"services/mall-order/billing_client.go", mod + "pkg/proto/billing/v1", true},
-		{"mall 同域互认（mall-bff→mall-gen 生成物）",
-			"services/mall-bff/gclient.go", mod + "services/mall-gen/mallv1", true},
+		{"mall 同域互认（mall-bff→gen/go 生成物）",
+			"services/mall-bff/gclient.go", mod + "gen/go/commerce", true},
 		{"agent 同树 internal 不受公开面约束",
 			"services/agent/cmd/agent/main.go", mod + "services/agent/internal/knowledge", true},
 		{"非模块 import（stdlib/三方）不受管",
@@ -75,6 +75,8 @@ func TestRule_SentinelCases(t *testing.T) {
 			"services/seckill/malicious.go", mod + "services/billing/store", false},
 		{"退役模块路径（R2.7 合并前旧 import）复活即拒",
 			"services/mall-order/malicious.go", "github.com/frostloom/ai-gateway/pkg/proto/billing/v1", false},
+		{"退役 mall-gen 路径复活即拒（Task 6 迁移后 mallv1 只在 gen/go）",
+			"services/mall-order/malicious.go", mod + "services/mall-gen/mallv1", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

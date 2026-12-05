@@ -21,7 +21,7 @@ import (
 	"google.golang.org/grpc/reflection"
 
 	"github.com/frostloom/my-market/libs/go/authcontext"
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 )
 
 func main() {

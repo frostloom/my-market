@@ -3,29 +3,37 @@
 # proto 代码生成走纯 Go 工具链（本机无 protoc/buf，免 brew 安装）：
 #   - 编译器：buf（自带 protobuf 编译器与 well-known types，无需 protoc 二进制）
 #   - 插件：protoc-gen-go、protoc-gen-go-grpc
-# 三者均 `go install` 到 $(GOBIN)。需要时可把下方的 *_VERSION 固定为具体 tag
-# （如 v1.36.10）以获得完全可复现的生成物。
+# 三者均 `go install` 到 $(GOBIN)，版本在下方固定（禁止 latest）。
 #
-# 用法：make proto
-# 输入：proto/mall/v1/*.proto（buf.yaml 即在该目录）
-# 输出：services/mall-gen/mallv1/*.pb.go（生成物入库，构建不依赖本目标）
+# 用法：make proto / make proto-check
+# 输入：contracts/proto/{common,commerce}/*.proto
+# 配置：contracts/buf.yaml（lint/breaking）、contracts/buf.gen.yaml（输出）
+# 输出：gen/go/commerce/*.pb.go（生成物入库，构建不依赖本目标）
 
 GO ?= go
 BIN_DIR := $(shell $(GO) env GOPATH)/bin
 
-BUF_VERSION ?= latest
-PROTOC_GEN_GO_VERSION ?= latest
-PROTOC_GEN_GO_GRPC_VERSION ?= latest
+# 版本固定：生成物入库，两个开发者用不同版本重新生成会产出不同字节，
+# 漂移就藏在"都能编译"里。升级这三个值要同时重生成并跑 make proto-check。
+BUF_VERSION ?= v1.47.2
+PROTOC_GEN_GO_VERSION ?= v1.36.10
+PROTOC_GEN_GO_GRPC_VERSION ?= v1.5.1
 
 BUF := $(BIN_DIR)/buf
 PROTOC_GEN_GO := $(BIN_DIR)/protoc-gen-go
 PROTOC_GEN_GO_GRPC := $(BIN_DIR)/protoc-gen-go-grpc
 
-.PHONY: proto proto-billing proto-tools
+.PHONY: proto proto-billing proto-tools proto-check
 
-# 生成 mall v1 的 Go 代码（消息 + gRPC stub）
+# 生成商城契约的 Go 代码（消息 + gRPC stub）。契约源在 contracts/proto，
+# 生成配置在 contracts/buf.gen.yaml，输出到 gen/go。
 proto: $(BUF) $(PROTOC_GEN_GO) $(PROTOC_GEN_GO_GRPC)
-	PATH="$(BIN_DIR):$$PATH" $(BUF) generate proto/mall/v1
+	cd contracts && PATH="$(BIN_DIR):$$PATH" $(BUF) generate --template buf.gen.yaml
+
+# 生成漂移检查：重新生成并逐字节比对，不改工作树。RED/GREEN 由
+# tools/contractcheck 覆盖（它在临时目录生成后比对）。
+proto-check: $(BUF) $(PROTOC_GEN_GO) $(PROTOC_GEN_GO_GRPC)
+	$(GO) test ./tools/contractcheck -run TestContractsAreTheSingleSource -count=1
 
 # 生成 billing v1 的 Go 代码（R2.7 起生成配置在 pkg/proto/buf.gen.yaml，
 # 原 services/ai-gateway/Makefile + buf.gen.yaml 并入此处）

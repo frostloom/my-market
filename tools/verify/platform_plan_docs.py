@@ -798,7 +798,14 @@ def _migration_document_errors(path, text):
                 if not relative_path(current):
                     error(row_number, f"asset matrix current_path must be repository-relative: {current}")
                 elif not (REPOSITORY_ROOT / current).exists():
-                    error(row_number, f"asset matrix current_path does not exist: {current}")
+                    # A move that has already been executed leaves the old path
+                    # gone and the target in place. That is a true statement
+                    # about the repository, not a missing asset: accept it only
+                    # when the declared target actually exists, so a typo or a
+                    # half-done move is still an error.
+                    if not (classification == "move" and target
+                            and (REPOSITORY_ROOT / target).exists()):
+                        error(row_number, f"asset matrix current_path does not exist: {current}")
             if target and not relative_path(target):
                 error(row_number, f"asset matrix target_path must be repository-relative: {target}")
             if any(current == root or current.startswith(root + "/")

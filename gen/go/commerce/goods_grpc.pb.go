@@ -2,7 +2,7 @@
 // versions:
 // - protoc-gen-go-grpc v1.6.2
 // - protoc             (unknown)
-// source: goods.proto
+// source: commerce/goods.proto
 
 package mallv1
 
@@ -204,5 +204,5 @@ var GoodsService_ServiceDesc = grpc.ServiceDesc{
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
-	Metadata: "goods.proto",
+	Metadata: "commerce/goods.proto",
 }

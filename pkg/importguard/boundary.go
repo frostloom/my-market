@@ -17,6 +17,9 @@ const (
 	legacyModulePath = "github.com/frostloom/ai-gateway"
 	// contractFace mall 对 AI 域的唯一合法契约面（R2 以来 allowedPrefix 语义保留）。
 	contractFace = "pkg/proto/billing/v1"
+	// generatedContracts 是契约生成的唯一落点（Task 6 起）。旧 mall-gen 路径
+	// 已退役：两套生成树并存时，改一份不会改另一份，漂移就藏在其中。
+	generatedContracts = "gen/go"
 )
 
 // publicFace 裁定 A-i 的「树内非 internal 公开位」：包源码零改动放服务树里
@@ -59,6 +62,12 @@ func checkImport(importerRel, importPath string) error {
 	repoPath, ok := repoRelOfImport(importPath)
 	if !ok {
 		return nil // 非本模块 import（stdlib/三方）不在管辖区。
+	}
+	// 规则 0b：旧生成树退役。mallv1 只在 gen/go；任何服务目录下的
+	// services/mall-gen 都是迁移前的副本，复活即拒。
+	if repoPath == "services/mall-gen" || strings.HasPrefix(repoPath, "services/mall-gen/") {
+		return fmt.Errorf("退役生成树 %s（契约唯一生成落点为 %s；改 proto 后 make proto 再生成）",
+			repoPath, generatedContracts)
 	}
 	// 规则 1：mall 域隔离——mall 禁越五个 AI 服务树；唯一合法契约面 pkg/proto/billing/v1。
 	if isMallTree(importerRel) {

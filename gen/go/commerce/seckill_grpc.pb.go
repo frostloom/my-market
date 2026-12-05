@@ -2,7 +2,7 @@
 // versions:
 // - protoc-gen-go-grpc v1.6.2
 // - protoc             (unknown)
-// source: seckill.proto
+// source: commerce/seckill.proto
 
 package mallv1
 
@@ -431,5 +431,5 @@ var SeckillService_ServiceDesc = grpc.ServiceDesc{
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
-	Metadata: "seckill.proto",
+	Metadata: "commerce/seckill.proto",
 }

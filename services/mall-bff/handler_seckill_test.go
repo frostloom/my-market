@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/frostloom/my-market/pkg/mallerr"
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 	"google.golang.org/grpc"
 	"net/http"
 	"net/http/httptest"

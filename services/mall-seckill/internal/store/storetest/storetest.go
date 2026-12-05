@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
 	"github.com/go-sql-driver/mysql"
 	"github.com/redis/go-redis/v9"

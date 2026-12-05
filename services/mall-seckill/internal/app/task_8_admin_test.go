@@ -15,7 +15,7 @@ import (
 
 	"github.com/frostloom/my-market/pkg/controlplane"
 	"github.com/frostloom/my-market/pkg/mallerr"
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/app"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
 	"google.golang.org/grpc"

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/frostloom/my-market/pkg/mallerr"
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 )
 
 // orderServer mallv1.OrderService 实现（无状态，全部走 Store）。

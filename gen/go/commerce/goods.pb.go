@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        (unknown)
-// source: goods.proto
+// source: commerce/goods.proto
 
 package mallv1
 
@@ -33,7 +33,7 @@ type ListGoodsReq struct {
 
 func (x *ListGoodsReq) Reset() {
 	*x = ListGoodsReq{}
-	mi := &file_goods_proto_msgTypes[0]
+	mi := &file_commerce_goods_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -45,7 +45,7 @@ func (x *ListGoodsReq) String() string {
 func (*ListGoodsReq) ProtoMessage() {}
 
 func (x *ListGoodsReq) ProtoReflect() protoreflect.Message {
-	mi := &file_goods_proto_msgTypes[0]
+	mi := &file_commerce_goods_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -58,7 +58,7 @@ func (x *ListGoodsReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListGoodsReq.ProtoReflect.Descriptor instead.
 func (*ListGoodsReq) Descriptor() ([]byte, []int) {
-	return file_goods_proto_rawDescGZIP(), []int{0}
+	return file_commerce_goods_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *ListGoodsReq) GetCategoryId() uint64 {
@@ -85,7 +85,7 @@ type GetGoodsReq struct {
 
 func (x *GetGoodsReq) Reset() {
 	*x = GetGoodsReq{}
-	mi := &file_goods_proto_msgTypes[1]
+	mi := &file_commerce_goods_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -97,7 +97,7 @@ func (x *GetGoodsReq) String() string {
 func (*GetGoodsReq) ProtoMessage() {}
 
 func (x *GetGoodsReq) ProtoReflect() protoreflect.Message {
-	mi := &file_goods_proto_msgTypes[1]
+	mi := &file_commerce_goods_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -110,7 +110,7 @@ func (x *GetGoodsReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetGoodsReq.ProtoReflect.Descriptor instead.
 func (*GetGoodsReq) Descriptor() ([]byte, []int) {
-	return file_goods_proto_rawDescGZIP(), []int{1}
+	return file_commerce_goods_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *GetGoodsReq) GetId() uint64 {
@@ -129,7 +129,7 @@ type ListCategoriesReply struct {
 
 func (x *ListCategoriesReply) Reset() {
 	*x = ListCategoriesReply{}
-	mi := &file_goods_proto_msgTypes[2]
+	mi := &file_commerce_goods_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -141,7 +141,7 @@ func (x *ListCategoriesReply) String() string {
 func (*ListCategoriesReply) ProtoMessage() {}
 
 func (x *ListCategoriesReply) ProtoReflect() protoreflect.Message {
-	mi := &file_goods_proto_msgTypes[2]
+	mi := &file_commerce_goods_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -154,7 +154,7 @@ func (x *ListCategoriesReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCategoriesReply.ProtoReflect.Descriptor instead.
 func (*ListCategoriesReply) Descriptor() ([]byte, []int) {
-	return file_goods_proto_rawDescGZIP(), []int{2}
+	return file_commerce_goods_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *ListCategoriesReply) GetItems() []*Category {
@@ -176,7 +176,7 @@ type ListGoodsReply struct {
 
 func (x *ListGoodsReply) Reset() {
 	*x = ListGoodsReply{}
-	mi := &file_goods_proto_msgTypes[3]
+	mi := &file_commerce_goods_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -188,7 +188,7 @@ func (x *ListGoodsReply) String() string {
 func (*ListGoodsReply) ProtoMessage() {}
 
 func (x *ListGoodsReply) ProtoReflect() protoreflect.Message {
-	mi := &file_goods_proto_msgTypes[3]
+	mi := &file_commerce_goods_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -201,7 +201,7 @@ func (x *ListGoodsReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListGoodsReply.ProtoReflect.Descriptor instead.
 func (*ListGoodsReply) Descriptor() ([]byte, []int) {
-	return file_goods_proto_rawDescGZIP(), []int{3}
+	return file_commerce_goods_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ListGoodsReply) GetItems() []*GoodsItem {
@@ -225,11 +225,11 @@ func (x *ListGoodsReply) GetHasMore() bool {
 	return false
 }
 
-var File_goods_proto protoreflect.FileDescriptor
+var File_commerce_goods_proto protoreflect.FileDescriptor
 
-const file_goods_proto_rawDesc = "" +
+const file_commerce_goods_proto_rawDesc = "" +
 	"\n" +
-	"\vgoods.proto\x12\amall.v1\x1a\x1bgoogle/protobuf/empty.proto\x1a\fcommon.proto\"U\n" +
+	"\x14commerce/goods.proto\x12\amall.v1\x1a\x1bgoogle/protobuf/empty.proto\x1a\x15commerce/common.proto\"U\n" +
 	"\fListGoodsReq\x12\x1f\n" +
 	"\vcategory_id\x18\x01 \x01(\x04R\n" +
 	"categoryId\x12$\n" +
@@ -246,22 +246,22 @@ const file_goods_proto_rawDesc = "" +
 	"\fGoodsService\x12F\n" +
 	"\x0eListCategories\x12\x16.google.protobuf.Empty\x1a\x1c.mall.v1.ListCategoriesReply\x12;\n" +
 	"\tListGoods\x12\x15.mall.v1.ListGoodsReq\x1a\x17.mall.v1.ListGoodsReply\x124\n" +
-	"\bGetGoods\x12\x14.mall.v1.GetGoodsReq\x1a\x12.mall.v1.GoodsItemB@Z>github.com/frostloom/my-market/services/mall-gen/mallv1;mallv1b\x06proto3"
+	"\bGetGoods\x12\x14.mall.v1.GetGoodsReq\x1a\x12.mall.v1.GoodsItemB7Z5github.com/frostloom/my-market/gen/go/commerce;mallv1b\x06proto3"
 
 var (
-	file_goods_proto_rawDescOnce sync.Once
-	file_goods_proto_rawDescData []byte
+	file_commerce_goods_proto_rawDescOnce sync.Once
+	file_commerce_goods_proto_rawDescData []byte
 )
 
-func file_goods_proto_rawDescGZIP() []byte {
-	file_goods_proto_rawDescOnce.Do(func() {
-		file_goods_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_goods_proto_rawDesc), len(file_goods_proto_rawDesc)))
+func file_commerce_goods_proto_rawDescGZIP() []byte {
+	file_commerce_goods_proto_rawDescOnce.Do(func() {
+		file_commerce_goods_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_commerce_goods_proto_rawDesc), len(file_commerce_goods_proto_rawDesc)))
 	})
-	return file_goods_proto_rawDescData
+	return file_commerce_goods_proto_rawDescData
 }
 
-var file_goods_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
-var file_goods_proto_goTypes = []any{
+var file_commerce_goods_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_commerce_goods_proto_goTypes = []any{
 	(*ListGoodsReq)(nil),        // 0: mall.v1.ListGoodsReq
 	(*GetGoodsReq)(nil),         // 1: mall.v1.GetGoodsReq
 	(*ListCategoriesReply)(nil), // 2: mall.v1.ListCategoriesReply
@@ -271,7 +271,7 @@ var file_goods_proto_goTypes = []any{
 	(*GoodsItem)(nil),           // 6: mall.v1.GoodsItem
 	(*emptypb.Empty)(nil),       // 7: google.protobuf.Empty
 }
-var file_goods_proto_depIdxs = []int32{
+var file_commerce_goods_proto_depIdxs = []int32{
 	4, // 0: mall.v1.ListGoodsReq.page:type_name -> mall.v1.PageReq
 	5, // 1: mall.v1.ListCategoriesReply.items:type_name -> mall.v1.Category
 	6, // 2: mall.v1.ListGoodsReply.items:type_name -> mall.v1.GoodsItem
@@ -288,27 +288,27 @@ var file_goods_proto_depIdxs = []int32{
 	0, // [0:3] is the sub-list for field type_name
 }
 
-func init() { file_goods_proto_init() }
-func file_goods_proto_init() {
-	if File_goods_proto != nil {
+func init() { file_commerce_goods_proto_init() }
+func file_commerce_goods_proto_init() {
+	if File_commerce_goods_proto != nil {
 		return
 	}
-	file_common_proto_init()
+	file_commerce_common_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_goods_proto_rawDesc), len(file_goods_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_commerce_goods_proto_rawDesc), len(file_commerce_goods_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
-		GoTypes:           file_goods_proto_goTypes,
-		DependencyIndexes: file_goods_proto_depIdxs,
-		MessageInfos:      file_goods_proto_msgTypes,
+		GoTypes:           file_commerce_goods_proto_goTypes,
+		DependencyIndexes: file_commerce_goods_proto_depIdxs,
+		MessageInfos:      file_commerce_goods_proto_msgTypes,
 	}.Build()
-	File_goods_proto = out.File
-	file_goods_proto_goTypes = nil
-	file_goods_proto_depIdxs = nil
+	File_commerce_goods_proto = out.File
+	file_commerce_goods_proto_goTypes = nil
+	file_commerce_goods_proto_depIdxs = nil
 }

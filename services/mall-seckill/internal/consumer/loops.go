@@ -12,7 +12,7 @@ import (
 	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
 	"github.com/segmentio/kafka-go"
 )

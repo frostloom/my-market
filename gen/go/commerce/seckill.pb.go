@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        (unknown)
-// source: seckill.proto
+// source: commerce/seckill.proto
 
 package mallv1
 
@@ -29,7 +29,7 @@ type ListActivitiesReq struct {
 
 func (x *ListActivitiesReq) Reset() {
 	*x = ListActivitiesReq{}
-	mi := &file_seckill_proto_msgTypes[0]
+	mi := &file_commerce_seckill_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -41,7 +41,7 @@ func (x *ListActivitiesReq) String() string {
 func (*ListActivitiesReq) ProtoMessage() {}
 
 func (x *ListActivitiesReq) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[0]
+	mi := &file_commerce_seckill_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -54,7 +54,7 @@ func (x *ListActivitiesReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListActivitiesReq.ProtoReflect.Descriptor instead.
 func (*ListActivitiesReq) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{0}
+	return file_commerce_seckill_proto_rawDescGZIP(), []int{0}
 }
 
 type ActivityItem struct {
@@ -72,7 +72,7 @@ type ActivityItem struct {
 
 func (x *ActivityItem) Reset() {
 	*x = ActivityItem{}
-	mi := &file_seckill_proto_msgTypes[1]
+	mi := &file_commerce_seckill_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -84,7 +84,7 @@ func (x *ActivityItem) String() string {
 func (*ActivityItem) ProtoMessage() {}
 
 func (x *ActivityItem) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[1]
+	mi := &file_commerce_seckill_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -97,7 +97,7 @@ func (x *ActivityItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityItem.ProtoReflect.Descriptor instead.
 func (*ActivityItem) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{1}
+	return file_commerce_seckill_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *ActivityItem) GetId() uint64 {
@@ -158,7 +158,7 @@ type ListActivitiesReply struct {
 
 func (x *ListActivitiesReply) Reset() {
 	*x = ListActivitiesReply{}
-	mi := &file_seckill_proto_msgTypes[2]
+	mi := &file_commerce_seckill_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -170,7 +170,7 @@ func (x *ListActivitiesReply) String() string {
 func (*ListActivitiesReply) ProtoMessage() {}
 
 func (x *ListActivitiesReply) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[2]
+	mi := &file_commerce_seckill_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -183,7 +183,7 @@ func (x *ListActivitiesReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListActivitiesReply.ProtoReflect.Descriptor instead.
 func (*ListActivitiesReply) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{2}
+	return file_commerce_seckill_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *ListActivitiesReply) GetItems() []*ActivityItem {
@@ -203,7 +203,7 @@ type BuyReq struct {
 
 func (x *BuyReq) Reset() {
 	*x = BuyReq{}
-	mi := &file_seckill_proto_msgTypes[3]
+	mi := &file_commerce_seckill_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -215,7 +215,7 @@ func (x *BuyReq) String() string {
 func (*BuyReq) ProtoMessage() {}
 
 func (x *BuyReq) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[3]
+	mi := &file_commerce_seckill_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -228,7 +228,7 @@ func (x *BuyReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuyReq.ProtoReflect.Descriptor instead.
 func (*BuyReq) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{3}
+	return file_commerce_seckill_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *BuyReq) GetActivityId() uint64 {
@@ -255,7 +255,7 @@ type BuyReply struct {
 
 func (x *BuyReply) Reset() {
 	*x = BuyReply{}
-	mi := &file_seckill_proto_msgTypes[4]
+	mi := &file_commerce_seckill_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -267,7 +267,7 @@ func (x *BuyReply) String() string {
 func (*BuyReply) ProtoMessage() {}
 
 func (x *BuyReply) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[4]
+	mi := &file_commerce_seckill_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -280,7 +280,7 @@ func (x *BuyReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuyReply.ProtoReflect.Descriptor instead.
 func (*BuyReply) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{4}
+	return file_commerce_seckill_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *BuyReply) GetVoucher() string {
@@ -307,7 +307,7 @@ type VoucherReq struct {
 
 func (x *VoucherReq) Reset() {
 	*x = VoucherReq{}
-	mi := &file_seckill_proto_msgTypes[5]
+	mi := &file_commerce_seckill_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -319,7 +319,7 @@ func (x *VoucherReq) String() string {
 func (*VoucherReq) ProtoMessage() {}
 
 func (x *VoucherReq) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[5]
+	mi := &file_commerce_seckill_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -332,7 +332,7 @@ func (x *VoucherReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VoucherReq.ProtoReflect.Descriptor instead.
 func (*VoucherReq) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{5}
+	return file_commerce_seckill_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *VoucherReq) GetVoucher() string {
@@ -359,7 +359,7 @@ type BuyerReservationReq struct {
 
 func (x *BuyerReservationReq) Reset() {
 	*x = BuyerReservationReq{}
-	mi := &file_seckill_proto_msgTypes[6]
+	mi := &file_commerce_seckill_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -371,7 +371,7 @@ func (x *BuyerReservationReq) String() string {
 func (*BuyerReservationReq) ProtoMessage() {}
 
 func (x *BuyerReservationReq) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[6]
+	mi := &file_commerce_seckill_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -384,7 +384,7 @@ func (x *BuyerReservationReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuyerReservationReq.ProtoReflect.Descriptor instead.
 func (*BuyerReservationReq) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{6}
+	return file_commerce_seckill_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *BuyerReservationReq) GetActivityId() uint64 {
@@ -412,7 +412,7 @@ type VoucherReply struct {
 
 func (x *VoucherReply) Reset() {
 	*x = VoucherReply{}
-	mi := &file_seckill_proto_msgTypes[7]
+	mi := &file_commerce_seckill_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -424,7 +424,7 @@ func (x *VoucherReply) String() string {
 func (*VoucherReply) ProtoMessage() {}
 
 func (x *VoucherReply) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[7]
+	mi := &file_commerce_seckill_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -437,7 +437,7 @@ func (x *VoucherReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VoucherReply.ProtoReflect.Descriptor instead.
 func (*VoucherReply) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{7}
+	return file_commerce_seckill_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *VoucherReply) GetVoucher() string {
@@ -478,7 +478,7 @@ type ConfigurePromotionReq struct {
 
 func (x *ConfigurePromotionReq) Reset() {
 	*x = ConfigurePromotionReq{}
-	mi := &file_seckill_proto_msgTypes[8]
+	mi := &file_commerce_seckill_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -490,7 +490,7 @@ func (x *ConfigurePromotionReq) String() string {
 func (*ConfigurePromotionReq) ProtoMessage() {}
 
 func (x *ConfigurePromotionReq) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[8]
+	mi := &file_commerce_seckill_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -503,7 +503,7 @@ func (x *ConfigurePromotionReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigurePromotionReq.ProtoReflect.Descriptor instead.
 func (*ConfigurePromotionReq) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{8}
+	return file_commerce_seckill_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ConfigurePromotionReq) GetGoodsId() uint64 {
@@ -566,7 +566,7 @@ type ListPromotionActivitiesReq struct {
 
 func (x *ListPromotionActivitiesReq) Reset() {
 	*x = ListPromotionActivitiesReq{}
-	mi := &file_seckill_proto_msgTypes[9]
+	mi := &file_commerce_seckill_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -578,7 +578,7 @@ func (x *ListPromotionActivitiesReq) String() string {
 func (*ListPromotionActivitiesReq) ProtoMessage() {}
 
 func (x *ListPromotionActivitiesReq) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[9]
+	mi := &file_commerce_seckill_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -591,7 +591,7 @@ func (x *ListPromotionActivitiesReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPromotionActivitiesReq.ProtoReflect.Descriptor instead.
 func (*ListPromotionActivitiesReq) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{9}
+	return file_commerce_seckill_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ListPromotionActivitiesReq) GetAfter() uint64 {
@@ -639,7 +639,7 @@ type PromotionReply struct {
 
 func (x *PromotionReply) Reset() {
 	*x = PromotionReply{}
-	mi := &file_seckill_proto_msgTypes[10]
+	mi := &file_commerce_seckill_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -651,7 +651,7 @@ func (x *PromotionReply) String() string {
 func (*PromotionReply) ProtoMessage() {}
 
 func (x *PromotionReply) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[10]
+	mi := &file_commerce_seckill_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -664,7 +664,7 @@ func (x *PromotionReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromotionReply.ProtoReflect.Descriptor instead.
 func (*PromotionReply) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{10}
+	return file_commerce_seckill_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *PromotionReply) GetActivityId() uint64 {
@@ -774,7 +774,7 @@ type ListPromotionActivitiesReply struct {
 
 func (x *ListPromotionActivitiesReply) Reset() {
 	*x = ListPromotionActivitiesReply{}
-	mi := &file_seckill_proto_msgTypes[11]
+	mi := &file_commerce_seckill_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -786,7 +786,7 @@ func (x *ListPromotionActivitiesReply) String() string {
 func (*ListPromotionActivitiesReply) ProtoMessage() {}
 
 func (x *ListPromotionActivitiesReply) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[11]
+	mi := &file_commerce_seckill_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -799,7 +799,7 @@ func (x *ListPromotionActivitiesReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPromotionActivitiesReply.ProtoReflect.Descriptor instead.
 func (*ListPromotionActivitiesReply) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{11}
+	return file_commerce_seckill_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ListPromotionActivitiesReply) GetItems() []*PromotionReply {
@@ -821,7 +821,7 @@ type StopPromotionReq struct {
 
 func (x *StopPromotionReq) Reset() {
 	*x = StopPromotionReq{}
-	mi := &file_seckill_proto_msgTypes[12]
+	mi := &file_commerce_seckill_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -833,7 +833,7 @@ func (x *StopPromotionReq) String() string {
 func (*StopPromotionReq) ProtoMessage() {}
 
 func (x *StopPromotionReq) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[12]
+	mi := &file_commerce_seckill_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -846,7 +846,7 @@ func (x *StopPromotionReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopPromotionReq.ProtoReflect.Descriptor instead.
 func (*StopPromotionReq) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{12}
+	return file_commerce_seckill_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *StopPromotionReq) GetActivityId() uint64 {
@@ -882,7 +882,7 @@ type ListFailedSeckillTasksReq struct {
 
 func (x *ListFailedSeckillTasksReq) Reset() {
 	*x = ListFailedSeckillTasksReq{}
-	mi := &file_seckill_proto_msgTypes[13]
+	mi := &file_commerce_seckill_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -894,7 +894,7 @@ func (x *ListFailedSeckillTasksReq) String() string {
 func (*ListFailedSeckillTasksReq) ProtoMessage() {}
 
 func (x *ListFailedSeckillTasksReq) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[13]
+	mi := &file_commerce_seckill_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -907,7 +907,7 @@ func (x *ListFailedSeckillTasksReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFailedSeckillTasksReq.ProtoReflect.Descriptor instead.
 func (*ListFailedSeckillTasksReq) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{13}
+	return file_commerce_seckill_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ListFailedSeckillTasksReq) GetKind() string {
@@ -948,7 +948,7 @@ type FailedSeckillTask struct {
 
 func (x *FailedSeckillTask) Reset() {
 	*x = FailedSeckillTask{}
-	mi := &file_seckill_proto_msgTypes[14]
+	mi := &file_commerce_seckill_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -960,7 +960,7 @@ func (x *FailedSeckillTask) String() string {
 func (*FailedSeckillTask) ProtoMessage() {}
 
 func (x *FailedSeckillTask) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[14]
+	mi := &file_commerce_seckill_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -973,7 +973,7 @@ func (x *FailedSeckillTask) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FailedSeckillTask.ProtoReflect.Descriptor instead.
 func (*FailedSeckillTask) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{14}
+	return file_commerce_seckill_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *FailedSeckillTask) GetTaskId() uint64 {
@@ -1034,7 +1034,7 @@ type ListFailedSeckillTasksReply struct {
 
 func (x *ListFailedSeckillTasksReply) Reset() {
 	*x = ListFailedSeckillTasksReply{}
-	mi := &file_seckill_proto_msgTypes[15]
+	mi := &file_commerce_seckill_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1046,7 +1046,7 @@ func (x *ListFailedSeckillTasksReply) String() string {
 func (*ListFailedSeckillTasksReply) ProtoMessage() {}
 
 func (x *ListFailedSeckillTasksReply) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[15]
+	mi := &file_commerce_seckill_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1059,7 +1059,7 @@ func (x *ListFailedSeckillTasksReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFailedSeckillTasksReply.ProtoReflect.Descriptor instead.
 func (*ListFailedSeckillTasksReply) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{15}
+	return file_commerce_seckill_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ListFailedSeckillTasksReply) GetItems() []*FailedSeckillTask {
@@ -1082,7 +1082,7 @@ type RequeueSeckillTaskReq struct {
 
 func (x *RequeueSeckillTaskReq) Reset() {
 	*x = RequeueSeckillTaskReq{}
-	mi := &file_seckill_proto_msgTypes[16]
+	mi := &file_commerce_seckill_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1094,7 +1094,7 @@ func (x *RequeueSeckillTaskReq) String() string {
 func (*RequeueSeckillTaskReq) ProtoMessage() {}
 
 func (x *RequeueSeckillTaskReq) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[16]
+	mi := &file_commerce_seckill_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1107,7 +1107,7 @@ func (x *RequeueSeckillTaskReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequeueSeckillTaskReq.ProtoReflect.Descriptor instead.
 func (*RequeueSeckillTaskReq) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{16}
+	return file_commerce_seckill_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *RequeueSeckillTaskReq) GetKind() string {
@@ -1153,7 +1153,7 @@ type SeckillTaskReply struct {
 
 func (x *SeckillTaskReply) Reset() {
 	*x = SeckillTaskReply{}
-	mi := &file_seckill_proto_msgTypes[17]
+	mi := &file_commerce_seckill_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1165,7 +1165,7 @@ func (x *SeckillTaskReply) String() string {
 func (*SeckillTaskReply) ProtoMessage() {}
 
 func (x *SeckillTaskReply) ProtoReflect() protoreflect.Message {
-	mi := &file_seckill_proto_msgTypes[17]
+	mi := &file_commerce_seckill_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1178,14 +1178,14 @@ func (x *SeckillTaskReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SeckillTaskReply.ProtoReflect.Descriptor instead.
 func (*SeckillTaskReply) Descriptor() ([]byte, []int) {
-	return file_seckill_proto_rawDescGZIP(), []int{17}
+	return file_commerce_seckill_proto_rawDescGZIP(), []int{17}
 }
 
-var File_seckill_proto protoreflect.FileDescriptor
+var File_commerce_seckill_proto protoreflect.FileDescriptor
 
-const file_seckill_proto_rawDesc = "" +
+const file_commerce_seckill_proto_rawDesc = "" +
 	"\n" +
-	"\rseckill.proto\x12\amall.v1\x1a\fcommon.proto\"\x13\n" +
+	"\x16commerce/seckill.proto\x12\amall.v1\x1a\x15commerce/common.proto\"\x13\n" +
 	"\x11ListActivitiesReq\"\xd8\x01\n" +
 	"\fActivityItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12(\n" +
@@ -1288,22 +1288,22 @@ const file_seckill_proto_rawDesc = "" +
 	"\x17ListPromotionActivities\x12#.mall.v1.ListPromotionActivitiesReq\x1a%.mall.v1.ListPromotionActivitiesReply\x12C\n" +
 	"\rStopPromotion\x12\x19.mall.v1.StopPromotionReq\x1a\x17.mall.v1.PromotionReply\x12b\n" +
 	"\x16ListFailedSeckillTasks\x12\".mall.v1.ListFailedSeckillTasksReq\x1a$.mall.v1.ListFailedSeckillTasksReply\x12O\n" +
-	"\x12RequeueSeckillTask\x12\x1e.mall.v1.RequeueSeckillTaskReq\x1a\x19.mall.v1.SeckillTaskReplyB@Z>github.com/frostloom/my-market/services/mall-gen/mallv1;mallv1b\x06proto3"
+	"\x12RequeueSeckillTask\x12\x1e.mall.v1.RequeueSeckillTaskReq\x1a\x19.mall.v1.SeckillTaskReplyB7Z5github.com/frostloom/my-market/gen/go/commerce;mallv1b\x06proto3"
 
 var (
-	file_seckill_proto_rawDescOnce sync.Once
-	file_seckill_proto_rawDescData []byte
+	file_commerce_seckill_proto_rawDescOnce sync.Once
+	file_commerce_seckill_proto_rawDescData []byte
 )
 
-func file_seckill_proto_rawDescGZIP() []byte {
-	file_seckill_proto_rawDescOnce.Do(func() {
-		file_seckill_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_seckill_proto_rawDesc), len(file_seckill_proto_rawDesc)))
+func file_commerce_seckill_proto_rawDescGZIP() []byte {
+	file_commerce_seckill_proto_rawDescOnce.Do(func() {
+		file_commerce_seckill_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_commerce_seckill_proto_rawDesc), len(file_commerce_seckill_proto_rawDesc)))
 	})
-	return file_seckill_proto_rawDescData
+	return file_commerce_seckill_proto_rawDescData
 }
 
-var file_seckill_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
-var file_seckill_proto_goTypes = []any{
+var file_commerce_seckill_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_commerce_seckill_proto_goTypes = []any{
 	(*ListActivitiesReq)(nil),            // 0: mall.v1.ListActivitiesReq
 	(*ActivityItem)(nil),                 // 1: mall.v1.ActivityItem
 	(*ListActivitiesReply)(nil),          // 2: mall.v1.ListActivitiesReply
@@ -1324,7 +1324,7 @@ var file_seckill_proto_goTypes = []any{
 	(*SeckillTaskReply)(nil),             // 17: mall.v1.SeckillTaskReply
 	(*GoodsItem)(nil),                    // 18: mall.v1.GoodsItem
 }
-var file_seckill_proto_depIdxs = []int32{
+var file_commerce_seckill_proto_depIdxs = []int32{
 	18, // 0: mall.v1.ActivityItem.goods:type_name -> mall.v1.GoodsItem
 	1,  // 1: mall.v1.ListActivitiesReply.items:type_name -> mall.v1.ActivityItem
 	10, // 2: mall.v1.ListPromotionActivitiesReply.items:type_name -> mall.v1.PromotionReply
@@ -1354,27 +1354,27 @@ var file_seckill_proto_depIdxs = []int32{
 	0,  // [0:4] is the sub-list for field type_name
 }
 
-func init() { file_seckill_proto_init() }
-func file_seckill_proto_init() {
-	if File_seckill_proto != nil {
+func init() { file_commerce_seckill_proto_init() }
+func file_commerce_seckill_proto_init() {
+	if File_commerce_seckill_proto != nil {
 		return
 	}
-	file_common_proto_init()
+	file_commerce_common_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_seckill_proto_rawDesc), len(file_seckill_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_commerce_seckill_proto_rawDesc), len(file_commerce_seckill_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
-		GoTypes:           file_seckill_proto_goTypes,
-		DependencyIndexes: file_seckill_proto_depIdxs,
-		MessageInfos:      file_seckill_proto_msgTypes,
+		GoTypes:           file_commerce_seckill_proto_goTypes,
+		DependencyIndexes: file_commerce_seckill_proto_depIdxs,
+		MessageInfos:      file_commerce_seckill_proto_msgTypes,
 	}.Build()
-	File_seckill_proto = out.File
-	file_seckill_proto_goTypes = nil
-	file_seckill_proto_depIdxs = nil
+	File_commerce_seckill_proto = out.File
+	file_commerce_seckill_proto_goTypes = nil
+	file_commerce_seckill_proto_depIdxs = nil
 }

@@ -4,9 +4,9 @@ package mall.v1;
 
 import "google/protobuf/empty.proto";
 
-import "common.proto";
+import "commerce/common.proto";
 
-option go_package = "github.com/frostloom/my-market/services/mall-gen/mallv1;mallv1";
+option go_package = "github.com/frostloom/my-market/gen/go/commerce;mallv1";
 
 // GoodsService 商品域服务（mall-goods 实现）。
 service GoodsService {

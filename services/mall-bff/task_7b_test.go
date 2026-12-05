@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 )
 
 func TestTask7bCallbackReturnsCompensationStatus(t *testing.T) {

@@ -19,7 +19,7 @@ import (
 	"github.com/frostloom/my-market/pkg/controlplane"
 	"github.com/frostloom/my-market/pkg/mallmq"
 	billingv1 "github.com/frostloom/my-market/pkg/proto/billing/v1"
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 	"github.com/frostloom/my-market/services/mall-order/internal/taskworker"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"

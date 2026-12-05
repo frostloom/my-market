@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/frostloom/my-market/pkg/mallerr"
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/app"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"

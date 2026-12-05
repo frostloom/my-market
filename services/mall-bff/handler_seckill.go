@@ -8,7 +8,7 @@ import (
 
 	"github.com/frostloom/my-market/pkg/mallerr"
 	"github.com/frostloom/my-market/pkg/metrics"
-	"github.com/frostloom/my-market/services/mall-gen/mallv1"
+	"github.com/frostloom/my-market/gen/go/commerce"
 	"github.com/gin-gonic/gin"
 	"google.golang.org/grpc/status"
 )

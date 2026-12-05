@@ -1,7 +1,7 @@
 syntax = "proto3";
 package mall.v1;
-import "common.proto";
-option go_package = "github.com/frostloom/my-market/services/mall-gen/mallv1;mallv1";
+import "commerce/common.proto";
+option go_package = "github.com/frostloom/my-market/gen/go/commerce;mallv1";
 // SeckillService 秒杀域（mall-seckill 实现）。错误以 mallerr 码承载。
 service SeckillService {
   rpc ListActivities(ListActivitiesReq) returns (ListActivitiesReply); // GET /seckill/activities
