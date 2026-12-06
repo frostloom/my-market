@@ -13,7 +13,11 @@ plugins {
 }
 
 dependencies {
+    // Edge 聚合 commerce-core 的领域/应用服务；它自己不持有业务规则。
+    // 方向是 edge → core，与 ArchUnit 禁止的 core → trade 相反。
+    implementation(project(":services:commerce:commerce-core"))
     implementation(project(":libs:java:security-starter"))
+    implementation(libs.spring.boot.starter.jdbc)
     implementation(project(":libs:java:health-starter"))
     implementation(libs.spring.boot.starter.web)
     implementation(libs.spring.boot.starter.actuator)
