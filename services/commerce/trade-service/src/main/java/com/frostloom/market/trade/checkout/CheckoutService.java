@@ -25,8 +25,13 @@ import java.util.Optional;
  * refuses if anything moved, and then writes the checkout, its reservations and
  * the payment-due task together.
  *
- * <p>Stub: the allocation gives the whole shipping fee to the first line. The
- * tests must fail until the deterministic allocation is implemented.
+ * <p>The shipping fee is spread over the lines by goods value, with the integer
+ * remainder handed out one fen at a time in line order, so the line allocations
+ * always sum to exactly the payable amount (see {@link Allocator}).
+ *
+ * <p>Coupons are not yet accepted here: {@link #previewWithCoupons} is the seam
+ * the coupon ledger will plug into, and it refuses until that integration
+ * exists (Task 8's ledger owns the coupon rules; the checkout side is pending).
  */
 public final class CheckoutService {
 
