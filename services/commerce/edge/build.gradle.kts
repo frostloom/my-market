@@ -18,6 +18,10 @@ dependencies {
     implementation(project(":services:commerce:commerce-core"))
     implementation(project(":libs:java:security-starter"))
     implementation(libs.spring.boot.starter.jdbc)
+    // JDBC 驱动是运行期依赖：commerce-core 只声明 starter，测试里由
+    // testImplementation 提供驱动，bootJar 却不会带上它——镜像里的进程会以
+    // "Could not load JDBC driver class" 启动失败。部署单元负责自己的驱动。
+    runtimeOnly(libs.mysql.connector.j)
     implementation(project(":libs:java:health-starter"))
     implementation(libs.spring.boot.starter.web)
     // WebSocket is the realtime delivery seam only: a message is stored in MySQL

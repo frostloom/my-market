@@ -11,6 +11,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -123,6 +125,113 @@ class RealmExportTest {
                 text.indexOf('"', text.indexOf(':', requirement)) + 1, requirementEnd);
         assertEquals("REQUIRED", requirementValue,
                 "the OTP step must be REQUIRED once the role condition matches");
+    }
+
+    /**
+     * The export must be a document Keycloak can actually import, and the
+     * browser flow must express the intended branching.
+     *
+     * <p>Why this exists: the flow below was written so that OTP is required
+     * only for privileged roles, but the file that shipped had the OTP step at
+     * the top level of the {@code browser} flow (REQUIRED for every customer),
+     * pointed at a sub-flow through a misspelled {@code authenticationConfig}
+     * key, and the sub-flow was never reachable. Keycloak refused the whole
+     * import with "Unrecognized field authenticationConfig", so the identity
+     * provider never started; the text-grep assertions in the other tests all
+     * passed. These assertions are structural: they walk the flow graph.
+     */
+    @Test
+    void browserFlowBranchesOnRoleAndOnlyPrivilegedUsersGetOtp() throws IOException {
+        JsonNode root = new ObjectMapper().readTree(realmText());
+
+        // Keycloak's AuthenticationExecutionExportRepresentation has exactly
+        // these fields; a near-miss key fails the import outright.
+        Set<String> allowedExecutionKeys = Set.of(
+                "authenticator", "authenticatorFlow", "authenticatorConfig",
+                "flowAlias", "priority", "requirement", "userSetupAllowed");
+        JsonNode flows = root.path("authenticationFlows");
+        assertTrue(flows.isArray() && flows.size() > 0, "realm must declare authentication flows");
+        for (JsonNode flow : flows) {
+            for (JsonNode execution : flow.path("authenticationExecutions")) {
+                execution.fieldNames().forEachRemaining(name -> assertTrue(
+                        allowedExecutionKeys.contains(name),
+                        "unknown key \"" + name + "\" in flow " + flow.path("alias").asText()
+                                + ": Keycloak rejects the whole realm export"));
+            }
+        }
+
+        String browserFlowAlias = root.path("browserFlow").asText();
+        JsonNode browser = null;
+        for (JsonNode flow : flows) {
+            if (browserFlowAlias.equals(flow.path("alias").asText())) {
+                browser = flow;
+            }
+        }
+        assertTrue(browser != null, "browserFlow must name a declared flow: " + browserFlowAlias);
+
+        // Exactly one execution may be a conditional sub-flow, and the OTP step
+        // must live inside it, not at the top level where it would force OTP on
+        // customers. Keycloak links an execution to its sub-flow by
+        // `flowAlias` — verified against a real Keycloak 26.4.2 import, which
+        // rejects `flowId` and `authenticationConfig` as unknown fields.
+        JsonNode conditional = null;
+        for (JsonNode execution : browser.path("authenticationExecutions")) {
+            String authenticator = execution.path("authenticator").asText();
+            assertFalse("auth-otp-form".equals(authenticator),
+                    "OTP at the top level of the browser flow is REQUIRED for every user, "
+                            + "including customers");
+            if (execution.path("authenticatorFlow").asBoolean(false)) {
+                assertTrue(conditional == null, "at most one conditional sub-flow in the browser flow");
+                conditional = execution;
+            }
+        }
+        assertTrue(conditional != null, "the browser flow must branch on the user's role");
+        assertEquals("CONDITIONAL", conditional.path("requirement").asText(),
+                "a role-conditioned sub-flow must be CONDITIONAL; REQUIRED would force it on everyone");
+
+        String subFlowAlias = conditional.path("flowAlias").asText();
+        assertFalse(subFlowAlias.isEmpty(),
+                "the conditional execution must name its sub-flow through flowAlias");
+        JsonNode subFlow = null;
+        for (JsonNode flow : flows) {
+            if (subFlowAlias.equals(flow.path("alias").asText())) {
+                subFlow = flow;
+            }
+        }
+        assertTrue(subFlow != null,
+                "flowAlias \"" + subFlowAlias + "\" must name a declared sub-flow");
+
+        boolean otpInSubFlow = false;
+        String conditionAlias = null;
+        for (JsonNode execution : subFlow.path("authenticationExecutions")) {
+            String authenticator = execution.path("authenticator").asText();
+            if ("auth-otp-form".equals(authenticator)) {
+                assertEquals("REQUIRED", execution.path("requirement").asText(),
+                        "the OTP step must be REQUIRED once the role condition matches");
+                otpInSubFlow = true;
+            }
+            if ("conditional-user-role".equals(authenticator)) {
+                conditionAlias = execution.path("authenticatorConfig").asText();
+            }
+        }
+        assertTrue(otpInSubFlow, "the conditional sub-flow must contain the OTP step");
+        assertFalse(conditionAlias == null || conditionAlias.isEmpty(),
+                "the sub-flow must contain the role condition and name its authenticatorConfig");
+
+        // And the condition itself must list the privileged roles and only them.
+        JsonNode roleCondition = null;
+        for (JsonNode config : root.path("authenticatorConfig")) {
+            if (conditionAlias.equals(config.path("alias").asText())) {
+                roleCondition = config;
+            }
+        }
+        assertTrue(roleCondition != null,
+                "authenticatorConfig \"" + conditionAlias + "\" must be declared");
+        String roles = roleCondition.path("config").path("condUserRole").asText();
+        assertTrue(roles.contains("platform-operator") && roles.contains("admin"),
+                "MFA must cover platform-operator and admin, was: " + roles);
+        assertFalse(roles.contains("customer"),
+                "customers must not be forced through OTP, was: " + roles);
     }
 
     /**

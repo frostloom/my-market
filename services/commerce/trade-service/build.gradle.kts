@@ -47,6 +47,9 @@ dependencies {
     implementation(libs.spring.boot.starter.web)
     implementation(libs.spring.boot.starter.actuator)
     implementation(libs.spring.boot.starter.jdbc)
+    // JDBC 驱动是运行期依赖：测试用 testImplementation 的驱动，bootJar 不会
+    // 带上它，镜像里的进程会以 "Could not load JDBC driver class" 启动失败。
+    runtimeOnly(libs.mysql.connector.j)
     implementation(libs.micrometer.registry.prometheus)
     // Billing 履约/冲正的 gRPC 客户端依赖；与 commerce-core 的契约生成同版本。
     implementation(libs.protobuf.java)

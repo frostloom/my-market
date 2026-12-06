@@ -17,6 +17,8 @@ COPY gradle ./gradle
 COPY libs/java ./libs/java
 # Java 契约由 contracts/proto 生成（与 gen/go 同一份源），构建需要它。
 COPY contracts/proto ./contracts/proto
+# trade-service 还编译 Billing 的契约：它的源在 pkg/proto，Go 侧从同一份生成。
+COPY pkg/proto ./pkg/proto
 COPY services/commerce ./services/commerce
 ARG SVC
 # --no-daemon：容器里没有常驻守护进程的意义，且守护进程会占住构建层内存。

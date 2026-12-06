@@ -27,6 +27,7 @@ RUN go mod download
 # deploy/ 由 .dockerignore 排除，不进上下文。
 COPY pkg ./pkg
 COPY proto ./proto
+COPY libs/go ./libs/go
 COPY services ./services
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app ./${SVC}
 

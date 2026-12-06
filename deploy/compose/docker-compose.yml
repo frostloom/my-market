@@ -38,6 +38,9 @@ services:
       - mysql-data:/var/lib/mysql
       # 首次建库自动建表：schema.sql 自带 CREATE DATABASE/USE ai_gateway（只读挂载，不改 SQL 内容）
       - ../../services/billing/scripts/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+      # Commerce 库与账号：三个 Java 部署单元共用 `commerce` 库（各自 Schema 归属
+      # 由表名与账号权限区分），与 ai_gateway 分开，禁止跨库 Join。
+      - ./commerce-init.sql:/docker-entrypoint-initdb.d/02-commerce-init.sql:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD:-root}"]
       interval: 5s
@@ -402,6 +405,12 @@ services:
       MALLMQ_SECRET_KEY: ${MALLMQ_SECRET_KEY:-}
       MALLMQ_TLS_SERVER_NAME: ${MALLMQ_TLS_SERVER_NAME:-}
       MALLMQ_TLS_CA_FILE: ${MALLMQ_TLS_CA_FILE:-}
+      # 出站服务身份：mall-goods / mall-order 校验每个业务调用上的 realm token。
+      # 与 mall-bff 同一套 client-credentials 换票（libs/go/servicecall）；缺任一
+      # 项时进程在启动期失败，而不是以"健康但每次调用 401"的形态运行。
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      MARKET_SERVICE_CLIENT_ID: ${MARKET_SERVICE_CLIENT_ID:?MARKET_SERVICE_CLIENT_ID is required - see deploy/compose/.env.example}
+      MARKET_SERVICE_CLIENT_SECRET: ${MARKET_SERVICE_CLIENT_SECRET:?MARKET_SERVICE_CLIENT_SECRET is required - see deploy/compose/.env.example}
     depends_on:
       mall-order: {condition: service_healthy}
     healthcheck:
@@ -433,6 +442,12 @@ services:
       MALLMQ_TLS_SERVER_NAME: ${MALLMQ_TLS_SERVER_NAME:-}
       MALLMQ_TLS_CA_FILE: ${MALLMQ_TLS_CA_FILE:-}
       GOODS_ADDR: mall-goods:9111
+      # 出站服务身份：mall-goods / mall-order 校验每个业务调用上的 realm token。
+      # 与 mall-bff 同一套 client-credentials 换票（libs/go/servicecall）；缺任一
+      # 项时进程在启动期失败，而不是以"健康但每次调用 401"的形态运行。
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      MARKET_SERVICE_CLIENT_ID: ${MARKET_SERVICE_CLIENT_ID:?MARKET_SERVICE_CLIENT_ID is required - see deploy/compose/.env.example}
+      MARKET_SERVICE_CLIENT_SECRET: ${MARKET_SERVICE_CLIENT_SECRET:?MARKET_SERVICE_CLIENT_SECRET is required - see deploy/compose/.env.example}
       SECKILL_GRPC_ADDR: ":9113"
       SECKILL_HTTP_ADDR: ":9114"
       CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?CONTROL_PLANE_TOKEN is required - see deploy/compose/.env.example}
@@ -477,6 +492,12 @@ services:
       MALLMQ_TLS_SERVER_NAME: ${MALLMQ_TLS_SERVER_NAME:-}
       MALLMQ_TLS_CA_FILE: ${MALLMQ_TLS_CA_FILE:-}
       GOODS_ADDR: mall-goods:9111
+      # 出站服务身份：mall-goods / mall-order 校验每个业务调用上的 realm token。
+      # 与 mall-bff 同一套 client-credentials 换票（libs/go/servicecall）；缺任一
+      # 项时进程在启动期失败，而不是以"健康但每次调用 401"的形态运行。
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      MARKET_SERVICE_CLIENT_ID: ${MARKET_SERVICE_CLIENT_ID:?MARKET_SERVICE_CLIENT_ID is required - see deploy/compose/.env.example}
+      MARKET_SERVICE_CLIENT_SECRET: ${MARKET_SERVICE_CLIENT_SECRET:?MARKET_SERVICE_CLIENT_SECRET is required - see deploy/compose/.env.example}
       ORDER_ADDR: mall-order:9112
       CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?CONTROL_PLANE_TOKEN is required - see deploy/compose/.env.example}
       SECKILL_CONSUMER_HTTP_ADDR: ":9115"
@@ -559,6 +580,101 @@ services:
         required: false
     healthcheck:
       test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:18090/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  # ================= commerce（Java：edge / core / trade）=================
+  # 三个部署单元共用 deploy/docker/java-service.Dockerfile，上下文=仓库根。
+  # 它们与 mall（Go）并存：Go 侧仍是现行入口，Java 侧建权威与接缝。
+  # 每个服务的 readiness 由 health-starter 的 fail-closed 检查决定（见各自
+  # application.yml 的 required-config-keys），所以缺配置时 Pod 保持 DOWN，
+  # 而不是假装健康。
+  # 一次性迁移：按模块把 db/migration/V*.sql 应用到 commerce 库，并把版本记进
+  # schema_migration，二次运行即 no-op。Flyway 尚未接入 Java 模块（见 ledger
+  # Task 1–11 的 ruling），所以这里用 mysql 客户端做同一件事，而不是启动一个
+  # 只打印"已迁移"的空容器——那会让栈带着空 schema 冒充迁移完成。
+  commerce-migrate:
+    profiles: [commerce]
+    # 与 mysql 同一镜像：网络可达性一致，且客户端已在镜像里。
+    image: docker.m.daocloud.io/library/mysql:8.0.40
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      MYSQL_DATABASE: commerce
+      MIGRATION_DIRS: core=/migrations/core:trade=/migrations/trade
+    volumes:
+      - ./commerce-migrate.sh:/migrate.sh:ro
+      - ../../services/commerce/commerce-core/src/main/resources/db/migration:/migrations/core:ro
+      - ../../services/commerce/trade-service/src/main/resources/db/migration:/migrations/trade:ro
+    entrypoint: ["/bin/sh", "/migrate.sh"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+        required: false
+    restart: "no"
+
+  commerce-edge:
+    profiles: [commerce]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/java-service.Dockerfile
+      args: { SVC: services:commerce:edge }
+    image: my-market/commerce-edge:local
+    restart: unless-stopped
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/commerce?useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: commerce
+      SPRING_DATASOURCE_PASSWORD: commerce
+      # Edge 用同一 realm 验签；audience 与 Go 侧一致，只配 issuer 会接受
+      # realm 签发给其它 client 的 token。
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+    ports:
+      - "18091:8080" # REST（与 Go mall-bff 的 18090 分开，便于并行对照）
+    depends_on:
+      mysql:
+        condition: service_healthy
+        required: false
+      commerce-migrate:
+        condition: service_completed_successfully
+        required: false
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8080/health/liveness >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  trade-service:
+    profiles: [commerce]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/java-service.Dockerfile
+      args: { SVC: services:commerce:trade-service }
+    image: my-market/trade-service:local
+    restart: unless-stopped
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/commerce?useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: trade
+      SPRING_DATASOURCE_PASSWORD: trade
+      # readiness 需要 broker 地址；RocketMQ 不在 compose 里（R4 用独立 verify
+      # 栈），这里给一个显式不可达地址，让 readiness 如实报告 DOWN 而不是伪造
+      # 一个能投递的假象。
+      ROCKETMQ_NAME_SERVER: ${ROCKETMQ_NAME_SERVER:-rocketmq-namesrv:9876}
+    ports:
+      - "18092:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+        required: false
+      commerce-migrate:
+        condition: service_completed_successfully
+        required: false
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8080/health/liveness >/dev/null 2>&1 || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 12

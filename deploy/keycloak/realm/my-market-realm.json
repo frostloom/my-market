@@ -57,31 +57,31 @@
           "userSetupAllowed": false
         },
         {
-          "authenticator": "conditional-user-role",
-          "requirement": "REQUIRED",
+          "authenticatorFlow": true,
+          "requirement": "CONDITIONAL",
           "priority": 30,
-          "userSetupAllowed": false,
-          "authenticationConfig": "mfa-role-condition"
-        },
-        {
-          "authenticator": "auth-otp-form",
-          "requirement": "REQUIRED",
-          "priority": 40,
-          "userSetupAllowed": false
+          "flowAlias": "conditional-mfa"
         }
       ]
     },
     {
-      "alias": "mfa-role-condition",
+      "alias": "conditional-mfa",
       "description": "OTP required for platform-operator and admin",
       "providerId": "basic-flow",
       "topLevel": false,
       "builtIn": false,
       "authenticationExecutions": [
         {
-          "authenticator": "auth-otp-form",
+          "authenticator": "conditional-user-role",
           "requirement": "REQUIRED",
           "priority": 10,
+          "userSetupAllowed": false,
+          "authenticatorConfig": "mfa-role-condition"
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "requirement": "REQUIRED",
+          "priority": 20,
           "userSetupAllowed": false
         }
       ]
