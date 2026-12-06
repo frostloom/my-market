@@ -1,0 +1,22 @@
+package com.frostloom.market.catalog;
+
+import java.util.Optional;
+
+/** Persistence port for products and the membership check that guards drafting. */
+public interface CatalogRepository {
+
+    boolean isMember(String subjectId, long shopId);
+
+    Product save(Product product);
+
+    Optional<Product> findById(long id);
+
+    int countProductsFor(long shopId);
+
+    /**
+     * The immutable offer Trade may order from, or empty when the product is
+     * not published or has no price. Trade copies this snapshot into the order;
+     * it must never re-read the live price.
+     */
+    Optional<SellableOfferSnapshot> sellableOffer(long productId, long skuId);
+}

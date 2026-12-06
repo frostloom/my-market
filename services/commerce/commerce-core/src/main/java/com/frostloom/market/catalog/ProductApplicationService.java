@@ -1,0 +1,81 @@
+package com.frostloom.market.catalog;
+
+import com.frostloom.market.merchant.ForbiddenException;
+import com.frostloom.market.merchant.OptimisticLockException;
+import com.frostloom.market.pricing.PriceRepository;
+
+/**
+ * Product drafting, submission and review.
+ *
+ * <p>Catalog owns what a product <em>is</em> and whether it may be sold; it
+ * does not own sellable stock. Trade asks for a {@link SellableOfferSnapshot}
+ * and reserves inventory itself, so a catalog change cannot move stock and a
+ * stock change cannot alter a price.
+ */
+public final class ProductApplicationService {
+
+    private final CatalogRepository catalog;
+    private final PriceRepository prices;
+
+    public ProductApplicationService(CatalogRepository catalog, PriceRepository prices) {
+        this.catalog = catalog;
+        this.prices = prices;
+    }
+
+    /**
+     * Creates a draft for a shop the subject is a member of.
+     *
+     * <p>An AI product must name the Billing plan it grants. Without the
+     * reference the order would be a promise to deliver an entitlement that no
+     * plan can fulfil, which fails only at fulfilment time — after the buyer has
+     * paid.
+     */
+    public long createDraft(String subjectId, long shopId, ProductDraftCommand command) {
+        if (!catalog.isMember(subjectId, shopId)) {
+            throw new ForbiddenException(subjectId + " is not a member of shop " + shopId);
+        }
+        if (command.aiProduct()
+                && (command.entitlementPlanRef() == null || command.entitlementPlanRef().isBlank())) {
+            throw new IllegalArgumentException("an AI product must name the entitlement plan it grants");
+        }
+        return catalog.save(new Product(
+                0L, shopId, command.name(), command.spec(), command.aiProduct(),
+                command.entitlementPlanRef(), ProductStatus.DRAFT, 1L)).id();
+    }
+
+    /** Moves a draft into the review queue; only a draft may be submitted. */
+    public void submit(long productId, long expectedVersion) {
+        Product product = catalog.findById(productId)
+                .orElseThrow(() -> new IllegalArgumentException("unknown product " + productId));
+        if (product.version() != expectedVersion) {
+            throw new OptimisticLockException("product " + productId + " is at version "
+                    + product.version() + ", submitter saw " + expectedVersion);
+        }
+        if (product.status() != ProductStatus.DRAFT) {
+            throw new IllegalStateException("product " + productId + " is " + product.status()
+                    + "; only a DRAFT can be submitted");
+        }
+        catalog.save(new Product(product.id(), product.shopId(), product.name(), product.spec(),
+                product.aiProduct(), product.entitlementPlanRef(), ProductStatus.PENDING_REVIEW,
+                product.version() + 1));
+    }
+
+    /** Approves or rejects a pending product at the version the reviewer saw. */
+    public void review(long productId, ReviewDecision decision, String operatorSubjectId, long expectedVersion) {
+        Product product = catalog.findById(productId)
+                .orElseThrow(() -> new IllegalArgumentException("unknown product " + productId));
+        if (product.version() != expectedVersion) {
+            throw new OptimisticLockException("product " + productId + " is at version "
+                    + product.version() + ", reviewer saw " + expectedVersion);
+        }
+        if (product.status() != ProductStatus.PENDING_REVIEW) {
+            throw new IllegalStateException("product " + productId + " is " + product.status()
+                    + "; only a PENDING_REVIEW product can be reviewed");
+        }
+        ProductStatus next = decision == ReviewDecision.APPROVE
+                ? ProductStatus.PUBLISHED
+                : ProductStatus.DELISTED;
+        catalog.save(new Product(product.id(), product.shopId(), product.name(), product.spec(),
+                product.aiProduct(), product.entitlementPlanRef(), next, product.version() + 1));
+    }
+}
