@@ -24,4 +24,21 @@ public interface CheckoutPort {
      * charge a buyer for an order nothing will ever ship.
      */
     void scheduleFulfillment(long checkoutId);
+
+    /**
+     * Turns the checkout's stock holds into sales, in this transaction.
+     *
+     * <p>A settled payment is a sale: the units move from reserved to sold, or
+     * they stay reserved forever and the SKU slowly stops being sellable. It
+     * commits with the settlement for the same reason the fulfilment tasks do.
+     */
+    void commitStock(long checkoutId);
+
+    /**
+     * Returns the checkout's stock holds to available, in this transaction.
+     *
+     * <p>An order that closes unpaid never sold anything; leaving its hold in
+     * place is a sale that did not happen.
+     */
+    void releaseStock(long checkoutId);
 }

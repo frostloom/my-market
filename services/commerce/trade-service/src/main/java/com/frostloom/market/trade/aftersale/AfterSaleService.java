@@ -1,5 +1,6 @@
 package com.frostloom.market.trade.aftersale;
 
+import com.frostloom.market.trade.checkout.ForbiddenException;
 import com.frostloom.market.trade.fulfillment.BillingPort;
 import com.frostloom.market.trade.fulfillment.BillingRefusalException;
 import com.frostloom.market.trade.fulfillment.ExternalOutcomeUnknownException;
@@ -35,13 +36,15 @@ public final class AfterSaleService {
     private final PaidLinePort lines;
     private final RefundChannel channel;
     private final BillingPort billing;
+    private final com.frostloom.market.merchant.ShopMembershipService memberships;
 
     public AfterSaleService(AfterSaleRepository requests, PaidLinePort lines, RefundChannel channel,
-            BillingPort billing) {
+            BillingPort billing, com.frostloom.market.merchant.ShopMembershipService memberships) {
         this.requests = requests;
         this.lines = lines;
         this.channel = channel;
         this.billing = billing;
+        this.memberships = memberships;
     }
 
     /**
@@ -98,17 +101,25 @@ public final class AfterSaleService {
     /**
      * Applies a merchant's decision.
      *
-     * <p>The actor must be an operator of the line's shop; the version must be
-     * the one the merchant read, so two operators cannot both decide one request.
+     * <p>The actor is the verified subject, and the authority is that
+     * subject's membership of the <em>line's</em> shop, read per request. A
+     * shop id the caller supplied proves nothing: it is their own claim, and
+     * the only shop whose requests they may decide is the one they belong to.
+     *
+     * <p>The version must be the one the merchant read, so two operators cannot
+     * both decide one request.
      */
-    public void merchantDecision(String shopActor, long requestId, AfterSaleDecision decision,
+    public void merchantDecision(String subjectId, long requestId, AfterSaleDecision decision,
             long expectedVersion) {
         AfterSaleRepository.Request request = requests.find(requestId)
                 .orElseThrow(() -> new IllegalStateException("no after-sale request " + requestId));
         PaidLinePort.Line line = lines.findLine(request.lineId())
                 .orElseThrow(() -> new IllegalStateException("no order line " + request.lineId()));
-        if (!shopActor.startsWith("shop:" + line.shopId() + ":")) {
-            throw new IllegalStateException(shopActor + " is not an operator of shop " + line.shopId());
+        com.frostloom.market.merchant.Decision allowed = memberships.authorize(subjectId,
+                line.shopId(), com.frostloom.market.merchant.ShopPermission.MANAGE_ORDERS);
+        if (!allowed.allowed()) {
+            throw new ForbiddenException(subjectId + " may not decide after-sales for shop "
+                    + line.shopId() + ": " + allowed.reason());
         }
         if (request.version() != expectedVersion) {
             throw new IllegalStateException("request " + requestId + " is at version "

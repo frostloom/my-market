@@ -142,6 +142,10 @@ public final class PaymentService {
                 return;
             }
             checkouts.markPaid(attempt.checkoutId());
+            // The sale is the stock move: the checkout's holds become sold in
+            // the settlement's own transaction, or a paid order would hold its
+            // units forever.
+            checkouts.commitStock(attempt.checkoutId());
             outbox.enqueue(OutboxPublisher.fulfilmentDue(tradeId));
             paid[0] = true;
         });
@@ -183,6 +187,10 @@ public final class PaymentService {
         String checkoutStatus = checkouts.checkoutStatus(task.checkoutId());
         if ("PENDING_PAYMENT".equals(checkoutStatus)) {
             checkouts.markClosed(task.checkoutId());
+            // Nothing was sold, so the hold goes back to available. It commits
+            // with the close: a closed order with a live hold is stock that can
+            // never be bought again.
+            checkouts.releaseStock(task.checkoutId());
         }
         // A paid or already-closed order still finishes the task: there is
         // nothing left for the deadline to do, and leaving it pending would

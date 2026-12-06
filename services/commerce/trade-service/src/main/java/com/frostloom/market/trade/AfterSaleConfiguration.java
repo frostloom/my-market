@@ -49,9 +49,34 @@ public class AfterSaleConfiguration {
 
     @Bean
     public AfterSaleService afterSaleService(JdbcAfterSaleStore store, RefundChannel channel,
+            com.frostloom.market.merchant.ShopMembershipService memberships,
             ObjectProvider<BillingPort> billing) {
         return new AfterSaleService(store, store, channel,
-                billing.getIfAvailable(UnconfiguredBilling::new));
+                billing.getIfAvailable(UnconfiguredBilling::new), memberships);
+    }
+
+    /**
+     * Shop membership, read through the {@code trade} account's read-only grant.
+     *
+     * <p>The membership is core's data; trade only reads it, per request, to
+     * decide whether the verified subject may act for the line's shop. It is
+     * never cached and never copied into a token, which is what makes removing
+     * a member take effect on the next call.
+     */
+    @Bean
+    public com.frostloom.market.merchant.ShopMembershipService shopMemberships(
+            javax.sql.DataSource dataSource) {
+        org.springframework.jdbc.core.JdbcTemplate jdbc =
+                new org.springframework.jdbc.core.JdbcTemplate(dataSource);
+        return new com.frostloom.market.merchant.ShopMembershipService((subjectId, shopId) -> jdbc
+                .query("SELECT subject_id, shop_id, role FROM commerce.shop_membership"
+                                + " WHERE subject_id = ? AND shop_id = ?",
+                        (rs, rowNum) -> new com.frostloom.market.account.ShopMembership(
+                                rs.getString("subject_id"), rs.getLong("shop_id"),
+                                rs.getString("role")),
+                        subjectId, shopId)
+                .stream()
+                .findFirst());
     }
 
     /**

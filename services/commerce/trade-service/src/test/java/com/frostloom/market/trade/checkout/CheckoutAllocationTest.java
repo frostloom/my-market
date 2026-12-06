@@ -519,6 +519,12 @@ class CheckoutAllocationTest {
         @Override
         public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
                 ShippingSelection shipping) {
+            return save(checkout, subjectId, idemKey, quoteVersion, shipping, Map.of());
+        }
+
+        @Override
+        public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
+                ShippingSelection shipping, Map<Long, Long> reservationByLine) {
             byId.put(checkout.checkoutId(), checkout);
             byIdem.put(subjectId + "|" + idemKey, checkout);
             return checkout;
@@ -531,6 +537,7 @@ class CheckoutAllocationTest {
 
     static final class RecordingInventory implements InventoryPort {
         final List<Long> reservations = new ArrayList<>();
+        final List<Long> committed = new ArrayList<>();
         final java.util.Set<Long> outOfStock = new java.util.HashSet<>();
         private long nextId = 1;
 
@@ -549,6 +556,13 @@ class CheckoutAllocationTest {
         public void release(long reservationId) {
             reservations.remove(reservationId);
         }
+
+        @Override
+        public void commit(long reservationId) {
+            reservations.remove(reservationId);
+            committed.add(reservationId);
+        }
+
     }
 
     /** The buyer's personal workspace, as the AI tenant a grant targets. */

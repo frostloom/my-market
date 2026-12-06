@@ -2,6 +2,7 @@ package com.frostloom.market.edge.catalog;
 
 import com.frostloom.market.catalog.EntitlementKind;
 import com.frostloom.market.catalog.Money;
+import com.frostloom.market.catalog.Product;
 import com.frostloom.market.catalog.ProductApplicationService;
 import com.frostloom.market.catalog.ProductDraftCommand;
 import com.frostloom.market.catalog.ReviewDecision;
@@ -72,6 +73,11 @@ public class ProductController {
     @PostMapping("/{productId}/submit")
     public ResponseEntity<ProductView> submit(PrincipalContext principal, @PathVariable long productId,
             @RequestBody VersionRequest request) {
+        // The id is not a secret and the review queue is shared: without the
+        // membership check a member of one shop could submit another shop's
+        // draft, and the operator would review an offer its merchant never made.
+        Product product = products.find(productId);
+        requireMember(principal, product.shopId());
         products.submit(productId, request.expectedVersion());
         return ResponseEntity.ok(view(productId));
     }
@@ -88,6 +94,36 @@ public class ProductController {
         products.review(productId, ReviewDecision.valueOf(request.decision()),
                 principal.subjectId(), request.expectedVersion());
         return ResponseEntity.ok(view(productId));
+    }
+
+    /**
+     * Publishes a new price version for a product the caller's shop owns.
+     *
+     * <p>This is its own endpoint, not a field on a product update: a price is
+     * a versioned append, and the merchant may change it without touching the
+     * product. {@code expectedVersion} is the price version the caller read, so
+     * two screens editing one price do not both win.
+     */
+    @PostMapping("/prices")
+    public ResponseEntity<PriceView> publishPrice(PrincipalContext principal,
+            @RequestBody PriceRequest request) {
+        Product product = products.find(request.skuId());
+        requireMember(principal, product.shopId());
+        long version = prices.publish(request.skuId(), new Money(request.priceCents()),
+                request.expectedVersion());
+        return ResponseEntity.ok(new PriceView(request.skuId(), request.priceCents(), version));
+    }
+
+    /**
+     * Refuses a caller who does not run the shop the product belongs to.
+     *
+     * <p>Read from the product's own row, not from the request: the body names
+     * the product being acted on, and the shop is a fact about it.
+     */
+    private void requireMember(PrincipalContext principal, long shopId) {
+        if (!products.isMember(principal.subjectId(), shopId)) {
+            throw new ForbiddenException(principal.subjectId() + " is not a member of shop " + shopId);
+        }
     }
 
     /** Reads the stored product back; a guess would name a version that is not there. */
@@ -108,6 +144,20 @@ public class ProductController {
 
     /** A review decision at the version the reviewer saw. */
     public record ReviewRequest(String decision, long expectedVersion) {
+    }
+
+    /**
+     * A price to publish, at the price version the caller read.
+     *
+     * <p>The SKU names the product it belongs to: this release sells one
+     * product as one SKU. The shop is never in the body — it is read from the
+     * product row.
+     */
+    public record PriceRequest(long skuId, long priceCents, long expectedVersion) {
+    }
+
+    /** The price as it is now, and the version the next edit must name. */
+    public record PriceView(long skuId, long priceCents, long priceVersion) {
     }
 
     /** What the merchant sees back. */

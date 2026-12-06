@@ -416,6 +416,14 @@ class PaymentDeadlineTest {
         }
 
         @Override
+        public void commitStock(long checkoutId) {
+        }
+
+        @Override
+        public void releaseStock(long checkoutId) {
+        }
+
+        @Override
         public String checkoutStatus(long checkoutId) {
             return status;
         }

@@ -29,13 +29,24 @@ class PartialRefundTest {
 
     private static final long LINE = 7L;
     private static final String BUYER = "subject-1";
-    private static final String SHOP_ACTOR = "shop:9:operator";
+    private static final String SHOP_ACTOR = "operator";
+
+    /**
+     * The membership the merchant decisions run against: the operator owns
+     * shop 9, which is the line's shop, and nobody else belongs to anything.
+     */
+    private static final com.frostloom.market.merchant.ShopMembershipService MEMBERSHIPS =
+            new com.frostloom.market.merchant.ShopMembershipService((subjectId, shopId) ->
+                    SHOP_ACTOR.equals(subjectId) && shopId == 9L
+                            ? java.util.Optional.of(new com.frostloom.market.account.ShopMembership(
+                                    subjectId, shopId, "OWNER"))
+                            : java.util.Optional.empty());
 
     private final InMemoryAfterSales requests = new InMemoryAfterSales();
     private final InMemoryPaidLines lines = new InMemoryPaidLines();
     private final FakeRefundChannel channel = new FakeRefundChannel();
     private final FakeBilling billing = new FakeBilling();
-    private final AfterSaleService service = new AfterSaleService(requests, lines, channel, billing);
+    private final AfterSaleService service = new AfterSaleService(requests, lines, channel, billing, MEMBERSHIPS);
 
     /** A paid line of three units at 100 fen each, with its confirm-time snapshot. */
     private void aPaidLineOfThreeUnits() {
@@ -144,9 +155,9 @@ class PartialRefundTest {
         aPaidLineOfThreeUnits();
         long requestId = service.requestAfterSale(BUYER, LINE, 1, "damaged", "cmd-12");
 
-        assertThrows(IllegalStateException.class,
-                () -> service.merchantDecision("shop:10:operator", requestId, AfterSaleDecision.APPROVE, 0L),
-                "a different shop cannot approve this request");
+        assertThrows(com.frostloom.market.trade.checkout.ForbiddenException.class,
+                () -> service.merchantDecision("stranger", requestId, AfterSaleDecision.APPROVE, 0L),
+                "a non-member cannot approve this request");
 
         service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 0L);
         // The request is now REFUNDING at the same version; a second decision

@@ -55,6 +55,18 @@ public final class ProductApplicationService {
                 .orElseThrow(() -> new IllegalArgumentException("unknown product " + productId));
     }
 
+    /**
+     * Whether the subject runs the shop.
+     *
+     * <p>Exposed so a controller that acts on a product id — submit, reprice —
+     * can check the membership of the shop the <em>product</em> belongs to,
+     * which the caller did not name. Drafting already checks it in {@link
+     * #createDraft}; the two must use one rule, so both read this.
+     */
+    public boolean isMember(String subjectId, long shopId) {
+        return catalog.isMember(subjectId, shopId);
+    }
+
     /** Moves a draft into the review queue; only a draft may be submitted. */
     public void submit(long productId, long expectedVersion) {
         Product product = catalog.findById(productId)

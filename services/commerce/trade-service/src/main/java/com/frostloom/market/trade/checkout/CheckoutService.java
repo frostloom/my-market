@@ -102,23 +102,29 @@ public final class CheckoutService {
         }
 
         List<Long> reserved = new ArrayList<>();
+        java.util.Map<Long, Long> reservationByLine = new java.util.LinkedHashMap<>();
         try {
             List<OrderLine> lines = new ArrayList<>();
             for (PreviewLine line : live.lines()) {
                 long reservation = inventory.reserve(subjectId, line.skuId(), line.quantity(),
                         idemKey + ":" + line.lineId());
                 reserved.add(reservation);
+                reservationByLine.put(line.lineId(), reservation);
                 lines.add(new OrderLine(line.lineId(), line.skuId(), line.productId(), line.shopId(),
                         line.quantity(), line.unitPriceCents(), line.allocatedCents(),
                         snapshot.planRefs().get(line.skuId()), line.beneficiaryWorkspaceId()));
             }
             long checkoutId = checkouts.nextId();
             Checkout checkout = new Checkout(checkoutId, live.payableCents(), snapshot.quoteVersion(),
-                    lines, merchantOrders(live), fulfillmentGroups(live));
+                    "PENDING_PAYMENT", lines, merchantOrders(live), fulfillmentGroups(live));
             // Saved before the event is enqueued: an event that points at a
             // checkout which failed to save is a durable intent nothing can act on.
+            // The holds are written with the checkout: payment runs from the
+            // provider's callback and never saw the confirm's key, so these
+            // rows are how it finds the holds to commit (or, on close, to
+            // release).
             Checkout stored = checkouts.save(checkout, subjectId, idemKey, snapshot.quoteVersion(),
-                    snapshot.shipping());
+                    snapshot.shipping(), reservationByLine);
             outbox.enqueue("PAYMENT_DUE", checkoutId, "checkout:" + checkoutId);
             return stored;
         } catch (RuntimeException failure) {

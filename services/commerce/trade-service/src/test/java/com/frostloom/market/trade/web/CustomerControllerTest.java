@@ -160,6 +160,23 @@ class CustomerControllerTest {
     }
 
     /**
+     * Fails if the shipping fee comes from the request. The fee is the
+     * platform's, not the buyer's: a client that sends a smaller one would be
+     * previewing and then confirming a total it chose.
+     */
+    @Test
+    void theShippingFeeIsThePlatformsNotTheRequests() {
+        carts.add("subject-1", 11L, 11L, 7L, 1, "op-1");
+        offers.offer(11L, 1990L);
+
+        CheckoutController.PreviewView view = checkoutController.preview(buyer("subject-1"),
+                new CheckoutController.PreviewRequest(null, "flat", 0L, null)).getBody();
+
+        assertEquals(2790L, view.payableCents(),
+                "1990 of goods plus the platform's 800, not the request's 0");
+    }
+
+    /**
      * Fails if a preview of another subject's cart is served. The preview id is
      * not a secret; only its owner may build one from it.
      */
@@ -194,6 +211,7 @@ class CustomerControllerTest {
     static final class RecordingInventory
             implements com.frostloom.market.trade.checkout.InventoryPort {
         final List<Long> reservations = new ArrayList<>();
+        final List<Long> committed = new ArrayList<>();
         private long nextId = 1;
 
         @Override
@@ -207,6 +225,13 @@ class CustomerControllerTest {
         public void release(long reservationId) {
             reservations.remove(reservationId);
         }
+
+        @Override
+        public void commit(long reservationId) {
+            reservations.remove(reservationId);
+            committed.add(reservationId);
+        }
+
     }
 
     // ---- fakes ----
@@ -318,6 +343,12 @@ class CustomerControllerTest {
         @Override
         public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
                 ShippingSelection shipping) {
+            return save(checkout, subjectId, idemKey, quoteVersion, shipping, Map.of());
+        }
+
+        @Override
+        public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
+                ShippingSelection shipping, Map<Long, Long> reservationByLine) {
             byId.put(checkout.checkoutId(), checkout);
             byIdem.put(subjectId + "|" + idemKey, checkout);
             return checkout;

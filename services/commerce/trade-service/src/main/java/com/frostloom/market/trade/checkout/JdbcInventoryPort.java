@@ -34,4 +34,9 @@ public final class JdbcInventoryPort implements InventoryPort {
     public void release(long reservationId) {
         ledger.release(reservationId, ledger.reservationVersion(reservationId), "CHECKOUT_FAILED");
     }
+
+    @Override
+    public void commit(long reservationId) {
+        ledger.commit(reservationId, ledger.reservationVersion(reservationId));
+    }
 }

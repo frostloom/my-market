@@ -116,10 +116,19 @@ export class ApiClient {
     return request<Cart>(this.baseUrl, '/api/cart')
   }
 
+  /**
+   * Adds quantity of one product to the cart.
+   *
+   * <p>Every call mints its own operation id: the server's add is idempotent on
+   * that key, so a retried request adds once. A request without a key cannot be
+   * retried safely — a flaky connection and a double click both double the
+   * quantity — and two adds that shared a key would make the second one a
+   * silent no-op.
+   */
   async addToCart(productId: string, quantity: number): Promise<Cart> {
     return request<Cart>(this.baseUrl, '/api/cart/lines', {
       method: 'POST',
-      body: JSON.stringify({ productId, quantity }),
+      body: JSON.stringify({ productId, quantity, operationId: crypto.randomUUID() }),
     })
   }
 

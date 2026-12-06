@@ -3,6 +3,7 @@ package com.frostloom.market.trade.web;
 import com.frostloom.market.security.PrincipalContext;
 import com.frostloom.market.trade.aftersale.AfterSaleDecision;
 import com.frostloom.market.trade.aftersale.AfterSaleService;
+import com.frostloom.market.trade.checkout.ForbiddenException;
 import org.springframework.http.HttpStatus;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
@@ -55,18 +56,16 @@ public class AfterSaleController {
     /**
      * The merchant's decision.
      *
-     * <p>The actor is the verified subject tagged with the shop it must operate:
-     * the service checks the tag against the line's shop, so a merchant cannot
-     * decide another shop's request. {@code actor} in the body is ignored.
+     * <p>The actor is the verified subject, never a field in the body. The
+     * service reads that subject's membership of the <em>line's</em> shop, so a
+     * caller who names a shop id they do not belong to is refused.
      */
     @PostMapping("/after-sales/{requestId}/decision")
     public ResponseEntity<RequestView> decide(PrincipalContext principal,
             @PathVariable long requestId, @RequestBody DecisionRequest request) {
         AfterSaleDecision decision = AfterSaleDecision.valueOf(request.decision());
-        // The actor is the verified subject; the body may name a shop, but the
-        // service checks that the subject operates it.
-        afterSales.merchantDecision("shop:" + request.shopId() + ":" + principal.subjectId(),
-                requestId, decision, request.expectedVersion());
+        afterSales.merchantDecision(principal.subjectId(), requestId, decision,
+                request.expectedVersion());
         return ResponseEntity.ok(new RequestView(requestId, 0L,
                 decision == AfterSaleDecision.APPROVE ? "REFUNDING" : "REJECTED"));
     }
@@ -74,12 +73,19 @@ public class AfterSaleController {
     /**
      * Executes an approved refund.
      *
-     * <p>This is an operator action, not the buyer's: the generation is the
-     * lease the worker read, and a superseded one is refused.
+     * <p>This is a platform-operator action, not the buyer's and not the
+     * merchant's: it moves money out of the platform, and the request it acts
+     * on was already approved by the shop. The role is read from the verified
+     * principal, and the generation is the lease the worker read.
      */
     @PostMapping("/after-sales/{requestId}/refund")
-    public ResponseEntity<RequestView> refund(@PathVariable long requestId,
+    public ResponseEntity<RequestView> refund(PrincipalContext principal, @PathVariable long requestId,
             @RequestBody RefundRequest request) {
+        if (!principal.roleSet().contains("platform-operator")
+                && !principal.roleSet().contains("admin")) {
+            throw new ForbiddenException(principal.subjectId()
+                    + " is not a platform operator; only an operator may execute a refund");
+        }
         afterSales.executeRefund(requestId, request.generation());
         return ResponseEntity.ok(new RequestView(requestId, 0L, "SUCCEEDED"));
     }

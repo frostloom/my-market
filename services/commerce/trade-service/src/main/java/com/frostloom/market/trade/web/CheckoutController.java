@@ -6,7 +6,6 @@ import com.frostloom.market.trade.checkout.CheckoutService;
 import com.frostloom.market.trade.checkout.PreviewLine;
 import com.frostloom.market.trade.checkout.PreviewMerchantOrder;
 import com.frostloom.market.trade.checkout.ShippingRate;
-import com.frostloom.market.trade.checkout.ShippingSelection;
 import com.frostloom.market.trade.order.Checkout;
 import java.time.Instant;
 import java.util.List;
@@ -51,12 +50,16 @@ public class CheckoutController {
      * <p>{@code cartVersion} is optional: a fresh page has not read the cart
      * yet, and the preview binds to whatever version it reads. A client that
      * does send one gets a stale refusal when the cart has since moved.
+     *
+     * <p>The shipping fee is never read from the request. It is the platform's
+     * rate, and a client that could set it would be choosing the amount it
+     * confirms; the preview and the checkout both use {@link ShippingRate}.
      */
     @PostMapping("/preview")
     public ResponseEntity<PreviewView> preview(PrincipalContext principal,
             @RequestBody PreviewRequest request) {
         CheckoutPreview preview = checkouts.preview(principal.subjectId(), request.cartVersion(),
-                request.shipping());
+                ShippingRate.standard());
         return ResponseEntity.ok(PreviewView.of(preview));
     }
 
@@ -95,15 +98,15 @@ public class CheckoutController {
         return ResponseEntity.status(HttpStatus.CREATED).body(OrderView.of(checkout));
     }
 
-    /** A preview request. */
+    /**
+     * A preview request.
+     *
+     * <p>{@code shippingMethod} and {@code shippingFeeCents} are accepted so an
+     * older client is not rejected for an unknown property, and are ignored:
+     * the rate is the platform's.
+     */
     public record PreviewRequest(Long cartVersion, String shippingMethod, long shippingFeeCents,
             String subjectId) {
-
-        ShippingSelection shipping() {
-            return new ShippingSelection(
-                    shippingMethod == null || shippingMethod.isBlank() ? "flat" : shippingMethod,
-                    Math.max(0L, shippingFeeCents));
-        }
     }
 
     /** A one-shot checkout command; {@code cartId} and {@code subjectId} are ignored. */
@@ -153,13 +156,18 @@ public class CheckoutController {
      * <p>{@code quoteVersion} is what the client names when it opens a payment:
      * paying a quote it did not confirm is exactly the stale-price charge the
      * version exists to refuse.
+     *
+     * <p>{@code status} is the stored one. A retried confirm returns the
+     * checkout it already made, and that checkout may have been paid since;
+     * answering a constant {@code PENDING_PAYMENT} would invite the buyer to
+     * pay twice.
      */
     public record OrderView(long orderId, long payableCents, long quoteVersion, String status,
             List<Long> merchantOrderIds) {
 
         static OrderView of(Checkout checkout) {
             return new OrderView(checkout.checkoutId(), checkout.payableCents(),
-                    checkout.quoteVersion(), "PENDING_PAYMENT", checkout.merchantOrders().stream()
+                    checkout.quoteVersion(), checkout.status(), checkout.merchantOrders().stream()
                             .map(com.frostloom.market.trade.order.MerchantOrder::merchantOrderId)
                             .toList());
         }

@@ -112,6 +112,8 @@ public final class JdbcCheckoutRepository implements CheckoutRepository, AutoClo
                 "SELECT payable_cents FROM checkout WHERE id = ?", Long.class, checkoutId);
         long quoteVersion = jdbc.queryForObject(
                 "SELECT quote_version FROM checkout WHERE id = ?", Long.class, checkoutId);
+        String status = jdbc.queryForObject(
+                "SELECT status FROM checkout WHERE id = ?", String.class, checkoutId);
         List<com.frostloom.market.trade.order.OrderLine> lines = jdbc.query(
                 "SELECT id, sku_id, product_id, shop_id, quantity, unit_price_cents,"
                         + " allocated_cents, entitlement_plan_ref, beneficiary_workspace_id"
@@ -166,7 +168,7 @@ public final class JdbcCheckoutRepository implements CheckoutRepository, AutoClo
                             .toList();
                 },
                 checkoutId);
-        return new Checkout(checkoutId, payable, quoteVersion, lines, merchants, groups);
+        return new Checkout(checkoutId, payable, quoteVersion, status, lines, merchants, groups);
     }
 
     /**
@@ -183,6 +185,12 @@ public final class JdbcCheckoutRepository implements CheckoutRepository, AutoClo
     @Override
     public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
             ShippingSelection shipping) {
+        return save(checkout, subjectId, idemKey, quoteVersion, shipping, java.util.Map.of());
+    }
+
+    @Override
+    public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
+            ShippingSelection shipping, java.util.Map<Long, Long> reservationByLine) {
         try {
             return transaction.execute(status -> {
                 jdbc.update("INSERT INTO checkout (id, subject_id, idem_key, payable_cents,"
@@ -215,6 +223,15 @@ public final class JdbcCheckoutRepository implements CheckoutRepository, AutoClo
                             line.allocatedCents(), line.entitlementPlanRef(),
                             line.beneficiaryWorkspaceId() == 0L ? null
                                     : line.beneficiaryWorkspaceId());
+                    // The after-sale budget is the line's refundable capacity.
+                    // It is written here, with the line, because an order whose
+                    // lines have no budget is one the buyer can never refund —
+                    // and the buyer has already paid by the time that shows.
+                    jdbc.update("INSERT INTO after_sale_budget (line_id, line_quantity,"
+                                    + " line_paid_cents) VALUES (?, ?, ?)"
+                                    + " ON DUPLICATE KEY UPDATE line_quantity = VALUES(line_quantity),"
+                                    + " line_paid_cents = VALUES(line_paid_cents)",
+                            line.lineId(), line.quantity(), line.allocatedCents());
                 }
                 for (com.frostloom.market.trade.order.FulfillmentGroup group
                         : checkout.fulfillmentGroups()) {
@@ -224,6 +241,11 @@ public final class JdbcCheckoutRepository implements CheckoutRepository, AutoClo
                         jdbc.update("INSERT INTO fulfillment_group_line (group_id, line_id)"
                                 + " VALUES (?, ?)", group.groupId(), lineId);
                     }
+                }
+                for (java.util.Map.Entry<Long, Long> entry : reservationByLine.entrySet()) {
+                    jdbc.update("INSERT INTO checkout_reservation (checkout_id, line_id,"
+                                    + " reservation_id) VALUES (?, ?, ?)",
+                            checkout.checkoutId(), entry.getKey(), entry.getValue());
                 }
                 return checkout;
             });

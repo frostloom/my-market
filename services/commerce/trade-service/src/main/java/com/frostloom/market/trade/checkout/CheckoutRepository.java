@@ -27,4 +27,21 @@ public interface CheckoutRepository {
      */
     Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
             ShippingSelection shipping);
+
+    /**
+     * Writes the checkout together with the stock holds its lines took, in one
+     * transaction.
+     *
+     * <p>The hold's idempotency key is the buyer's confirm command, which a
+     * settlement — arriving from the provider's callback — never saw. These
+     * rows are how payment finds the holds to commit, and how a close finds the
+     * ones to release; without them the stock is held forever. They commit with
+     * the checkout, so an order always has its holds and a failed confirm has
+     * neither.
+     *
+     * @param reservationByLine the reservation each order line took, keyed by
+     *     line id
+     */
+    Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
+            ShippingSelection shipping, java.util.Map<Long, Long> reservationByLine);
 }

@@ -102,6 +102,57 @@ public final class JdbcPaymentStore implements PaymentRepository, CheckoutPort, 
         return count == null ? 0 : count;
     }
 
+    /** Test hook: seeds stock through the ledger's own accounting. */
+    public void stockIn(long skuId, long quantity) {
+        jdbc.update("INSERT INTO inventory_ledger (sku_id, ordinary_available, traceable_total)"
+                + " VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE"
+                + " ordinary_available = ordinary_available + VALUES(ordinary_available),"
+                + " traceable_total = traceable_total + VALUES(traceable_total)",
+                skuId, quantity, quantity);
+    }
+
+    /** Test hook: takes a hold the way the checkout port does, for this buyer. */
+    public long reserveFor(long skuId, long quantity, String idemKey) {
+        int moved = jdbc.update("UPDATE inventory_ledger SET ordinary_available = ordinary_available - ?,"
+                + " order_reserved = order_reserved + ? WHERE sku_id = ? AND ordinary_available >= ?",
+                quantity, quantity, skuId, quantity);
+        if (moved == 0) {
+            throw new IllegalStateException("sku " + skuId + " cannot reserve " + quantity);
+        }
+        KeyHolder keys = new GeneratedKeyHolder();
+        jdbc.update(connection -> {
+            PreparedStatement statement = connection.prepareStatement(
+                    "INSERT INTO inventory_reservation (sku_id, quantity, owner_type, owner_id,"
+                            + " idem_key, status, version) VALUES (?, ?, 'CUSTOMER', 0, ?, 'HELD', 0)",
+                    Statement.RETURN_GENERATED_KEYS);
+            statement.setLong(1, skuId);
+            statement.setLong(2, quantity);
+            statement.setString(3, idemKey);
+            return statement;
+        }, keys);
+        return keys.getKey().longValue();
+    }
+
+    /** Test hook: the checkout the hold belongs to. */
+    public void linkReservation(long checkoutId, long reservationId) {
+        jdbc.update("INSERT INTO checkout_reservation (checkout_id, line_id, reservation_id)"
+                + " VALUES (?, ?, ?)", checkoutId, reservationId, reservationId);
+    }
+
+    /** Test hook: one reservation's status for this checkout. */
+    public String reservationStatus(long checkoutId) {
+        return jdbc.queryForObject(
+                "SELECT r.status FROM inventory_reservation r"
+                        + " JOIN checkout_reservation cr ON cr.reservation_id = r.id"
+                        + " WHERE cr.checkout_id = ?", String.class, checkoutId);
+    }
+
+    /** Test hook: one inventory bucket. */
+    public long ledgerColumn(long skuId, String column) {
+        return jdbc.queryForObject(
+                "SELECT " + column + " FROM inventory_ledger WHERE sku_id = ?", Long.class, skuId);
+    }
+
     public String firstEventId(long aggregateId) {
         return jdbc.queryForObject(
                 "SELECT event_id FROM outbox_event WHERE aggregate_id = ? ORDER BY id LIMIT 1",
@@ -272,6 +323,56 @@ public final class JdbcPaymentStore implements PaymentRepository, CheckoutPort, 
     public void markClosed(long checkoutId) {
         jdbc.update("UPDATE checkout SET status = 'CLOSED'"
                 + " WHERE id = ? AND status IN ('PENDING_PAYMENT', 'PAYMENT_CHECKING')", checkoutId);
+    }
+
+    @Override
+    public void commitStock(long checkoutId) {
+        moveStock(checkoutId, "COMMITTED", "order_reserved = order_reserved - ?,"
+                + " sold = sold + ?");
+    }
+
+    @Override
+    public void releaseStock(long checkoutId) {
+        moveStock(checkoutId, "RELEASED", "order_reserved = order_reserved - ?,"
+                + " ordinary_available = ordinary_available + ?,"
+                + " returned = returned + ?");
+    }
+
+    /**
+     * Moves every hold the checkout took, once.
+     *
+     * <p>The status transition is the guard: a second settlement or a close
+     * after a payment finds the holds no longer HELD, moves nothing, and does
+     * not touch the ledger a second time. The ledger update is per reservation
+     * so the amount moved is the amount that reservation holds, not a total
+     * re-derived from the order.
+     */
+    private void moveStock(long checkoutId, String newStatus, String ledgerUpdate) {
+        List<long[]> holds = jdbc.query(
+                "SELECT r.id, r.sku_id, r.quantity, r.version FROM inventory_reservation r"
+                        + " JOIN checkout_reservation cr ON cr.reservation_id = r.id"
+                        + " WHERE cr.checkout_id = ? AND r.status = 'HELD'",
+                (rs, rowNum) -> new long[] {rs.getLong("id"), rs.getLong("sku_id"),
+                        rs.getLong("quantity"), rs.getLong("version")},
+                checkoutId);
+        for (long[] hold : holds) {
+            int moved = jdbc.update("UPDATE inventory_reservation SET status = ?,"
+                            + " version = version + 1 WHERE id = ? AND status = 'HELD'"
+                            + " AND version = ?",
+                    newStatus, hold[0], hold[3]);
+            if (moved == 0) {
+                continue;
+            }
+            // One bound quantity per `?` in the caller's SET clause, then the
+            // SKU. The quantities are the hold's own, never re-derived.
+            int placeholders = (int) ledgerUpdate.chars().filter(c -> c == '?').count();
+            Object[] args = new Object[placeholders + 1];
+            for (int i = 0; i < placeholders; i++) {
+                args[i] = hold[2];
+            }
+            args[placeholders] = hold[1];
+            jdbc.update("UPDATE inventory_ledger SET " + ledgerUpdate + " WHERE sku_id = ?", args);
+        }
     }
 
     // ---- DeadlineTaskRepository ----

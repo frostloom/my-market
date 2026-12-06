@@ -1,5 +1,6 @@
 package com.frostloom.market.trade;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -57,12 +58,17 @@ import org.testcontainers.containers.MySQLContainer;
     // The readiness check names a broker this test does not run; it is not
     // what the test is about.
     "commerce.health.required-config-keys=spring.datasource.url",
+    // The callback's HMAC secret, shared with the test's own signing helper.
+    "market.payment.callback-secret=0123456789abcdef0123456789abcdef",
 })
 @AutoConfigureMockMvc
 class TradeHttpFlowTest {
 
     private static final String ISSUER = "https://issuer.example/realms/my-market";
     private static final String BUYER = "http-buyer-1";
+    private static final String PAYER = "http-buyer-3";
+    private static final String REPLAYER = "http-buyer-5";
+    private static final String CLOSED = "http-buyer-4";
     private static final String OTHER = "http-buyer-2";
 
     private static final MySQLContainer<?> MYSQL =
@@ -80,21 +86,30 @@ class TradeHttpFlowTest {
     }
 
     /**
-     * Accepts two fixed tokens, one per buyer, and rejects anything else.
+     * Accepts one fixed token per buyer, and rejects anything else.
      *
-     * <p>Two buyers, not one: the ownership check can only be exercised by a
-     * caller who is not the order's owner.
+     * <p>Several buyers, not one: the ownership check needs a caller who is not
+     * the order's owner, and the payment and close tests each need a cart that
+     * no earlier test has already put units into. A cart is scoped by subject,
+     * so a buyer per test is the isolation — a shared buyer would accumulate
+     * every test's lines and make the payable amount depend on test order.
      */
     @TestConfiguration
     static class DecoderStub {
+        private static final Map<String, String> SUBJECTS = Map.of(
+                "test-token", BUYER,
+                "other-token", OTHER,
+                "payer-token", PAYER,
+                "replayer-token", REPLAYER,
+                "closed-token", CLOSED);
+
         @Bean
         JwtDecoder jwtDecoder() {
             return token -> {
-                String subject = "test-token".equals(token) ? BUYER
-                        : "other-token".equals(token) ? OTHER : null;
+                String subject = SUBJECTS.get(token);
                 if (subject == null) {
                     throw new org.springframework.security.oauth2.jwt.BadJwtException(
-                            "the stub accepts exactly two tokens");
+                            "the stub accepts exactly five tokens");
                 }
                 return Jwt.withTokenValue(token)
                         .header("alg", "RS256")
@@ -119,7 +134,8 @@ class TradeHttpFlowTest {
             "db/migration/V5__aftersale_refund.sql",
             "db/migration/V7__aftersale_command_key.sql",
             "db/migration/V8__inventory_movement.sql",
-            "db/migration/V9__cart.sql"}) {
+            "db/migration/V9__cart.sql",
+            "db/migration/V10__checkout_reservation.sql"}) {
             for (String sql : MigrationSql.statements(migration)) {
                 try (Connection connection = open(); Statement statement = connection.createStatement()) {
                     statement.execute(sql);
@@ -206,6 +222,161 @@ class TradeHttpFlowTest {
     }
 
     /**
+     * The buyer path through payment and after-sale, over HTTP.
+     *
+     * <p>Fails if any seam past the order is missing: opening the payment
+     * against the buyer's own checkout, the provider's signed callback settling
+     * it, the stock hold becoming a sale, or the after-sale request finding the
+     * budget the confirm wrote. Each of those was a defect this suite did not
+     * catch while it stopped at the order read.
+     */
+    @Test
+    void aBuyerPaysAndAsksForAnAfterSale() throws Exception {
+        mvc.perform(post("/api/cart/lines").with(payerToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"skuId\":5001,\"productId\":5001,\"shopId\":7,"
+                                + "\"quantity\":1,\"operationId\":\"http-add-3\"}"))
+                .andExpect(status().isOk());
+        String confirmed = mvc.perform(post("/api/checkout").with(payerToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"operationId\":\"http-confirm-3\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payableCents").value(2790))
+                .andReturn().getResponse().getContentAsString();
+        var confirmedJson = new com.fasterxml.jackson.databind.ObjectMapper().readTree(confirmed);
+        long orderId = confirmedJson.get("orderId").asLong();
+        long quoteVersion = confirmedJson.get("quoteVersion").asLong();
+
+        // The buyer opens the payment for their own checkout, at the quote the
+        // confirm returned: the version is the checkout's own, not the cart's.
+        String beginBody = mvc.perform(post("/api/payments/checkouts/" + orderId + "/begin")
+                        .with(payerToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amountCents\":2790,\"quoteVersion\":" + quoteVersion + ","
+                                + "\"operationId\":\"http-pay-1\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long tradeId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(beginBody).get("tradeId").asLong();
+
+        // The provider's callback is anonymous but signed.
+        String callbackBody = "{\"provider\":\"mock\",\"tradeId\":" + tradeId
+                + ",\"amountCents\":2790,\"status\":\"SUCCESS\"}";
+        mvc.perform(post("/api/payments/callback")
+                        .header("X-Signature", hmacHex(callbackBody))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(callbackBody))
+                .andExpect(status().isOk());
+
+        mvc.perform(get("/api/orders/" + orderId).with(payerToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PAID"));
+
+        // The hold became a sale, not a permanent reservation. The ledger's
+        // buckets are shared by every test in this class, so the assertion is
+        // on this checkout's own reservation row, not on a global count.
+        assertEquals("COMMITTED", reservationStatusOf(orderId), "the hold became a sale");
+        assertEquals(1L, ledgerColumn(5001, "sold"), "one unit was sold");
+
+        // The after-sale finds the budget the confirm wrote.
+        long lineId = lineIdOf(orderId);
+        mvc.perform(post("/api/orders/lines/" + lineId + "/after-sales").with(payerToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"quantity\":1,\"reason\":\"坏了\",\"operationId\":\"http-aftersale-1\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("REQUESTED"));
+    }
+
+    /**
+     * Fails if a retried confirm tells the buyer to pay an order that is
+     * already paid.
+     *
+     * <p>The confirm is idempotent: the same operation id returns the checkout
+     * it already made. That checkout has since been settled, so the response
+     * must carry the stored status. A constant {@code PENDING_PAYMENT} — the
+     * old behaviour — invites a second payment for an order that is done.
+     */
+    @Test
+    void aReplayedConfirmReportsTheStoredStatus() throws Exception {
+        mvc.perform(post("/api/cart/lines").with(replayerToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"skuId\":5001,\"productId\":5001,\"shopId\":7,"
+                                + "\"quantity\":1,\"operationId\":\"http-add-5\"}"))
+                .andExpect(status().isOk());
+        String first = mvc.perform(post("/api/checkout").with(replayerToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"operationId\":\"http-confirm-5\"}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        var confirmed = new com.fasterxml.jackson.databind.ObjectMapper().readTree(first);
+        long orderId = confirmed.get("orderId").asLong();
+        long quoteVersion = confirmed.get("quoteVersion").asLong();
+        long tradeId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(
+                mvc.perform(post("/api/payments/checkouts/" + orderId + "/begin")
+                                .with(replayerToken())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"amountCents\":2790,\"quoteVersion\":" + quoteVersion
+                                        + ",\"operationId\":\"http-pay-5\"}"))
+                        .andExpect(status().isOk())
+                        .andReturn().getResponse().getContentAsString())
+                .get("tradeId").asLong();
+        String callbackBody = "{\"provider\":\"mock\",\"tradeId\":" + tradeId
+                + ",\"amountCents\":2790,\"status\":\"SUCCESS\"}";
+        mvc.perform(post("/api/payments/callback")
+                        .header("X-Signature", hmacHex(callbackBody))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(callbackBody))
+                .andExpect(status().isOk());
+
+        // The buyer's page retries the same confirm — a double click, a reload.
+        mvc.perform(post("/api/checkout").with(replayerToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"operationId\":\"http-confirm-5\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.orderId").value(orderId))
+                .andExpect(jsonPath("$.status").value("PAID"));
+    }
+
+    /**
+     * Fails if the provider's callback settles without its signature. The
+     * callback is the only anonymous business path; its HMAC is the fence.
+     */
+    @Test
+    void anUnsignedCallbackDoesNotSettle() throws Exception {
+        mvc.perform(post("/api/cart/lines").with(closedToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"skuId\":5001,\"productId\":5001,\"shopId\":7,"
+                                + "\"quantity\":1,\"operationId\":\"http-add-4\"}"))
+                .andExpect(status().isOk());
+        String confirmed = mvc.perform(post("/api/checkout").with(closedToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"operationId\":\"http-confirm-4\"}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        var confirmedJson = new com.fasterxml.jackson.databind.ObjectMapper().readTree(confirmed);
+        long orderId = confirmedJson.get("orderId").asLong();
+        long quoteVersion = confirmedJson.get("quoteVersion").asLong();
+        String beginBody = mvc.perform(post("/api/payments/checkouts/" + orderId + "/begin")
+                        .with(closedToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amountCents\":2790,\"quoteVersion\":" + quoteVersion + ","
+                                + "\"operationId\":\"http-pay-4\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long tradeId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(beginBody).get("tradeId").asLong();
+
+        mvc.perform(post("/api/payments/callback")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"provider\":\"mock\",\"tradeId\":" + tradeId
+                                + ",\"amountCents\":2790,\"status\":\"SUCCESS\"}"))
+                .andExpect(status().isUnauthorized());
+
+        mvc.perform(get("/api/orders/" + orderId).with(closedToken()))
+                .andExpect(jsonPath("$.status").value("PENDING_PAYMENT"));
+    }
+
+    /**
      * Fails if another buyer's order is served. The id is guessable; only its
      * owner may read it, and the refusal is the one the domain raises.
      */
@@ -249,6 +420,78 @@ class TradeHttpFlowTest {
             request.addHeader("Authorization", "Bearer other-token");
             return request;
         };
+    }
+
+    /** The buyer who pays; their cart holds one unit and no other test touches it. */
+    private static org.springframework.test.web.servlet.request.RequestPostProcessor payerToken() {
+        return request -> {
+            request.addHeader("Authorization", "Bearer payer-token");
+            return request;
+        };
+    }
+
+    /** A buyer of their own, so a replay's cart cannot be the payer's. */
+    private static org.springframework.test.web.servlet.request.RequestPostProcessor replayerToken() {
+        return request -> {
+            request.addHeader("Authorization", "Bearer replayer-token");
+            return request;
+        };
+    }
+
+    /** The buyer whose payment is never signed; a third cart, so no test shares it. */
+    private static org.springframework.test.web.servlet.request.RequestPostProcessor closedToken() {
+        return request -> {
+            request.addHeader("Authorization", "Bearer closed-token");
+            return request;
+        };
+    }
+
+    private static String hmacHex(String body) {
+        try {
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec(
+                    "0123456789abcdef0123456789abcdef".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    "HmacSHA256"));
+            return java.util.HexFormat.of().formatHex(
+                    mac.doFinal(body.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.GeneralSecurityException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private long ledgerColumn(long skuId, String column) throws SQLException {
+        try (Connection connection = open(); Statement statement = connection.createStatement();
+                var rs = statement.executeQuery(
+                        "SELECT " + column + " FROM inventory_ledger WHERE sku_id = " + skuId)) {
+            rs.next();
+            return rs.getLong(1);
+        }
+    }
+
+    private long lineIdOf(long checkoutId) throws SQLException {
+        try (Connection connection = open(); Statement statement = connection.createStatement();
+                var rs = statement.executeQuery(
+                        "SELECT id FROM order_line WHERE checkout_id = " + checkoutId + " LIMIT 1")) {
+            rs.next();
+            return rs.getLong(1);
+        }
+    }
+
+    /**
+     * The status of the reservation this checkout took.
+     *
+     * <p>Read through the durable link, not through a key the test would have
+     * to re-derive: the link is what the callback actually uses to find the
+     * hold, so a test that found it another way would not prove the link.
+     */
+    private String reservationStatusOf(long checkoutId) throws SQLException {
+        try (Connection connection = open(); Statement statement = connection.createStatement();
+                var rs = statement.executeQuery("SELECT r.status FROM inventory_reservation r"
+                        + " JOIN checkout_reservation cr ON cr.reservation_id = r.id"
+                        + " WHERE cr.checkout_id = " + checkoutId + " LIMIT 1")) {
+            rs.next();
+            return rs.getString(1);
+        }
     }
 
     private long orderIdOfLastCheckout() throws SQLException {

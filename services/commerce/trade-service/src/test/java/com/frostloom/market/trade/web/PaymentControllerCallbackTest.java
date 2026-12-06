@@ -177,6 +177,14 @@ class PaymentControllerCallbackTest {
         }
 
         @Override
+        public void commitStock(long checkoutId) {
+        }
+
+        @Override
+        public void releaseStock(long checkoutId) {
+        }
+
+        @Override
         public void scheduleFulfillment(long checkoutId) {
         }
 

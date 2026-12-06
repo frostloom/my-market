@@ -20,6 +20,14 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
  */
 public final class JdbcOutboxPort implements OutboxPort, AutoCloseable {
 
+    /**
+     * Built here, not injected: the trade module does not otherwise depend on
+     * Spring's Jackson auto-configuration, and an encoder that only writes what
+     * it was told must not inherit a global configuration.
+     */
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
     private final JdbcTemplate jdbc;
 
     public JdbcOutboxPort(String url, String username, String password) {
@@ -44,7 +52,11 @@ public final class JdbcOutboxPort implements OutboxPort, AutoCloseable {
     @Override
     public void enqueue(String eventType, long aggregateId, String aggregateRef) {
         String eventId = OutboxPublisher.eventId(eventType, aggregateRef);
-        String payload = "{\"ref\":\"" + aggregateRef + "\"}";
+        // Encoded, not concatenated: the reference is any string the port
+        // accepts, and the payload column is JSON. Pasting it in works only
+        // while no reference contains a quote or a backslash; one that does
+        // makes the insert fail, and the caller's transaction with it.
+        String payload = JSON.createObjectNode().put("ref", aggregateRef).toString();
         try {
             jdbc.update("INSERT INTO outbox_event (event_id, event_type, aggregate_id, payload,"
                             + " status, attempts) VALUES (?, ?, ?, ?, 'PENDING', 0)",
@@ -61,5 +73,11 @@ public final class JdbcOutboxPort implements OutboxPort, AutoCloseable {
                 "SELECT COUNT(*) FROM outbox_event WHERE aggregate_id = ?", Integer.class,
                 aggregateId);
         return count == null ? 0 : count;
+    }
+
+    /** The stored payload, as the relay would read it. */
+    public String payloadOf(long aggregateId) {
+        return jdbc.queryForObject(
+                "SELECT payload FROM outbox_event WHERE aggregate_id = ?", String.class, aggregateId);
     }
 }

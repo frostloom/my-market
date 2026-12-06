@@ -39,6 +39,14 @@ class OrderControllerTest {
     private static final Clock CLOCK =
             Clock.fixed(Instant.parse("2026-12-06T10:00:00Z"), ZoneOffset.UTC);
 
+    /** The operator owns the line's shop; nobody else belongs to it. */
+    private static final com.frostloom.market.merchant.ShopMembershipService MEMBERSHIPS =
+            new com.frostloom.market.merchant.ShopMembershipService((subjectId, shopId) ->
+                    "operator".equals(subjectId) && shopId == 7L
+                            ? Optional.of(new com.frostloom.market.account.ShopMembership(
+                                    subjectId, shopId, "OWNER"))
+                            : Optional.empty());
+
     private final InMemoryOrders orders = new InMemoryOrders();
     private final OrderController controller = new OrderController(orders);
 
@@ -138,7 +146,7 @@ class OrderControllerTest {
         RecordingAfterSales afterSales = new RecordingAfterSales();
         AfterSaleController controller = new AfterSaleController(
                 new AfterSaleService(afterSales, afterSales.paidLines, (id, amount, ref) -> amount,
-                        new NoBilling()));
+                        new NoBilling(), MEMBERSHIPS));
 
         var response = controller.request(buyer("subject-1"), 77L,
                 new AfterSaleController.RequestAfterSaleRequest(1, "坏了", "op-1", "forged"));
@@ -341,6 +349,14 @@ class OrderControllerTest {
 
         @Override
         public void markClosed(long checkoutId) {
+        }
+
+        @Override
+        public void commitStock(long checkoutId) {
+        }
+
+        @Override
+        public void releaseStock(long checkoutId) {
         }
 
         @Override

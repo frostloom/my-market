@@ -27,6 +27,9 @@ commerce:
       - spring.datasource.url
       - rocketmq.name-server
       - spring.security.oauth2.resourceserver.jwt.issuer-uri
+      # 没有回调密钥时所有支付回调都被拒绝（401），订单永远停在待支付：
+      # 服务能接流量却收不到钱，所以这同样是「不能服务」的状态。
+      - market.payment.callback-secret
 
 management:
   endpoints:

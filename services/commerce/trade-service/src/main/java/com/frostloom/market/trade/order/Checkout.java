@@ -10,6 +10,12 @@ import java.util.List;
  * version the buyer confirmed, and an attempt that names a different one is
  * refused rather than settled at a price the checkout has since replaced.
  *
+ * <p>{@code status} is the stored status, not a constant. A confirm writes
+ * {@code PENDING_PAYMENT}, but a retried confirm returns the checkout it
+ * already made — which may have been paid or closed since — and a response
+ * that said {@code PENDING_PAYMENT} would tell the buyer to pay an order that
+ * is already settled.
+ *
  * <p>{@code payableCents} is what the buyer pays in total. Each merchant order
  * carries its own share and each line its own allocation; both must sum to the
  * same number, which is the arithmetic the allocation tests pin down.
@@ -18,11 +24,15 @@ public record Checkout(
         long checkoutId,
         long payableCents,
         long quoteVersion,
+        String status,
         List<OrderLine> lines,
         List<MerchantOrder> merchantOrders,
         List<FulfillmentGroup> fulfillmentGroups) {
 
     public Checkout {
+        if (status == null || status.isBlank()) {
+            throw new IllegalArgumentException("a checkout has a status");
+        }
         lines = List.copyOf(lines);
         merchantOrders = List.copyOf(merchantOrders);
         fulfillmentGroups = List.copyOf(fulfillmentGroups);

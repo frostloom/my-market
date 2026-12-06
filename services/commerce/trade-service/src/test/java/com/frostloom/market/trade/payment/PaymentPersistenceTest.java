@@ -67,6 +67,7 @@ class PaymentPersistenceTest {
         applyMigration("db/migration/V1__inventory.sql");
         applyMigration("db/migration/V2__checkout_orders.sql");
         applyMigration("db/migration/V3__payment_tasks.sql");
+        applyMigration("db/migration/V10__checkout_reservation.sql");
         store = new JdbcPaymentStore(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         service = new PaymentService(store, store, store, store, store::inTransaction, CLOCK);
     }
@@ -127,6 +128,46 @@ class PaymentPersistenceTest {
         assertEquals(1, store.countByAggregate(tradeId),
                 "the fulfilment task must be enqueued exactly once");
         assertEquals("PAID", store.checkoutStatus(checkoutId));
+    }
+
+    /**
+     * Fails if a paid order leaves its stock merely reserved. The units must
+     * move from {@code order_reserved} to {@code sold}: a reservation that is
+     * never committed removes the stock from sale forever, and every order
+     * would slowly make the SKU unsellable.
+     */
+    @Test
+    void aSettledOrderSellsItsReservedStock() {
+        long sku = seedReservedCheckout(3, 1);
+        long tradeId = service.beginPayment(checkoutId, subject, new Money(PAYABLE), QUOTE_VERSION,
+                "pay-1");
+
+        service.handleCallback("alipay", tradeId, new Money(PAYABLE), "SUCCESS");
+
+        assertEquals(0L, store.ledgerColumn(sku, "order_reserved"),
+                "the hold must be released into sold");
+        assertEquals(1L, store.ledgerColumn(sku, "sold"));
+        assertEquals("COMMITTED", store.reservationStatus(checkoutId));
+    }
+
+    /**
+     * Fails if a closed order keeps its stock. The buyer never paid, so the
+     * units must go back to available; a hold that outlives the order is a sale
+     * that never happened.
+     */
+    @Test
+    void aClosedOrderReturnsItsReservedStock() {
+        long sku = seedReservedCheckout(3, 2);
+        long tradeId = service.beginPayment(checkoutId, subject, new Money(PAYABLE), QUOTE_VERSION,
+                "pay-1");
+
+        service.processDeadline(store.deadlineFor(checkoutId), 1L);
+
+        assertEquals("CLOSED", store.checkoutStatus(checkoutId));
+        assertEquals(0L, store.ledgerColumn(sku, "order_reserved"));
+        assertEquals(3L, store.ledgerColumn(sku, "ordinary_available"),
+                "the two held units are back on sale");
+        assertEquals("RELEASED", store.reservationStatus(checkoutId));
     }
 
     /**
@@ -347,6 +388,18 @@ class PaymentPersistenceTest {
     }
 
     // ---- helpers ----
+
+    /**
+     * Stocks a SKU, holds {@code quantity} of it for this test's checkout, and
+     * links the hold to the checkout — the state a confirmed order is in.
+     */
+    private long seedReservedCheckout(long stock, long quantity) {
+        long sku = 500000L + System.nanoTime() % 400000;
+        store.stockIn(sku, stock);
+        long reservationId = store.reserveFor(sku, quantity, subject + ":op:" + sku);
+        store.linkReservation(checkoutId, reservationId);
+        return sku;
+    }
 
     private static void applyMigration(String resource) throws IOException, SQLException {
         try (Connection connection = DriverManager.getConnection(

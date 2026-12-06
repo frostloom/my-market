@@ -12,4 +12,13 @@ public interface InventoryPort {
     long reserve(String buyerSubjectId, long skuId, long quantity, String idemKey);
 
     void release(long reservationId);
+
+    /**
+     * Turns a hold into a sale, at payment.
+     *
+     * <p>The reservation's version is read by the port: the caller did not
+     * create it in this call, and the ledger's conditional update is what
+     * refuses a second commit or a commit of a released hold.
+     */
+    void commit(long reservationId);
 }

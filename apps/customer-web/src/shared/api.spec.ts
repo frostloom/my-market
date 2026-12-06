@@ -70,3 +70,58 @@ describe('customer api base url', () => {
     expect(calls).toEqual(['http://127.0.0.1:18092/api/cart'])
   })
 })
+
+describe('customer api cart command', () => {
+  /**
+   * Fails if an add carries no operation id. The server's add is idempotent on
+   * that key, so a request without one cannot be retried safely: a flaky
+   * connection and a double click both add the quantity twice.
+   *
+   * <p>The client mints the key per call and sends it in the body the server
+   * reads; the test pins the wire shape, not the value.
+   */
+  it('sendsAnOperationIdWithEachAdd', async () => {
+    const bodies: unknown[] = []
+    vi.stubGlobal('fetch', (_input: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return Promise.resolve(
+        new Response(JSON.stringify({ cartId: 'cart-1', lines: [], shippingCents: 0, payableCents: 0 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+    })
+
+    await new ApiClient().addToCart('5001', 2)
+
+    const body = bodies[0] as { productId: string; quantity: number; operationId?: string }
+    expect(body.productId).toBe('5001')
+    expect(body.quantity).toBe(2)
+    expect(typeof body.operationId).toBe('string')
+    expect(body.operationId).not.toBe('')
+  })
+
+  /**
+   * Fails if two adds share one key. The key scopes one command; reusing it
+   * would make the second add a no-op the buyer never sees.
+   */
+  it('mintsADistinctOperationIdPerAdd', async () => {
+    const bodies: unknown[] = []
+    vi.stubGlobal('fetch', (_input: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return Promise.resolve(
+        new Response(JSON.stringify({ cartId: 'cart-1', lines: [], shippingCents: 0, payableCents: 0 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+    })
+
+    const api = new ApiClient()
+    await api.addToCart('5001', 1)
+    await api.addToCart('5001', 1)
+
+    const keys = bodies.map((body) => (body as { operationId: string }).operationId)
+    expect(new Set(keys).size).toBe(2)
+  })
+})

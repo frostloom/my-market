@@ -292,6 +292,15 @@ class OutboxRelayTest {
         }
 
         @Override
+        public void commitStock(long checkoutId) {
+            // The stock rule has its own test; these tests are about the relay.
+        }
+
+        @Override
+        public void releaseStock(long checkoutId) {
+        }
+
+        @Override
         public void markClosed(long checkoutId) {
             statuses.put(checkoutId, "CLOSED");
         }

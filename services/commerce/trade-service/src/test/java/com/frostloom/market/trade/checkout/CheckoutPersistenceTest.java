@@ -68,6 +68,7 @@ class CheckoutPersistenceTest {
         "db/migration/V5__aftersale_refund.sql",
         "db/migration/V8__inventory_movement.sql",
         "db/migration/V9__cart.sql",
+        "db/migration/V10__checkout_reservation.sql",
     };
 
     private static final String[] COMMERCE_MIGRATIONS = {
@@ -327,6 +328,28 @@ class CheckoutPersistenceTest {
         assertEquals(1, outbox.countByAggregate(checkoutId));
     }
 
+    /**
+     * Fails if the stored payload is built by pasting the reference into JSON.
+     *
+     * <p>The references the app enqueues today ({@code checkout:42}) contain no
+     * JSON metacharacter, so the concatenation works by accident. The port
+     * accepts any string, and a quote or a backslash in one would store a
+     * payload that is not JSON — a row the relay fails on at every delivery and
+     * nobody can repair. Encoding is what makes the payload true for every
+     * reference the port admits, not just today's.
+     */
+    @Test
+    void anOutboxPayloadIsEncodedJson() throws Exception {
+        long checkoutId = checkouts.nextId();
+        String awkward = "checkout:\"42\"\\";
+
+        outbox.enqueue("PAYMENT_DUE", checkoutId, awkward);
+
+        String payload = outbox.payloadOf(checkoutId);
+        var parsed = new com.fasterxml.jackson.databind.ObjectMapper().readTree(payload);
+        assertEquals(awkward, parsed.get("ref").asText(), "the reference survived a round trip");
+    }
+
     // ---- the inventory port ----
 
     /**
@@ -362,6 +385,49 @@ class CheckoutPersistenceTest {
         assertEquals(3, ledger.available(sku));
     }
 
+    /**
+     * Fails if a confirmed order cannot be refunded. The after-sale budget is
+     * what the refund reservation is taken against, and nothing else in the
+     * production path writes it: without this the buyer's first after-sale on
+     * any order is refused with "no budget for 1 more units".
+     *
+     * <p>It commits with the order, not after it: a checkout whose lines have
+     * no budget is an order that can never be refunded, and one the buyer has
+     * already paid for.
+     */
+    @Test
+    void aConfirmedCheckoutGivesEveryLineItsAfterSaleBudget() throws Exception {
+        String subject = "buyer-" + System.nanoTime();
+        Checkout written = checkouts.save(sampleCheckout(), subject, "confirm-budget", 4L,
+                new ShippingSelection("flat", 800L));
+
+        for (OrderLine line : written.lines()) {
+            assertEquals(line.quantity(), budgetQuantity(line.lineId()),
+                    "line " + line.lineId() + " has no after-sale budget");
+            assertEquals(line.allocatedCents(), budgetPaidCents(line.lineId()),
+                    "line " + line.lineId() + " has the wrong paid amount");
+        }
+    }
+
+    private static int budgetQuantity(long lineId) throws SQLException {
+        return budgetColumn(lineId, "line_quantity");
+    }
+
+    private static long budgetPaidCents(long lineId) throws SQLException {
+        return budgetColumn(lineId, "line_paid_cents");
+    }
+
+    private static int budgetColumn(long lineId, String column) throws SQLException {
+        try (Connection connection = open(); Statement statement = connection.createStatement();
+                var rs = statement.executeQuery(
+                        "SELECT " + column + " FROM after_sale_budget WHERE line_id = " + lineId)) {
+            if (!rs.next()) {
+                throw new AssertionError("no after_sale_budget row for line " + lineId);
+            }
+            return rs.getInt(1);
+        }
+    }
+
     // ---- fixtures ----
 
     /**
@@ -378,13 +444,17 @@ class CheckoutPersistenceTest {
         List<OrderLine> lines = List.of(
                 new OrderLine(lineA, 41L, 41L, 7L, 2L, 1990L, 3980L, null, 0L),
                 new OrderLine(lineB, 51L, 51L, 9L, 1L, 500L, 500L, null, 0L));
+        // Every id comes from the sequence. Deriving one from the checkout
+        // (checkoutId * 100 + shop) looks isolated and is not: a later checkout
+        // whose id is 100 higher derives the same merchant order id, and the
+        // insert collides with a row another test already wrote.
         List<MerchantOrder> merchants = List.of(
-                new MerchantOrder(checkoutId * 100 + 7, 7L, 3980L, List.of(lineA)),
-                new MerchantOrder(checkoutId * 100 + 9, 9L, 500L, List.of(lineB)));
+                new MerchantOrder(checkouts.nextId(), 7L, 3980L, List.of(lineA)),
+                new MerchantOrder(checkouts.nextId(), 9L, 500L, List.of(lineB)));
         List<FulfillmentGroup> groups = List.of(
-                new FulfillmentGroup(checkoutId * 10 + 1, "PHYSICAL", List.of(lineA)),
-                new FulfillmentGroup(checkoutId * 10 + 2, "PHYSICAL", List.of(lineB)));
-        return new Checkout(checkoutId, 4480L, 4L, lines, merchants, groups);
+                new FulfillmentGroup(checkouts.nextId(), "PHYSICAL", List.of(lineA)),
+                new FulfillmentGroup(checkouts.nextId(), "PHYSICAL", List.of(lineB)));
+        return new Checkout(checkoutId, 4480L, 4L, "PENDING_PAYMENT", lines, merchants, groups);
     }
 
     private static long seedProduct(String status, boolean ai, String planRef, String kind)

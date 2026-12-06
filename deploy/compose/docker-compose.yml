@@ -607,8 +607,9 @@ services:
       MIGRATION_DIRS: core=/migrations/core:trade=/migrations/trade
       # 跨模块只读集合，两处都要写明，写权限只给表所属模块：
       #   commerce（edge）只读这三张贸易表来校验会话上下文；
-      #   trade 只读商品与最新报价来构建结算预览，商品的写权限仍只在 core。
-      READ_ONLY_GRANTS: commerce=merchant_order,checkout,after_sale_request:trade=product,sku_price
+      #   trade 只读商品与最新报价来构建结算预览，并只读 shop_membership 来
+      #   判定售后审批人是否属于该店铺——店铺成员关系是 core 的，trade 只读。
+      READ_ONLY_GRANTS: commerce=merchant_order,checkout,after_sale_request:trade=product,sku_price,shop_membership
     volumes:
       - ./commerce-migrate.sh:/migrate.sh:ro
       - ../../services/commerce/commerce-core/src/main/resources/db/migration:/migrations/core:ro
@@ -674,8 +675,10 @@ services:
       MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
       # 渠道回调验签密钥，与 Go BFF 共用同一个 PAY_CALLBACK_SECRET：这个端点
-      # 没有用户 token，验签是它唯一的信任边界。缺省时不放行而是拒绝（401）。
-      PAY_CALLBACK_SECRET: ${PAY_CALLBACK_SECRET:-}
+      # 没有用户 token，验签是它唯一的信任边界。未设置时 compose 在解析期就
+      # 报错（与 mall-bff 同一个 :? 写法），而不是让服务带着「拒绝一切回调」
+      # 的状态起来——那样它 readiness 会 DOWN、订单永远停在待支付。
+      PAY_CALLBACK_SECRET: ${PAY_CALLBACK_SECRET:?PAY_CALLBACK_SECRET is required - see deploy/compose/.env.example}
     ports:
       - "18092:8080"
     depends_on:

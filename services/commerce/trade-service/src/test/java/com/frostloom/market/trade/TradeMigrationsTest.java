@@ -43,6 +43,7 @@ class TradeMigrationsTest {
         "db/migration/V7__aftersale_command_key.sql",
         "db/migration/V8__inventory_movement.sql",
         "db/migration/V9__cart.sql",
+        "db/migration/V10__checkout_reservation.sql",
     };
 
     @BeforeAll

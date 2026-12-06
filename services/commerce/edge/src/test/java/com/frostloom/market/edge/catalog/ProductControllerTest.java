@@ -136,6 +136,87 @@ class ProductControllerTest {
         assertEquals(3L, published.version());
     }
 
+    /**
+     * Fails if anyone who can read a product id can push it into review.
+     *
+     * <p>Submission is the merchant's act. The id is not a secret and the
+     * review queue is shared, so without the membership check a member of one
+     * shop could submit another shop's draft — the operator would then be
+     * reviewing a product its own merchant never offered.
+     */
+    @Test
+    void aSubmitNeedsShopMembership() {
+        catalog.grant("owner-1", 7L);
+        long id = controller.create(principal("owner-1", "merchant-user"),
+                new ProductController.CreateProductRequest(7L, "保温杯", "500ml", 1990L, false,
+                        null, null, null)).getBody().productId();
+
+        assertThrows(ForbiddenException.class, () -> controller.submit(
+                principal("outsider", "merchant-user"), id,
+                new ProductController.VersionRequest(1L)));
+        assertEquals(ProductStatus.DRAFT, catalog.findById(id).orElseThrow().status());
+    }
+
+    /**
+     * Fails if a member of another shop can reprice this one's product. A price
+     * is the merchant's own number; the membership check is what makes the shop
+     * in the product row the authority, not the caller.
+     */
+    @Test
+    void aPriceChangeNeedsShopMembership() {
+        catalog.grant("owner-1", 7L);
+        long id = controller.create(principal("owner-1", "merchant-user"),
+                new ProductController.CreateProductRequest(7L, "保温杯", "500ml", 1990L, false,
+                        null, null, null)).getBody().productId();
+
+        assertThrows(ForbiddenException.class, () -> controller.publishPrice(
+                principal("outsider", "merchant-user"),
+                new ProductController.PriceRequest(id, 990L, 1L)));
+        assertEquals(1990L, prices.priceOf(id).orElseThrow());
+    }
+
+    /**
+     * Fails if the merchant cannot publish a new price at all, or if the new
+     * version is not what the price book assigned. The version the caller read
+     * is the concurrency control: two screens editing one price must not both
+     * win, and the response must name the version the next edit has to use.
+     */
+    @Test
+    void aMemberRepricesAtTheVersionTheySaw() {
+        catalog.grant("owner-1", 7L);
+        long id = controller.create(principal("owner-1", "merchant-user"),
+                new ProductController.CreateProductRequest(7L, "保温杯", "500ml", 1990L, false,
+                        null, null, null)).getBody().productId();
+
+        ProductController.PriceView published = controller.publishPrice(
+                principal("owner-1", "merchant-user"),
+                new ProductController.PriceRequest(id, 1790L, 1L)).getBody();
+
+        assertEquals(id, published.skuId());
+        assertEquals(1790L, published.priceCents());
+        assertEquals(2L, published.priceVersion());
+        assertEquals(1790L, prices.priceOf(id).orElseThrow());
+    }
+
+    /**
+     * Fails if a stale screen overwrites a newer price. The second publisher
+     * named version 1, which the first one already moved past.
+     */
+    @Test
+    void aStalePriceVersionLoses() {
+        catalog.grant("owner-1", 7L);
+        long id = controller.create(principal("owner-1", "merchant-user"),
+                new ProductController.CreateProductRequest(7L, "保温杯", "500ml", 1990L, false,
+                        null, null, null)).getBody().productId();
+        controller.publishPrice(principal("owner-1", "merchant-user"),
+                new ProductController.PriceRequest(id, 1790L, 1L));
+
+        assertThrows(com.frostloom.market.merchant.OptimisticLockException.class,
+                () -> controller.publishPrice(principal("owner-1", "merchant-user"),
+                        new ProductController.PriceRequest(id, 990L, 1L)));
+        assertEquals(1790L, prices.priceOf(id).orElseThrow());
+    }
+
     // ---- fakes ----
 
     static final class InMemoryCatalog implements CatalogRepository {
