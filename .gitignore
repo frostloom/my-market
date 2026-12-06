@@ -20,6 +20,11 @@ logs/
 # 依赖与构建缓存
 node_modules/
 
+# 前端应用构建产物：dist 由 CI 重新生成，不入库。
+# 只写 apps/*/dist，避免误伤 docs 里同名的 dist 目录。
+apps/*/dist/
+apps/*/coverage/
+
 # 本地 compose 覆盖配置
 deploy/compose/.env
 
