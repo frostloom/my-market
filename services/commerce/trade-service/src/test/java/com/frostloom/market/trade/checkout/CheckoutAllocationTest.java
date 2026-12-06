@@ -1,0 +1,363 @@
+package com.frostloom.market.trade.checkout;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.frostloom.market.catalog.SellableOfferSnapshot;
+import com.frostloom.market.trade.inventory.InsufficientStockException;
+import com.frostloom.market.trade.order.Checkout;
+import com.frostloom.market.trade.order.OrderLine;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Cross-merchant checkout and the deterministic allocation of the payable total.
+ *
+ * <p>The central rule is arithmetic: every merchant order's payable sums to the
+ * checkout's payable, and every line's allocation sums to the same number. A
+ * cent that goes missing in the tail is a cent the buyer paid and nobody
+ * recorded, or a cent a refund can never return.
+ *
+ * <p>Each test names the production change that would make it fail.
+ */
+class CheckoutAllocationTest {
+
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-06T10:00:00Z"), ZoneOffset.UTC);
+    private static final long SHOP_A = 7L;
+    private static final long SHOP_B = 9L;
+
+    private final InMemoryCarts carts = new InMemoryCarts();
+    private final InMemoryOffers offers = new InMemoryOffers();
+    private final InMemoryCheckouts checkouts = new InMemoryCheckouts();
+    private final RecordingInventory inventory = new RecordingInventory();
+    private final RecordingOutbox outbox = new RecordingOutbox();
+    private final CheckoutService service = new CheckoutService(
+            carts, offers, checkouts, inventory, outbox, CLOCK);
+
+    private static final ShippingSelection SHIPPING = new ShippingSelection("flat", 800L);
+
+    /**
+     * Fails if the allocation drops or duplicates a cent across the tail.
+     *
+     * <p>Two shops, three lines, and a shipping fee that does not divide evenly
+     * by weight: the remainder has to go somewhere, and the sum must still be
+     * exactly the payable amount.
+     */
+    @Test
+    void crossMerchantSplitSumsExactlyToPayable() {
+        String subject = "subject-1";
+        long cart = carts.add(subject, SHOP_A, 101L, 1L, 2L, "c1");
+        carts.add(subject, SHOP_A, 102L, 2L, 1L, "c2");
+        carts.add(subject, SHOP_B, 201L, 3L, 3L, "c3");
+        offers.offer(101L, 1L, 1990L, null);
+        offers.offer(102L, 2L, 500L, null);
+        offers.offer(201L, 3L, 333L, null);
+
+        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+        Checkout checkout = service.confirm(subject, preview.previewId(), preview.hash(), "confirm-1");
+
+        assertEquals(2, checkout.merchantOrders().size(), "one merchant order per shop");
+        assertEquals(6279L, checkout.payableCents(), "5479 of goods plus 800 of shipping");
+
+        long merchantTotal = checkout.merchantOrders().stream()
+                .mapToLong(o -> o.payableCents()).sum();
+        assertEquals(checkout.payableCents(), merchantTotal,
+                "merchant orders must sum to the payable amount");
+
+        long lineTotal = checkout.lines().stream().mapToLong(OrderLine::allocatedCents).sum();
+        assertEquals(checkout.payableCents(), lineTotal,
+                "every line's allocation must sum to the payable amount");
+    }
+
+    /**
+     * Fails if a preview is accepted after the cart changed under it. The buyer
+     * agreed to one basket; confirming a different one is not the same purchase.
+     */
+    @Test
+    void confirmRejectsAChangedCart() {
+        String subject = "subject-1";
+        long cart = carts.add(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        offers.offer(101L, 1L, 1990L, null);
+        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+
+        carts.add(subject, SHOP_A, 102L, 2L, 1L, "c2");
+
+        assertThrows(PreviewStaleException.class,
+                () -> service.confirm(subject, preview.previewId(), preview.hash(), "confirm-1"));
+        assertEquals(0, checkouts.count(), "a refused confirm writes nothing");
+    }
+
+    /**
+     * Fails if the preview hash does not cover the price. The buyer saw 19.90;
+     * if the price moved to 29.90 between preview and confirm, charging the new
+     * price silently is the failure this guards.
+     */
+    @Test
+    void confirmRejectsAChangedPrice() {
+        String subject = "subject-1";
+        long cart = carts.add(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        offers.offer(101L, 1L, 1990L, null);
+        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+
+        offers.offer(101L, 1L, 2990L, null);
+
+        assertThrows(PreviewStaleException.class,
+                () -> service.confirm(subject, preview.previewId(), preview.hash(), "confirm-1"));
+        assertEquals(0, inventory.reservations.size(), "a refused confirm reserves no stock");
+    }
+
+    /**
+     * Fails if stock is not checked before writing the order, or if a partial
+     * reservation is left behind when a later line cannot be satisfied.
+     */
+    @Test
+    void insufficientStockReservesNothing() {
+        String subject = "subject-1";
+        long cart = carts.add(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        carts.add(subject, SHOP_B, 201L, 3L, 1L, "c2");
+        offers.offer(101L, 1L, 1990L, null);
+        offers.offer(201L, 3L, 333L, null);
+        inventory.outOfStock.add(3L);
+        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+
+        assertThrows(InsufficientStockException.class,
+                () -> service.confirm(subject, preview.previewId(), preview.hash(), "confirm-1"));
+        assertEquals(0, checkouts.count(), "no checkout is written when stock is short");
+        assertEquals(0, inventory.reservations.size(), "the first line's reservation must be rolled back");
+    }
+
+    /**
+     * Fails if a replayed confirm creates a second checkout. The idempotency key
+     * is the buyer's retry; it must return the original order.
+     */
+    @Test
+    void duplicateConfirmReturnsTheOriginalCheckout() {
+        String subject = "subject-1";
+        long cart = carts.add(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        offers.offer(101L, 1L, 1990L, null);
+        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+
+        Checkout first = service.confirm(subject, preview.previewId(), preview.hash(), "same-key");
+        Checkout second = service.confirm(subject, preview.previewId(), preview.hash(), "same-key");
+
+        assertSame(first, second, "a replayed confirm must return the original checkout");
+        assertEquals(1, checkouts.count());
+        assertEquals(1, inventory.reservations.size(), "a replay must not reserve stock twice");
+    }
+
+    /**
+     * Fails if one subject can confirm another's preview. The subject comes from
+     * the verified token, and the preview belongs to whoever created it.
+     */
+    @Test
+    void anotherSubjectCannotConfirmThePreview() {
+        long cart = carts.add("subject-1", SHOP_A, 101L, 1L, 1L, "c1");
+        offers.offer(101L, 1L, 1990L, null);
+        CheckoutPreview preview = service.preview("subject-1", cart, carts.versionFor("subject-1"), SHIPPING);
+
+        assertThrows(ForbiddenException.class,
+                () -> service.confirm("subject-2", preview.previewId(), preview.hash(), "confirm-1"));
+        assertEquals(0, checkouts.count());
+    }
+
+    /**
+     * Fails if the coupon path is wired before the coupon ledger exists. Accepting
+     * coupon ids now would take money off the total with no authority to release
+     * or commit the coupon, so the discount would exist only in the order.
+     */
+    @Test
+    void couponPreviewIsRefusedUntilTheCouponLedgerExists() {
+        long cart = carts.add("subject-1", SHOP_A, 101L, 1L, 1L, "c1");
+        offers.offer(101L, 1L, 1990L, null);
+
+        assertThrows(UnsupportedOperationException.class,
+                () -> service.previewWithCoupons("subject-1", cart, 1L, List.of(55L), SHIPPING, "op-1"));
+    }
+
+    /**
+     * Fails if AI products are not split into their own fulfilment group. An AI
+     * credit is delivered by Billing, not shipped, and mixing it into the
+     * physical group would make fulfilment try to post it.
+     */
+    @Test
+    void physicalAndAiLinesLandInSeparateFulfillmentGroups() {
+        String subject = "subject-1";
+        long cart = carts.add(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        carts.add(subject, SHOP_A, 301L, 4L, 1L, "c2");
+        offers.offer(101L, 1L, 1990L, null);
+        offers.offer(301L, 4L, 8000L, "plan-standard-monthly");
+        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+
+        Checkout checkout = service.confirm(subject, preview.previewId(), preview.hash(), "confirm-1");
+
+        long physicalLine = checkout.lines().stream()
+                .filter(l -> l.entitlementPlanRef() == null).findFirst().orElseThrow().lineId();
+        long aiLine = checkout.lines().stream()
+                .filter(l -> "plan-standard-monthly".equals(l.entitlementPlanRef()))
+                .findFirst().orElseThrow().lineId();
+        assertTrue(checkout.fulfillmentGroups().stream().anyMatch(g -> g.kind().equals("PHYSICAL")
+                && g.lineIds().equals(java.util.List.of(physicalLine))),
+                "the physical line needs a PHYSICAL group of its own");
+        assertTrue(checkout.fulfillmentGroups().stream().anyMatch(g -> g.kind().equals("AI_CREDIT")
+                && g.lineIds().equals(java.util.List.of(aiLine))),
+                "the AI line needs an AI_CREDIT group of its own");
+    }
+
+    /**
+     * Fails if a preview never expires. A preview is a price the buyer saw; an
+     * hour later the shop may have changed it, so confirm must re-check.
+     */
+    @Test
+    void anExpiredPreviewIsRefused() {
+        String subject = "subject-1";
+        long cart = carts.add(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        offers.offer(101L, 1L, 1990L, null);
+        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+
+        CheckoutService later = new CheckoutService(carts, offers, checkouts, inventory, outbox,
+                Clock.fixed(CLOCK.instant().plusSeconds(3600), ZoneOffset.UTC));
+
+        assertThrows(PreviewStaleException.class,
+                () -> later.confirm(subject, preview.previewId(), preview.hash(), "confirm-1"));
+    }
+
+    /**
+     * Fails if two previews of an unchanged cart produce different hashes. The
+     * hash must be a function of the offer, not of time or a random id.
+     */
+    @Test
+    void previewHashIsDeterministicForTheSameOffer() {
+        long cart = carts.add("subject-1", SHOP_A, 101L, 1L, 1L, "c1");
+        offers.offer(101L, 1L, 1990L, null);
+
+        CheckoutPreview first = service.preview("subject-1", cart, 1L, SHIPPING);
+        CheckoutPreview second = service.preview("subject-1", cart, 1L, SHIPPING);
+
+        assertEquals(first.hash(), second.hash(), "the same offer must hash the same");
+        assertNotEquals(first.previewId(), second.previewId(), "each preview is its own record");
+    }
+
+    // ---- fakes: real behaviour, no mocking framework ----
+
+    static final class InMemoryCarts implements CartRepository {
+        private final Map<String, List<CartLine>> bySubject = new HashMap<>();
+        private final Map<String, Long> version = new HashMap<>();
+        private long nextCartId = 1;
+
+        long add(String subject, long shopId, long productId, long skuId, long quantity, String idemKey) {
+            List<CartLine> lines = bySubject.computeIfAbsent(subject, k -> new ArrayList<>());
+            Optional<CartLine> existing = lines.stream().filter(l -> l.skuId() == skuId).findFirst();
+            if (existing.isPresent()) {
+                int at = lines.indexOf(existing.get());
+                lines.set(at, new CartLine(existing.get().skuId(), existing.get().productId(),
+                        existing.get().shopId(), existing.get().quantity() + quantity));
+            } else {
+                lines.add(new CartLine(skuId, productId, shopId, quantity));
+            }
+            version.merge(subject, 1L, Long::sum);
+            return nextCartId;
+        }
+
+        @Override
+        public List<CartLine> linesFor(String subject) {
+            return List.copyOf(bySubject.getOrDefault(subject, List.of()));
+        }
+
+        @Override
+        public long versionFor(String subject) {
+            return version.getOrDefault(subject, 0L);
+        }
+    }
+
+    static final class InMemoryOffers implements OfferReader {
+        private final Map<Long, SellableOfferSnapshot> bySku = new HashMap<>();
+
+        void offer(long productId, long skuId, long priceCents, String entitlementPlanRef) {
+            bySku.put(skuId, new SellableOfferSnapshot(productId, skuId, priceCents, entitlementPlanRef));
+        }
+
+        @Override
+        public Optional<SellableOfferSnapshot> offerFor(long skuId) {
+            return Optional.ofNullable(bySku.get(skuId));
+        }
+    }
+
+    static final class InMemoryCheckouts implements CheckoutRepository {
+        private final Map<Long, Checkout> byId = new HashMap<>();
+        private final Map<String, Checkout> byIdem = new HashMap<>();
+        private final Map<Long, PreviewSnapshot> previews = new HashMap<>();
+        private long nextId = 1;
+
+        @Override
+        public long nextId() {
+            return nextId++;
+        }
+
+        @Override
+        public void savePreview(long previewId, PreviewSnapshot snapshot) {
+            previews.put(previewId, snapshot);
+        }
+
+        @Override
+        public java.util.Optional<PreviewSnapshot> findPreview(long previewId) {
+            return java.util.Optional.ofNullable(previews.get(previewId));
+        }
+
+        @Override
+        public Optional<Checkout> findByIdemKey(String subjectId, String idemKey) {
+            return Optional.ofNullable(byIdem.get(subjectId + "|" + idemKey));
+        }
+
+        @Override
+        public Checkout save(Checkout checkout, String subjectId, String idemKey) {
+            byId.put(checkout.checkoutId(), checkout);
+            byIdem.put(subjectId + "|" + idemKey, checkout);
+            return checkout;
+        }
+
+        int count() {
+            return byId.size();
+        }
+    }
+
+    static final class RecordingInventory implements InventoryPort {
+        final List<Long> reservations = new ArrayList<>();
+        final java.util.Set<Long> outOfStock = new java.util.HashSet<>();
+        private long nextId = 1;
+
+        @Override
+        public long reserve(long skuId, long quantity, String idemKey) {
+            if (outOfStock.contains(skuId)) {
+                throw new com.frostloom.market.trade.inventory.InsufficientStockException(
+                        "sku " + skuId + " is out of stock");
+            }
+            long id = nextId++;
+            reservations.add(id);
+            return id;
+        }
+
+        @Override
+        public void release(long reservationId) {
+            reservations.remove(reservationId);
+        }
+    }
+
+    static final class RecordingOutbox implements OutboxPort {
+        final List<String> events = new ArrayList<>();
+
+        @Override
+        public void enqueue(String eventType, String payload) {
+            events.add(eventType + ":" + payload);
+        }
+    }
+}
