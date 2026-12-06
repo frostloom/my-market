@@ -12,4 +12,13 @@ public interface CheckoutPort {
     void markPaid(long checkoutId);
 
     void markClosed(long checkoutId);
+
+    /**
+     * Schedules the paid checkout's fulfilment tasks, in this transaction.
+     *
+     * <p>A payment that commits has its tasks; a payment that rolls back has
+     * none. Scheduling outside the settlement would let a crash between the two
+     * charge a buyer for an order nothing will ever ship.
+     */
+    void scheduleFulfillment(long checkoutId);
 }

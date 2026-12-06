@@ -356,6 +356,11 @@ class PaymentDeadlineTest {
         }
 
         @Override
+        public void scheduleFulfillment(long checkoutId) {
+            // The scheduling rule has its own test; these tests are about payment.
+        }
+
+        @Override
         public void markClosed(long checkoutId) {
             status = "CLOSED";
         }

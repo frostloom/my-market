@@ -1,5 +1,7 @@
 package com.frostloom.market.trade;
 
+import com.frostloom.market.trade.fulfillment.FulfillmentScheduler;
+import com.frostloom.market.trade.fulfillment.JdbcFulfillmentStore;
 import com.frostloom.market.trade.payment.DeadlineWorker;
 import com.frostloom.market.trade.payment.JdbcPaymentStore;
 import com.frostloom.market.trade.payment.PaymentService;
@@ -55,7 +57,20 @@ public class TradeConfiguration {
     }
 
     @Bean
-    public PaymentService paymentService(JdbcPaymentStore store) {
+    public JdbcFulfillmentStore fulfillmentStore(DataSource dataSource) {
+        return new JdbcFulfillmentStore(dataSource);
+    }
+
+    @Bean
+    public FulfillmentScheduler fulfillmentScheduler(DataSource dataSource, JdbcFulfillmentStore store) {
+        return new FulfillmentScheduler(dataSource, store);
+    }
+
+    @Bean
+    public PaymentService paymentService(JdbcPaymentStore store, FulfillmentScheduler scheduler) {
+        // Scheduling runs inside the settlement's transaction: a paid checkout
+        // and its tasks commit together or not at all.
+        store.setFulfillmentScheduler(scheduler::schedulePaidCheckout);
         return new PaymentService(store, store, store, store, store::inTransaction, Clock.systemUTC());
     }
 

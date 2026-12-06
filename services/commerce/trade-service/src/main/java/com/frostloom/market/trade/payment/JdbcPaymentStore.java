@@ -249,6 +249,18 @@ public final class JdbcPaymentStore implements PaymentRepository, CheckoutPort, 
         }
     }
 
+    /** The fulfilment scheduler is wired in by the context; the store has no opinion of its own. */
+    private java.util.function.LongConsumer fulfillmentScheduler = checkoutId -> { };
+
+    public void setFulfillmentScheduler(java.util.function.LongConsumer scheduler) {
+        this.fulfillmentScheduler = scheduler;
+    }
+
+    @Override
+    public void scheduleFulfillment(long checkoutId) {
+        fulfillmentScheduler.accept(checkoutId);
+    }
+
     @Override
     public void markClosed(long checkoutId) {
         jdbc.update("UPDATE checkout SET status = 'CLOSED'"

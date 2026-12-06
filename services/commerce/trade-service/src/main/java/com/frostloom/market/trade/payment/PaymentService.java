@@ -126,6 +126,7 @@ public final class PaymentService {
                 return;
             }
             checkouts.markPaid(attempt.checkoutId());
+            checkouts.scheduleFulfillment(attempt.checkoutId());
             outbox.enqueue(OutboxPublisher.fulfilmentDue(tradeId));
         });
     }

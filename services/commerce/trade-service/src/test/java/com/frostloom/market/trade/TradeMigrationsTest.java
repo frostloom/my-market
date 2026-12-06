@@ -37,6 +37,7 @@ class TradeMigrationsTest {
         "db/migration/V1__inventory.sql",
         "db/migration/V2__checkout_orders.sql",
         "db/migration/V3__payment_tasks.sql",
+        "db/migration/V4__fulfillment.sql",
     };
 
     @BeforeAll
@@ -60,8 +61,21 @@ class TradeMigrationsTest {
                             "inventory_ledger", "inventory_reservation", "inventory_allocation",
                             "checkout", "merchant_order", "order_line", "fulfillment_group",
                             "fulfillment_group_line", "checkout_preview",
-                            "payment_attempt", "payment_deadline_task", "outbox_event", "inbox_event")),
+                            "payment_attempt", "payment_deadline_task", "outbox_event", "inbox_event",
+                            "fulfillment_task", "fulfillment_execution", "fulfillment_effect")),
                     "missing tables: " + tables);
+        }
+    }
+
+    /**
+     * Fails if V4's alteration of the fulfilment group is absent. A group
+     * completes only when all its units do, and that needs a status column.
+     */
+    @Test
+    void theFulfillmentGroupCarriesTheStatusV4Adds() throws Exception {
+        try (Connection connection = open(); Statement statement = connection.createStatement()) {
+            assertEquals(1, countColumns(statement, "fulfillment_group", "status"),
+                    "fulfillment_group.status must exist");
         }
     }
 
