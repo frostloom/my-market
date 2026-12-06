@@ -49,6 +49,8 @@ dependencies {
     implementation(libs.spring.boot.starter.actuator)
     implementation(libs.spring.boot.starter.validation)
     implementation(libs.micrometer.registry.prometheus)
+    // The coupon ledger's JDBC adapter; commerce-core owns the coupon authority.
+    implementation(libs.spring.boot.starter.jdbc)
     // 生成代码的编译期依赖。
     implementation(libs.protobuf.java)
     implementation(libs.grpc.protobuf)

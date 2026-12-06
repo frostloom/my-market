@@ -1,0 +1,296 @@
+package com.frostloom.market.marketing;
+
+import java.sql.PreparedStatement;
+import java.sql.Statement;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import javax.sql.DataSource;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * JDBC persistence for the coupon ledger.
+ *
+ * <p>Every transition is a conditional update: the status the caller expects to
+ * find is in the WHERE clause, so a release racing a redeem matches no row and
+ * loses rather than overwriting the winner. The ledger row is appended in the
+ * same transaction and its unique key makes a retried operation a no-op.
+ *
+ * <p>The claim is an insert into the instance table plus an increment of the
+ * template's claimed count, both conditional: the count update refuses the
+ * claim when the budget is gone even if Redis admitted it.
+ */
+public final class JdbcCouponStore implements CouponRepository, AutoCloseable {
+
+    private final JdbcTemplate jdbc;
+    private final TransactionTemplate transaction;
+
+    public JdbcCouponStore(String url, String username, String password) {
+        this(dataSource(url, username, password));
+    }
+
+    public JdbcCouponStore(DataSource dataSource) {
+        this.jdbc = new JdbcTemplate(dataSource);
+        PlatformTransactionManager manager = new DataSourceTransactionManager(dataSource);
+        this.transaction = new TransactionTemplate(manager);
+    }
+
+    private static DataSource dataSource(String url, String username, String password) {
+        DriverManagerDataSource source = new DriverManagerDataSource(url, username, password);
+        source.setDriverClassName("com.mysql.cj.jdbc.Driver");
+        return source;
+    }
+
+    @Override
+    public void close() {
+        // JdbcTemplate holds no connection of its own.
+    }
+
+    @Override
+    public Optional<Long> findByClaimKey(String subjectId, long templateId, String idemKey) {
+        List<Long> ids = jdbc.query(
+                "SELECT id FROM coupon_instance WHERE subject_id = ? AND template_id = ?"
+                        + " AND claim_key = ?",
+                (rs, rowNum) -> rs.getLong("id"), subjectId, templateId, idemKey);
+        return ids.stream().findFirst();
+    }
+
+    @Override
+    public int countForSubject(String subjectId, long templateId) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM coupon_instance WHERE subject_id = ? AND template_id = ?",
+                Integer.class, subjectId, templateId);
+        return count == null ? 0 : count;
+    }
+
+    /**
+     * Claims an instance.
+     *
+     * <p>The template's budget is decremented first with a condition, so a claim
+     * Redis admitted but the budget cannot cover is refused here. The instance
+     * insert follows in the same transaction; a duplicate claim key rolls the
+     * budget back and returns the original instance.
+     */
+    @Override
+    public long insert(String subjectId, long templateId, String idemKey) {
+        return transaction.execute(status -> {
+            int budget = jdbc.update(
+                    "UPDATE coupon_template SET claimed = claimed + 1"
+                            + " WHERE id = ? AND claimed < total_budget AND status = 'ACTIVE'",
+                    templateId);
+            if (budget == 0) {
+                throw new IllegalStateException("template " + templateId + " has no budget left");
+            }
+            Timestamp expiresAt = jdbc.queryForObject(
+                    "SELECT valid_until FROM coupon_template WHERE id = ?", Timestamp.class, templateId);
+            KeyHolder keys = new GeneratedKeyHolder();
+            try {
+                jdbc.update(connection -> {
+                    PreparedStatement statement = connection.prepareStatement(
+                            "INSERT INTO coupon_instance"
+                                    + " (template_id, subject_id, claim_key, status, expires_at, version)"
+                                    + " VALUES (?, ?, ?, 'AVAILABLE', ?, 0)",
+                            Statement.RETURN_GENERATED_KEYS);
+                    statement.setLong(1, templateId);
+                    statement.setString(2, subjectId);
+                    statement.setString(3, idemKey);
+                    statement.setTimestamp(4, expiresAt);
+                    return statement;
+                }, keys);
+            } catch (DuplicateKeyException replay) {
+                status.setRollbackOnly();
+                return findByClaimKey(subjectId, templateId, idemKey)
+                        .orElseThrow(() -> new IllegalStateException("duplicate claim with no row", replay));
+            }
+            long instanceId = keys.getKey().longValue();
+            appendLedger(instanceId, "CLAIMED", null, idemKey, null);
+            return instanceId;
+        });
+    }
+
+    @Override
+    public Optional<Instance> find(long instanceId) {
+        List<Instance> rows = jdbc.query(
+                "SELECT id, subject_id, template_id, status, checkout_id FROM coupon_instance"
+                        + " WHERE id = ?",
+                (rs, rowNum) -> new Instance(rs.getLong("id"), rs.getString("subject_id"),
+                        rs.getLong("template_id"), rs.getString("status"),
+                        rs.getObject("checkout_id") == null ? null : rs.getLong("checkout_id")),
+                instanceId);
+        return rows.stream().findFirst();
+    }
+
+    /**
+     * Locks a coupon for a checkout.
+     *
+     * <p>The status condition is the whole concurrency control: two checkouts
+     * racing for one coupon both issue this update, and only the one whose
+     * WHERE still matches AVAILABLE moves a row.
+     */
+    @Override
+    public boolean lock(long instanceId, long checkoutId, String operationId) {
+        return transaction.execute(status -> {
+            int moved = jdbc.update(
+                    "UPDATE coupon_instance SET status = 'LOCKED', checkout_id = ?,"
+                            + " locked_at = CURRENT_TIMESTAMP, version = version + 1"
+                            + " WHERE id = ? AND status = 'AVAILABLE'",
+                    checkoutId, instanceId);
+            if (moved == 0) {
+                return false;
+            }
+            appendLedger(instanceId, "LOCKED", checkoutId, operationId, null);
+            return true;
+        });
+    }
+
+    @Override
+    public boolean redeem(long instanceId, long checkoutId) {
+        return transaction.execute(status -> {
+            int moved = jdbc.update(
+                    "UPDATE coupon_instance SET status = 'REDEEMED', redeemed_at = CURRENT_TIMESTAMP,"
+                            + " version = version + 1"
+                            + " WHERE id = ? AND status = 'LOCKED' AND checkout_id = ?",
+                    instanceId, checkoutId);
+            if (moved == 0) {
+                return false;
+            }
+            appendLedger(instanceId, "REDEEMED", checkoutId, "redeem:" + checkoutId, null);
+            return true;
+        });
+    }
+
+    @Override
+    public void release(long instanceId, long checkoutId, boolean expired) {
+        transaction.executeWithoutResult(status -> {
+            int moved = jdbc.update(
+                    "UPDATE coupon_instance SET status = ?, checkout_id = NULL, version = version + 1"
+                            + " WHERE id = ? AND status = 'LOCKED' AND checkout_id = ?",
+                    expired ? "EXPIRED" : "AVAILABLE", instanceId, checkoutId);
+            if (moved > 0) {
+                appendLedger(instanceId, expired ? "EXPIRED" : "RELEASED", checkoutId,
+                        "release:" + checkoutId, null);
+            }
+        });
+    }
+
+    @Override
+    public boolean compensationAllowed(long instanceId) {
+        // The frozen rule lives with the template; this release's rule is that
+        // a template marked compensable returns a replacement on a full refund.
+        Integer allowed = jdbc.queryForObject(
+                "SELECT t.compensable FROM coupon_template t JOIN coupon_instance i"
+                        + " ON i.template_id = t.id WHERE i.id = ?",
+                Integer.class, instanceId);
+        return allowed != null && allowed == 1;
+    }
+
+    @Override
+    public boolean claimCompensation(long refundId, long instanceId) {
+        try {
+            jdbc.update("INSERT INTO coupon_compensation (refund_id, instance_id, status)"
+                    + " VALUES (?, ?, 'PENDING')", refundId, instanceId);
+            return true;
+        } catch (DuplicateKeyException replay) {
+            return false;
+        }
+    }
+
+    @Override
+    public long issueReplacement(String subjectId, long templateId, String idemKey) {
+        return transaction.execute(status -> {
+            KeyHolder keys = new GeneratedKeyHolder();
+            jdbc.update(connection -> {
+                PreparedStatement statement = connection.prepareStatement(
+                        "INSERT INTO coupon_instance"
+                                + " (template_id, subject_id, claim_key, status, expires_at, version)"
+                                + " SELECT id, ?, ?, 'AVAILABLE', valid_until, 0 FROM coupon_template"
+                                + " WHERE id = ?",
+                        Statement.RETURN_GENERATED_KEYS);
+                statement.setString(1, subjectId);
+                statement.setString(2, idemKey);
+                statement.setLong(3, templateId);
+                return statement;
+            }, keys);
+            long instanceId = keys.getKey().longValue();
+            appendLedger(instanceId, "COMPENSATED", null, idemKey, "replacement for a refund");
+            return instanceId;
+        });
+    }
+
+    @Override
+    public int perSubjectLimit(long templateId) {
+        Integer limit = jdbc.queryForObject(
+                "SELECT per_subject_limit FROM coupon_template WHERE id = ?", Integer.class, templateId);
+        return limit == null ? 1 : limit;
+    }
+
+    @Override
+    public boolean isExpired(long instanceId, Instant now) {
+        Boolean expired = jdbc.queryForObject(
+                "SELECT expires_at <= ? FROM coupon_instance WHERE id = ?",
+                Boolean.class, Timestamp.from(now), instanceId);
+        return Boolean.TRUE.equals(expired);
+    }
+
+    @Override
+    public List<Long> lockedFor(long checkoutId, String operationId) {
+        return jdbc.query(
+                "SELECT id FROM coupon_instance WHERE checkout_id = ? AND status = 'LOCKED'",
+                (rs, rowNum) -> rs.getLong("id"), checkoutId);
+    }
+
+    private void appendLedger(long instanceId, String event, Long checkoutId, String operationId,
+            String detail) {
+        try {
+            jdbc.update("INSERT INTO coupon_ledger (instance_id, event, checkout_id, operation_id, detail)"
+                            + " VALUES (?, ?, ?, ?, ?)",
+                    instanceId, event, checkoutId, operationId, detail);
+        } catch (DuplicateKeyException alreadyRecorded) {
+            // The movement was recorded by an earlier attempt of this operation;
+            // the unique key is what makes the retry a no-op.
+        }
+    }
+
+    /** Seeds a template; returns its id. */
+    public long insertTemplate(String name, long discountCents, int perSubjectLimit, int totalBudget,
+            Instant validFrom, Instant validUntil, boolean compensable) {
+        KeyHolder keys = new GeneratedKeyHolder();
+        jdbc.update(connection -> {
+            PreparedStatement statement = connection.prepareStatement(
+                    "INSERT INTO coupon_template"
+                            + " (name, discount_cents, per_subject_limit, total_budget, claimed,"
+                            + " valid_from, valid_until, status, compensable)"
+                            + " VALUES (?, ?, ?, ?, 0, ?, ?, 'ACTIVE', ?)",
+                    Statement.RETURN_GENERATED_KEYS);
+            statement.setString(1, name);
+            statement.setLong(2, discountCents);
+            statement.setInt(3, perSubjectLimit);
+            statement.setInt(4, totalBudget);
+            statement.setTimestamp(5, Timestamp.from(validFrom));
+            statement.setTimestamp(6, Timestamp.from(validUntil));
+            statement.setBoolean(7, compensable);
+            return statement;
+        }, keys);
+        return keys.getKey().longValue();
+    }
+
+    /** Test hook: the template's claimed count. */
+    public int claimed(long templateId) {
+        return jdbc.queryForObject("SELECT claimed FROM coupon_template WHERE id = ?",
+                Integer.class, templateId);
+    }
+
+    /** Test hook: the ledger movements for an instance. */
+    public List<String> ledger(long instanceId) {
+        return jdbc.query("SELECT event FROM coupon_ledger WHERE instance_id = ? ORDER BY id",
+                (rs, rowNum) -> rs.getString("event"), instanceId);
+    }
+}
