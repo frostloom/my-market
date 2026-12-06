@@ -43,6 +43,18 @@ public final class ProductApplicationService {
                 command.entitlementPlanRef(), command.entitlementKind(), ProductStatus.DRAFT, 1L)).id();
     }
 
+    /**
+     * Reads a product back.
+     *
+     * <p>Exposed so a controller can answer with the state its command left
+     * behind rather than with a guess: the version the database now holds is
+     * what the merchant's next command must name.
+     */
+    public Product find(long productId) {
+        return catalog.findById(productId)
+                .orElseThrow(() -> new IllegalArgumentException("unknown product " + productId));
+    }
+
     /** Moves a draft into the review queue; only a draft may be submitted. */
     public void submit(long productId, long expectedVersion) {
         Product product = catalog.findById(productId)

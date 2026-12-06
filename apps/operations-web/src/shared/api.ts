@@ -43,8 +43,21 @@ export interface Product {
   version: number
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(path, {
+/**
+ * Joins a base URL and a path without doubling or dropping the separator.
+ *
+ * <p>The base is deployment configuration: an operator may write it with a
+ * trailing slash, and a request that produced `//api/products` would 404.
+ */
+function join(baseUrl: string, path: string): string {
+  if (!baseUrl) {
+    return path
+  }
+  return `${baseUrl.replace(/\/+$/, '')}${path}`
+}
+
+async function request<T>(baseUrl: string, path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(join(baseUrl, path), {
     ...init,
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
@@ -67,8 +80,21 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export class OperationsApi {
+  /**
+   * The API's origin.
+   *
+   * <p>Empty means same origin: in production the API sits behind the same
+   * reverse proxy as the page. In development the edge service is a separate
+   * port, so the app is built with the origin it should talk to.
+   */
+  private readonly baseUrl: string
+
+  constructor(baseUrl: string = '') {
+    this.baseUrl = baseUrl
+  }
+
   async applyAsMerchant(shopName: string, contactPhone: string): Promise<MerchantApplication> {
-    return request<MerchantApplication>('/api/merchants/applications', {
+    return request<MerchantApplication>(this.baseUrl, '/api/merchants/applications', {
       method: 'POST',
       body: JSON.stringify({ shopName, contactPhone }),
     })
@@ -76,27 +102,28 @@ export class OperationsApi {
 
   async approveApplication(applicationId: string, expectedVersion: number): Promise<ApprovedMerchant> {
     return request<ApprovedMerchant>(
+      this.baseUrl,
       `/api/merchants/applications/${encodeURIComponent(applicationId)}/approve`,
       { method: 'POST', body: JSON.stringify({ expectedVersion }) },
     )
   }
 
   async createProductDraft(shopId: string, name: string, priceCents: number): Promise<Product> {
-    return request<Product>('/api/products', {
+    return request<Product>(this.baseUrl, '/api/products', {
       method: 'POST',
       body: JSON.stringify({ shopId, name, priceCents }),
     })
   }
 
   async submitProduct(productId: string, expectedVersion: number): Promise<Product> {
-    return request<Product>(`/api/products/${encodeURIComponent(productId)}/submit`, {
+    return request<Product>(this.baseUrl, `/api/products/${encodeURIComponent(productId)}/submit`, {
       method: 'POST',
       body: JSON.stringify({ expectedVersion }),
     })
   }
 
   async publishProduct(productId: string, expectedVersion: number): Promise<Product> {
-    return request<Product>(`/api/products/${encodeURIComponent(productId)}/review`, {
+    return request<Product>(this.baseUrl, `/api/products/${encodeURIComponent(productId)}/review`, {
       method: 'POST',
       body: JSON.stringify({ decision: 'APPROVE', expectedVersion }),
     })

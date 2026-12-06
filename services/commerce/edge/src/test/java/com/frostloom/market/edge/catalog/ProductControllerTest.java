@@ -1,0 +1,209 @@
+package com.frostloom.market.edge.catalog;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import com.frostloom.market.catalog.CatalogRepository;
+import com.frostloom.market.catalog.EntitlementKind;
+import com.frostloom.market.catalog.Product;
+import com.frostloom.market.catalog.ProductApplicationService;
+import com.frostloom.market.catalog.ProductStatus;
+import com.frostloom.market.catalog.SellableOfferSnapshot;
+import com.frostloom.market.merchant.ForbiddenException;
+import com.frostloom.market.pricing.PriceBook;
+import com.frostloom.market.pricing.PriceRepository;
+import com.frostloom.market.security.PrincipalContext;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The merchant's product endpoints.
+ *
+ * <p>Drafting is guarded by shop membership (resolved from the subject), review
+ * by the platform-operator role. Neither reads the request body for an actor:
+ * the body names the shop being acted on, and the verified principal is who is
+ * acting.
+ *
+ * <p>Each test names the production change that would make it fail.
+ */
+class ProductControllerTest {
+
+    private final InMemoryCatalog catalog = new InMemoryCatalog();
+    private final InMemoryPrices prices = new InMemoryPrices();
+    private final ProductApplicationService service =
+            new ProductApplicationService(catalog, prices);
+    private final ProductController controller =
+            new ProductController(service, new PriceBook(prices));
+
+    private static PrincipalContext principal(String subject, String... roles) {
+        return new PrincipalContext(subject, "https://issuer.example/realms/my-market",
+                List.of(roles), Instant.parse("2030-01-01T00:00:00Z"), false);
+    }
+
+    /**
+     * Fails if a draft is created for a shop the subject does not run. The
+     * service checks membership; the controller must pass the verified subject,
+     * not one from the body.
+     */
+    @Test
+    void aDraftNeedsShopMembership() {
+        catalog.grant("owner-1", 7L);
+
+        assertThrows(ForbiddenException.class, () -> controller.create(
+                principal("outsider", "merchant-user"),
+                new ProductController.CreateProductRequest(7L, "保温杯", "500ml", 1990L, false,
+                        null, null, "owner-1")));
+        assertEquals(0, catalog.countProductsFor(7L));
+    }
+
+    /**
+     * Fails if the draft's price is not published with it. A product with no
+     * price is not an offer, so a merchant who created a product with a price
+     * must be able to sell it once published.
+     */
+    @Test
+    void aDraftPublishesItsPrice() {
+        catalog.grant("owner-1", 7L);
+
+        ProductController.ProductView view = controller.create(principal("owner-1", "merchant-user"),
+                new ProductController.CreateProductRequest(7L, "保温杯", "500ml", 1990L, false,
+                        null, null, null)).getBody();
+
+        assertEquals(1990L, view.priceCents());
+        assertEquals("DRAFT", view.status());
+        assertEquals(1L, prices.currentVersion(view.productId()));
+    }
+
+    /**
+     * Fails if an AI draft is created without its kind or plan. The service
+     * refuses a mismatched pair; the controller must pass both through.
+     */
+    @Test
+    void anAiDraftCarriesItsKindAndPlan() {
+        catalog.grant("owner-1", 7L);
+
+        ProductController.ProductView view = controller.create(principal("owner-1", "merchant-user"),
+                new ProductController.CreateProductRequest(7L, "AI 充值", "100 元", 9900L, true,
+                        "plan-topup-100", "CREDIT", null)).getBody();
+
+        Product stored = catalog.findById(view.productId()).orElseThrow();
+        assertEquals(EntitlementKind.CREDIT, stored.entitlementKind());
+        assertEquals("plan-topup-100", stored.entitlementPlanRef());
+    }
+
+    /**
+     * Fails if review is open to anyone with a token. Publishing is the
+     * platform's decision, and the role is what says so.
+     */
+    @Test
+    void reviewNeedsThePlatformOperatorRole() {
+        catalog.grant("owner-1", 7L);
+        long id = controller.create(principal("owner-1", "merchant-user"),
+                new ProductController.CreateProductRequest(7L, "保温杯", "500ml", 1990L, false,
+                        null, null, null)).getBody().productId();
+        controller.submit(principal("owner-1", "merchant-user"), id,
+                new ProductController.VersionRequest(1L));
+
+        assertThrows(ForbiddenException.class, () -> controller.review(
+                principal("owner-1", "merchant-user"), id,
+                new ProductController.ReviewRequest("APPROVE", 2L)));
+        assertEquals(ProductStatus.PENDING_REVIEW,
+                catalog.findById(id).orElseThrow().status());
+    }
+
+    /**
+     * Fails if an operator can publish without naming the version they saw. Two
+     * reviewers on one screen must not both approve.
+     */
+    @Test
+    void anOperatorPublishesAtTheVersionTheySaw() {
+        catalog.grant("owner-1", 7L);
+        long id = controller.create(principal("owner-1", "merchant-user"),
+                new ProductController.CreateProductRequest(7L, "保温杯", "500ml", 1990L, false,
+                        null, null, null)).getBody().productId();
+        controller.submit(principal("owner-1", "merchant-user"), id,
+                new ProductController.VersionRequest(1L));
+
+        ProductController.ProductView published = controller.review(
+                principal("operator-1", "platform-operator"), id,
+                new ProductController.ReviewRequest("APPROVE", 2L)).getBody();
+
+        assertEquals("PUBLISHED", published.status());
+        assertEquals(3L, published.version());
+    }
+
+    // ---- fakes ----
+
+    static final class InMemoryCatalog implements CatalogRepository {
+        private final Map<Long, Product> products = new HashMap<>();
+        private final Map<Long, java.util.Set<String>> members = new HashMap<>();
+        private long nextId = 1;
+
+        void grant(String subjectId, long shopId) {
+            members.computeIfAbsent(shopId, k -> new java.util.HashSet<>()).add(subjectId);
+        }
+
+        @Override
+        public boolean isMember(String subjectId, long shopId) {
+            return members.getOrDefault(shopId, java.util.Set.of()).contains(subjectId);
+        }
+
+        @Override
+        public Product save(Product product) {
+            Product stored = product.id() == 0
+                    ? new Product(nextId++, product.shopId(), product.name(), product.spec(),
+                            product.aiProduct(), product.entitlementPlanRef(),
+                            product.entitlementKind(), product.status(), product.version())
+                    : product;
+            products.put(stored.id(), stored);
+            return stored;
+        }
+
+        @Override
+        public Optional<Product> findById(long id) {
+            return Optional.ofNullable(products.get(id));
+        }
+
+        @Override
+        public int countProductsFor(long shopId) {
+            return (int) products.values().stream().filter(p -> p.shopId() == shopId).count();
+        }
+
+        @Override
+        public Optional<SellableOfferSnapshot> sellableOffer(long productId, long skuId) {
+            return Optional.empty();
+        }
+    }
+
+    static final class InMemoryPrices implements PriceRepository {
+        private final Map<Long, java.util.NavigableMap<Long, Long>> versions = new HashMap<>();
+
+        @Override
+        public long currentVersion(long skuId) {
+            var rows = versions.get(skuId);
+            return rows == null || rows.isEmpty() ? 0L : rows.lastKey();
+        }
+
+        @Override
+        public long publish(long skuId, long priceCents, long expectedVersion) {
+            long current = currentVersion(skuId);
+            if (current != expectedVersion) {
+                throw new com.frostloom.market.merchant.OptimisticLockException(
+                        "sku " + skuId + " is at price version " + current);
+            }
+            versions.computeIfAbsent(skuId, k -> new java.util.TreeMap<>()).put(current + 1, priceCents);
+            return current + 1;
+        }
+
+        @Override
+        public Optional<Long> priceOf(long skuId) {
+            var rows = versions.get(skuId);
+            return rows == null || rows.isEmpty() ? Optional.empty()
+                    : Optional.of(rows.lastEntry().getValue());
+        }
+    }
+}

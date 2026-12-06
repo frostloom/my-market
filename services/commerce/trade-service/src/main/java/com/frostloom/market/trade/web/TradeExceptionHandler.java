@@ -1,0 +1,105 @@
+package com.frostloom.market.trade.web;
+
+import com.frostloom.market.trade.aftersale.ChannelRefusalException;
+import com.frostloom.market.trade.checkout.ForbiddenException;
+import com.frostloom.market.trade.checkout.PreviewStaleException;
+import com.frostloom.market.trade.inventory.InsufficientStockException;
+import com.frostloom.market.trade.inventory.OptimisticLockException;
+import com.frostloom.market.trade.payment.AmountMismatchException;
+import com.frostloom.market.trade.payment.ForbiddenCheckoutException;
+import com.frostloom.market.trade.payment.InvalidCallbackSignatureException;
+import com.frostloom.market.trade.payment.StaleLeaseException;
+import com.frostloom.market.trade.payment.StaleQuoteException;
+import java.util.NoSuchElementException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+/**
+ * Turns the domain's typed refusals into HTTP.
+ *
+ * <p>The mapping is part of the wire contract the two frontends read: a stale
+ * preview or a moved price is a 409 the page can explain and re-preview, an
+ * ownership failure is a 403, and a bad argument is a 400. The body is always
+ * {@code {"error":{"code":…,"message":…}}} — the clients parse
+ * {@code error.message} and fall back to the status line when it is missing.
+ *
+ * <p>Every message is the domain's own. A refusal that says "the price changed"
+ * is what the buyer needs to see; a generic "conflict" would make them retry
+ * the same stale preview.
+ */
+@RestControllerAdvice
+public class TradeExceptionHandler {
+
+    /** The error body every refusal carries. */
+    public record ErrorBody(Error error) {
+
+        /** The code and the human-readable message. */
+        public record Error(String code, String message) {
+        }
+    }
+
+    private static ResponseEntity<ErrorBody> error(HttpStatus status, String code, String message) {
+        return ResponseEntity.status(status).body(new ErrorBody(new ErrorBody.Error(code, message)));
+    }
+
+    /** A preview, a price or a cart that moved under the buyer. */
+    @ExceptionHandler(PreviewStaleException.class)
+    public ResponseEntity<ErrorBody> stale(PreviewStaleException refusal) {
+        return error(HttpStatus.CONFLICT, "PREVIEW_STALE", refusal.getMessage());
+    }
+
+    /** The caller is authenticated but not allowed to act on this resource. */
+    @ExceptionHandler(ForbiddenException.class)
+    public ResponseEntity<ErrorBody> forbidden(ForbiddenException refusal) {
+        return error(HttpStatus.FORBIDDEN, "FORBIDDEN", refusal.getMessage());
+    }
+
+    /** A payment opened for a checkout the caller does not own. */
+    @ExceptionHandler(ForbiddenCheckoutException.class)
+    public ResponseEntity<ErrorBody> forbiddenCheckout(ForbiddenCheckoutException refusal) {
+        return error(HttpStatus.FORBIDDEN, "FORBIDDEN_CHECKOUT", refusal.getMessage());
+    }
+
+    /**
+     * A state conflict: stock gone, a quote or lease superseded, an amount that
+     * does not match, a channel refusal. The client retries with fresh state.
+     */
+    @ExceptionHandler({InsufficientStockException.class, StaleQuoteException.class,
+        OptimisticLockException.class, AmountMismatchException.class,
+        StaleLeaseException.class, ChannelRefusalException.class})
+    public ResponseEntity<ErrorBody> conflict(RuntimeException refusal) {
+        return error(HttpStatus.CONFLICT, "CONFLICT", refusal.getMessage());
+    }
+
+    /** The caller's request is malformed: a blank reason, a negative quantity. */
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ErrorBody> badRequest(IllegalArgumentException refusal) {
+        return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST", refusal.getMessage());
+    }
+
+    /** A state the caller should not have reached; the request is out of order. */
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<ErrorBody> illegalState(IllegalStateException refusal) {
+        return error(HttpStatus.CONFLICT, "ILLEGAL_STATE", refusal.getMessage());
+    }
+
+    /** A missing resource: an unknown order or after-sale request. */
+    @ExceptionHandler(NoSuchElementException.class)
+    public ResponseEntity<ErrorBody> missing(NoSuchElementException refusal) {
+        return error(HttpStatus.NOT_FOUND, "NOT_FOUND", refusal.getMessage());
+    }
+
+    /**
+     * The provider's callback failed signature verification.
+     *
+     * <p>401, not 400: the request is well-formed but carries no valid
+     * credential. The callback is the one anonymous business path, so this
+     * refusal is the whole fence around it.
+     */
+    @ExceptionHandler(InvalidCallbackSignatureException.class)
+    public ResponseEntity<ErrorBody> badSignature(InvalidCallbackSignatureException refusal) {
+        return error(HttpStatus.UNAUTHORIZED, "INVALID_CALLBACK_SIGNATURE", refusal.getMessage());
+    }
+}

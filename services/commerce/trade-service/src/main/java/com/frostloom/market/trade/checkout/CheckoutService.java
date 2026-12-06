@@ -58,15 +58,22 @@ public final class CheckoutService {
         this.workspaces = workspaces;
     }
 
-    public CheckoutPreview preview(String subjectId, long cartId, long cartVersion,
-            ShippingSelection shipping) {
-        if (carts.versionFor(subjectId) != cartVersion) {
+    /**
+     * Builds the preview for the cart as it stands.
+     *
+     * <p>When the caller names a cart version, it must still be the cart's; a
+     * client that does not (a fresh page has not read the version yet) gets
+     * the current one, which the confirm then binds to.
+     */
+    public CheckoutPreview preview(String subjectId, Long cartVersion, ShippingSelection shipping) {
+        long current = carts.versionFor(subjectId);
+        if (cartVersion != null && cartVersion != current) {
             throw new PreviewStaleException("the cart changed");
         }
-        return buildPreview(subjectId, cartVersion, shipping);
+        return buildPreview(subjectId, current, shipping);
     }
 
-    public CheckoutPreview previewWithCoupons(String subjectId, long cartId, long cartVersion,
+    public CheckoutPreview previewWithCoupons(String subjectId, Long cartVersion,
             List<Long> couponIds, ShippingSelection shipping, String couponOperationId) {
         throw new UnsupportedOperationException(
                 "coupons are not accepted until the coupon ledger exists (Task 8)");
@@ -98,17 +105,22 @@ public final class CheckoutService {
         try {
             List<OrderLine> lines = new ArrayList<>();
             for (PreviewLine line : live.lines()) {
-                long reservation = inventory.reserve(line.skuId(), line.quantity(), idemKey + ":" + line.lineId());
+                long reservation = inventory.reserve(subjectId, line.skuId(), line.quantity(),
+                        idemKey + ":" + line.lineId());
                 reserved.add(reservation);
                 lines.add(new OrderLine(line.lineId(), line.skuId(), line.productId(), line.shopId(),
                         line.quantity(), line.unitPriceCents(), line.allocatedCents(),
                         snapshot.planRefs().get(line.skuId()), line.beneficiaryWorkspaceId()));
             }
             long checkoutId = checkouts.nextId();
-            Checkout checkout = new Checkout(checkoutId, live.payableCents(), lines,
-                    merchantOrders(live, checkoutId), fulfillmentGroups(live, checkoutId));
-            outbox.enqueue("PAYMENT_DUE", "checkout:" + checkoutId);
-            return checkouts.save(checkout, subjectId, idemKey);
+            Checkout checkout = new Checkout(checkoutId, live.payableCents(), snapshot.quoteVersion(),
+                    lines, merchantOrders(live), fulfillmentGroups(live));
+            // Saved before the event is enqueued: an event that points at a
+            // checkout which failed to save is a durable intent nothing can act on.
+            Checkout stored = checkouts.save(checkout, subjectId, idemKey, snapshot.quoteVersion(),
+                    snapshot.shipping());
+            outbox.enqueue("PAYMENT_DUE", checkoutId, "checkout:" + checkoutId);
+            return stored;
         } catch (RuntimeException failure) {
             for (long reservation : reserved) {
                 inventory.release(reservation);
@@ -140,7 +152,8 @@ public final class CheckoutService {
         for (int i = 0; i < cartLines.size(); i++) {
             CartLine cartLine = cartLines.get(i);
             SellableOfferSnapshot offer = resolved.get(i);
-            lines.add(new PreviewLine(i + 1L, cartLine.skuId(), cartLine.productId(), cartLine.shopId(),
+            lines.add(new PreviewLine(checkouts.nextId(), cartLine.skuId(), cartLine.productId(),
+                    cartLine.shopId(),
                     cartLine.quantity(), offer.priceCents(), allocated[i], offer.entitlementPlanRef(),
                     offer.entitlementKind(),
                     offer.entitlementKind() == EntitlementKind.NONE
@@ -151,18 +164,15 @@ public final class CheckoutService {
         long previewId = checkouts.nextId();
         String hash = hash(lines, shipping);
         Instant expiresAt = clock.instant().plus(PREVIEW_TTL);
-        checkouts.savePreview(previewId, new PreviewSnapshot(subjectId, cartVersion, shipping, expiresAt, planRefs));
-        return new CheckoutPreview(previewId, hash, payable, lines,
-                previewMerchantOrders(lines), expiresAt);
+        List<PreviewMerchantOrder> merchantOrders = previewMerchantOrders(lines);
+        checkouts.savePreview(previewId, new PreviewSnapshot(subjectId, cartVersion, hash, cartVersion,
+                shipping, expiresAt, planRefs, lines, merchantOrders));
+        return new CheckoutPreview(previewId, hash, payable, lines, merchantOrders, expiresAt);
     }
 
     private static List<PreviewMerchantOrder> previewMerchantOrders(List<PreviewLine> lines) {
-        Map<Long, List<PreviewLine>> byShop = new LinkedHashMap<>();
-        for (PreviewLine line : lines) {
-            byShop.computeIfAbsent(line.shopId(), k -> new ArrayList<>()).add(line);
-        }
         List<PreviewMerchantOrder> orders = new ArrayList<>();
-        for (Map.Entry<Long, List<PreviewLine>> entry : byShop.entrySet()) {
+        for (Map.Entry<Long, List<PreviewLine>> entry : byShop(lines).entrySet()) {
             long payable = entry.getValue().stream().mapToLong(PreviewLine::allocatedCents).sum();
             orders.add(new PreviewMerchantOrder(entry.getKey(), payable,
                     entry.getValue().stream().map(PreviewLine::lineId).toList()));
@@ -170,25 +180,29 @@ public final class CheckoutService {
         return orders;
     }
 
-    private static List<MerchantOrder> merchantOrders(CheckoutPreview preview, long checkoutId) {
-        return merchantOrdersFromLines(preview.lines()).stream()
-                .map(o -> new MerchantOrder(checkoutId * 100 + o.shopId(), o.shopId(),
-                        o.payableCents(), o.lineIds()))
-                .toList();
+    /**
+     * One merchant order per shop, with ids allocated from the sequence.
+     *
+     * <p>The ids are never derived from the checkout or the shop: those two
+     * numbers are small and repeat, and a derived id would collide with another
+     * checkout's row in a table that is shared by all of them.
+     */
+    private List<MerchantOrder> merchantOrders(CheckoutPreview preview) {
+        List<MerchantOrder> orders = new ArrayList<>();
+        for (Map.Entry<Long, List<PreviewLine>> entry : byShop(preview.lines()).entrySet()) {
+            long payable = entry.getValue().stream().mapToLong(PreviewLine::allocatedCents).sum();
+            orders.add(new MerchantOrder(checkouts.nextId(), entry.getKey(), payable,
+                    entry.getValue().stream().map(PreviewLine::lineId).toList()));
+        }
+        return orders;
     }
 
-    private static List<MerchantOrder> merchantOrdersFromLines(List<PreviewLine> lines) {
+    private static Map<Long, List<PreviewLine>> byShop(List<PreviewLine> lines) {
         Map<Long, List<PreviewLine>> byShop = new LinkedHashMap<>();
         for (PreviewLine line : lines) {
             byShop.computeIfAbsent(line.shopId(), k -> new ArrayList<>()).add(line);
         }
-        List<MerchantOrder> orders = new ArrayList<>();
-        for (Map.Entry<Long, List<PreviewLine>> entry : byShop.entrySet()) {
-            long payable = entry.getValue().stream().mapToLong(PreviewLine::allocatedCents).sum();
-            orders.add(new MerchantOrder(entry.getKey(), entry.getKey(), payable,
-                    entry.getValue().stream().map(PreviewLine::lineId).toList()));
-        }
-        return orders;
+        return byShop;
     }
 
     /**
@@ -199,7 +213,7 @@ public final class CheckoutService {
      * but one is activated and the other is credited. A physical line is
      * shipped no matter what else it carries.
      */
-    private static List<FulfillmentGroup> fulfillmentGroups(CheckoutPreview preview, long checkoutId) {
+    private List<FulfillmentGroup> fulfillmentGroups(CheckoutPreview preview) {
         List<Long> physical = new ArrayList<>();
         List<Long> aiCredit = new ArrayList<>();
         List<Long> subscription = new ArrayList<>();
@@ -210,15 +224,17 @@ public final class CheckoutService {
                 default -> physical.add(line.lineId());
             }
         }
+        // Ids come from the sequence, not from the checkout: the group table is
+        // shared by every checkout, and a derived id would collide.
         List<FulfillmentGroup> groups = new ArrayList<>();
         if (!physical.isEmpty()) {
-            groups.add(new FulfillmentGroup(checkoutId * 10 + 1, "PHYSICAL", physical));
+            groups.add(new FulfillmentGroup(checkouts.nextId(), "PHYSICAL", physical));
         }
         if (!aiCredit.isEmpty()) {
-            groups.add(new FulfillmentGroup(checkoutId * 10 + 2, "AI_CREDIT", aiCredit));
+            groups.add(new FulfillmentGroup(checkouts.nextId(), "AI_CREDIT", aiCredit));
         }
         if (!subscription.isEmpty()) {
-            groups.add(new FulfillmentGroup(checkoutId * 10 + 3, "SUBSCRIPTION", subscription));
+            groups.add(new FulfillmentGroup(checkouts.nextId(), "SUBSCRIPTION", subscription));
         }
         return groups;
     }

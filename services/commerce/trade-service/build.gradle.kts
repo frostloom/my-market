@@ -43,10 +43,15 @@ sourceSets {
 
 dependencies {
     implementation(project(":services:commerce:commerce-core"))
+    // 已验证的 Jwt → PrincipalContext，以及控制器注入主体的参数解析器。
+    // 与 commerce-edge 是同一个实现，不再各自维护一份。
+    implementation(project(":libs:java:security-starter"))
     implementation(project(":libs:java:health-starter"))
     implementation(libs.spring.boot.starter.web)
     implementation(libs.spring.boot.starter.actuator)
     implementation(libs.spring.boot.starter.jdbc)
+    // resource-server 拉 JWKS 并本地验签；Keycloak 不在每个请求的远程热路径上。
+    implementation(libs.spring.boot.starter.oauth2.resource.server)
     // JDBC 驱动是运行期依赖：测试用 testImplementation 的驱动，bootJar 不会
     // 带上它，镜像里的进程会以 "Could not load JDBC driver class" 启动失败。
     runtimeOnly(libs.mysql.connector.j)
@@ -60,6 +65,7 @@ dependencies {
 
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.spring.boot.starter.test)
+    testImplementation(libs.spring.security.test)
     // The Billing integration tests stand up a real gRPC server in-process;
     // netty-shaded is the transport the production client will use too.
     testImplementation(libs.grpc.netty.shaded)

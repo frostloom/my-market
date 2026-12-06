@@ -1,0 +1,94 @@
+package com.frostloom.market.trade;
+
+import com.frostloom.market.trade.aftersale.AfterSaleService;
+import com.frostloom.market.trade.aftersale.JdbcAfterSaleStore;
+import com.frostloom.market.trade.aftersale.RefundChannel;
+import com.frostloom.market.trade.fulfillment.BillingPort;
+import com.frostloom.market.trade.fulfillment.GrpcBillingClient;
+import io.grpc.ManagedChannel;
+import io.grpc.ManagedChannelBuilder;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * Wires after-sale, and Billing only when a target is configured.
+ *
+ * <p>The service is always present: a request and a merchant's decision need no
+ * Billing. An AI line's reversal does, and the executor fails closed without a
+ * {@link BillingPort} rather than marking a reversal it never made.
+ */
+@Configuration
+@ConditionalOnProperty(prefix = "spring.datasource", name = "url")
+public class AfterSaleConfiguration {
+
+    @Bean
+    public JdbcAfterSaleStore afterSaleStore(javax.sql.DataSource dataSource) {
+        return new JdbcAfterSaleStore(dataSource);
+    }
+
+    /**
+     * The refund channel.
+     *
+     * <p>There is no payment-provider integration in this release. A channel
+     * that silently succeeded would mark refunds SUCCEEDED without returning
+     * money, so this one refuses every call: an approved refund stays
+     * {@code REFUNDING} and is visible to an operator. Wiring the provider
+     * replaces this bean, and the per-request reference already makes the
+     * replacement's retries safe.
+     */
+    @Bean
+    public RefundChannel refundChannel() {
+        return (requestId, amountCents, refundRef) -> {
+            throw new com.frostloom.market.trade.aftersale.ChannelRefusalException(
+                    "no refund channel is configured; refund " + refundRef + " was not submitted");
+        };
+    }
+
+    @Bean
+    public AfterSaleService afterSaleService(JdbcAfterSaleStore store, RefundChannel channel,
+            ObjectProvider<BillingPort> billing) {
+        return new AfterSaleService(store, store, channel,
+                billing.getIfAvailable(UnconfiguredBilling::new));
+    }
+
+    /**
+     * Billing over gRPC, when a target is configured.
+     *
+     * <p>Without a target there is nothing to call; the service's physical path
+     * still works, and an AI reversal is refused instead of pretended.
+     */
+    @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(prefix = "commerce.billing", name = "target")
+    public GrpcBillingClient billingClient(@Value("${commerce.billing.target}") String target) {
+        ManagedChannel channel = ManagedChannelBuilder.forTarget(target).usePlaintext().build();
+        return new GrpcBillingClient(channel);
+    }
+
+    /** The port used when no Billing is configured: every call is a refusal. */
+    static final class UnconfiguredBilling implements BillingPort {
+        @Override
+        public CreditOutcome credit(long tenantId, long amountCents,
+                com.frostloom.market.trade.fulfillment.FulfillmentRef ref) {
+            throw refusal();
+        }
+
+        @Override
+        public SubscriptionOutcome activateSubscription(long tenantId, long planId,
+                com.frostloom.market.trade.fulfillment.FulfillmentRef ref) {
+            throw refusal();
+        }
+
+        @Override
+        public RefundOutcome refund(long tenantId, long amountCents, String refundRef) {
+            throw refusal();
+        }
+
+        private static com.frostloom.market.trade.fulfillment.BillingRefusalException refusal() {
+            return new com.frostloom.market.trade.fulfillment.BillingRefusalException(
+                    "no Billing target is configured; the call was not made", null);
+        }
+    }
+}

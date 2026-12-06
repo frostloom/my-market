@@ -48,6 +48,14 @@ spec:
                 secretKeyRef:
                   name: commerce-db
                   key: password
+            # 渠道回调验签密钥。与 Go BFF 共用同一个值，所以它必须在 Secret 里
+            # 而不是 ConfigMap：缺键时 Pod 起不来（secretKeyRef 的语义），
+            # 而不是静默地拒绝所有回调或放行未验签的结算。
+            - name: PAY_CALLBACK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-callback
+                  key: pay-callback-secret
           # startup 允许冷启动：JVM 起来之前 liveness 不应判死。
           startupProbe:
             httpGet:

@@ -1,14 +1,32 @@
 spring:
   application:
     name: trade-service
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # 由部署注入（K8s ConfigMap / 本地环境变量），不写进仓库。
+          issuer-uri: ${MARKET_OIDC_ISSUER:}
+
+# 与 Go 验签方及 edge 一致的 audience。只配 issuer 会接受 realm 签发的任何
+# token，包括发给其他 client 的；Go 侧要求 my-market-api，购物入口不能更松。
+market:
+  oidc:
+    audience: ${MARKET_OIDC_AUDIENCE:my-market-api}
+  payment:
+    # 渠道回调的 HMAC 密钥，与 Go BFF 的 PAY_CALLBACK_SECRET 是同一个。
+    # 未设置时 CallbackSignatures.disabled() 拒绝一切回调（401），而不是放行：
+    # 这个端点没有用户 token，验签就是它唯一的信任边界。
+    callback-secret: ${PAY_CALLBACK_SECRET:}
 
 # trade 是库存与订单的唯一写入方：没有数据库就不能接单，没有 Broker 就不能
-# 可靠投递，两者缺一 readiness 保持 DOWN。
+# 可靠投递，没有身份提供方就不能验签。三者缺一 readiness 保持 DOWN。
 commerce:
   health:
     required-config-keys:
       - spring.datasource.url
       - rocketmq.name-server
+      - spring.security.oauth2.resourceserver.jwt.issuer-uri
 
 management:
   endpoints:

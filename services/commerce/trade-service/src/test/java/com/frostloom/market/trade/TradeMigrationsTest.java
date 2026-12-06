@@ -42,6 +42,7 @@ class TradeMigrationsTest {
         "db/migration/V6__seckill_reservation.sql",
         "db/migration/V7__aftersale_command_key.sql",
         "db/migration/V8__inventory_movement.sql",
+        "db/migration/V9__cart.sql",
     };
 
     @BeforeAll
@@ -68,7 +69,8 @@ class TradeMigrationsTest {
                             "payment_attempt", "payment_deadline_task", "outbox_event", "inbox_event",
                             "fulfillment_task", "fulfillment_execution", "fulfillment_effect",
                             "after_sale_request", "after_sale_budget", "after_sale_refund",
-                            "seckill_reservation", "inventory_movement")),
+                            "seckill_reservation", "inventory_movement",
+                            "cart", "cart_line", "cart_line_command", "checkout_id_seq")),
                     "missing tables: " + tables);
         }
     }

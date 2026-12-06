@@ -27,7 +27,23 @@ import org.springframework.http.ResponseEntity;
  */
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "management.prometheus.metrics.export.enabled=true")
+        properties = {
+            "management.prometheus.metrics.export.enabled=true",
+            // Trade-service is on this module's test classpath so ArchUnit can
+            // see the dependency direction. Its resource-server starter brings
+            // Spring Security with it, and Boot's default chain would then
+            // guard the probes — a test artifact: core's own bootJar carries no
+            // security, so these auto-configurations are switched off here to
+            // keep the surface under test the one that ships.
+            "spring.autoconfigure.exclude="
+                + "org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration,"
+                + "org.springframework.boot.autoconfigure.security.servlet.SecurityFilterAutoConfiguration,"
+                + "org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration,"
+                + "org.springframework.boot.autoconfigure.security.oauth2.resource.servlet.OAuth2ResourceServerAutoConfiguration,"
+                // Actuator's own security auto-configuration needs an
+                // HttpSecurity that the excluded chain would have built.
+                + "org.springframework.boot.actuate.autoconfigure.security.servlet.ManagementWebSecurityAutoConfiguration"
+        })
 class HealthSurfaceTest {
 
     @Autowired

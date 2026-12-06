@@ -36,6 +36,8 @@ export interface Order {
   orderId: string
   merchantOrderIds: string[]
   payableCents: number
+  /** The quote a payment binds to; the server refuses an attempt naming another. */
+  quoteVersion?: number
   status: 'PENDING_PAYMENT' | 'PAID' | 'FULFILLED' | 'CANCELLED'
 }
 
@@ -53,8 +55,21 @@ export function yuan(cents: number): string {
   return `${sign}${Math.floor(absolute / 100)}.${String(absolute % 100).padStart(2, '0')}`
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(path, {
+/**
+ * Joins a base URL and a path without doubling or dropping the separator.
+ *
+ * <p>The base is deployment configuration: an operator may write it with a
+ * trailing slash, and a request that produced `//api/cart` would 404.
+ */
+function join(baseUrl: string, path: string): string {
+  if (!baseUrl) {
+    return path
+  }
+  return `${baseUrl.replace(/\/+$/, '')}${path}`
+}
+
+async function request<T>(baseUrl: string, path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(join(baseUrl, path), {
     ...init,
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
@@ -84,29 +99,42 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
  * second order.
  */
 export class ApiClient {
+  /**
+   * The API's origin.
+   *
+   * <p>Empty means same origin: in production the API sits behind the same
+   * reverse proxy as the page. In development the trade service is a separate
+   * port, so the app is built with the origin it should talk to.
+   */
+  private readonly baseUrl: string
+
+  constructor(baseUrl: string = '') {
+    this.baseUrl = baseUrl
+  }
+
   async getCart(): Promise<Cart> {
-    return request<Cart>('/api/cart')
+    return request<Cart>(this.baseUrl, '/api/cart')
   }
 
   async addToCart(productId: string, quantity: number): Promise<Cart> {
-    return request<Cart>('/api/cart/lines', {
+    return request<Cart>(this.baseUrl, '/api/cart/lines', {
       method: 'POST',
       body: JSON.stringify({ productId, quantity }),
     })
   }
 
   async checkout(cartId: string, operationId: string): Promise<Order> {
-    return request<Order>('/api/checkout', {
+    return request<Order>(this.baseUrl, '/api/checkout', {
       method: 'POST',
       body: JSON.stringify({ cartId, operationId }),
     })
   }
 
   async getOrder(orderId: string): Promise<Order> {
-    return request<Order>(`/api/orders/${encodeURIComponent(orderId)}`)
+    return request<Order>(this.baseUrl, `/api/orders/${encodeURIComponent(orderId)}`)
   }
 
   async listProducts(): Promise<Product[]> {
-    return request<Product[]>('/api/catalog/products')
+    return request<Product[]>(this.baseUrl, '/api/catalog/products')
   }
 }

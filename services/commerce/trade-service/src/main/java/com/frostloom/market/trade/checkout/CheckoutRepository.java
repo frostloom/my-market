@@ -15,5 +15,16 @@ public interface CheckoutRepository {
 
     Optional<Checkout> findByIdemKey(String subjectId, String idemKey);
 
-    Checkout save(Checkout checkout, String subjectId, String idemKey);
+    /**
+     * Writes the checkout and everything it carries, in one transaction.
+     *
+     * @param quoteVersion the version the buyer agreed to; a payment binds to
+     *     it and an older one is refused
+     * @param shipping the shipping choice the buyer agreed to; the checkout
+     *     stores its method and fee, so a later rate change cannot rewrite what
+     *     the buyer saw
+     * @return the stored checkout, with the ids the database assigned
+     */
+    Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
+            ShippingSelection shipping);
 }

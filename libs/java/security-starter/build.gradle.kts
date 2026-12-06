@@ -5,9 +5,9 @@
 // 验签由 Spring Security 的 oauth2-resource-server 完成（它拉 JWKS 并缓存），
 // 这个模块只负责把已验证的 Jwt 变成领域代码能用的形状。
 //
-// 它还不是共享库的推广：java-build-standard.md 规定 libs/java/* 至少要有两个
-// 真实消费者才抽取。Plan 2 Task 3 只有 commerce-edge 一个消费者，所以先作为
-// 最小实现存在，等第二个消费者出现再决定接口。
+// 两个真实消费者：commerce-edge（商家与消息入口）和 trade-service（购物、结算、
+// 支付、售后）。第二个消费者出现后，参数解析器也随之下沉到这里——它是"控制器
+// 怎么拿到已验证主体"的唯一实现，两份拷贝会漂移。
 
 plugins {
     java
@@ -17,6 +17,10 @@ dependencies {
     // Jwt 类型来自 jose；只编译期需要它，运行时的验签由各服务自己的
     // resource-server 配置负责。
     implementation(libs.spring.security.oauth2.jose)
+    // HandlerMethodArgumentResolver 与 MethodParameter 来自 webmvc。
+    implementation(libs.spring.boot.starter.web)
+    // 自动配置类用 @ConditionalOnClass / @AutoConfiguration。
+    implementation(libs.spring.boot.starter.actuator)
 
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

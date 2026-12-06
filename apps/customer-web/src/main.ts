@@ -9,6 +9,10 @@ import { ApiClient } from './shared/api'
  */
 const operationId = crypto.randomUUID()
 
+// The API origin is build configuration: empty means same origin (a reverse
+// proxy in production), and the dev server proxies /api when it is not set.
+const api = new ApiClient(import.meta.env.VITE_API_BASE_URL ?? '')
+
 createApp({
-  render: () => h(CheckoutFlow, { api: new ApiClient(), operationId: () => operationId }),
+  render: () => h(CheckoutFlow, { api, operationId: () => operationId }),
 }).mount('#app')

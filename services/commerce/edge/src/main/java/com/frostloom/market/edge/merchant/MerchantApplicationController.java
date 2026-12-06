@@ -3,7 +3,7 @@ package com.frostloom.market.edge.merchant;
 import com.frostloom.market.merchant.MerchantApplicationService;
 import com.frostloom.market.merchant.MerchantApplyCommand;
 import com.frostloom.market.security.PrincipalContext;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -21,8 +21,13 @@ import org.springframework.web.bind.annotation.RestController;
  * context must still boot so readiness can say so.
  */
 @RestController
+// Gated on the same key as the wiring: without a datasource there is no
+// service bean, and a controller that required one would fail the context.
+// @ConditionalOnBean is not usable here — on a component-scanned controller
+// it is evaluated before the configuration beans are registered, so it
+// silently removes the endpoint even when the service exists.
+@ConditionalOnProperty(prefix = "spring.datasource", name = "url")
 @RequestMapping("/api/merchants/applications")
-@ConditionalOnBean(MerchantApplicationService.class)
 public class MerchantApplicationController {
 
     private final MerchantApplicationService service;

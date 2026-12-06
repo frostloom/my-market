@@ -23,11 +23,17 @@ COPY services/commerce ./services/commerce
 ARG SVC
 # --no-daemon：容器里没有常驻守护进程的意义，且守护进程会占住构建层内存。
 RUN ./gradlew --no-daemon :${SVC}:bootJar
-# 模块名到产物路径：Gradle 的 build 目录布局由模块名决定。
-# `-plain.jar` 是不带依赖的普通 jar（bootJar 关闭 jar 任务失败时的副产物），
-# 它不是入口；按名字排除，而不是依赖"只有一个 jar"的假设。
-RUN mkdir -p /out \
-    && find services/commerce -path '*/build/libs/*.jar' ! -name '*-plain.jar' -exec cp {} /out/app.jar \; \
+# 只拷本模块的 jar。此前的写法是 `find services/commerce -path '*/build/libs/*.jar'`
+# 逐个 `cp` 到同一个 /out/app.jar——同一次构建里 commerce-core、edge、trade-service
+# 都产出了 jar，谁最后被 find 遍历到谁赢，而 find 的顺序取决于文件系统。结果
+# trade-service 镜像里装的是 edge 的 jar（Start-Class: EdgeApplication），
+# 购物接口全部 404、callback 401，且构建成功、健康检查也通过，缺陷完全静默。
+# 模块路径由 SVC 直接换算，不依赖目录遍历顺序。
+RUN MODULE="$(echo "${SVC}" | tr ':' '/')" \
+    && mkdir -p /out \
+    && jar="$(find "${MODULE}/build/libs" -maxdepth 1 -name '*.jar' ! -name '*-plain.jar' -print -quit)" \
+    && test -n "${jar}" \
+    && cp "${jar}" /out/app.jar \
     && test -s /out/app.jar
 
 FROM ${JRE_IMAGE}

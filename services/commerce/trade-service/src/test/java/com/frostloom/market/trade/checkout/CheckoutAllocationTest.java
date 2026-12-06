@@ -16,9 +16,11 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -58,14 +60,14 @@ class CheckoutAllocationTest {
     @Test
     void crossMerchantSplitSumsExactlyToPayable() {
         String subject = "subject-1";
-        long cart = carts.add(subject, SHOP_A, 101L, 1L, 2L, "c1");
-        carts.add(subject, SHOP_A, 102L, 2L, 1L, "c2");
-        carts.add(subject, SHOP_B, 201L, 3L, 3L, "c3");
+        carts.seed(subject, SHOP_A, 101L, 1L, 2L, "c1");
+        carts.seed(subject, SHOP_A, 102L, 2L, 1L, "c2");
+        carts.seed(subject, SHOP_B, 201L, 3L, 3L, "c3");
         offers.offer(101L, 1L, 1990L, null);
         offers.offer(102L, 2L, 500L, null);
         offers.offer(201L, 3L, 333L, null);
 
-        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+        CheckoutPreview preview = service.preview(subject, carts.versionFor(subject), SHIPPING);
         Checkout checkout = service.confirm(subject, preview.previewId(), preview.hash(), "confirm-1");
 
         assertEquals(2, checkout.merchantOrders().size(), "one merchant order per shop");
@@ -82,17 +84,60 @@ class CheckoutAllocationTest {
     }
 
     /**
+     * Fails if order-line ids are per-checkout counters. {@code order_line.id}
+     * is a primary key in one table shared by every checkout, so two checkouts
+     * that both numbered their lines 1..n would collide on the second confirm.
+     */
+    @Test
+    void everyCheckoutNumbersItsLinesGlobally() {
+        String subject = "subject-1";
+        carts.seed(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        offers.offer(101L, 1L, 1990L, null);
+        CheckoutPreview first = service.preview(subject, carts.versionFor(subject), SHIPPING);
+        CheckoutPreview second = service.preview(subject, carts.versionFor(subject), SHIPPING);
+
+        assertNotEquals(first.lines().get(0).lineId(), second.lines().get(0).lineId(),
+                "two previews must not hand out the same line id");
+    }
+
+    /**
+     * Fails if merchant-order ids are derived from the shop id. Two shops whose
+     * ids differ by a hundred, in adjacent checkouts, would derive one id.
+     */
+    @Test
+    void merchantOrderIdsAreAllocatedNotDerived() {
+        String subject = "subject-1";
+        carts.seed(subject, 7L, 101L, 1L, 1L, "c1");
+        offers.offer(101L, 1L, 1990L, null);
+        Checkout first = service.confirm(subject,
+                service.preview(subject, carts.versionFor(subject), SHIPPING).previewId(),
+                service.preview(subject, carts.versionFor(subject), SHIPPING).hash(), "confirm-1");
+
+        // A second buyer, so the two checkouts do not share a cart.
+        String other = "subject-2";
+        carts.seed(other, 107L, 201L, 2L, 1L, "c2");
+        offers.offer(201L, 2L, 500L, null);
+        CheckoutPreview preview = service.preview(other, carts.versionFor(other), SHIPPING);
+        Checkout second = service.confirm(other, preview.previewId(), preview.hash(), "confirm-2");
+
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        first.merchantOrders().forEach(o -> ids.add(o.merchantOrderId()));
+        second.merchantOrders().forEach(o -> ids.add(o.merchantOrderId()));
+        assertEquals(2, ids.size(), "two merchant orders, two ids: " + ids);
+    }
+
+    /**
      * Fails if a preview is accepted after the cart changed under it. The buyer
      * agreed to one basket; confirming a different one is not the same purchase.
      */
     @Test
     void confirmRejectsAChangedCart() {
         String subject = "subject-1";
-        long cart = carts.add(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        carts.seed(subject, SHOP_A, 101L, 1L, 1L, "c1");
         offers.offer(101L, 1L, 1990L, null);
-        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+        CheckoutPreview preview = service.preview(subject, carts.versionFor(subject), SHIPPING);
 
-        carts.add(subject, SHOP_A, 102L, 2L, 1L, "c2");
+        carts.seed(subject, SHOP_A, 102L, 2L, 1L, "c2");
 
         assertThrows(PreviewStaleException.class,
                 () -> service.confirm(subject, preview.previewId(), preview.hash(), "confirm-1"));
@@ -107,9 +152,9 @@ class CheckoutAllocationTest {
     @Test
     void confirmRejectsAChangedPrice() {
         String subject = "subject-1";
-        long cart = carts.add(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        carts.seed(subject, SHOP_A, 101L, 1L, 1L, "c1");
         offers.offer(101L, 1L, 1990L, null);
-        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+        CheckoutPreview preview = service.preview(subject, carts.versionFor(subject), SHIPPING);
 
         offers.offer(101L, 1L, 2990L, null);
 
@@ -125,12 +170,12 @@ class CheckoutAllocationTest {
     @Test
     void insufficientStockReservesNothing() {
         String subject = "subject-1";
-        long cart = carts.add(subject, SHOP_A, 101L, 1L, 1L, "c1");
-        carts.add(subject, SHOP_B, 201L, 3L, 1L, "c2");
+        carts.seed(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        carts.seed(subject, SHOP_B, 201L, 3L, 1L, "c2");
         offers.offer(101L, 1L, 1990L, null);
         offers.offer(201L, 3L, 333L, null);
         inventory.outOfStock.add(3L);
-        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+        CheckoutPreview preview = service.preview(subject, carts.versionFor(subject), SHIPPING);
 
         assertThrows(InsufficientStockException.class,
                 () -> service.confirm(subject, preview.previewId(), preview.hash(), "confirm-1"));
@@ -145,9 +190,9 @@ class CheckoutAllocationTest {
     @Test
     void duplicateConfirmReturnsTheOriginalCheckout() {
         String subject = "subject-1";
-        long cart = carts.add(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        carts.seed(subject, SHOP_A, 101L, 1L, 1L, "c1");
         offers.offer(101L, 1L, 1990L, null);
-        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+        CheckoutPreview preview = service.preview(subject, carts.versionFor(subject), SHIPPING);
 
         Checkout first = service.confirm(subject, preview.previewId(), preview.hash(), "same-key");
         Checkout second = service.confirm(subject, preview.previewId(), preview.hash(), "same-key");
@@ -163,9 +208,9 @@ class CheckoutAllocationTest {
      */
     @Test
     void anotherSubjectCannotConfirmThePreview() {
-        long cart = carts.add("subject-1", SHOP_A, 101L, 1L, 1L, "c1");
+        carts.seed("subject-1", SHOP_A, 101L, 1L, 1L, "c1");
         offers.offer(101L, 1L, 1990L, null);
-        CheckoutPreview preview = service.preview("subject-1", cart, carts.versionFor("subject-1"), SHIPPING);
+        CheckoutPreview preview = service.preview("subject-1", carts.versionFor("subject-1"), SHIPPING);
 
         assertThrows(ForbiddenException.class,
                 () -> service.confirm("subject-2", preview.previewId(), preview.hash(), "confirm-1"));
@@ -179,11 +224,11 @@ class CheckoutAllocationTest {
      */
     @Test
     void couponPreviewIsRefusedUntilTheCouponLedgerExists() {
-        long cart = carts.add("subject-1", SHOP_A, 101L, 1L, 1L, "c1");
+        carts.seed("subject-1", SHOP_A, 101L, 1L, 1L, "c1");
         offers.offer(101L, 1L, 1990L, null);
 
         assertThrows(UnsupportedOperationException.class,
-                () -> service.previewWithCoupons("subject-1", cart, 1L, List.of(55L), SHIPPING, "op-1"));
+                () -> service.previewWithCoupons("subject-1", carts.versionFor("subject-1"), List.of(55L), SHIPPING, "op-1"));
     }
 
     /**
@@ -195,11 +240,11 @@ class CheckoutAllocationTest {
     void physicalAndAiLinesLandInSeparateFulfillmentGroups() {
         String subject = "subject-1";
         workspaces.put(subject, "ws-42");
-        long cart = carts.add(subject, SHOP_A, 101L, 1L, 1L, "c1");
-        carts.add(subject, SHOP_A, 301L, 4L, 1L, "c2");
+        carts.seed(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        carts.seed(subject, SHOP_A, 301L, 4L, 1L, "c2");
         offers.offer(101L, 1L, 1990L, null);
         offers.offer(301L, 4L, 8000L, "plan-standard-monthly");
-        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+        CheckoutPreview preview = service.preview(subject, carts.versionFor(subject), SHIPPING);
 
         Checkout checkout = service.confirm(subject, preview.previewId(), preview.hash(), "confirm-1");
 
@@ -226,11 +271,11 @@ class CheckoutAllocationTest {
     void theSchedulerAcceptsEveryLineTheCheckoutWrites() {
         String subject = "subject-1";
         workspaces.put(subject, "ws-42");
-        long cart = carts.add(subject, SHOP_A, 301L, 4L, 1L, "c1");
+        carts.seed(subject, SHOP_A, 301L, 4L, 1L, "c1");
         offers.subscriptionOffer(401L, 5L, 3000L, "7");
-        carts.add(subject, SHOP_A, 401L, 5L, 1L, "c2");
+        carts.seed(subject, SHOP_A, 401L, 5L, 1L, "c2");
         offers.offer(301L, 4L, 8000L, "plan-standard-monthly");
-        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+        CheckoutPreview preview = service.preview(subject, carts.versionFor(subject), SHIPPING);
 
         Checkout checkout = service.confirm(subject, preview.previewId(), preview.hash(), "confirm-1");
 
@@ -258,11 +303,11 @@ class CheckoutAllocationTest {
     void anAiLineCarriesTheBuyersBeneficiaryWorkspace() {
         String subject = "subject-1";
         workspaces.put(subject, "ws-42");
-        long cart = carts.add(subject, SHOP_A, 101L, 1L, 1L, "c1");
-        carts.add(subject, SHOP_A, 301L, 4L, 1L, "c2");
+        carts.seed(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        carts.seed(subject, SHOP_A, 301L, 4L, 1L, "c2");
         offers.offer(101L, 1L, 1990L, null);
         offers.offer(301L, 4L, 8000L, "plan-standard-monthly");
-        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+        CheckoutPreview preview = service.preview(subject, carts.versionFor(subject), SHIPPING);
 
         Checkout checkout = service.confirm(subject, preview.previewId(), preview.hash(), "confirm-1");
 
@@ -285,11 +330,11 @@ class CheckoutAllocationTest {
     @Test
     void anAiCheckoutWithNoWorkspaceIsRefused() {
         String subject = "subject-1";
-        long cart = carts.add(subject, SHOP_A, 301L, 4L, 1L, "c1");
+        carts.seed(subject, SHOP_A, 301L, 4L, 1L, "c1");
         offers.offer(301L, 4L, 8000L, "plan-standard-monthly");
 
         assertThrows(ForbiddenException.class,
-                () -> service.preview(subject, cart, carts.versionFor(subject), SHIPPING));
+                () -> service.preview(subject, carts.versionFor(subject), SHIPPING));
         assertEquals(0, checkouts.count(), "a refused preview writes no checkout");
         assertEquals(0, inventory.reservations.size(), "and reserves no stock");
     }
@@ -304,11 +349,11 @@ class CheckoutAllocationTest {
     void aSubscriptionLineLandsInItsOwnFulfillmentGroup() {
         String subject = "subject-1";
         workspaces.put(subject, "ws-42");
-        long cart = carts.add(subject, SHOP_A, 101L, 1L, 1L, "c1");
-        carts.add(subject, SHOP_A, 401L, 5L, 1L, "c2");
+        carts.seed(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        carts.seed(subject, SHOP_A, 401L, 5L, 1L, "c2");
         offers.offer(101L, 1L, 1990L, null);
         offers.subscriptionOffer(401L, 5L, 3000L, "7");
-        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+        CheckoutPreview preview = service.preview(subject, carts.versionFor(subject), SHIPPING);
 
         Checkout checkout = service.confirm(subject, preview.previewId(), preview.hash(), "confirm-1");
 
@@ -333,9 +378,9 @@ class CheckoutAllocationTest {
     @Test
     void anExpiredPreviewIsRefused() {
         String subject = "subject-1";
-        long cart = carts.add(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        carts.seed(subject, SHOP_A, 101L, 1L, 1L, "c1");
         offers.offer(101L, 1L, 1990L, null);
-        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+        CheckoutPreview preview = service.preview(subject, carts.versionFor(subject), SHIPPING);
 
         CheckoutService later = new CheckoutService(carts, offers, checkouts, inventory, outbox,
                 Clock.fixed(CLOCK.instant().plusSeconds(3600), ZoneOffset.UTC), workspaces);
@@ -350,11 +395,11 @@ class CheckoutAllocationTest {
      */
     @Test
     void previewHashIsDeterministicForTheSameOffer() {
-        long cart = carts.add("subject-1", SHOP_A, 101L, 1L, 1L, "c1");
+        carts.seed("subject-1", SHOP_A, 101L, 1L, 1L, "c1");
         offers.offer(101L, 1L, 1990L, null);
 
-        CheckoutPreview first = service.preview("subject-1", cart, 1L, SHIPPING);
-        CheckoutPreview second = service.preview("subject-1", cart, 1L, SHIPPING);
+        CheckoutPreview first = service.preview("subject-1", carts.versionFor("subject-1"), SHIPPING);
+        CheckoutPreview second = service.preview("subject-1", carts.versionFor("subject-1"), SHIPPING);
 
         assertEquals(first.hash(), second.hash(), "the same offer must hash the same");
         assertNotEquals(first.previewId(), second.previewId(), "each preview is its own record");
@@ -365,9 +410,12 @@ class CheckoutAllocationTest {
     static final class InMemoryCarts implements CartRepository {
         private final Map<String, List<CartLine>> bySubject = new HashMap<>();
         private final Map<String, Long> version = new HashMap<>();
+        private final Set<String> commands = new HashSet<>();
         private long nextCartId = 1;
 
-        long add(String subject, long shopId, long productId, long skuId, long quantity, String idemKey) {
+        /** Seeds a line directly, bypassing the command key; the port's add is below. */
+        long seed(String subject, long shopId, long productId, long skuId, long quantity,
+                String idemKey) {
             List<CartLine> lines = bySubject.computeIfAbsent(subject, k -> new ArrayList<>());
             Optional<CartLine> existing = lines.stream().filter(l -> l.skuId() == skuId).findFirst();
             if (existing.isPresent()) {
@@ -389,6 +437,37 @@ class CheckoutAllocationTest {
         @Override
         public long versionFor(String subject) {
             return version.getOrDefault(subject, 0L);
+        }
+
+        @Override
+        public void add(String subject, long skuId, long productId, long shopId, int quantity,
+                String idemKey) {
+            if (!commands.add(subject + "/" + idemKey)) {
+                return;
+            }
+            seed(subject, shopId, productId, skuId, quantity, idemKey);
+        }
+
+        @Override
+        public void setQuantity(String subject, long skuId, int quantity) {
+            List<CartLine> lines = bySubject.computeIfAbsent(subject, k -> new ArrayList<>());
+            Optional<CartLine> existing = lines.stream().filter(l -> l.skuId() == skuId).findFirst();
+            if (existing.isEmpty()) {
+                return;
+            }
+            if (quantity == 0) {
+                lines.remove(existing.get());
+            } else {
+                int at = lines.indexOf(existing.get());
+                lines.set(at, new CartLine(skuId, existing.get().productId(),
+                        existing.get().shopId(), quantity));
+            }
+            version.merge(subject, 1L, Long::sum);
+        }
+
+        @Override
+        public void remove(String subject, long skuId) {
+            setQuantity(subject, skuId, 0);
         }
     }
 
@@ -438,7 +517,8 @@ class CheckoutAllocationTest {
         }
 
         @Override
-        public Checkout save(Checkout checkout, String subjectId, String idemKey) {
+        public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
+                ShippingSelection shipping) {
             byId.put(checkout.checkoutId(), checkout);
             byIdem.put(subjectId + "|" + idemKey, checkout);
             return checkout;
@@ -455,7 +535,7 @@ class CheckoutAllocationTest {
         private long nextId = 1;
 
         @Override
-        public long reserve(long skuId, long quantity, String idemKey) {
+        public long reserve(String buyerSubjectId, long skuId, long quantity, String idemKey) {
             if (outOfStock.contains(skuId)) {
                 throw new com.frostloom.market.trade.inventory.InsufficientStockException(
                         "sku " + skuId + " is out of stock");
@@ -497,8 +577,8 @@ class CheckoutAllocationTest {
         final List<String> events = new ArrayList<>();
 
         @Override
-        public void enqueue(String eventType, String payload) {
-            events.add(eventType + ":" + payload);
+        public void enqueue(String eventType, long aggregateId, String aggregateRef) {
+            events.add(eventType + ":" + aggregateRef);
         }
     }
 }

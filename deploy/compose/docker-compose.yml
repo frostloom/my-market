@@ -605,8 +605,10 @@ services:
       MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
       MYSQL_DATABASE: commerce
       MIGRATION_DIRS: core=/migrations/core:trade=/migrations/trade
-      # edge 账号只读这三张贸易表来校验会话上下文；写权限只给表所属模块。
-      READ_ONLY_GRANTS: commerce=merchant_order,checkout,after_sale_request
+      # 跨模块只读集合，两处都要写明，写权限只给表所属模块：
+      #   commerce（edge）只读这三张贸易表来校验会话上下文；
+      #   trade 只读商品与最新报价来构建结算预览，商品的写权限仍只在 core。
+      READ_ONLY_GRANTS: commerce=merchant_order,checkout,after_sale_request:trade=product,sku_price
     volumes:
       - ./commerce-migrate.sh:/migrate.sh:ro
       - ../../services/commerce/commerce-core/src/main/resources/db/migration:/migrations/core:ro
@@ -666,6 +668,14 @@ services:
       # 栈），这里给一个显式不可达地址，让 readiness 如实报告 DOWN 而不是伪造
       # 一个能投递的假象。
       ROCKETMQ_NAME_SERVER: ${ROCKETMQ_NAME_SERVER:-rocketmq-namesrv:9876}
+      # 购物接口由 trade-service 自己出：它用同一 realm 验签，audience 与 Go 侧
+      # 及 edge 一致。没有 issuer 时链上 fail-closed，所有 /api 路径拒绝。
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      # 渠道回调验签密钥，与 Go BFF 共用同一个 PAY_CALLBACK_SECRET：这个端点
+      # 没有用户 token，验签是它唯一的信任边界。缺省时不放行而是拒绝（401）。
+      PAY_CALLBACK_SECRET: ${PAY_CALLBACK_SECRET:-}
     ports:
       - "18092:8080"
     depends_on:

@@ -67,8 +67,10 @@ __pycache__/
 # 需要同步加一行；docs 与其它同名目录不再被误伤。
 .gradle/
 /build/
+/services/build/
 /services/*/build/
 /services/*/*/build/
+/libs/build/
 /libs/*/build/
 /libs/*/*/build/
 !gradle/wrapper/gradle-wrapper.jar

@@ -33,3 +33,11 @@ secretGenerator:
       - password=CHANGEME-dev-only
     options:
       disableNameSuffixHash: true
+  # 渠道回调验签密钥。这里同样只是占位：真实值必须与 Go BFF 的
+  # PAY_CALLBACK_SECRET 相同，由部署者注入。没有它 trade-service 的 Pod
+  # 不会启动——这是有意的，回调端点没有用户 token，验签是唯一信任边界。
+  - name: commerce-callback
+    literals:
+      - pay-callback-secret=CHANGEME-dev-only
+    options:
+      disableNameSuffixHash: true
