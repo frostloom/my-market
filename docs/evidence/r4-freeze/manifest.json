@@ -1,7 +1,7 @@
 {
-  "git_sha": "8203d480e272ac0e63203957a7416cf992d67a25",
+  "git_sha": "654ba52f51e0bef59f10374964ec50221c01756c",
   "schema_sha256": "3412d6a28fcafbb38c938e4bfd8c79c4f96cc07309cef385194cc9ce797cc2ec",
-  "proto_sha256": "b4ea293f28e7e2c63631231c6e413c7532132cd8c551e332ce86a6487d58c99a",
+  "proto_sha256": "602702084625a2ad43c55e7f1885897bcdad89b973c2710add73f982b2683846",
   "go_sum_sha256": "2119bb7e3e0c04cff674aa4db7b58576f24ccad8c6519bc9aa9daa0f10b51722",
   "docker_image_digests": {
     "my-market-r4-verify/billing:642d3125-freeze": "sha256:e8c7cfd70500dd1970d6ee061ed3f2c59f5f11b6add01700742e7567f5de6100",
@@ -41,6 +41,7 @@
     "python3 scripts/r4_verify_suite.py",
     "go test ./services/mall-seckill/... ./services/mall-order/ -count=1 (owned random schema)",
     "bash scripts/smoke-r4.sh",
+    "go test ./services/mall-bff/... ./services/mall-goods/... ./services/mall-seckill/internal/app/ ./libs/... ./pkg/... -count=1",
     "CGO_ENABLED=0 go build ./...",
     "make verify-platform-plans"
   ],
@@ -50,11 +51,12 @@
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/freeze-r4-tests.log"
+        "docs/evidence/r4-freeze/freeze-r4-tests.log",
+        "docs/evidence/r4-freeze/freeze-r4-tests-at-refreeze.log"
       ],
       "unverified": [
         "scope: tools/freeze-r4 only; not the R4 business gate",
-        "re-run at the re-freeze SHA"
+        "original 642d3125 run and a re-run at the 5f96b0e7 re-freeze SHA both exit 0; the collector code is unchanged by Plan 2"
       ]
     },
     {
@@ -66,7 +68,7 @@
       ],
       "unverified": [
         "single host, single arch; 12 containers healthy; no production TLS/HA",
-        "stack evidence from the 642d3125 run, not re-executed: product trees, go.mod, go.sum and Dockerfile inputs are byte-identical at the re-freeze SHA, and the running containers use the same 642d3125-freeze images"
+        "NOT re-executed after the 642d3125 freeze: the private stack still runs 642d3125-freeze images from a deleted worktree. Plan 2 changed 78 tracked Go product files (service-token wiring, contract import move), so the product tree is NOT byte-identical to 642d3125 and this PASS describes the older tree only"
       ]
     },
     {
@@ -77,7 +79,8 @@
         "docs/evidence/r4-freeze/deploy-rocketmq.log"
       ],
       "unverified": [
-        "effective env verified for the 4 app services only; billing/gateway unchanged"
+        "effective env verified for the 4 app services only; billing/gateway unchanged",
+        "NOT re-executed after the 642d3125 freeze; describes the 642d3125 containers"
       ]
     },
     {
@@ -88,7 +91,8 @@
         "docs/evidence/r4-freeze/order-worker-2.log"
       ],
       "unverified": [
-        "mock/fake funds authority, not real money; single broker; probe group, not production group"
+        "mock/fake funds authority, not real money; single broker; probe group, not production group",
+        "NOT re-executed after the 642d3125 freeze; describes the 642d3125 images"
       ]
     },
     {
@@ -99,7 +103,8 @@
         "docs/evidence/r4-freeze/rocketmq-bridge-2.log"
       ],
       "unverified": [
-        "policy1 diagnostic bridge only; deployed consumer must be stopped or it claims the same group"
+        "policy1 diagnostic bridge only; deployed consumer must be stopped or it claims the same group",
+        "NOT re-executed after the 642d3125 freeze; describes the 642d3125 images"
       ]
     },
     {
@@ -110,7 +115,8 @@
         "docs/evidence/r4-freeze/verify-suite.log"
       ],
       "unverified": [
-        "183 FAIL: 111 owned-schema guards (script still points MARKET_MYSQL_DSN at /market) + 7 real seckill failures"
+        "183 FAIL: 111 owned-schema guards (script still points MARKET_MYSQL_DSN at /market) + 7 real seckill failures",
+        "NOT re-executed after the 642d3125 freeze; the 7 failures are known to reproduce from merge commit 53e89aea, so Plan 2 is not their cause"
       ]
     },
     {
@@ -121,7 +127,8 @@
         "docs/evidence/r4-freeze/verify-mall-seckill-order.log"
       ],
       "unverified": [
-        "exactly 7 failures in store+consumer; all reproduce at merge commit 53e89aea; mall-order package PASS"
+        "exactly 7 failures in store+consumer; all reproduce at merge commit 53e89aea; mall-order package PASS",
+        "NOT re-executed after the 642d3125 freeze; requires the private MySQL, whose env file was lost with the deleted worktree"
       ]
     },
     {
@@ -132,7 +139,20 @@
         "docs/evidence/r4-freeze/smoke-r4.log"
       ],
       "unverified": [
-        "MALL_40001: smoke seeds legacy activities while SECKILL_MANAGED_INGRESS=on; not re-run under legacy ingress"
+        "MALL_40001: smoke seeds legacy activities while SECKILL_MANAGED_INGRESS=on; not re-run under legacy ingress",
+        "NOT re-executed after the 642d3125 freeze; describes the 642d3125 runtime"
+      ]
+    },
+    {
+      "command": "go test ./services/mall-bff/... ./services/mall-goods/... ./services/mall-seckill/internal/app/ ./libs/... ./pkg/... -count=1",
+      "exit_code": 0,
+      "status": "PASS",
+      "evidence_paths": [
+        "docs/evidence/r4-freeze/go-tests-at-refreeze.log"
+      ],
+      "unverified": [
+        "packages that need the private MySQL (mall-order, mall-seckill internal/store and internal/consumer) are excluded; they need an owned random schema",
+        "run at the 5f96b0e7 re-freeze SHA; this is the only business-path test run that exercises the Plan 2 service-token and contract-move changes"
       ]
     },
     {
@@ -140,11 +160,12 @@
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/build.log"
+        "docs/evidence/r4-freeze/build.log",
+        "docs/evidence/r4-freeze/build-at-refreeze.log"
       ],
       "unverified": [
         "build only; no runtime behaviour",
-        "re-run at the re-freeze SHA; product trees identical to 642d3125"
+        "re-run at the 5f96b0e7 re-freeze SHA: exit 0. Unlike the 642d3125 run this covers the moved contracts/proto and gen/go trees, so it is a real build of the current product tree, not a carry-over"
       ]
     },
     {
@@ -152,11 +173,12 @@
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/verify-platform-plans.log"
+        "docs/evidence/r4-freeze/verify-platform-plans.log",
+        "docs/evidence/r4-freeze/verify-platform-plans-at-refreeze.log"
       ],
       "unverified": [
         "document/schema structure only; no business proof",
-        "re-run at the re-freeze SHA"
+        "re-run at the 5f96b0e7 re-freeze SHA: 199 tests pass, 26 documents validated"
       ]
     }
   ],
@@ -168,7 +190,8 @@
     "Performance gate NOT passed: load report records one of eight rounds at P99\u003c100ms; sustained QPS/10min, list/order P99 and HPA curves untested.",
     "Single broker, single architecture (arm64), plaintext private proxy; production TLS/HA/AMD64 capacity unverified.",
     "Order worker probe uses a fake funds authority (mock credits/subscriptions), not real payment or billing SQL.",
-    "deploy/compose/docker-compose.yml still defaults SECKILL_TRANSPORT=kafka and ORDER_TASK_TRANSPORT=legacy; only the private verification env sets rocketmq."
+    "deploy/compose/docker-compose.yml still defaults SECKILL_TRANSPORT=kafka and ORDER_TASK_TRANSPORT=legacy; only the private verification env sets rocketmq.",
+    "The private verification stack has not been re-run since the 642d3125 freeze: it still runs 642d3125-freeze images from a deleted worktree (.claude/worktrees/r4-freeze), and its .env.r4-verify is gone. Plan 2 changed 78 tracked Go product files, so the stack evidence describes the older product tree."
   ],
   "rollback_entrypoints": [
     "scripts/seckillctl end -activity=\u003cid\u003e (private project only; refuses pending handoff or live durable order)",
