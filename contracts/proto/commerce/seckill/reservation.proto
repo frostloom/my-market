@@ -1,0 +1,59 @@
+syntax = "proto3";
+package commerce.seckill.v1;
+option go_package = "github.com/frostloom/my-market/gen/go/commerce/seckill;seckillv1";
+
+// 秒杀与普通交易的边界契约。
+//
+// Go 的 mall-seckill 只拥有被显式分配出去的库存；普通库存与最终订单的唯一
+// 权威是 Java Trade。这里的三条消息是两者的全部接缝：
+//
+//   * CreateOrderForSeckillReservation 是 RocketMQ 命令，驱动 Trade 建单。
+//     至少一次投递；Trade 以 reservation_id 唯一，重投只会得到同一张订单。
+//   * ReservationReleaseRequested 是 RocketMQ 命令，驱动 Trade 释放一次预留
+//     （活动期内买家放弃、或活动结束后的未售余量）。
+//   * SeckillReservationAccepted 是 Kafka 事实，仅供分析与审计，绝不驱动业务
+//     ——分析故障不能让一笔已接受的秒杀失败。
+//
+// 快照字段是 Go 侧接受那一刻冻结的值：价格、活动窗口、分配 id。Trade 不重读
+// Go 的活数据，也不改写快照；快照与分配不符时拒绝，而不是猜。
+
+// CreateOrderForSeckillReservation 由 Go 的建单意图发布。
+message CreateOrderForSeckillReservation {
+  // 秒杀预留的稳定业务 id（Go 侧的 voucher）。Trade 以它做幂等键。
+  string reservation_id = 1;
+  // Go 侧分配 id；Trade 用它校验预留属于哪一次分配。
+  uint64 allocation_id = 2;
+  // 接受那一刻冻结的快照。
+  SeckillReservationSnapshot snapshot = 3;
+}
+
+// ReservationReleaseRequested 由 Go 的释放意图发布。
+message ReservationReleaseRequested {
+  string reservation_id = 1;
+  // ACTIVE_CAMPAIGN：活动期内买家放弃；CAMPAIGN_ENDED：活动结束归还余量。
+  string reason = 2;
+}
+
+// SeckillReservationAccepted 是分析/审计事实。消费者不得据此建单、扣款或发货。
+message SeckillReservationAccepted {
+  string reservation_id = 1;
+  uint64 allocation_id = 2;
+  SeckillReservationSnapshot snapshot = 3;
+}
+
+// SeckillReservationSnapshot 是 Go 侧接受秒杀时冻结的不可变事实。
+message SeckillReservationSnapshot {
+  uint64 activity_id = 1;
+  uint64 goods_id = 2;
+  // 秒杀单价（分）。Trade 建单时以它为准，不重读 Go 的活动行。
+  int64 seckill_price_cent = 3;
+  // 原价（分），用于订单快照与售后分摊的展示。
+  int64 ordinary_price_cent = 4;
+  int32 quantity = 5;
+  // 活动窗口，epoch 毫秒。Trade 用它判断迟到命令是否还在活动期内。
+  int64 start_at_ms = 6;
+  int64 end_at_ms = 7;
+  // 接受时刻，epoch 毫秒。
+  int64 accepted_at_ms = 8;
+  uint64 promotion_version = 9;
+}

@@ -39,6 +39,7 @@ class TradeMigrationsTest {
         "db/migration/V3__payment_tasks.sql",
         "db/migration/V4__fulfillment.sql",
         "db/migration/V5__aftersale_refund.sql",
+        "db/migration/V6__seckill_reservation.sql",
     };
 
     @BeforeAll
@@ -64,8 +65,23 @@ class TradeMigrationsTest {
                             "fulfillment_group_line", "checkout_preview",
                             "payment_attempt", "payment_deadline_task", "outbox_event", "inbox_event",
                             "fulfillment_task", "fulfillment_execution", "fulfillment_effect",
-                            "after_sale_request", "after_sale_budget", "after_sale_refund")),
+                            "after_sale_request", "after_sale_budget", "after_sale_refund",
+                            "seckill_reservation")),
                     "missing tables: " + tables);
+        }
+    }
+
+    /**
+     * Fails if V6's allocation columns are absent. The seckill reserve is one
+     * conditional update on {@code held}, and a campaign end reads
+     * {@code returned}; without the columns neither is possible.
+     */
+    @Test
+    void theAllocationCarriesTheSeckillCountersV6Adds() throws Exception {
+        try (Connection connection = open(); Statement statement = connection.createStatement()) {
+            assertEquals(1, countColumns(statement, "inventory_allocation", "held"));
+            assertEquals(1, countColumns(statement, "inventory_allocation", "activity_id"));
+            assertEquals(1, countColumns(statement, "inventory_allocation", "returned"));
         }
     }
 

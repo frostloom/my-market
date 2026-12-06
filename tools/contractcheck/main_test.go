@@ -73,10 +73,13 @@ func generatedDrift(t *testing.T, root string) []string {
 		// write them relative to the scratch dir ("." or "gen/go"), so the
 		// comparison has to know the committed location independently.
 		target string
+		// out is the template's output root inside the scratch dir, relative to
+		// it. A produced file's path under out is the same path under target.
+		out string
 	}
 	trees := []tree{
-		{src: "contracts", gen: "contracts/buf.gen.yaml", target: "gen/go/commerce"},
-		{src: "pkg/proto", gen: "pkg/proto/buf.gen.yaml", target: "pkg/proto/billing/v1"},
+		{src: "contracts", gen: "contracts/buf.gen.yaml", target: "gen/go/commerce", out: "gen/go/commerce"},
+		{src: "pkg/proto", gen: "pkg/proto/buf.gen.yaml", target: "pkg/proto/billing/v1", out: "billing/v1"},
 	}
 
 	var drift []string
@@ -126,9 +129,13 @@ func generatedDrift(t *testing.T, root string) []string {
 				drift = append(drift, rel+": produced file missing")
 				continue
 			}
-			committed := filepath.Join(root, tr.target, filepath.Base(rel))
+			// A proto under a subdirectory generates into the matching
+			// subdirectory; the file's path under the template's output root is
+			// the same path under the committed target.
+			relToOut := strings.TrimPrefix(rel, tr.out+string(filepath.Separator))
+			committed := filepath.Join(root, tr.target, relToOut)
 			if same, err := filesEqual(committed, producedPath); err != nil || !same {
-				drift = append(drift, tr.target+"/"+filepath.Base(rel))
+				drift = append(drift, tr.target+"/"+relToOut)
 			}
 		}
 	}

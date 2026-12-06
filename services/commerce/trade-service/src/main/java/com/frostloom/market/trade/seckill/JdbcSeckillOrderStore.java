@@ -1,0 +1,220 @@
+package com.frostloom.market.trade.seckill;
+
+import java.sql.PreparedStatement;
+import java.sql.Statement;
+import java.util.List;
+import java.util.Optional;
+import javax.sql.DataSource;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * JDBC persistence for the seckill boundary.
+ *
+ * <p>The allocation's {@code held} counter is moved by a conditional update, so
+ * two concurrent commands for the last unit cannot both take it. The
+ * reservation insert is guarded by its unique key: the loser of a concurrent
+ * redelivery reads back the winner's order rather than failing the caller's
+ * retry.
+ *
+ * <p>Releasing a reservation is one transaction that flips the flag, decrements
+ * {@code held} and increments {@code returned}. The flag's condition is what
+ * makes a second release a no-op instead of a second credit. The campaign end
+ * returns the still-sellable remainder to the ordinary ledger along the
+ * allocation, so the conservation sum still holds.
+ */
+public final class JdbcSeckillOrderStore implements SeckillOrderRepository, AutoCloseable {
+
+    private final JdbcTemplate jdbc;
+    private final TransactionTemplate transaction;
+
+    public JdbcSeckillOrderStore(String url, String username, String password) {
+        this(dataSource(url, username, password));
+    }
+
+    public JdbcSeckillOrderStore(DataSource dataSource) {
+        this.jdbc = new JdbcTemplate(dataSource);
+        this.transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+    }
+
+    private static DataSource dataSource(String url, String username, String password) {
+        DriverManagerDataSource source = new DriverManagerDataSource(url, username, password);
+        source.setDriverClassName("com.mysql.cj.jdbc.Driver");
+        return source;
+    }
+
+    @Override
+    public void close() {
+        // JdbcTemplate holds no connection of its own.
+    }
+
+    @Override
+    public Optional<Allocation> findAllocation(long allocationId) {
+        List<Allocation> rows = jdbc.query(
+                "SELECT id, sku_id, quantity, held, activity_id FROM inventory_allocation"
+                        + " WHERE id = ?",
+                (rs, rowNum) -> new Allocation(rs.getLong("id"), rs.getLong("sku_id"),
+                        rs.getLong("quantity"), rs.getLong("held"),
+                        rs.getObject("activity_id") == null ? 0 : rs.getLong("activity_id")),
+                allocationId);
+        return rows.stream().findFirst();
+    }
+
+    /** Takes quantity from the allocation; the condition is the allocation's own arithmetic. */
+    @Override
+    public boolean reserveFromAllocation(long allocationId, long quantity) {
+        return jdbc.update(
+                "UPDATE inventory_allocation SET held = held + ?"
+                        + " WHERE id = ? AND quantity - returned - held >= ?",
+                quantity, allocationId, quantity) > 0;
+    }
+
+    @Override
+    public Optional<Long> findOrder(String reservationId) {
+        List<Long> ids = jdbc.query(
+                "SELECT order_id FROM seckill_reservation WHERE reservation_id = ?",
+                (rs, rowNum) -> rs.getLong("order_id"), reservationId);
+        return ids.stream().findFirst();
+    }
+
+    @Override
+    public Optional<Long> allocationOf(String reservationId) {
+        List<Long> ids = jdbc.query(
+                "SELECT allocation_id FROM seckill_reservation WHERE reservation_id = ?",
+                (rs, rowNum) -> rs.getLong("allocation_id"), reservationId);
+        return ids.stream().findFirst();
+    }
+
+    @Override
+    public long quantityOf(String reservationId) {
+        Long quantity = jdbc.queryForObject(
+                "SELECT quantity FROM seckill_reservation WHERE reservation_id = ?",
+                Long.class, reservationId);
+        return quantity == null ? 0 : quantity;
+    }
+
+    /**
+     * Inserts the reservation; its own primary key is the order id.
+     *
+     * <p>A duplicate is a concurrent redelivery, so it returns the winner's
+     * order rather than failing the caller's retry.
+     */
+    @Override
+    public long insertOrder(String reservationId, long allocationId, long quantity) {
+        KeyHolder keys = new GeneratedKeyHolder();
+        try {
+            jdbc.update(connection -> {
+                PreparedStatement statement = connection.prepareStatement(
+                        "INSERT INTO seckill_reservation (reservation_id, allocation_id, activity_id,"
+                                + " sku_id, quantity, seckill_price_cent, ordinary_price_cent,"
+                                + " promotion_version, accepted_at_ms)"
+                                + " SELECT ?, a.id, a.activity_id, a.sku_id, ?, 0, 0, 0, 0"
+                                + " FROM inventory_allocation a WHERE a.id = ?",
+                        Statement.RETURN_GENERATED_KEYS);
+                statement.setString(1, reservationId);
+                statement.setLong(2, quantity);
+                statement.setLong(3, allocationId);
+                return statement;
+            }, keys);
+        } catch (DuplicateKeyException replay) {
+            return findOrder(reservationId)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "a duplicate reservation with no original row", replay));
+        }
+        return keys.getKey().longValue();
+    }
+
+    /**
+     * Marks a reservation released and returns its unit to the allocation.
+     *
+     * <p>The {@code released = 0} condition is the deduplicator: a second
+     * release matches no row and returns false without touching the counters.
+     */
+    @Override
+    public boolean markReleased(String reservationId, long allocationId, long quantity) {
+        return Boolean.TRUE.equals(transaction.execute(status -> {
+            int flipped = jdbc.update(
+                    "UPDATE seckill_reservation SET released = 1, released_at = CURRENT_TIMESTAMP"
+                            + " WHERE reservation_id = ? AND released = 0",
+                    reservationId);
+            if (flipped == 0) {
+                return false;
+            }
+            int moved = jdbc.update(
+                    "UPDATE inventory_allocation SET held = held - ?, returned = returned + ?"
+                            + " WHERE id = ? AND held >= ?",
+                    quantity, quantity, allocationId, quantity);
+            if (moved == 0) {
+                throw new IllegalStateException("allocation " + allocationId
+                        + " does not hold " + quantity + " for " + reservationId);
+            }
+            return true;
+        }));
+    }
+
+    @Override
+    public boolean isReleased(String reservationId) {
+        List<Boolean> rows = jdbc.query(
+                "SELECT released FROM seckill_reservation WHERE reservation_id = ?",
+                (rs, rowNum) -> rs.getBoolean("released"), reservationId);
+        // An unknown reservation is not released; it never held stock.
+        return !rows.isEmpty() && rows.get(0);
+    }
+
+    /**
+     * Returns the still-sellable remainder to the ordinary ledger.
+     *
+     * <p>The allocation row is locked first, so a concurrent reserve either
+     * lands before the remainder is counted or waits and then finds nothing.
+     */
+    @Override
+    public long returnRemainder(long allocationId) {
+        return transaction.execute(status -> {
+            List<long[]> rows = jdbc.query(
+                    "SELECT quantity - returned - held AS remaining, sku_id"
+                            + " FROM inventory_allocation WHERE id = ? FOR UPDATE",
+                    (rs, rowNum) -> new long[] {rs.getLong("remaining"), rs.getLong("sku_id")},
+                    allocationId);
+            if (rows.isEmpty()) {
+                throw new IllegalStateException("no allocation " + allocationId);
+            }
+            long remaining = rows.get(0)[0];
+            long skuId = rows.get(0)[1];
+            if (remaining <= 0) {
+                return 0L;
+            }
+            jdbc.update("UPDATE inventory_allocation SET returned = returned + ? WHERE id = ?",
+                    remaining, allocationId);
+            jdbc.update("UPDATE inventory_ledger SET ordinary_available = ordinary_available + ?,"
+                            + " seckill_allocated = seckill_allocated - ?, returned = returned + ?"
+                            + " WHERE sku_id = ?",
+                    remaining, remaining, remaining, skuId);
+            return remaining;
+        });
+    }
+
+    /** Binds a campaign to an allocation the ledger created. */
+    public void setActivity(long allocationId, long activityId) {
+        jdbc.update("UPDATE inventory_allocation SET activity_id = ? WHERE id = ?",
+                activityId, allocationId);
+    }
+
+    /** Test hook: the allocation's held count. */
+    public long held(long allocationId) {
+        Long held = jdbc.queryForObject(
+                "SELECT held FROM inventory_allocation WHERE id = ?", Long.class, allocationId);
+        return held == null ? 0 : held;
+    }
+
+    /** Test hook: the allocation's returned count. */
+    public long returned(long allocationId) {
+        Long returned = jdbc.queryForObject(
+                "SELECT returned FROM inventory_allocation WHERE id = ?", Long.class, allocationId);
+        return returned == null ? 0 : returned;
+    }
+}

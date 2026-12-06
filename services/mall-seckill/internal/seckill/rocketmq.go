@@ -12,6 +12,17 @@ const (
 	RocketMQTopic        = "mall_seckill_orders_v2"
 	RocketMQGroup        = "mall_seckill_persist_v2"
 	ReservationEventType = "seckill.reservation"
+
+	// AcceptedFactType is the Kafka analysis/audit fact. It drives no business:
+	// a consumer that created orders from it would build them from a stream
+	// that is allowed to lag, drop and duplicate. The RocketMQ command above is
+	// the only driver.
+	AcceptedFactType = "seckill.reservation.accepted"
+
+	// ReleaseRequestedType is the RocketMQ command that releases a reservation.
+	// It is a distinct message because Trade decides what a release does from
+	// the type; a release that looked like a create would take a second unit.
+	ReleaseRequestedType = "seckill.reservation.release_requested"
 )
 
 type RocketMQProducer struct {
