@@ -1,0 +1,253 @@
+package com.frostloom.market.trade.aftersale;
+
+import java.util.List;
+import java.util.Optional;
+import javax.sql.DataSource;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * JDBC persistence for after-sale requests.
+ *
+ * <p>The reservation is the interesting statement. It is a conditional update on
+ * the budget row — {@code reserved_units + ? <= line_quantity - refunded_units} —
+ * so the database, under the row lock, decides whether the units are still
+ * there. When it matches no row the request is refused, and two concurrent
+ * requests for the last unit cannot both succeed.
+ */
+public final class JdbcAfterSaleStore implements AfterSaleRepository, PaidLinePort, AutoCloseable {
+
+    private final JdbcTemplate jdbc;
+    private final TransactionTemplate transaction;
+
+    public JdbcAfterSaleStore(String url, String username, String password) {
+        this(dataSource(url, username, password));
+    }
+
+    public JdbcAfterSaleStore(DataSource dataSource) {
+        this.jdbc = new JdbcTemplate(dataSource);
+        PlatformTransactionManager manager = new DataSourceTransactionManager(dataSource);
+        this.transaction = new TransactionTemplate(manager);
+    }
+
+    private static DataSource dataSource(String url, String username, String password) {
+        DriverManagerDataSource source = new DriverManagerDataSource(url, username, password);
+        source.setDriverClassName("com.mysql.cj.jdbc.Driver");
+        return source;
+    }
+
+    @Override
+    public void close() {
+        // JdbcTemplate holds no connection of its own.
+    }
+
+    // ---- PaidLinePort ----
+
+    /**
+     * Reads the line and its confirm-time snapshot.
+     *
+     * <p>The paid amount is the line's {@code allocated_cents}, never a live
+     * price; the kind comes from the fulfilment group the line belongs to.
+     */
+    @Override
+    public Optional<Line> findLine(long lineId) {
+        List<Line> rows = jdbc.query(
+                "SELECT l.id, c.subject_id, l.shop_id, l.quantity, l.allocated_cents, c.status,"
+                        + " g.kind, l.beneficiary_workspace_id"
+                        + " FROM order_line l"
+                        + " JOIN checkout c ON c.id = l.checkout_id"
+                        + " LEFT JOIN fulfillment_group_line gl ON gl.line_id = l.id"
+                        + " LEFT JOIN fulfillment_group g ON g.id = gl.group_id"
+                        + " WHERE l.id = ?",
+                (rs, rowNum) -> new Line(rs.getLong("id"), rs.getString("subject_id"),
+                        rs.getLong("shop_id"), rs.getLong("quantity"), rs.getLong("allocated_cents"),
+                        rs.getString("status"), rs.getString("kind"),
+                        rs.getLong("beneficiary_workspace_id")),
+                lineId);
+        return rows.stream().findFirst();
+    }
+
+    // ---- AfterSaleRepository ----
+
+    /**
+     * Takes the budget and inserts the request atomically.
+     *
+     * <p>The conditional update is the check: when it matches no row the units
+     * are gone, and the caller gets a refusal rather than a request that would
+     * over-refund. The insert follows only after the update has succeeded, in
+     * the same transaction, so a failure either way rolls both back.
+     */
+    @Override
+    public long reserveAndCreate(long lineId, String subjectId, long shopId, int quantity,
+            String reason, long refundCents) {
+        return transaction.execute(status -> {
+            // A retried buyer command is checked first: reserving before the
+            // duplicate-key check would take the units and then roll back,
+            // which is fine in one transaction but refuses the replay whenever
+            // the first reservation already spent the line.
+            Optional<Long> replay = findReplay(subjectId, lineId, reason, quantity);
+            if (replay.isPresent()) {
+                return replay.get();
+            }
+            int taken = jdbc.update(
+                    "UPDATE after_sale_budget SET reserved_units = reserved_units + ?"
+                            + " WHERE line_id = ? AND reserved_units + ? + refunded_units <= line_quantity",
+                    quantity, lineId, quantity);
+            if (taken == 0) {
+                throw new IllegalStateException("line " + lineId + " has no budget for " + quantity
+                        + " more units");
+            }
+            try {
+                jdbc.update("INSERT INTO after_sale_request"
+                                + " (line_id, subject_id, shop_id, quantity, reason, refund_cents,"
+                                + " status, version, generation, reversed_cents)"
+                                + " VALUES (?, ?, ?, ?, ?, ?, 'REQUESTED', 0, 1, 0)",
+                        lineId, subjectId, shopId, quantity, reason, refundCents);
+            } catch (DuplicateKeyException concurrentReplay) {
+                // Another thread inserted the same command between the lookup
+                // and this insert. Its row is the request; roll ours back and
+                // return the one that exists.
+                status.setRollbackOnly();
+                return findReplay(subjectId, lineId, reason, quantity)
+                        .orElseThrow(() -> new IllegalStateException(
+                                "duplicate command with no visible request", concurrentReplay));
+            }
+            return jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+        });
+    }
+
+    private Optional<Long> findReplay(String subjectId, long lineId, String reason, int quantity) {
+        List<Long> ids = jdbc.query(
+                "SELECT id FROM after_sale_request WHERE subject_id = ? AND line_id = ?"
+                        + " AND reason = ? AND quantity = ?",
+                (rs, rowNum) -> rs.getLong("id"), subjectId, lineId, reason, quantity);
+        return ids.stream().findFirst();
+    }
+
+    @Override
+    public Optional<Request> find(long requestId) {
+        List<Request> rows = jdbc.query(
+                "SELECT id, line_id, subject_id, shop_id, quantity, reason, refund_cents, status,"
+                        + " version, reversed_cents, generation FROM after_sale_request WHERE id = ?",
+                (rs, rowNum) -> new Request(rs.getLong("id"), rs.getLong("line_id"),
+                        rs.getString("subject_id"), rs.getLong("shop_id"), rs.getInt("quantity"),
+                        rs.getString("reason"), rs.getLong("refund_cents"), rs.getString("status"),
+                        rs.getLong("version"), rs.getLong("reversed_cents"), rs.getLong("generation")),
+                requestId);
+        return rows.stream().findFirst();
+    }
+
+    @Override
+    public void save(Request request) {
+        int moved = jdbc.update(
+                "UPDATE after_sale_request SET status = ?, version = version + 1, generation = ?,"
+                        + " reversed_cents = ? WHERE id = ? AND version = ?",
+                request.status(), request.generation(), request.reversedCents(), request.requestId(),
+                request.version());
+        if (moved == 0) {
+            throw new IllegalStateException("after-sale request " + request.requestId()
+                    + " moved under us");
+        }
+    }
+
+    /**
+     * Releases a rejected request's units.
+     *
+     * <p>Called from {@code save} when the new status is REJECTED; a rejection is
+     * the one transition that returns budget to the line.
+     */
+    @Override
+    public void saveRejecting(Request request) {
+        transaction.executeWithoutResult(status -> {
+            save(request);
+            int released = jdbc.update(
+                    "UPDATE after_sale_budget SET reserved_units = reserved_units - ?"
+                            + " WHERE line_id = ? AND reserved_units >= ?",
+                    request.quantity(), request.lineId(), request.quantity());
+            if (released == 0) {
+                throw new IllegalStateException("line " + request.lineId()
+                        + " has no reservation to release for request " + request.requestId());
+            }
+        });
+    }
+
+    @Override
+    public int reservedQuantity(long lineId) {
+        Integer reserved = jdbc.queryForObject(
+                "SELECT COALESCE(reserved_units, 0) FROM after_sale_budget WHERE line_id = ?",
+                Integer.class, lineId);
+        return reserved == null ? 0 : reserved;
+    }
+
+    @Override
+    public int refundedQuantity(long lineId) {
+        Integer refunded = jdbc.queryForObject(
+                "SELECT COALESCE(refunded_units, 0) FROM after_sale_budget WHERE line_id = ?",
+                Integer.class, lineId);
+        return refunded == null ? 0 : refunded;
+    }
+
+    /**
+     * Turns reserved units into refunded units in one statement.
+     *
+     * <p>The budget never holds more than the line: reserved plus refunded is
+     * bounded by a CHECK constraint, so a bug that refunds twice cannot commit.
+     */
+    @Override
+    public void recordRefunded(long lineId, int quantity) {
+        int moved = jdbc.update(
+                "UPDATE after_sale_budget SET reserved_units = reserved_units - ?,"
+                        + " refunded_units = refunded_units + ?"
+                        + " WHERE line_id = ? AND reserved_units >= ?",
+                quantity, quantity, lineId, quantity);
+        if (moved == 0) {
+            throw new IllegalStateException("line " + lineId + " has no reserved units to settle");
+        }
+    }
+
+    @Override
+    public void recordReversed(long requestId, long reversedCents) {
+        jdbc.update("UPDATE after_sale_request SET reversed_cents = reversed_cents + ? WHERE id = ?",
+                reversedCents, requestId);
+    }
+
+    /** Seeds a line's budget from its paid snapshot; called by confirm. */
+    public void seedBudget(long lineId, int lineQuantity, long linePaidCents) {
+        jdbc.update("INSERT INTO after_sale_budget (line_id, line_quantity, line_paid_cents)"
+                        + " VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE line_quantity = VALUES(line_quantity),"
+                        + " line_paid_cents = VALUES(line_paid_cents)",
+                lineId, lineQuantity, linePaidCents);
+    }
+
+    /** Test hook: the budget row. */
+    public Budget budget(long lineId) {
+        return jdbc.queryForObject(
+                "SELECT line_quantity, line_paid_cents, reserved_units, refunded_units"
+                        + " FROM after_sale_budget WHERE line_id = ?",
+                (rs, rowNum) -> new Budget(rs.getInt("line_quantity"), rs.getLong("line_paid_cents"),
+                        rs.getInt("reserved_units"), rs.getInt("refunded_units")),
+                lineId);
+    }
+
+    /** Test hook: every refund intent recorded for a request. */
+    public List<String> refundRefs(long requestId) {
+        return jdbc.query("SELECT refund_ref FROM after_sale_refund WHERE request_id = ?",
+                (rs, rowNum) -> rs.getString("refund_ref"), requestId);
+    }
+
+    /** Records the channel submission; idempotent on the stable reference. */
+    public void recordRefundSubmission(long requestId, String refundRef, long amountCents, String status) {
+        jdbc.update("INSERT INTO after_sale_refund (request_id, refund_ref, amount_cents, status, attempts)"
+                        + " VALUES (?, ?, ?, ?, 1) ON DUPLICATE KEY UPDATE status = VALUES(status),"
+                        + " attempts = attempts + 1",
+                requestId, refundRef, amountCents, status);
+    }
+
+    /** The budget row as the store sees it. */
+    public record Budget(int lineQuantity, long linePaidCents, int reservedUnits, int refundedUnits) {
+    }
+}

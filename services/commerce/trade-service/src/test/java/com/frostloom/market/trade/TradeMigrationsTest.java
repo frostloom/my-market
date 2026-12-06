@@ -38,6 +38,7 @@ class TradeMigrationsTest {
         "db/migration/V2__checkout_orders.sql",
         "db/migration/V3__payment_tasks.sql",
         "db/migration/V4__fulfillment.sql",
+        "db/migration/V5__aftersale_refund.sql",
     };
 
     @BeforeAll
@@ -62,7 +63,8 @@ class TradeMigrationsTest {
                             "checkout", "merchant_order", "order_line", "fulfillment_group",
                             "fulfillment_group_line", "checkout_preview",
                             "payment_attempt", "payment_deadline_task", "outbox_event", "inbox_event",
-                            "fulfillment_task", "fulfillment_execution", "fulfillment_effect")),
+                            "fulfillment_task", "fulfillment_execution", "fulfillment_effect",
+                            "after_sale_request", "after_sale_budget", "after_sale_refund")),
                     "missing tables: " + tables);
         }
     }
