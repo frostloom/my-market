@@ -1,0 +1,128 @@
+package com.frostloom.market.trade;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.testcontainers.containers.MySQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+/**
+ * The trade schema, applied in the order a deployment applies it.
+ *
+ * <p>Until these run as one sequence, each migration is only known to work
+ * alone. V3 alters a table V2 creates, so the order is part of the schema's
+ * contract; a migration that references a table the previous one has not
+ * created fails here rather than in a cluster.
+ *
+ * <p>Each test names the production change that would make it fail.
+ */
+@Testcontainers
+class TradeMigrationsTest {
+
+    @Container
+    private static final MySQLContainer<?> MYSQL =
+            new MySQLContainer<>("mysql:8.0.40").withDatabaseName("trade").withUsername("trade");
+
+    private static final String[] MIGRATIONS = {
+        "db/migration/V1__inventory.sql",
+        "db/migration/V2__checkout_orders.sql",
+        "db/migration/V3__payment_tasks.sql",
+    };
+
+    @BeforeAll
+    static void migrateOnce() throws Exception {
+        // One sequence per container: the migrations are the fixture, and the
+        // tests read the schema it produced.
+        try (Connection connection = open(); Statement statement = connection.createStatement()) {
+            applyAll(statement);
+        }
+    }
+
+    /**
+     * Fails if the migrations cannot be applied in order. Every table the three
+     * files create must exist afterwards.
+     */
+    @Test
+    void theMigrationsApplyInOrder() throws Exception {
+        try (Connection connection = open(); Statement statement = connection.createStatement()) {
+            List<String> tables = tableNames(statement);
+            assertTrue(tables.containsAll(List.of(
+                            "inventory_ledger", "inventory_reservation", "inventory_allocation",
+                            "checkout", "merchant_order", "order_line", "fulfillment_group",
+                            "fulfillment_group_line", "checkout_preview",
+                            "payment_attempt", "payment_deadline_task", "outbox_event", "inbox_event")),
+                    "missing tables: " + tables);
+        }
+    }
+
+    /**
+     * Fails if V3's alteration of the checkout is absent. The quote version is
+     * what a payment binds to; without the column every payment is stale.
+     */
+    @Test
+    void theCheckoutCarriesTheQuoteVersionV3Adds() throws Exception {
+        try (Connection connection = open(); Statement statement = connection.createStatement()) {
+            assertEquals(1, countColumns(statement, "checkout", "quote_version"),
+                    "checkout.quote_version must exist");
+        }
+    }
+
+    /**
+     * Fails if a comment containing a semicolon is split in half. The splitter
+     * is part of the test harness, but a migration that the harness cannot read
+     * is a migration Flyway would have to be trusted with unverified.
+     */
+    @Test
+    void aSemicolonInsideACommentDoesNotSplitAStatement() {
+        List<String> statements = MigrationSql.split(
+                "CREATE TABLE t (a INT COMMENT 'one; two');\nSELECT 1;");
+
+        assertEquals(2, statements.size(), statements.toString());
+        assertTrue(statements.get(0).contains("'one; two'"), statements.get(0));
+    }
+
+    // ---- helpers ----
+
+    private static Connection open() throws SQLException {
+        return DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+    }
+
+    private static void applyAll(Statement statement) throws Exception {
+        for (String migration : MIGRATIONS) {
+            for (String sql : MigrationSql.statements(migration)) {
+                statement.execute(sql);
+            }
+        }
+    }
+
+    private static List<String> tableNames(Statement statement) throws SQLException {
+        List<String> names = new ArrayList<>();
+        try (ResultSet rows = statement.executeQuery(
+                "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")) {
+            while (rows.next()) {
+                names.add(rows.getString(1));
+            }
+        }
+        return names;
+    }
+
+    private static int countColumns(Statement statement, String table, String column) throws SQLException {
+        try (ResultSet rows = statement.executeQuery(
+                "SELECT COUNT(*) FROM information_schema.columns"
+                        + " WHERE table_schema = DATABASE() AND table_name = '" + table + "'"
+                        + " AND column_name = '" + column + "'")) {
+            rows.next();
+            return rows.getInt(1);
+        }
+    }
+}

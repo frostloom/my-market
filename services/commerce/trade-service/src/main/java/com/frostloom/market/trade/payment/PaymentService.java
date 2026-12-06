@@ -1,0 +1,166 @@
+package com.frostloom.market.trade.payment;
+
+import com.frostloom.market.catalog.Money;
+import com.frostloom.market.trade.messaging.outbox.OutboxEvent;
+import com.frostloom.market.trade.messaging.outbox.OutboxPublisher;
+import java.time.Clock;
+import java.time.Duration;
+
+/**
+ * Payment, the outbox and order deadlines.
+ *
+ * <p>The rules here exist because a provider callback is the one input the
+ * system does not control. A provider retries, a buyer retries, a worker
+ * crashes between taking money and recording it — each of those has a state it
+ * must land in, and none of them may be settled by "the message arrived".
+ *
+ * <ul>
+ *   <li>A callback settles once. The attempt's own status is the deduplicator,
+ *       so a replayed success is a no-op rather than a second charge.
+ *   <li>A callback's amount is not trusted. It must equal what the buyer agreed
+ *       to, or it is refused before anything moves.
+ *   <li>A payment is against a quote version, and an older quote is refused:
+ *       otherwise a buyer could pay yesterday's price for today's checkout.
+ *   <li>A success after the deadline closed the order is recorded as
+ *       {@code PAID_AFTER_CLOSE} and enqueues a refund. The money was taken; the
+ *       order stays closed; the only honest outcome is both facts.
+ *   <li>A deadline closes only an unpaid order. The delayed message is a
+ *       wake-up; the row's status is what decides, so a paid order is left
+ *       alone even when a stale message arrives.
+ *   <li>A superseded lease cannot act. Two workers can wake for one task after
+ *       a crash; the generation makes exactly one of them the actor.
+ * </ul>
+ */
+public final class PaymentService {
+
+    /** How long a buyer has to pay before the order closes. */
+    public static final Duration PAYMENT_WINDOW = Duration.ofMinutes(15);
+
+    /** Attempts a poison deadline gets before it is isolated for a human. */
+    public static final int MAX_DEADLINE_ATTEMPTS = 5;
+
+    private final PaymentRepository payments;
+    private final CheckoutPort checkouts;
+    private final OutboxRepository outbox;
+    private final DeadlineTaskRepository deadlines;
+    private final TransactionRunner transactions;
+    private final Clock clock;
+
+    public PaymentService(PaymentRepository payments, CheckoutPort checkouts, OutboxRepository outbox,
+            DeadlineTaskRepository deadlines, TransactionRunner transactions, Clock clock) {
+        this.payments = payments;
+        this.checkouts = checkouts;
+        this.outbox = outbox;
+        this.deadlines = deadlines;
+        this.transactions = transactions;
+        this.clock = clock;
+    }
+
+    /**
+     * Opens (or replays) the payment attempt for a checkout.
+     *
+     * <p>The idempotency key is checked first: a double-clicked "pay" button
+     * must return the attempt it already opened, not open a second one that
+     * could also settle.
+     */
+    public long beginPayment(long checkoutId, String subjectId, Money confirmedAmount, long quoteVersion,
+            String idemKey) {
+        var existing = payments.findByIdemKey(subjectId, idemKey);
+        if (existing.isPresent()) {
+            return existing.get().tradeId();
+        }
+        if (!"PENDING_PAYMENT".equals(checkouts.checkoutStatus(checkoutId))) {
+            throw new StaleQuoteException("checkout " + checkoutId + " is no longer awaiting payment");
+        }
+        if (checkouts.quoteVersion(checkoutId) != quoteVersion) {
+            throw new StaleQuoteException("quote version " + quoteVersion + " is stale for checkout "
+                    + checkoutId);
+        }
+        if (checkouts.payableCents(checkoutId) != confirmedAmount.cents()) {
+            throw new StaleQuoteException("amount " + confirmedAmount.cents() + " does not match the quote");
+        }
+        PaymentAttempt stored = payments.save(new PaymentAttempt(0, checkoutId, subjectId,
+                confirmedAmount.cents(), quoteVersion, null, "PENDING", 0), subjectId, idemKey);
+        deadlines.create(checkoutId, clock.instant().plus(PAYMENT_WINDOW));
+        return stored.tradeId();
+    }
+
+    /**
+     * Applies a provider callback.
+     *
+     * <p>Settlement and the fulfilment task are written together: a settlement
+     * without its task would ship nothing, and a task without its settlement
+     * would ship an order nobody paid for.
+     */
+    public void handleCallback(String provider, long tradeId, Money amount, String status) {
+        PaymentAttempt attempt = payments.findAttempt(tradeId)
+                .orElseThrow(() -> new IllegalArgumentException("no payment attempt " + tradeId));
+        if (attempt.amountCents() != amount.cents()) {
+            throw new AmountMismatchException("callback claims " + amount.cents() + " for a payment of "
+                    + attempt.amountCents());
+        }
+        if (!"SUCCESS".equals(status)) {
+            // SUCCEEDED is terminal. A failure reported after the money was
+            // taken is a contradiction to isolate, not a state to write over.
+            if (!"SUCCEEDED".equals(attempt.status())) {
+                payments.save(attempt.withStatus("FAILED"), attempt.subjectId(), null);
+            }
+            return;
+        }
+        // The attempt's own status is the deduplicator: a replayed success must
+        // not settle twice or enqueue a second fulfilment task. SUCCEEDED is
+        // terminal, so a duplicate success after a close is also a no-op — the
+        // refund intent was created once, by the callback that first saw the
+        // close.
+        if ("SUCCEEDED".equals(attempt.status())) {
+            return;
+        }
+        PaymentAttempt settled = attempt.withStatus("SUCCEEDED").withProvider(provider);
+        transactions.inTransaction(() -> {
+            payments.save(settled, attempt.subjectId(), null);
+            if ("CLOSED".equals(checkouts.checkoutStatus(attempt.checkoutId()))) {
+                // The deadline already closed the order. The money was taken,
+                // so record the success and hand the buyer a refund; never
+                // reopen and never fulfil.
+                outbox.enqueue(OutboxPublisher.refundRequired(tradeId));
+                return;
+            }
+            checkouts.markPaid(attempt.checkoutId());
+            outbox.enqueue(OutboxPublisher.fulfilmentDue(tradeId));
+        });
+    }
+
+    /**
+     * Acts on a deadline wake-up.
+     *
+     * <p>The message is not the decision. The lease generation says whether
+     * this worker may act at all, and the checkout's status says whether there
+     * is anything left to close.
+     */
+    public void processDeadline(long taskId, long generation) {
+        DeadlineTaskRepository.Task task = deadlines.findTask(taskId)
+                .orElseThrow(() -> new IllegalArgumentException("no deadline task " + taskId));
+        if (task.generation() != generation) {
+            throw new StaleLeaseException("task " + taskId + " generation " + generation
+                    + " was superseded by " + task.generation());
+        }
+        if ("DONE".equals(task.status()) || "FAILED".equals(task.status())) {
+            return;
+        }
+        if (task.poisoned()) {
+            int attempts = task.attempts() + 1;
+            String status = attempts >= MAX_DEADLINE_ATTEMPTS ? "FAILED" : task.status();
+            deadlines.save(task.withStatus(status, attempts));
+            throw new IllegalStateException("deadline task " + taskId + " keeps failing (attempt "
+                    + attempts + ")");
+        }
+        String checkoutStatus = checkouts.checkoutStatus(task.checkoutId());
+        if ("PENDING_PAYMENT".equals(checkoutStatus)) {
+            checkouts.markClosed(task.checkoutId());
+        }
+        // A paid or already-closed order still finishes the task: there is
+        // nothing left for the deadline to do, and leaving it pending would
+        // wake a worker forever.
+        deadlines.save(task.withStatus("DONE", task.attempts()));
+    }
+}
