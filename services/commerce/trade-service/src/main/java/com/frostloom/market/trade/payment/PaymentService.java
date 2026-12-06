@@ -69,6 +69,13 @@ public final class PaymentService {
         if (existing.isPresent()) {
             return existing.get().tradeId();
         }
+        // The checkout id is not a secret. A subject may only open a payment
+        // for a checkout that is theirs, or any authenticated user could settle
+        // someone else's order and pick its fulfilment target.
+        if (!subjectId.equals(checkouts.ownerSubjectId(checkoutId))) {
+            throw new ForbiddenCheckoutException("checkout " + checkoutId + " does not belong to "
+                    + subjectId);
+        }
         if (!"PENDING_PAYMENT".equals(checkouts.checkoutStatus(checkoutId))) {
             throw new StaleQuoteException("checkout " + checkoutId + " is no longer awaiting payment");
         }
@@ -88,9 +95,17 @@ public final class PaymentService {
     /**
      * Applies a provider callback.
      *
-     * <p>Settlement and the fulfilment task are written together: a settlement
-     * without its task would ship nothing, and a task without its settlement
-     * would ship an order nobody paid for.
+     * <p>Settlement and the checkout's paid state are written together: a
+     * settlement without the paid state would leave the order open to the
+     * deadline, and a paid checkout without the settlement would ship an order
+     * nobody paid for.
+     *
+     * <p>Scheduling is not part of that transaction. It runs after the
+     * settlement commits, and its failure does not undo the payment: the money
+     * was taken, and the durable {@code FULFILLMENT_DUE} event is what retries
+     * the task. Rolling the settlement back on a scheduling failure would
+     * leave the buyer charged and the order PENDING_PAYMENT, so the deadline
+     * would then close an order that was in fact paid.
      */
     public void handleCallback(String provider, long tradeId, Money amount, String status) {
         PaymentAttempt attempt = payments.findAttempt(tradeId)
@@ -116,6 +131,7 @@ public final class PaymentService {
             return;
         }
         PaymentAttempt settled = attempt.withStatus("SUCCEEDED").withProvider(provider);
+        boolean[] paid = new boolean[1];
         transactions.inTransaction(() -> {
             payments.save(settled, attempt.subjectId(), null);
             if ("CLOSED".equals(checkouts.checkoutStatus(attempt.checkoutId()))) {
@@ -126,9 +142,18 @@ public final class PaymentService {
                 return;
             }
             checkouts.markPaid(attempt.checkoutId());
-            checkouts.scheduleFulfillment(attempt.checkoutId());
             outbox.enqueue(OutboxPublisher.fulfilmentDue(tradeId));
+            paid[0] = true;
         });
+        if (paid[0]) {
+            // The settlement is committed; scheduling is the retryable
+            // follow-up the durable event above already covers.
+            try {
+                checkouts.scheduleFulfillment(attempt.checkoutId());
+            } catch (RuntimeException schedulingFailed) {
+                // Left for the fulfilment relay to retry; the payment stands.
+            }
+        }
     }
 
     /**

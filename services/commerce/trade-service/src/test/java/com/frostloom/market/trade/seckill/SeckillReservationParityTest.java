@@ -6,9 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.frostloom.market.trade.inventory.InventoryLedgerService;
 import com.frostloom.market.trade.inventory.OwnerType;
-import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -28,15 +26,13 @@ import org.junit.jupiter.api.Test;
  */
 class SeckillReservationParityTest {
 
-    private static final Clock CLOCK =
-            Clock.fixed(Instant.parse("2026-12-06T10:00:00Z"), ZoneOffset.UTC);
     private static final long SKU = 5001L;
     private static final long ACTIVITY = 9001L;
     private static final long ALLOCATION = 77L;
     private static final String RESERVATION = "S20261206100000000001";
 
     private final InMemorySeckill seckill = new InMemorySeckill();
-    private final SeckillOrderConsumer consumer = new SeckillOrderConsumer(seckill, CLOCK);
+    private final SeckillOrderConsumer consumer = new SeckillOrderConsumer(seckill);
 
     private SeckillReservationCommand command(String reservationId, long quantity) {
         return new SeckillReservationCommand(reservationId, ALLOCATION,
@@ -139,11 +135,34 @@ class SeckillReservationParityTest {
                 1,
                 Instant.parse("2026-12-06T07:00:00Z").toEpochMilli(),
                 Instant.parse("2026-12-06T08:00:00Z").toEpochMilli(),
-                Instant.parse("2026-12-06T07:30:00Z").toEpochMilli(), 3L);
+                Instant.parse("2026-12-06T08:30:00Z").toEpochMilli(), 3L);
 
         assertThrows(IllegalStateException.class,
                 () -> consumer.createOrder(new SeckillReservationCommand(RESERVATION, ALLOCATION, late)));
         assertEquals(0, seckill.orderCount());
+    }
+
+    /**
+     * Fails if a late delivery is judged by the broker's arrival time rather
+     * than the frozen acceptance time. A backlog that delivers a campaign's
+     * last commands after the window closes must still create their orders:
+     * Go accepted them in time.
+     */
+    @Test
+    void aCommandAcceptedInTimeIsHonouredEvenWhenItArrivesLate() {
+        seckill.stockIn(SKU, 5);
+        seckill.allocate(ALLOCATION, SKU, 5, ACTIVITY);
+        SeckillReservationSnapshot lastMinute = new SeckillReservationSnapshot(ACTIVITY, SKU, 1990L,
+                2990L, 1,
+                Instant.parse("2026-12-06T09:00:00Z").toEpochMilli(),
+                Instant.parse("2026-12-06T11:00:00Z").toEpochMilli(),
+                Instant.parse("2026-12-06T10:59:59Z").toEpochMilli(), 3L);
+        // Delivered long after the window closed; acceptance is what counts.
+        long orderId = consumer.createOrder(
+                new SeckillReservationCommand(RESERVATION, ALLOCATION, lastMinute));
+
+        assertTrue(orderId > 0);
+        assertEquals(1, seckill.orderCount());
     }
 
     /**
@@ -258,16 +277,6 @@ class SeckillReservationParityTest {
         }
 
         @Override
-        public boolean reserveFromAllocation(long allocationId, long quantity) {
-            long[] row = allocations.get(allocationId);
-            if (row == null || row[1] - row[2] < quantity) {
-                return false;
-            }
-            row[2] += quantity;
-            return true;
-        }
-
-        @Override
         public Optional<Long> findOrder(String reservationId) {
             return Optional.ofNullable(orders.get(reservationId));
         }
@@ -285,7 +294,19 @@ class SeckillReservationParityTest {
         }
 
         @Override
-        public long insertOrder(String reservationId, long allocationId, long quantity) {
+        public long reserveAndInsert(String reservationId, long allocationId, long quantity,
+                long seckillPriceCents, long ordinaryPriceCents, long promotionVersion,
+                long acceptedAtMillis) {
+            Long existing = orders.get(reservationId);
+            if (existing != null) {
+                return existing;
+            }
+            long[] row = allocations.get(allocationId);
+            if (row == null || row[1] - row[2] < quantity) {
+                throw new IllegalStateException("allocation " + allocationId
+                        + " has no stock left for reservation " + reservationId);
+            }
+            row[2] += quantity;
             long id = nextOrder++;
             orders.put(reservationId, id);
             quantities.put(reservationId, quantity);

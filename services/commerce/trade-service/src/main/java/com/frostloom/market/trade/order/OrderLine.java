@@ -15,5 +15,6 @@ public record OrderLine(
         long quantity,
         long unitPriceCents,
         long allocatedCents,
-        String entitlementPlanRef) {
+        String entitlementPlanRef,
+        long beneficiaryWorkspaceId) {
 }

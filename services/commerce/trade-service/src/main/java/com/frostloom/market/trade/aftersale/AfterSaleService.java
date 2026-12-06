@@ -49,10 +49,24 @@ public final class AfterSaleService {
      *
      * <p>The buyer is the authenticated subject; the line must be theirs, paid,
      * and have enough unspent units.
+     *
+     * <p>{@code commandKey} is the caller's idempotency token: a retried command
+     * carries the same key and returns the original request. It is deliberately
+     * not derived from the reason or quantity — a buyer refunding a second unit
+     * with the same reason is making a second request, not repeating the first.
+     *
+     * <p>The refund amount is computed from the units already <em>occupied</em>
+     * (reserved or refunded), not only those already settled. Two requests
+     * created before either settles must claim different units, or their partial
+     * refunds sum to more than the line was paid.
      */
-    public long requestAfterSale(String subjectId, long orderLineId, int quantity, String reason) {
+    public long requestAfterSale(String subjectId, long orderLineId, int quantity, String reason,
+            String commandKey) {
         if (quantity <= 0) {
             throw new IllegalArgumentException("an after-sale must cover at least one unit");
+        }
+        if (commandKey == null || commandKey.isBlank()) {
+            throw new IllegalArgumentException("an after-sale command needs an idempotency key");
         }
         PaidLinePort.Line line = lines.findLine(orderLineId)
                 .orElseThrow(() -> new IllegalStateException("no order line " + orderLineId));
@@ -66,17 +80,19 @@ public final class AfterSaleService {
             throw new IllegalArgumentException("requested " + quantity + " units of a "
                     + line.quantity() + "-unit line");
         }
-        int remaining = (int) line.quantity()
-                - requests.reservedQuantity(orderLineId)
-                - requests.refundedQuantity(orderLineId);
+        int reserved = requests.reservedQuantity(orderLineId);
+        int refunded = requests.refundedQuantity(orderLineId);
+        int remaining = (int) line.quantity() - reserved - refunded;
         if (quantity > remaining) {
             throw new IllegalStateException("line " + orderLineId + " has only " + remaining
                     + " units left to refund");
         }
+        // The offset is the units already occupied, so a pending request's
+        // units are not claimed a second time.
         long refundCents = RefundAllocation.refundFor(line.paidCents(), line.quantity(),
-                requests.refundedQuantity(orderLineId), quantity);
+                reserved + refunded, quantity);
         return requests.reserveAndCreate(orderLineId, subjectId, line.shopId(), quantity, reason,
-                refundCents);
+                commandKey, reserved + refunded, refundCents);
     }
 
     /**
@@ -142,12 +158,12 @@ public final class AfterSaleService {
         // Billing first: a refusal must stop the cash from moving, or the two
         // ledgers disagree by the whole amount.
         if ("AI_CREDIT".equals(line.kind())) {
-            // Billing's reference is per line and quantity, so a retried
-            // reversal of the same units is the same key. A partial reversal
-            // returns less than was asked; that amount is the record.
-            String reverseRef = "mall-refund:" + lineId + ":" + request.quantity();
+            // Billing's reference is the request's stable reference, so a
+            // retried reversal of the same request is the same key and two
+            // distinct requests never share one. A partial reversal returns
+            // less than was asked; that amount is the record.
             BillingPort.RefundOutcome outcome = billing.refund(line.tenantId(), request.refundCents(),
-                    reverseRef);
+                    request.refundRef());
             requests.recordReversed(refundId, outcome.refundedCents());
         }
 
@@ -155,7 +171,7 @@ public final class AfterSaleService {
         // the reversal just recorded; the record is a separate column update.
         AfterSaleRepository.Request settled = requests.find(refundId).orElseThrow();
 
-        String refundRef = "mall-refund:" + request.lineId() + ":" + request.quantity();
+        String refundRef = request.refundRef();
         long refunded;
         try {
             refunded = channel.refund(refundId, request.refundCents(), refundRef);

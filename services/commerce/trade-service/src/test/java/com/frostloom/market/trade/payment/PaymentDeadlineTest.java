@@ -101,6 +101,40 @@ class PaymentDeadlineTest {
     }
 
     /**
+     * Fails if a scheduling failure undoes the settlement. The money was
+     * taken; the checkout is paid. A task that could not be written is a
+     * retryable follow-up (the fulfilment event is durable), not a reason to
+     * pretend the buyer never paid and let the deadline close the order.
+     */
+    @Test
+    void aSchedulingFailureDoesNotRollBackTheSettlement() {
+        long tradeId = service.beginPayment(CHECKOUT, "subject-1", new Money(PAYABLE), QUOTE_VERSION,
+                "pay-1");
+        checkouts.failScheduling = true;
+
+        service.handleCallback("alipay", tradeId, new Money(PAYABLE), "SUCCESS");
+
+        assertEquals(1, payments.countSettled(tradeId), "the payment is settled");
+        assertEquals("PAID", checkouts.checkoutStatus(CHECKOUT), "the checkout is paid");
+        assertEquals(1, outbox.countByAggregate(tradeId),
+                "the fulfilment event is durable, so the task can be retried");
+    }
+
+    /**
+     * Fails if any subject can open a payment attempt against another buyer's
+     * checkout. The checkout id is a guessable number; the attempt must belong
+     * to the subject the checkout belongs to.
+     */
+    @Test
+    void beginPaymentRefusesAnotherBuyersCheckout() {
+        assertThrows(ForbiddenCheckoutException.class,
+                () -> service.beginPayment(CHECKOUT, "stranger-1", new Money(PAYABLE), QUOTE_VERSION,
+                        "pay-1"));
+        assertEquals(0, payments.count(), "no attempt is opened");
+        assertEquals(0, outbox.count(), "no task is enqueued");
+    }
+
+    /**
      * Fails if a stale quote is accepted. The quote version is what ties the
      * payment to the price the buyer saw; paying against an older quote would
      * settle the order at a price the checkout has since replaced.
@@ -303,6 +337,10 @@ class PaymentDeadlineTest {
             return stored;
         }
 
+        int count() {
+            return byId.size();
+        }
+
         @Override
         public int countSettled(long tradeId) {
             PaymentAttempt attempt = byId.get(tradeId);
@@ -314,10 +352,6 @@ class PaymentDeadlineTest {
             PaymentAttempt attempt = byId.get(tradeId);
             return attempt == null ? null : attempt.status();
         }
-
-        int count() {
-            return byId.size();
-        }
     }
 
     static final class InMemoryCheckouts implements CheckoutPort {
@@ -325,6 +359,21 @@ class PaymentDeadlineTest {
         private final long quoteVersion;
         private final long payable;
         private String status = "PENDING_PAYMENT";
+        boolean failScheduling;
+        private final String ownerSubjectId;
+        private final String buyerSubjectId;
+
+        InMemoryCheckouts(long checkoutId, long quoteVersion, long payable) {
+            this(checkoutId, quoteVersion, payable, "subject-1");
+        }
+
+        InMemoryCheckouts(long checkoutId, long quoteVersion, long payable, String buyer) {
+            this.checkoutId = checkoutId;
+            this.quoteVersion = quoteVersion;
+            this.payable = payable;
+            this.ownerSubjectId = buyer;
+            this.buyerSubjectId = buyer;
+        }
 
         String snapshot() {
             return status;
@@ -334,10 +383,9 @@ class PaymentDeadlineTest {
             status = snapshot;
         }
 
-        InMemoryCheckouts(long checkoutId, long quoteVersion, long payable) {
-            this.checkoutId = checkoutId;
-            this.quoteVersion = quoteVersion;
-            this.payable = payable;
+        @Override
+        public String ownerSubjectId(long checkoutId) {
+            return ownerSubjectId;
         }
 
         @Override
@@ -357,7 +405,9 @@ class PaymentDeadlineTest {
 
         @Override
         public void scheduleFulfillment(long checkoutId) {
-            // The scheduling rule has its own test; these tests are about payment.
+            if (failScheduling) {
+                throw new IllegalStateException("the fulfilment scheduler is unavailable");
+            }
         }
 
         @Override
@@ -391,6 +441,10 @@ class PaymentDeadlineTest {
         void restore(List<OutboxEvent> snapshot) {
             events.clear();
             events.addAll(snapshot);
+        }
+
+        int count() {
+            return events.size();
         }
 
         @Override

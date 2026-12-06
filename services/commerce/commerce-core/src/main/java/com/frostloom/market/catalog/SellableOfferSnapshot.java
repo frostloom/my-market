@@ -8,5 +8,17 @@ package com.frostloom.market.catalog;
  * the buyer agreed to pay or what a refund is computed from.
  */
 public record SellableOfferSnapshot(
-        long productId, long skuId, long priceCents, String entitlementPlanRef) {
+        long productId, long skuId, long priceCents, String entitlementPlanRef,
+        EntitlementKind entitlementKind) {
+
+    public SellableOfferSnapshot {
+        if (entitlementKind == null) {
+            entitlementKind = EntitlementKind.NONE;
+        }
+        if (entitlementKind != EntitlementKind.NONE
+                && (entitlementPlanRef == null || entitlementPlanRef.isBlank())) {
+            throw new IllegalArgumentException(
+                    "an entitlement offer must name the plan it grants");
+        }
+    }
 }

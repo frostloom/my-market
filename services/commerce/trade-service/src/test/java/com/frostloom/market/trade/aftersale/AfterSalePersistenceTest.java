@@ -52,7 +52,8 @@ class AfterSalePersistenceTest {
                 "db/migration/V2__checkout_orders.sql",
                 "db/migration/V3__payment_tasks.sql",
                 "db/migration/V4__fulfillment.sql",
-                "db/migration/V5__aftersale_refund.sql"}) {
+                "db/migration/V5__aftersale_refund.sql",
+                "db/migration/V7__aftersale_command_key.sql"}) {
             apply(migration);
         }
         store = new JdbcAfterSaleStore(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
@@ -90,7 +91,7 @@ class AfterSalePersistenceTest {
                 futures.add(pool.submit((Callable<Void>) () -> {
                     start.await();
                     try {
-                        store.reserveAndCreate(lineId, subject, 9L, 1, "damaged", 100L);
+                        store.reserveAndCreate(lineId, subject, 9L, 1, "damaged", "cmd-1", 0, 100L);
                         accepted.incrementAndGet();
                     } catch (RuntimeException refused) {
                         // The budget is gone; the database refused this one.
@@ -123,13 +124,13 @@ class AfterSalePersistenceTest {
      */
     @Test
     void aRejectionReturnsItsUnitsToTheBudget() {
-        long requestId = store.reserveAndCreate(lineId, "buyer-1", 9L, 3, "damaged", 300L);
+        long requestId = store.reserveAndCreate(lineId, "buyer-1", 9L, 3, "damaged", "cmd-2", 0, 300L);
         AfterSaleRepository.Request request = store.find(requestId).orElseThrow();
 
         store.saveRejecting(request.withStatus("REJECTED", request.generation()));
 
         assertEquals(0, store.reservedQuantity(lineId), "the reservation is released");
-        assertEquals(3, store.reserveAndCreate(lineId, "buyer-1", 9L, 3, "damaged", 300L) > 0
+        assertEquals(3, store.reserveAndCreate(lineId, "buyer-1", 9L, 3, "damaged", "cmd-3", 0, 300L) > 0
                 ? 3 : 0, "the released budget is spendable");
     }
 
@@ -139,7 +140,7 @@ class AfterSalePersistenceTest {
      */
     @Test
     void settlingMovesReservedUnitsToRefunded() {
-        store.reserveAndCreate(lineId, "buyer-1", 9L, 2, "damaged", 200L);
+        store.reserveAndCreate(lineId, "buyer-1", 9L, 2, "damaged", "cmd-4", 0, 200L);
 
         store.recordRefunded(lineId, 2);
 
@@ -154,8 +155,8 @@ class AfterSalePersistenceTest {
      */
     @Test
     void aRetriedBuyerCommandReturnsTheOriginalRequest() {
-        long first = store.reserveAndCreate(lineId, "buyer-1", 9L, 2, "damaged", 200L);
-        long second = store.reserveAndCreate(lineId, "buyer-1", 9L, 2, "damaged", 200L);
+        long first = store.reserveAndCreate(lineId, "buyer-1", 9L, 2, "damaged", "cmd-5", 0, 200L);
+        long second = store.reserveAndCreate(lineId, "buyer-1", 9L, 2, "damaged", "cmd-5", 0, 200L);
 
         assertEquals(first, second, "the replay is the original request");
         assertEquals(2, store.reservedQuantity(lineId), "the replay reserves nothing more");
@@ -184,12 +185,12 @@ class AfterSalePersistenceTest {
      */
     @Test
     void theRefundIntentKeepsOneStableReference() {
-        long requestId = store.reserveAndCreate(lineId, "buyer-1", 9L, 1, "damaged", 100L);
+        long requestId = store.reserveAndCreate(lineId, "buyer-1", 9L, 1, "damaged", "cmd-7", 0, 100L);
 
-        store.recordRefundSubmission(requestId, "mall-refund:" + lineId + ":1", 100L, "SUBMITTED");
-        store.recordRefundSubmission(requestId, "mall-refund:" + lineId + ":1", 100L, "UNKNOWN");
+        store.recordRefundSubmission(requestId, "mall-refund:" + requestId, 100L, "SUBMITTED");
+        store.recordRefundSubmission(requestId, "mall-refund:" + requestId, 100L, "UNKNOWN");
 
-        assertEquals(List.of("mall-refund:" + lineId + ":1"), store.refundRefs(requestId));
+        assertEquals(List.of("mall-refund:" + requestId), store.refundRefs(requestId));
         assertTrue(true);
     }
 

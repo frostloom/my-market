@@ -214,6 +214,13 @@ public final class JdbcPaymentStore implements PaymentRepository, CheckoutPort, 
     // ---- CheckoutPort ----
 
     @Override
+    public String ownerSubjectId(long checkoutId) {
+        List<String> rows = jdbc.query("SELECT subject_id FROM checkout WHERE id = ?",
+                (rs, rowNum) -> rs.getString("subject_id"), checkoutId);
+        return rows.stream().findFirst().orElse(null);
+    }
+
+    @Override
     public long quoteVersion(long checkoutId) {
         Long version = jdbc.queryForObject(
                 "SELECT quote_version FROM checkout WHERE id = ?", Long.class, checkoutId);

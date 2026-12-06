@@ -1,6 +1,5 @@
 package com.frostloom.market.trade.seckill;
 
-import java.time.Clock;
 import java.util.Optional;
 
 /**
@@ -25,11 +24,9 @@ import java.util.Optional;
 public final class SeckillOrderConsumer {
 
     private final SeckillOrderRepository orders;
-    private final Clock clock;
 
-    public SeckillOrderConsumer(SeckillOrderRepository orders, Clock clock) {
+    public SeckillOrderConsumer(SeckillOrderRepository orders) {
         this.orders = orders;
-        this.clock = clock;
     }
 
     /**
@@ -53,16 +50,18 @@ public final class SeckillOrderConsumer {
             // and no stock moves a second time.
             return existing.get();
         }
-        if (snapshot.windowClosedAt(clock.millis())) {
+        if (snapshot.acceptedAfterWindowClose()) {
             throw new IllegalStateException("reservation " + command.reservationId()
                     + " was accepted after its campaign window closed");
         }
-        if (!orders.reserveFromAllocation(command.allocationId(), snapshot.quantity())) {
-            throw new IllegalStateException("allocation " + command.allocationId()
-                    + " has no stock left for reservation " + command.reservationId());
-        }
-        return orders.insertOrder(command.reservationId(), command.allocationId(),
-                snapshot.quantity());
+        // Reserving and inserting are one repository call because they must be
+        // one transaction: two concurrent deliveries of one reservation both
+        // pass the lookup above, and a reserve outside the insert's
+        // transaction leaks a held unit when the loser's insert is a
+        // duplicate. The store rolls the loser's reserve back with its insert.
+        return orders.reserveAndInsert(command.reservationId(), command.allocationId(),
+                snapshot.quantity(), snapshot.seckillPriceCents(), snapshot.ordinaryPriceCents(),
+                snapshot.promotionVersion(), snapshot.acceptedAtMillis());
     }
 
     /**

@@ -75,9 +75,13 @@ public final class JdbcCouponStore implements CouponRepository, AutoCloseable {
      * Claims an instance.
      *
      * <p>The template's budget is decremented first with a condition, so a claim
-     * Redis admitted but the budget cannot cover is refused here. The instance
-     * insert follows in the same transaction; a duplicate claim key rolls the
-     * budget back and returns the original instance.
+     * Redis admitted but the budget cannot cover is refused here. That update
+     * also takes the template's row lock, which is what makes the per-subject
+     * count below accurate: two concurrent claims by one subject serialise on
+     * the template row, so the second sees the first's row and is refused.
+     * Checking the count outside a lock would let both pass a read neither has
+     * written yet. The instance insert follows in the same transaction; a
+     * duplicate claim key rolls the budget back and returns the original.
      */
     @Override
     public long insert(String subjectId, long templateId, String idemKey) {
@@ -88,6 +92,20 @@ public final class JdbcCouponStore implements CouponRepository, AutoCloseable {
                     templateId);
             if (budget == 0) {
                 throw new IllegalStateException("template " + templateId + " has no budget left");
+            }
+            // Held under the template's row lock taken above. A claim key that
+            // already exists is a replay and must converge, not be refused.
+            Integer held = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM coupon_instance WHERE subject_id = ? AND template_id = ?"
+                            + " AND claim_key <> ?",
+                    Integer.class, subjectId, templateId, idemKey);
+            Integer limit = jdbc.queryForObject(
+                    "SELECT per_subject_limit FROM coupon_template WHERE id = ?", Integer.class,
+                    templateId);
+            if (held != null && limit != null && held >= limit) {
+                status.setRollbackOnly();
+                throw new IllegalStateException(subjectId + " already holds " + held
+                        + " of template " + templateId);
             }
             Timestamp expiresAt = jdbc.queryForObject(
                     "SELECT valid_until FROM coupon_template WHERE id = ?", Timestamp.class, templateId);

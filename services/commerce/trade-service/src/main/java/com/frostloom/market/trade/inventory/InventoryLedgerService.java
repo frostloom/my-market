@@ -59,11 +59,28 @@ public final class InventoryLedgerService implements AutoCloseable {
      */
     public void stockIn(long skuId, long quantity, String reason, String idemKey) {
         requirePositive(quantity, "stockIn quantity");
-        jdbc.update("INSERT INTO inventory_ledger (sku_id, ordinary_available, traceable_total)"
-                        + " VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE"
-                        + " ordinary_available = ordinary_available + VALUES(ordinary_available),"
-                        + " traceable_total = traceable_total + VALUES(traceable_total)",
-                skuId, quantity, quantity);
+        requireKey(idemKey);
+        transaction.executeWithoutResult(status -> {
+            // The movement row is the idempotency anchor. Inserting it first
+            // means a retry loses at the unique key before it touches the
+            // ledger, and a concurrent retry's ledger update rolls back with
+            // the insert.
+            try {
+                jdbc.update("INSERT INTO inventory_movement"
+                                + " (movement_kind, idem_key, sku_id, quantity)"
+                                + " VALUES ('STOCK_IN', ?, ?, ?)",
+                        idemKey, skuId, quantity);
+            } catch (DuplicateKeyException replay) {
+                // The same receipt was already applied; a retry is a no-op.
+                status.setRollbackOnly();
+                return;
+            }
+            jdbc.update("INSERT INTO inventory_ledger (sku_id, ordinary_available, traceable_total)"
+                            + " VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE"
+                            + " ordinary_available = ordinary_available + VALUES(ordinary_available),"
+                            + " traceable_total = traceable_total + VALUES(traceable_total)",
+                    skuId, quantity, quantity);
+        });
     }
 
     /**
@@ -195,8 +212,19 @@ public final class InventoryLedgerService implements AutoCloseable {
      */
     public void returnAllocation(long allocationId, long quantity, String idemKey) {
         requirePositive(quantity, "return quantity");
+        requireKey(idemKey);
         transaction.executeWithoutResult(status -> {
             Allocation allocation = requireAllocation(allocationId);
+            try {
+                jdbc.update("INSERT INTO inventory_movement"
+                                + " (movement_kind, idem_key, sku_id, quantity, reference_id)"
+                                + " VALUES ('ALLOCATION_RETURN', ?, ?, ?, ?)",
+                        idemKey, allocation.skuId(), quantity, allocationId);
+            } catch (DuplicateKeyException replay) {
+                // The same return was already applied; a retry is a no-op.
+                status.setRollbackOnly();
+                return;
+            }
             int returned = jdbc.update(
                     "UPDATE inventory_allocation SET returned = returned + ?"
                             + " WHERE id = ? AND returned + ? <= quantity",
@@ -269,6 +297,12 @@ public final class InventoryLedgerService implements AutoCloseable {
                 (rs, rowNum) -> new Allocation(rs.getLong("sku_id")), allocationId);
         return rows.stream().findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("unknown allocation " + allocationId));
+    }
+
+    private static void requireKey(String idemKey) {
+        if (idemKey == null || idemKey.isBlank()) {
+            throw new IllegalArgumentException("a ledger movement needs an idempotency key");
+        }
     }
 
     private static void requirePositive(long quantity, String what) {

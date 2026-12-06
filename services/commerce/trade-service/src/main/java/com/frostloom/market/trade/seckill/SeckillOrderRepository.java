@@ -14,9 +14,6 @@ public interface SeckillOrderRepository {
 
     Optional<Allocation> findAllocation(long allocationId);
 
-    /** Takes quantity from the allocation's remaining stock; false when it cannot. */
-    boolean reserveFromAllocation(long allocationId, long quantity);
-
     Optional<Long> findOrder(String reservationId);
 
     /** The allocation the reservation's order was taken from. */
@@ -25,7 +22,18 @@ public interface SeckillOrderRepository {
     /** The quantity the reservation's order took. */
     long quantityOf(String reservationId);
 
-    long insertOrder(String reservationId, long allocationId, long quantity);
+    /**
+     * Takes the allocation's stock and inserts the reservation in one
+     * transaction, with the accepted snapshot.
+     *
+     * <p>It is one call because it must be one transaction: a reserve that
+     * commits before a losing duplicate insert leaves the allocation holding a
+     * unit no order owns. A duplicate returns the existing order and leaves the
+     * allocation untouched.
+     */
+    long reserveAndInsert(String reservationId, long allocationId, long quantity,
+            long seckillPriceCents, long ordinaryPriceCents, long promotionVersion,
+            long acceptedAtMillis);
 
     /** Marks the reservation released; false when it was already released. */
     boolean markReleased(String reservationId, long allocationId, long quantity);

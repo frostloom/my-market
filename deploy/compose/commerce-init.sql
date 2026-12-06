@@ -1,22 +1,26 @@
--- Commerce database for the compose stack.
+-- Accounts for the compose stack's Java units.
 --
--- The three Java deployment units (edge / commerce-core / trade-service) each
--- own their schema; this file creates the accounts and the empty databases.
--- The tables come from the Gradle modules' Flyway-shaped migrations under
--- `services/commerce/*/src/main/resources/db/migration`, applied by the
--- `commerce-migrate` one-shot service, not from this file.
+-- There is one database (`commerce`) but three authorities writing it, and the
+-- plan forbids one authority writing another's tables. MySQL enforces that
+-- through grants, so each account is granted exactly the tables its module's
+-- migrations create — not the whole database.
 --
--- Why a separate database from `ai_gateway`: the plan forbids cross-schema
--- writes and joins, and Billing stays its own authority. A commerce order that
--- needs a credit calls Billing's gRPC API; it never reads Billing's tables.
+-- The table lists are not repeated here: `commerce-migrate` derives them from
+-- the migrations it just applied (the migrations are the authority on which
+-- table belongs to which module) and issues the grants. This file only creates
+-- the accounts, with no privilege at all until that runs.
+--
+-- Why not separate databases: the schema split is a deployment concern, and
+-- the hazard the constraint names — a bug in one authority silently writing
+-- another's table — is closed by the grants. Splitting the databases is a
+-- separate change to every store and every test fixture.
 
 CREATE DATABASE IF NOT EXISTS commerce
     CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- One account per authority. `commerce` writes the core schema; `trade` writes
--- the trade schema. Neither is granted the other's tables.
+-- `commerce` is the edge/BFF process: it writes the core tables (messaging,
+-- governance) and reads the three trade facts a conversation's context needs.
+-- `trade` is trade-service: it writes the trade tables and nothing else.
 CREATE USER IF NOT EXISTS 'commerce'@'%' IDENTIFIED BY 'commerce';
 CREATE USER IF NOT EXISTS 'trade'@'%' IDENTIFIED BY 'trade';
-GRANT ALL PRIVILEGES ON commerce.* TO 'commerce'@'%';
-GRANT ALL PRIVILEGES ON commerce.* TO 'trade'@'%';
 FLUSH PRIVILEGES;

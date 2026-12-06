@@ -262,6 +262,11 @@ class OutboxRelayTest {
         }
 
         @Override
+        public String ownerSubjectId(long checkoutId) {
+            return "subject-1";
+        }
+
+        @Override
         public long quoteVersion(long checkoutId) {
             return 3L;
         }

@@ -43,9 +43,13 @@ class InventoryReconciliationTest {
     private static void applyMigration() throws IOException, SQLException {
         String sql;
         try (InputStream in = InventoryReconciliationTest.class.getClassLoader()
-                .getResourceAsStream("db/migration/V1__inventory.sql")) {
+                .getResourceAsStream("db/migration/V1__inventory.sql");
+                InputStream movements = InventoryReconciliationTest.class.getClassLoader()
+                        .getResourceAsStream("db/migration/V8__inventory_movement.sql")) {
             assertTrue(in != null, "V1__inventory.sql must be on the test classpath");
-            sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            assertTrue(movements != null, "V8__inventory_movement.sql must be on the test classpath");
+            sql = new String(in.readAllBytes(), StandardCharsets.UTF_8) + "\n"
+                    + new String(movements.readAllBytes(), StandardCharsets.UTF_8);
         }
         StringBuilder withoutComments = new StringBuilder();
         for (String line : sql.split("\n")) {

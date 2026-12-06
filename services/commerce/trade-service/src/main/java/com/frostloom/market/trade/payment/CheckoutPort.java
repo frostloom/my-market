@@ -3,6 +3,9 @@ package com.frostloom.market.trade.payment;
 /** Reads the checkout a payment is against and records its terminal state. */
 public interface CheckoutPort {
 
+    /** The buyer the checkout belongs to; a payment must be opened by them. */
+    String ownerSubjectId(long checkoutId);
+
     long quoteVersion(long checkoutId);
 
     long payableCents(long checkoutId);

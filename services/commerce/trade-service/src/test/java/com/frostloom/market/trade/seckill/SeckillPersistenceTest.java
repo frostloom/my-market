@@ -14,9 +14,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -50,8 +48,6 @@ class SeckillPersistenceTest {
     private static final MySQLContainer<?> MYSQL =
             new MySQLContainer<>("mysql:8.0.40").withDatabaseName("trade").withUsername("trade");
 
-    private static final Clock CLOCK =
-            Clock.fixed(Instant.parse("2026-12-06T10:00:00Z"), ZoneOffset.UTC);
     private static final long ACTIVITY = 9101L;
 
     private static InventoryLedgerService ledger;
@@ -66,11 +62,12 @@ class SeckillPersistenceTest {
         apply("db/migration/V4__fulfillment.sql");
         apply("db/migration/V5__aftersale_refund.sql");
         apply("db/migration/V6__seckill_reservation.sql");
+        apply("db/migration/V8__inventory_movement.sql");
         ledger = new InventoryLedgerService(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
                 MYSQL.getPassword());
         store = new JdbcSeckillOrderStore(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
                 MYSQL.getPassword());
-        consumer = new SeckillOrderConsumer(store, CLOCK);
+        consumer = new SeckillOrderConsumer(store);
     }
 
     @AfterAll
@@ -220,6 +217,58 @@ class SeckillPersistenceTest {
     }
 
     /**
+     * Fails if the reserve and the insert are separate statements. Two
+     * deliveries of one reservation arrive together; both must return the same
+     * order and leave exactly one unit held, not two.
+     */
+    @Test
+    void aConcurrentRedeliveryLeavesOneHeldUnit() throws Exception {
+        for (int round = 0; round < 5; round++) {
+            long allocation = seedAllocation(2, 6300L + round);
+            String reservation = "S202612063" + round + "0000000001";
+            ExecutorService pool = Executors.newFixedThreadPool(2);
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<Long>> futures = new ArrayList<>();
+            try {
+                for (int i = 0; i < 2; i++) {
+                    futures.add(pool.submit(() -> {
+                        start.await();
+                        return consumer.createOrder(command(allocation, reservation, 1));
+                    }));
+                }
+                start.countDown();
+                long first = futures.get(0).get(30, TimeUnit.SECONDS);
+                long second = futures.get(1).get(30, TimeUnit.SECONDS);
+                assertEquals(first, second, "both deliveries return the one order");
+            } finally {
+                pool.shutdownNow();
+            }
+            assertEquals(1, store.held(allocation),
+                    "round " + round + ": one reservation holds one unit");
+            assertEquals(1, orderCount(reservation), "round " + round + ": one order");
+        }
+    }
+
+    /**
+     * Fails if the insert drops the snapshot Go froze at acceptance. The
+     * prices, version and acceptance time are the accepted facts; a later
+     * campaign edit must not change what the buyer accepted.
+     */
+    @Test
+    void aSeckillOrderKeepsTheFrozenSnapshot() {
+        long allocation = seedAllocation(5, 6310L);
+        SeckillReservationCommand command = command(allocation, "S20261206319000000001", 2);
+
+        long orderId = consumer.createOrder(command);
+
+        long[] frozen = frozenColumns(orderId);
+        assertEquals(command.snapshot().seckillPriceCents(), frozen[0], "seckill price");
+        assertEquals(command.snapshot().ordinaryPriceCents(), frozen[1], "ordinary price");
+        assertEquals(command.snapshot().promotionVersion(), frozen[2], "promotion version");
+        assertEquals(command.snapshot().acceptedAtMillis(), frozen[3], "accepted at");
+    }
+
+    /**
      * Stocks the SKU and allocates through the ledger, which is what actually
      * moves stock into the seckill bucket and creates the allocation row.
      */
@@ -231,6 +280,37 @@ class SeckillPersistenceTest {
                 "alloc-" + skuSuffix);
         store.setActivity(allocation, ACTIVITY);
         return allocation;
+    }
+
+    /** How many reservation rows exist for one reservation id (0 or 1). */
+    private static long orderCount(String reservationId) {
+        try (Connection connection = DriverManager.getConnection(
+                MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+                Statement statement = connection.createStatement();
+                java.sql.ResultSet rs = statement.executeQuery(
+                        "SELECT COUNT(*) FROM seckill_reservation WHERE reservation_id = '"
+                                + reservationId + "'")) {
+            rs.next();
+            return rs.getLong(1);
+        } catch (SQLException failed) {
+            throw new IllegalStateException(failed);
+        }
+    }
+
+    /** The snapshot columns of one reservation: seckill, ordinary, version, accepted. */
+    private static long[] frozenColumns(long orderId) {
+        try (Connection connection = DriverManager.getConnection(
+                MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+                Statement statement = connection.createStatement();
+                java.sql.ResultSet rs = statement.executeQuery(
+                        "SELECT seckill_price_cent, ordinary_price_cent, promotion_version,"
+                                + " accepted_at_ms FROM seckill_reservation WHERE order_id = "
+                                + orderId)) {
+            rs.next();
+            return new long[] {rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4)};
+        } catch (SQLException failed) {
+            throw new IllegalStateException(failed);
+        }
     }
 
     private static void apply(String resource) throws IOException, SQLException {

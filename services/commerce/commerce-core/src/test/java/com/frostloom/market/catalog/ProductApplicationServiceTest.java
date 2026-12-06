@@ -29,7 +29,9 @@ class ProductApplicationServiceTest {
 
     private static final long SHOP = 7L;
     private static final ProductDraftCommand DRAFT =
-            new ProductDraftCommand("保温杯", "500ml", false, null);
+            new ProductDraftCommand("保温杯", "500ml", false, null, EntitlementKind.NONE);
+    private static final ProductDraftCommand AI_CREDIT =
+            new ProductDraftCommand("AI 充值", "100 元", true, "plan-topup-100", EntitlementKind.CREDIT);
 
     /**
      * Fails if drafting stops checking shop membership: a subject who is not a
@@ -54,13 +56,50 @@ class ProductApplicationServiceTest {
         catalog.grantMembership("owner-1", SHOP);
 
         ProductDraftCommand aiWithoutPlan =
-                new ProductDraftCommand("AI 月卡", "30 天", true, null);
+                new ProductDraftCommand("AI 月卡", "30 天", true, null, EntitlementKind.CREDIT);
         assertThrows(IllegalArgumentException.class,
                 () -> service.createDraft("owner-1", SHOP, aiWithoutPlan));
 
         ProductDraftCommand aiWithPlan =
-                new ProductDraftCommand("AI 月卡", "30 天", true, "plan-standard-monthly");
+                new ProductDraftCommand("AI 月卡", "30 天", true, "plan-standard-monthly",
+                        EntitlementKind.SUBSCRIPTION);
         assertTrue(service.createDraft("owner-1", SHOP, aiWithPlan) > 0);
+    }
+
+    /**
+     * Fails if a subscription product is accepted with no plan. A monthly
+     * subscription is activated against a Billing plan; without it there is
+     * nothing to activate and the buyer would receive nothing.
+     */
+    @Test
+    void subscriptionProductRequiresAnEntitlementPlan() {
+        catalog.grantMembership("owner-1", SHOP);
+
+        ProductDraftCommand subscriptionWithoutPlan =
+                new ProductDraftCommand("AI 月卡", "30 天", true, null, EntitlementKind.SUBSCRIPTION);
+        assertThrows(IllegalArgumentException.class,
+                () -> service.createDraft("owner-1", SHOP, subscriptionWithoutPlan));
+    }
+
+    /**
+     * Fails if the catalog forgets which kind of entitlement a product grants.
+     * Trade reads the offer snapshot to split fulfilment groups; without the
+     * kind a monthly card is indistinguishable from a one-off credit and is
+     * fulfilled as one.
+     */
+    @Test
+    void theSellableOfferCarriesTheEntitlementKind() {
+        catalog.grantMembership("owner-1", SHOP);
+        long id = service.createDraft("owner-1", SHOP,
+                new ProductDraftCommand("AI 月卡", "30 天", true, "7", EntitlementKind.SUBSCRIPTION));
+        service.submit(id, 1L);
+        service.review(id, ReviewDecision.APPROVE, "operator-1", 2L);
+        catalog.recordPrice(100L, 1990L);
+
+        SellableOfferSnapshot offer = catalog.sellableOffer(id, 100L).orElseThrow();
+
+        assertEquals(EntitlementKind.SUBSCRIPTION, offer.entitlementKind());
+        assertEquals("7", offer.entitlementPlanRef());
     }
 
     /**
@@ -114,7 +153,7 @@ class ProductApplicationServiceTest {
     @Test
     void onlyPublishedProductsYieldASellableOffer() {
         catalog.grantMembership("owner-1", SHOP);
-        long id = service.createDraft("owner-1", SHOP, DRAFT);
+        long id = service.createDraft("owner-1", SHOP, AI_CREDIT);
 
         assertFalse(catalog.sellableOffer(id, 100L).isPresent(),
                 "a draft must not be sellable");
@@ -148,7 +187,8 @@ class ProductApplicationServiceTest {
         public Product save(Product product) {
             Product stored = product.id() == 0
                     ? new Product(nextId++, product.shopId(), product.name(), product.spec(),
-                            product.aiProduct(), product.entitlementPlanRef(), product.status(), product.version())
+                            product.aiProduct(), product.entitlementPlanRef(), product.entitlementKind(),
+                            product.status(), product.version())
                     : product;
             products.put(stored.id(), stored);
             return stored;
@@ -179,7 +219,7 @@ class ProductApplicationServiceTest {
                 return Optional.empty();
             }
             return Optional.of(new SellableOfferSnapshot(productId, skuId, price,
-                    product.entitlementPlanRef()));
+                    product.entitlementPlanRef(), product.entitlementKind()));
         }
     }
 

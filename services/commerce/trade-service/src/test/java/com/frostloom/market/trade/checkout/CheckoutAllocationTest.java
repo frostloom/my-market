@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.frostloom.market.catalog.EntitlementKind;
 import com.frostloom.market.catalog.SellableOfferSnapshot;
 import com.frostloom.market.trade.inventory.InsufficientStockException;
 import com.frostloom.market.trade.order.Checkout;
@@ -41,8 +42,9 @@ class CheckoutAllocationTest {
     private final InMemoryCheckouts checkouts = new InMemoryCheckouts();
     private final RecordingInventory inventory = new RecordingInventory();
     private final RecordingOutbox outbox = new RecordingOutbox();
+    private final InMemoryWorkspaces workspaces = new InMemoryWorkspaces();
     private final CheckoutService service = new CheckoutService(
-            carts, offers, checkouts, inventory, outbox, CLOCK);
+            carts, offers, checkouts, inventory, outbox, CLOCK, workspaces);
 
     private static final ShippingSelection SHIPPING = new ShippingSelection("flat", 800L);
 
@@ -192,6 +194,7 @@ class CheckoutAllocationTest {
     @Test
     void physicalAndAiLinesLandInSeparateFulfillmentGroups() {
         String subject = "subject-1";
+        workspaces.put(subject, "ws-42");
         long cart = carts.add(subject, SHOP_A, 101L, 1L, 1L, "c1");
         carts.add(subject, SHOP_A, 301L, 4L, 1L, "c2");
         offers.offer(101L, 1L, 1990L, null);
@@ -214,6 +217,116 @@ class CheckoutAllocationTest {
     }
 
     /**
+     * Fails if a paid AI order cannot be scheduled because nothing wrote the
+     * beneficiary. This is the checkout half of the finding: the line the
+     * checkout writes must carry the tenant the scheduler needs, or every paid
+     * AI order fails after the buyer paid.
+     */
+    @Test
+    void theSchedulerAcceptsEveryLineTheCheckoutWrites() {
+        String subject = "subject-1";
+        workspaces.put(subject, "ws-42");
+        long cart = carts.add(subject, SHOP_A, 301L, 4L, 1L, "c1");
+        offers.subscriptionOffer(401L, 5L, 3000L, "7");
+        carts.add(subject, SHOP_A, 401L, 5L, 1L, "c2");
+        offers.offer(301L, 4L, 8000L, "plan-standard-monthly");
+        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+
+        Checkout checkout = service.confirm(subject, preview.previewId(), preview.hash(), "confirm-1");
+
+        for (OrderLine line : checkout.lines()) {
+            if ("AI_CREDIT".equals(kindOf(checkout, line)) || "SUBSCRIPTION".equals(kindOf(checkout, line))) {
+                assertTrue(line.beneficiaryWorkspaceId() > 0,
+                        "line " + line.lineId() + " is an entitlement and needs a tenant");
+            }
+        }
+    }
+
+    private static String kindOf(Checkout checkout, OrderLine line) {
+        return checkout.fulfillmentGroups().stream()
+                .filter(g -> g.lineIds().contains(line.lineId()))
+                .map(g -> g.kind()).findFirst().orElse(null);
+    }
+
+    /**
+     * Fails if an AI line's beneficiary workspace is never recorded. Trade
+     * cannot schedule a grant without a target tenant, and nothing else in the
+     * tree writes the column, so every paid AI order would fail at
+     * fulfilment — after the buyer paid.
+     */
+    @Test
+    void anAiLineCarriesTheBuyersBeneficiaryWorkspace() {
+        String subject = "subject-1";
+        workspaces.put(subject, "ws-42");
+        long cart = carts.add(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        carts.add(subject, SHOP_A, 301L, 4L, 1L, "c2");
+        offers.offer(101L, 1L, 1990L, null);
+        offers.offer(301L, 4L, 8000L, "plan-standard-monthly");
+        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+
+        Checkout checkout = service.confirm(subject, preview.previewId(), preview.hash(), "confirm-1");
+
+        OrderLine aiLine = checkout.lines().stream()
+                .filter(l -> "plan-standard-monthly".equals(l.entitlementPlanRef()))
+                .findFirst().orElseThrow();
+        OrderLine physicalLine = checkout.lines().stream()
+                .filter(l -> l.entitlementPlanRef() == null).findFirst().orElseThrow();
+        assertEquals(42L, aiLine.beneficiaryWorkspaceId(),
+                "the AI line is granted to the buyer's workspace");
+        assertEquals(0L, physicalLine.beneficiaryWorkspaceId(),
+                "a physical line has no tenant");
+    }
+
+    /**
+     * Fails if an AI checkout can be taken with no beneficiary workspace. The
+     * grant would have no target, and guessing one credits the wrong tenant.
+     * The refusal happens before any stock is reserved or order written.
+     */
+    @Test
+    void anAiCheckoutWithNoWorkspaceIsRefused() {
+        String subject = "subject-1";
+        long cart = carts.add(subject, SHOP_A, 301L, 4L, 1L, "c1");
+        offers.offer(301L, 4L, 8000L, "plan-standard-monthly");
+
+        assertThrows(ForbiddenException.class,
+                () -> service.preview(subject, cart, carts.versionFor(subject), SHIPPING));
+        assertEquals(0, checkouts.count(), "a refused preview writes no checkout");
+        assertEquals(0, inventory.reservations.size(), "and reserves no stock");
+    }
+
+    /**
+     * Fails if a subscription product is grouped as an AI credit. A monthly
+     * card is activated against its plan, not credited as a one-off balance;
+     * grouping it with credits makes fulfilment hand the buyer one grant
+     * instead of a subscription.
+     */
+    @Test
+    void aSubscriptionLineLandsInItsOwnFulfillmentGroup() {
+        String subject = "subject-1";
+        workspaces.put(subject, "ws-42");
+        long cart = carts.add(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        carts.add(subject, SHOP_A, 401L, 5L, 1L, "c2");
+        offers.offer(101L, 1L, 1990L, null);
+        offers.subscriptionOffer(401L, 5L, 3000L, "7");
+        CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
+
+        Checkout checkout = service.confirm(subject, preview.previewId(), preview.hash(), "confirm-1");
+
+        long subscriptionLine = checkout.lines().stream()
+                .filter(l -> "7".equals(l.entitlementPlanRef()))
+                .findFirst().orElseThrow().lineId();
+        assertTrue(checkout.fulfillmentGroups().stream().anyMatch(g -> g.kind().equals("SUBSCRIPTION")
+                        && g.lineIds().equals(java.util.List.of(subscriptionLine))),
+                "the subscription line needs a SUBSCRIPTION group: "
+                        + checkout.fulfillmentGroups());
+        assertTrue(checkout.fulfillmentGroups().stream()
+                        .filter(g -> g.kind().equals("AI_CREDIT"))
+                        .flatMap(g -> g.lineIds().stream())
+                        .noneMatch(id -> id == subscriptionLine),
+                "a subscription must not be fulfilled as a credit");
+    }
+
+    /**
      * Fails if a preview never expires. A preview is a price the buyer saw; an
      * hour later the shop may have changed it, so confirm must re-check.
      */
@@ -225,7 +338,7 @@ class CheckoutAllocationTest {
         CheckoutPreview preview = service.preview(subject, cart, carts.versionFor(subject), SHIPPING);
 
         CheckoutService later = new CheckoutService(carts, offers, checkouts, inventory, outbox,
-                Clock.fixed(CLOCK.instant().plusSeconds(3600), ZoneOffset.UTC));
+                Clock.fixed(CLOCK.instant().plusSeconds(3600), ZoneOffset.UTC), workspaces);
 
         assertThrows(PreviewStaleException.class,
                 () -> later.confirm(subject, preview.previewId(), preview.hash(), "confirm-1"));
@@ -283,7 +396,13 @@ class CheckoutAllocationTest {
         private final Map<Long, SellableOfferSnapshot> bySku = new HashMap<>();
 
         void offer(long productId, long skuId, long priceCents, String entitlementPlanRef) {
-            bySku.put(skuId, new SellableOfferSnapshot(productId, skuId, priceCents, entitlementPlanRef));
+            bySku.put(skuId, new SellableOfferSnapshot(productId, skuId, priceCents, entitlementPlanRef,
+                    entitlementPlanRef == null ? EntitlementKind.NONE : EntitlementKind.CREDIT));
+        }
+
+        void subscriptionOffer(long productId, long skuId, long priceCents, String planRef) {
+            bySku.put(skuId, new SellableOfferSnapshot(productId, skuId, priceCents, planRef,
+                    EntitlementKind.SUBSCRIPTION));
         }
 
         @Override
@@ -349,6 +468,28 @@ class CheckoutAllocationTest {
         @Override
         public void release(long reservationId) {
             reservations.remove(reservationId);
+        }
+    }
+
+    /** The buyer's personal workspace, as the AI tenant a grant targets. */
+    static final class InMemoryWorkspaces implements BeneficiaryWorkspacePort {
+        private final Map<String, String> bySubject = new HashMap<>();
+
+        void put(String subjectId, String workspaceId) {
+            bySubject.put(subjectId, workspaceId);
+        }
+
+        @Override
+        public java.util.OptionalLong workspaceFor(String subjectId) {
+            String workspace = bySubject.get(subjectId);
+            if (workspace == null || !workspace.startsWith("ws-")) {
+                return java.util.OptionalLong.empty();
+            }
+            try {
+                return java.util.OptionalLong.of(Long.parseLong(workspace.substring(3)));
+            } catch (NumberFormatException notNumeric) {
+                return java.util.OptionalLong.empty();
+            }
         }
     }
 

@@ -91,9 +91,32 @@ class ReviewPersistenceTest {
         };
         reviewService = new ReviewEntitlementService(reviews, purchases,
                 new ShopMembershipService(memberships), governance);
-        chat = new DurableMessageService(messaging, messaging, message -> { },
+        chat = new DurableMessageService(messaging, messaging,
+                (message, participants) -> { },
                 (conversationId, ref) -> ref.startsWith("att:" + conversationId + ":"),
-                shopId -> List.of(OWNER), messaging, governance);
+                shopId -> List.of(OWNER), messaging, governance,
+                new com.frostloom.market.messaging.ConversationContextPort() {
+                    @Override
+                    public Optional<com.frostloom.market.messaging.ConversationContextPort.OrderContext>
+                            order(long orderId) {
+                        // Every order the messaging tests name is the buyer's
+                        // own at this shop; the context port's rules are
+                        // pinned in ReviewEntitlementTest.
+                        return Optional.of(new com.frostloom.market.messaging
+                                .ConversationContextPort.OrderContext(BUYER, SHOP));
+                    }
+
+                    @Override
+                    public Optional<Long> shopOfProduct(long productId) {
+                        return Optional.empty();
+                    }
+
+                    @Override
+                    public Optional<com.frostloom.market.messaging.ConversationContextPort.OrderContext>
+                            afterSale(long afterSaleId) {
+                        return Optional.empty();
+                    }
+                });
         reports = new ReportService(governance, (type, id, version) -> "evidence:" + type + ":" + id
                 + ":v" + version, memberships, governance);
     }

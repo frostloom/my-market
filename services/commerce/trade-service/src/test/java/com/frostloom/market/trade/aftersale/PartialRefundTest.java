@@ -53,13 +53,13 @@ class PartialRefundTest {
     @Test
     void partialRefundNeverExceedsLineQuantity() {
         aPaidLineOfThreeUnits();
-        long first = service.requestAfterSale(BUYER, LINE, 3, "damaged");
+        long first = service.requestAfterSale(BUYER, LINE, 3, "damaged", "cmd-1");
         service.merchantDecision(SHOP_ACTOR, first, AfterSaleDecision.APPROVE, 0L);
         service.executeRefund(first, 1L);
 
         assertEquals(3, requests.refundedQuantity(LINE), "three units are refunded");
         assertThrows(IllegalStateException.class,
-                () -> service.requestAfterSale(BUYER, LINE, 1, "damaged"));
+                () -> service.requestAfterSale(BUYER, LINE, 1, "damaged", "cmd-2"));
     }
 
     /**
@@ -69,13 +69,13 @@ class PartialRefundTest {
     @Test
     void aSecondRequestSpendsOnlyTheRemainingBudget() {
         aPaidLineOfThreeUnits();
-        long first = service.requestAfterSale(BUYER, LINE, 2, "damaged");
-        long second = service.requestAfterSale(BUYER, LINE, 1, "damaged");
+        long first = service.requestAfterSale(BUYER, LINE, 2, "damaged", "cmd-3");
+        long second = service.requestAfterSale(BUYER, LINE, 1, "damaged", "cmd-4");
 
         assertEquals(2, requests.requestQuantity(first), "the first request reserves two");
         assertEquals(1, requests.requestQuantity(second), "the second reserves the remainder");
         assertThrows(IllegalStateException.class,
-                () -> service.requestAfterSale(BUYER, LINE, 1, "damaged"));
+                () -> service.requestAfterSale(BUYER, LINE, 1, "damaged", "cmd-5"));
     }
 
     /**
@@ -86,10 +86,10 @@ class PartialRefundTest {
     @Test
     void aPendingRequestOccupiesItsUnits() {
         aPaidLineOfThreeUnits();
-        service.requestAfterSale(BUYER, LINE, 3, "damaged");
+        service.requestAfterSale(BUYER, LINE, 3, "damaged", "cmd-6");
 
         assertThrows(IllegalStateException.class,
-                () -> service.requestAfterSale(BUYER, LINE, 1, "damaged"),
+                () -> service.requestAfterSale(BUYER, LINE, 1, "damaged", "cmd-7"),
                 "a pending request has already spent the budget");
     }
 
@@ -103,7 +103,7 @@ class PartialRefundTest {
         aPaidLineOfThreeUnits();
 
         assertThrows(IllegalStateException.class,
-                () -> service.requestAfterSale("subject-2", LINE, 1, "damaged"));
+                () -> service.requestAfterSale("subject-2", LINE, 1, "damaged", "cmd-8"));
         assertEquals(0, requests.count(), "a refused request creates nothing");
     }
 
@@ -116,7 +116,7 @@ class PartialRefundTest {
         lines.add(LINE, BUYER, 9L, 3L, 300L, "PENDING_PAYMENT");
 
         assertThrows(IllegalStateException.class,
-                () -> service.requestAfterSale(BUYER, LINE, 1, "damaged"));
+                () -> service.requestAfterSale(BUYER, LINE, 1, "damaged", "cmd-9"));
     }
 
     /**
@@ -129,9 +129,9 @@ class PartialRefundTest {
         aPaidLineOfThreeUnits();
 
         assertThrows(IllegalArgumentException.class,
-                () -> service.requestAfterSale(BUYER, LINE, 0, "damaged"));
+                () -> service.requestAfterSale(BUYER, LINE, 0, "damaged", "cmd-10"));
         assertThrows(IllegalArgumentException.class,
-                () -> service.requestAfterSale(BUYER, LINE, 4, "damaged"));
+                () -> service.requestAfterSale(BUYER, LINE, 4, "damaged", "cmd-11"));
     }
 
     /**
@@ -142,7 +142,7 @@ class PartialRefundTest {
     @Test
     void approvalRequiresTheShopActorAndTheExpectedVersion() {
         aPaidLineOfThreeUnits();
-        long requestId = service.requestAfterSale(BUYER, LINE, 1, "damaged");
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "damaged", "cmd-12");
 
         assertThrows(IllegalStateException.class,
                 () -> service.merchantDecision("shop:10:operator", requestId, AfterSaleDecision.APPROVE, 0L),
@@ -163,7 +163,7 @@ class PartialRefundTest {
     @Test
     void aDecisionAtAStaleVersionIsRefused() {
         aPaidLineOfThreeUnits();
-        long requestId = service.requestAfterSale(BUYER, LINE, 1, "damaged");
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "damaged", "cmd-13");
 
         assertThrows(IllegalStateException.class,
                 () -> service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 7L),
@@ -177,10 +177,10 @@ class PartialRefundTest {
     @Test
     void aRejectedRequestReleasesItsBudget() {
         aPaidLineOfThreeUnits();
-        long rejected = service.requestAfterSale(BUYER, LINE, 3, "damaged");
+        long rejected = service.requestAfterSale(BUYER, LINE, 3, "damaged", "cmd-14");
         service.merchantDecision(SHOP_ACTOR, rejected, AfterSaleDecision.REJECT, 0L);
 
-        long accepted = service.requestAfterSale(BUYER, LINE, 3, "damaged");
+        long accepted = service.requestAfterSale(BUYER, LINE, 3, "damaged", "cmd-15");
         assertEquals(3, requests.requestQuantity(accepted), "the released budget is spendable again");
     }
 
@@ -192,10 +192,10 @@ class PartialRefundTest {
     @Test
     void splitRefundsSumToTheLinePaidAmount() {
         lines.add(LINE, BUYER, 9L, 3L, 1000L, "PAID");
-        long first = service.requestAfterSale(BUYER, LINE, 1, "damaged");
+        long first = service.requestAfterSale(BUYER, LINE, 1, "damaged", "cmd-16");
         service.merchantDecision(SHOP_ACTOR, first, AfterSaleDecision.APPROVE, 0L);
         service.executeRefund(first, 1L);
-        long second = service.requestAfterSale(BUYER, LINE, 2, "damaged");
+        long second = service.requestAfterSale(BUYER, LINE, 2, "damaged", "cmd-17");
         service.merchantDecision(SHOP_ACTOR, second, AfterSaleDecision.APPROVE, 0L);
         service.executeRefund(second, 1L);
 
@@ -211,7 +211,7 @@ class PartialRefundTest {
     @Test
     void aRefundCannotExecuteBeforeApproval() {
         aPaidLineOfThreeUnits();
-        long requestId = service.requestAfterSale(BUYER, LINE, 1, "damaged");
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "damaged", "cmd-18");
 
         assertThrows(IllegalStateException.class, () -> service.executeRefund(requestId, 1L));
         assertEquals(0, channel.calls, "an unapproved refund must not reach the channel");
@@ -224,7 +224,7 @@ class PartialRefundTest {
     @Test
     void aSucceededRefundIsNotExecutedAgain() {
         aPaidLineOfThreeUnits();
-        long requestId = service.requestAfterSale(BUYER, LINE, 1, "damaged");
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "damaged", "cmd-19");
         service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 0L);
         long generation = requests.requestGeneration(requestId);
         service.executeRefund(requestId, generation);
@@ -241,7 +241,7 @@ class PartialRefundTest {
     @Test
     void aStaleExecutionGenerationCannotAct() {
         aPaidLineOfThreeUnits();
-        long requestId = service.requestAfterSale(BUYER, LINE, 1, "damaged");
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "damaged", "cmd-20");
         service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 0L);
 
         assertThrows(IllegalStateException.class, () -> service.executeRefund(requestId, 0L),
@@ -257,7 +257,7 @@ class PartialRefundTest {
     @Test
     void anUnknownChannelOutcomeIsRetriedWithTheSameRef() {
         aPaidLineOfThreeUnits();
-        long requestId = service.requestAfterSale(BUYER, LINE, 1, "damaged");
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "damaged", "cmd-21");
         service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 0L);
         channel.commitThenLoseTheResponse = true;
 
@@ -277,7 +277,7 @@ class PartialRefundTest {
     @Test
     void aDefiniteChannelRefusalKeepsTheBudgetAndReports() {
         aPaidLineOfThreeUnits();
-        long requestId = service.requestAfterSale(BUYER, LINE, 1, "damaged");
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "damaged", "cmd-22");
         service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 0L);
         channel.refuseNext = true;
 
@@ -294,15 +294,15 @@ class PartialRefundTest {
     @Test
     void anAiLineReversesTheGrantBeforeSucceeding() {
         lines.add(LINE, BUYER, 9L, 1L, 5000L, "PAID", "AI_CREDIT", 42L);
-        long requestId = service.requestAfterSale(BUYER, LINE, 1, "not wanted");
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "not wanted", "cmd-23");
         service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 0L);
         billing.balance = 5000L;
 
         service.executeRefund(requestId, 1L);
 
         assertEquals(1, billing.reverseCalls, "the AI grant is reversed once");
-        assertEquals("mall-refund:7:1", billing.lastRefundRef,
-                "the reversal uses the stable refund reference");
+        assertEquals("mall-refund:" + requestId, billing.lastRefundRef,
+                "the reversal uses the request's own stable reference");
         assertEquals("SUCCEEDED", requests.status(requestId));
     }
 
@@ -314,7 +314,7 @@ class PartialRefundTest {
     @Test
     void aPartialAiReversalStillCompletes() {
         lines.add(LINE, BUYER, 9L, 1L, 5000L, "PAID", "AI_CREDIT", 42L);
-        long requestId = service.requestAfterSale(BUYER, LINE, 1, "not wanted");
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "not wanted", "cmd-24");
         service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 0L);
         billing.balance = 1200L;
 
@@ -333,12 +333,83 @@ class PartialRefundTest {
     @Test
     void aBillingRefusalStopsBeforeTheChannel() {
         lines.add(LINE, BUYER, 9L, 1L, 5000L, "PAID", "AI_CREDIT", 42L);
-        long requestId = service.requestAfterSale(BUYER, LINE, 1, "not wanted");
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "not wanted", "cmd-25");
         service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 0L);
         billing.refuseNext = true;
 
         assertThrows(BillingRefusalException.class, () -> service.executeRefund(requestId, 1L));
         assertEquals(0, channel.calls, "no cash moves when the credit cannot be reversed");
+    }
+
+    /**
+     * Fails if two distinct refunds of the same size on one line share a refund
+     * reference. The reference is the channel's idempotency key, so a collision
+     * makes the second refund a silent no-op: the channel returns the first
+     * refund, Billing reverses nothing, yet the request is marked SUCCEEDED and
+     * the unit is consumed. The buyer is under-refunded and the ledger says
+     * otherwise.
+     */
+    @Test
+    void twoRefundsOfTheSameSizeGetDistinctRefs() {
+        aPaidLineOfThreeUnits();
+        long first = service.requestAfterSale(BUYER, LINE, 1, "damaged", "cmd-26");
+        long second = service.requestAfterSale(BUYER, LINE, 1, "broken", "cmd-27");
+        service.merchantDecision(SHOP_ACTOR, first, AfterSaleDecision.APPROVE, 0L);
+        service.merchantDecision(SHOP_ACTOR, second, AfterSaleDecision.APPROVE, 0L);
+
+        service.executeRefund(first, 1L);
+        service.executeRefund(second, 1L);
+
+        assertTrue(first != second, "the two commands are distinct requests");
+        assertEquals(2, channel.refunds.size(),
+                "each request gets its own channel refund, keyed by its own reference");
+        assertEquals(200L, requests.refundedCents(LINE), "both units are paid back");
+    }
+
+    /**
+     * Fails if a retried buyer command that already succeeded is returned as a
+     * replay instead of being treated as a new request.
+     *
+     * <p>A buyer refunding a second unit with the same reason and quantity is
+     * asking for a second refund, not repeating the first. Keying the replay on
+     * {@code (subject, line, reason, quantity)} conflated the two: the buyer got
+     * the old request id back with no refund and no error.
+     */
+    @Test
+    void aSecondRefundOfTheSameSizeWithTheSameReasonIsANewRequest() {
+        aPaidLineOfThreeUnits();
+        long first = service.requestAfterSale(BUYER, LINE, 1, "damaged", "cmd-28");
+        service.merchantDecision(SHOP_ACTOR, first, AfterSaleDecision.APPROVE, 0L);
+        service.executeRefund(first, 1L);
+
+        long second = service.requestAfterSale(BUYER, LINE, 1, "damaged", "cmd-29");
+        service.merchantDecision(SHOP_ACTOR, second, AfterSaleDecision.APPROVE, 0L);
+        service.executeRefund(second, 1L);
+
+        assertTrue(first != second, "a second unit is a second request");
+        assertEquals(200L, requests.refundedCents(LINE), "both units are refunded");
+    }
+
+    /**
+     * Fails if the refund offset counts only settled units. Two requests created
+     * before either settles must each claim different units; counting only
+     * succeeded units makes both claim unit 0, and the two partials sum to more
+     * than the line's paid amount.
+     */
+    @Test
+    void pendingRequestsClaimDifferentUnits() {
+        // 1000 fen over three units: units are 334, 333, 333.
+        lines.add(LINE, BUYER, 9L, 3L, 1000L, "PAID");
+        long first = service.requestAfterSale(BUYER, LINE, 1, "damaged", "cmd-30");
+        long second = service.requestAfterSale(BUYER, LINE, 2, "damaged", "cmd-31");
+        service.merchantDecision(SHOP_ACTOR, first, AfterSaleDecision.APPROVE, 0L);
+        service.merchantDecision(SHOP_ACTOR, second, AfterSaleDecision.APPROVE, 0L);
+
+        service.executeRefund(first, 1L);
+        service.executeRefund(second, 1L);
+
+        assertEquals(1000L, requests.refundedCents(LINE),
+                "the two partial refunds sum to exactly the line's paid amount, not more");
     }
 
     // ---- fakes ----
@@ -364,14 +435,22 @@ class PartialRefundTest {
     static final class InMemoryAfterSales implements AfterSaleRepository {
         private final Map<Long, Request> rows = new HashMap<>();
         private final Map<Long, Integer> refundedByLine = new HashMap<>();
+        private final Map<String, Long> keys = new HashMap<>();
         private long next = 1;
 
         @Override
         public long reserveAndCreate(long lineId, String subjectId, long shopId, int quantity,
-                String reason, long refundCents) {
+                String reason, String commandKey, int unitOffset, long refundCents) {
+            // A retried command returns the original; the command key, not the
+            // reason and quantity, is what identifies it.
+            Long replay = keys.get(subjectId + "\u0000" + commandKey);
+            if (replay != null) {
+                return replay;
+            }
             Request request = new Request(next++, lineId, subjectId, shopId, quantity, reason,
                     refundCents, "REQUESTED", 0L, 0, 1L);
             rows.put(request.requestId(), request);
+            keys.put(subjectId + "\u0000" + commandKey, request.requestId());
             return request.requestId();
         }
 

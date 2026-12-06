@@ -8,6 +8,7 @@ public record Product(
         String spec,
         boolean aiProduct,
         String entitlementPlanRef,
+        EntitlementKind entitlementKind,
         ProductStatus status,
         long version) {
 }

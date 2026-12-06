@@ -86,12 +86,19 @@ public final class ReportService {
     }
 
     /**
-     * Appeals a decided report. The reporter's own appeal is the normal case;
-     * a decided case is the precondition.
+     * Appeals a decided report.
+     *
+     * <p>Only the reporter may appeal: an appeal is their own challenge to the
+     * decision. A stranger filing it would move someone else's case, block its
+     * closure and put their name in the audit trail. A decided case is the
+     * precondition.
      */
     public void appeal(long reportId, String subjectId, String reason) {
         requireSubject(subjectId);
         Report report = requireReport(reportId);
+        if (!report.reporterSubjectId().equals(subjectId)) {
+            throw new ForbiddenException(subjectId + " did not file report " + reportId);
+        }
         if (!Report.ACTIONED.equals(report.status()) && !Report.REJECTED.equals(report.status())) {
             throw new IllegalStateException("report " + reportId + " is " + report.status()
                     + " and has no decision to appeal");

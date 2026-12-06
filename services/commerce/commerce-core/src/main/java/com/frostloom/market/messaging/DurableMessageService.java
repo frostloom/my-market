@@ -41,10 +41,11 @@ public final class DurableMessageService {
     private final ShopContactDirectory contacts;
     private final ReadCursorRepository cursors;
     private final AuditTrail audit;
+    private final ConversationContextPort contexts;
 
     public DurableMessageService(ConversationRepository conversations, MessageRepository messages,
             RealtimeDelivery delivery, AttachmentScope attachments, ShopContactDirectory contacts,
-            ReadCursorRepository cursors, AuditTrail audit) {
+            ReadCursorRepository cursors, AuditTrail audit, ConversationContextPort contexts) {
         this.conversations = conversations;
         this.messages = messages;
         this.delivery = delivery;
@@ -52,6 +53,7 @@ public final class DurableMessageService {
         this.contacts = contacts;
         this.cursors = cursors;
         this.audit = audit;
+        this.contexts = contexts;
     }
 
     /**
@@ -60,6 +62,13 @@ public final class DurableMessageService {
      * <p>The initiator is the verified subject; the shop's contacts are not
      * consulted yet — the draft is not an open channel. A retried create
      * returns the original draft.
+     *
+     * <p>The context is validated before the draft exists. An order
+     * conversation must be about the initiator's own order at the order's own
+     * shop; a product conversation's shop is derived from the product. A
+     * conversation that names someone else's order would let its participants
+     * snapshot a stranger into a private thread about a purchase they never
+     * made.
      */
     public long createDraft(String subjectId, String contextKind, long contextRef, long shopId,
             String idemKey) {
@@ -67,6 +76,7 @@ public final class DurableMessageService {
         if (shopId <= 0) {
             throw new IllegalArgumentException("shopId must be positive");
         }
+        requireContext(subjectId, contextKind, contextRef, shopId);
         return conversations.findDraftKey(subjectId, contextKind, contextRef, idemKey)
                 .orElseGet(() -> conversations.insert(new Conversation(0L, subjectId,
                         contextKind, contextRef, shopId, Conversation.DRAFT, List.of(subjectId),
@@ -133,7 +143,9 @@ public final class DurableMessageService {
         DurableMessage stored = messages.append(conversationId, senderSubjectId, clientMessageId,
                 body, attachmentRefs);
         try {
-            delivery.deliver(stored);
+            // Push only to the conversation's participants: a socket that is
+            // merely connected is not an audience.
+            delivery.deliver(stored, conversation.participants());
         } catch (RuntimeException socketDown) {
             // The store is the authority; the recipient reads the same message
             // from history. Delivery is retried by the socket layer, not here.
@@ -217,6 +229,47 @@ public final class DurableMessageService {
                     + conversationId);
         }
         return conversation;
+    }
+
+    private void requireContext(String subjectId, String contextKind, long contextRef, long shopId) {
+        switch (contextKind) {
+            case "ORDER" -> {
+                ConversationContextPort.OrderContext order = contexts.order(contextRef)
+                        .orElseThrow(() -> new IllegalArgumentException(
+                                "no order " + contextRef));
+                if (order.shopId() != shopId) {
+                    throw new IllegalArgumentException("order " + contextRef + " belongs to shop "
+                            + order.shopId() + ", not " + shopId);
+                }
+                if (!order.buyerSubjectId().equals(subjectId)) {
+                    throw new ForbiddenException(subjectId + " did not buy order " + contextRef);
+                }
+            }
+            case "PRODUCT" -> {
+                long owner = contexts.shopOfProduct(contextRef)
+                        .orElseThrow(() -> new IllegalArgumentException(
+                                "no product " + contextRef));
+                if (owner != shopId) {
+                    throw new IllegalArgumentException("product " + contextRef + " is sold by shop "
+                            + owner + ", not " + shopId);
+                }
+            }
+            case "AFTER_SALE" -> {
+                ConversationContextPort.OrderContext afterSale = contexts.afterSale(contextRef)
+                        .orElseThrow(() -> new IllegalArgumentException(
+                                "no after-sale case " + contextRef));
+                if (afterSale.shopId() != shopId) {
+                    throw new IllegalArgumentException("after-sale case " + contextRef
+                            + " belongs to shop " + afterSale.shopId() + ", not " + shopId);
+                }
+                if (!afterSale.buyerSubjectId().equals(subjectId)) {
+                    throw new ForbiddenException(subjectId + " did not file after-sale case "
+                            + contextRef);
+                }
+            }
+            default -> throw new IllegalArgumentException(
+                    "unknown conversation context kind: " + contextKind);
+        }
     }
 
     private Conversation requireConversation(long conversationId) {

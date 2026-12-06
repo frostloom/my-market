@@ -83,13 +83,13 @@ public final class JdbcAfterSaleStore implements AfterSaleRepository, PaidLinePo
      */
     @Override
     public long reserveAndCreate(long lineId, String subjectId, long shopId, int quantity,
-            String reason, long refundCents) {
+            String reason, String commandKey, int unitOffset, long refundCents) {
         return transaction.execute(status -> {
             // A retried buyer command is checked first: reserving before the
             // duplicate-key check would take the units and then roll back,
             // which is fine in one transaction but refuses the replay whenever
             // the first reservation already spent the line.
-            Optional<Long> replay = findReplay(subjectId, lineId, reason, quantity);
+            Optional<Long> replay = findReplay(subjectId, commandKey);
             if (replay.isPresent()) {
                 return replay.get();
             }
@@ -103,28 +103,32 @@ public final class JdbcAfterSaleStore implements AfterSaleRepository, PaidLinePo
             }
             try {
                 jdbc.update("INSERT INTO after_sale_request"
-                                + " (line_id, subject_id, shop_id, quantity, reason, refund_cents,"
-                                + " status, version, generation, reversed_cents)"
-                                + " VALUES (?, ?, ?, ?, ?, ?, 'REQUESTED', 0, 1, 0)",
-                        lineId, subjectId, shopId, quantity, reason, refundCents);
+                                + " (line_id, subject_id, shop_id, quantity, reason, command_key,"
+                                + " refund_cents, status, version, generation, reversed_cents)"
+                                + " VALUES (?, ?, ?, ?, ?, ?, ?, 'REQUESTED', 0, 1, 0)",
+                        lineId, subjectId, shopId, quantity, reason, commandKey, refundCents);
             } catch (DuplicateKeyException concurrentReplay) {
                 // Another thread inserted the same command between the lookup
                 // and this insert. Its row is the request; roll ours back and
                 // return the one that exists.
                 status.setRollbackOnly();
-                return findReplay(subjectId, lineId, reason, quantity)
+                return findReplay(subjectId, commandKey)
                         .orElseThrow(() -> new IllegalStateException(
                                 "duplicate command with no visible request", concurrentReplay));
             }
-            return jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+            long requestId = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+            // The refund reference is minted from the id, once, so two
+            // same-sized refunds on one line never share a channel key.
+            jdbc.update("UPDATE after_sale_request SET request_ref = ? WHERE id = ?",
+                    "mall-refund:" + requestId, requestId);
+            return requestId;
         });
     }
 
-    private Optional<Long> findReplay(String subjectId, long lineId, String reason, int quantity) {
+    private Optional<Long> findReplay(String subjectId, String commandKey) {
         List<Long> ids = jdbc.query(
-                "SELECT id FROM after_sale_request WHERE subject_id = ? AND line_id = ?"
-                        + " AND reason = ? AND quantity = ?",
-                (rs, rowNum) -> rs.getLong("id"), subjectId, lineId, reason, quantity);
+                "SELECT id FROM after_sale_request WHERE subject_id = ? AND command_key = ?",
+                (rs, rowNum) -> rs.getLong("id"), subjectId, commandKey);
         return ids.stream().findFirst();
     }
 

@@ -124,6 +124,50 @@ class CouponPersistenceTest {
     }
 
     /**
+     * Fails if the per-subject limit is only a read-then-insert check. Two
+     * concurrent claims by one subject with different keys both pass a count
+     * that neither has yet written; the database must refuse the second.
+     */
+    @Test
+    void concurrentClaimsByOneSubjectCannotExceedTheLimit() throws Exception {
+        long roomy = store.insertTemplate("限领一张", 500L, 1, 10,
+                Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2027-01-01T00:00:00Z"), true);
+        int racers = 4;
+        ExecutorService pool = Executors.newFixedThreadPool(racers);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicInteger accepted = new AtomicInteger();
+        List<Future<?>> futures = new ArrayList<>();
+        try {
+            for (int i = 0; i < racers; i++) {
+                String key = "subject-claim-" + i;
+                futures.add(pool.submit((Callable<Void>) () -> {
+                    start.await();
+                    try {
+                        store.insert("greedy-subject", roomy, key);
+                        accepted.incrementAndGet();
+                    } catch (RuntimeException refused) {
+                        // The per-subject limit refused this one.
+                    }
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (Future<?> future : futures) {
+                future.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertEquals(1, accepted.get(), "one subject may hold one of a limit-1 template");
+        assertEquals(1, store.countForSubject("greedy-subject", roomy));
+        assertEquals(1, store.claimed(roomy), "the refused claims release their budget");
+        // The budget is still claimable by someone else; a refused claim must
+        // not have consumed it.
+        assertTrue(store.insert("another-subject", roomy, "other-claim") > 0);
+    }
+
+    /**
      * Fails if two checkouts can lock one coupon. The status condition is what
      * makes exactly one of them win.
      */

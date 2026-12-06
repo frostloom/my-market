@@ -19,6 +19,7 @@ import com.frostloom.market.merchant.ShopMembershipRepository;
 import com.frostloom.market.merchant.ShopMembershipService;
 import com.frostloom.market.messaging.AttachmentScope;
 import com.frostloom.market.messaging.Conversation;
+import com.frostloom.market.messaging.ConversationContextPort;
 import com.frostloom.market.messaging.ConversationRepository;
 import com.frostloom.market.messaging.DurableMessage;
 import com.frostloom.market.messaging.DurableMessageService;
@@ -64,6 +65,7 @@ class ReviewEntitlementTest {
 
     private static final long ORDER = 7001L;
     private static final long LINE = 70011L;
+    private static final long PRODUCT = 70021L;
     private static final long SHOP = 10L;
     private static final String BUYER = "buyer-1";
     private static final String STRANGER = "stranger-1";
@@ -330,12 +332,14 @@ class ReviewEntitlementTest {
     private final RecordingDelivery delivery = new RecordingDelivery();
     private final InMemoryAttachments attachments = new InMemoryAttachments();
     private final InMemoryContacts contacts = new InMemoryContacts();
+    private final InMemoryContexts contexts = new InMemoryContexts();
     private final InMemoryCursors cursors = new InMemoryCursors();
     private final DurableMessageService chat = new DurableMessageService(conversations, messages,
-            delivery, attachments, contacts, cursors, audit);
+            delivery, attachments, contacts, cursors, audit, contexts);
 
     private long activeConversation() {
         contacts.put(SHOP, List.of(OWNER));
+        contexts.order(ORDER, BUYER, SHOP);
         long id = chat.createDraft(BUYER, "ORDER", ORDER, SHOP, "draft-1");
         chat.open(id, BUYER, 1L);
         return id;
@@ -503,6 +507,44 @@ class ReviewEntitlementTest {
     }
 
     /**
+     * Fails if a conversation can be opened about an order the initiator never
+     * bought, or about a shop the order does not belong to. The context is what
+     * the conversation claims to be about, so it is checked against the order
+     * fact rather than trusted from the request.
+     */
+    @Test
+    void aDraftAboutAnOrderTheInitiatorDidNotBuyIsRefused() {
+        contexts.order(ORDER, BUYER, SHOP);
+
+        assertThrows(ForbiddenException.class,
+                () -> chat.createDraft(STRANGER, "ORDER", ORDER, SHOP, "draft-1"),
+                "a stranger may not open a conversation about someone else's order");
+        assertThrows(IllegalArgumentException.class,
+                () -> chat.createDraft(BUYER, "ORDER", ORDER, SHOP + 1, "draft-2"),
+                "the order does not belong to that shop");
+        assertThrows(IllegalArgumentException.class,
+                () -> chat.createDraft(BUYER, "NOT_A_KIND", ORDER, SHOP, "draft-3"),
+                "an unknown context kind is not a conversation");
+        assertThrows(IllegalArgumentException.class,
+                () -> chat.createDraft(BUYER, "ORDER", 999_999L, SHOP, "draft-4"),
+                "an order that does not exist is not a conversation");
+    }
+
+    /**
+     * Fails if a product conversation can name a shop that does not sell the
+     * product. The shop is derived from the product, not from the request.
+     */
+    @Test
+    void aDraftAboutAProductMustNameTheProductsShop() {
+        contexts.product(PRODUCT, SHOP);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> chat.createDraft(BUYER, "PRODUCT", PRODUCT, SHOP + 1, "draft-1"));
+
+        assertTrue(chat.createDraft(BUYER, "PRODUCT", PRODUCT, SHOP, "draft-2") > 0);
+    }
+
+    /**
      * Fails if an already-closed conversation can be closed again. CLOSED is
      * terminal, so a second close is not a no-op with a fresh retention clock.
      */
@@ -522,6 +564,7 @@ class ReviewEntitlementTest {
     @Test
     void openingSnapshotsTheShopsCurrentContactsNotTheDraft() {
         contacts.put(SHOP, List.of("staff-a", "staff-b"));
+        contexts.order(ORDER, BUYER, SHOP);
         long conversationId = chat.createDraft(BUYER, "ORDER", ORDER, SHOP, "draft-1");
         contacts.put(SHOP, List.of("staff-b"));
 
@@ -614,7 +657,7 @@ class ReviewEntitlementTest {
         governance.action(reportId, new Actor(OPERATOR, true), "隐藏评论");
         assertEquals("actioned", reports.find(reportId).orElseThrow().status());
 
-        governance.appeal(reportId, BUYER, "我没有辱骂");
+        governance.appeal(reportId, STRANGER, "我没有辱骂");
         assertEquals("appealed", reports.find(reportId).orElseThrow().status());
 
         governance.close(reportId, new Actor(OPERATOR, true));
@@ -622,6 +665,22 @@ class ReviewEntitlementTest {
 
         assertEquals(List.of("report.submit", "report.claim", "report.action", "report.appeal",
                 "report.close"), audit.actionsFor("report", reportId));
+    }
+
+    /**
+     * Fails if any subject can appeal a decided report. An appeal is the
+     * reporter's own challenge; a stranger filing it would move someone else's
+     * case and block its closure.
+     */
+    @Test
+    void onlyTheReporterCanAppeal() {
+        long reportId = governance.submit(STRANGER, "REVIEW", 9001L, SHOP, "辱骂", 1, "cmd-1");
+        governance.claimForReview(reportId, new Actor(OPERATOR, true));
+        governance.action(reportId, new Actor(OPERATOR, true), "隐藏评论");
+
+        assertThrows(ForbiddenException.class,
+                () -> governance.appeal(reportId, BUYER, "我替他申诉"));
+        assertEquals("actioned", reports.find(reportId).orElseThrow().status());
     }
 
     /**
@@ -648,7 +707,7 @@ class ReviewEntitlementTest {
         long reportId = governance.submit(STRANGER, "MESSAGE", 9101L, SHOP, "骚扰", 1, "cmd-1");
 
         assertThrows(IllegalStateException.class,
-                () -> governance.appeal(reportId, BUYER, "不服"));
+                () -> governance.appeal(reportId, STRANGER, "不服"));
 
         governance.claimForReview(reportId, new Actor(OPERATOR, true));
         governance.reject(reportId, new Actor(OPERATOR, true), "证据不足");
@@ -657,11 +716,51 @@ class ReviewEntitlementTest {
         assertThrows(IllegalStateException.class,
                 () -> governance.action(reportId, new Actor(OPERATOR, true), "迟到的处置"));
 
-        governance.appeal(reportId, BUYER, "补充证据");
+        governance.appeal(reportId, STRANGER, "补充证据");
         assertEquals("appealed", reports.find(reportId).orElseThrow().status());
     }
 
     // ---- fakes: review ----
+
+    /** The order and product facts a conversation's context is checked against. */
+    static final class InMemoryContexts implements ConversationContextPort {
+        private final Map<Long, Object[]> orders = new HashMap<>();
+        private final Map<Long, Object[]> afterSales = new HashMap<>();
+        private final Map<Long, Long> shopByProduct = new HashMap<>();
+
+        void order(long orderId, String buyer, long shopId) {
+            orders.put(orderId, new Object[] {buyer, shopId});
+        }
+
+        void afterSale(long caseId, String buyer, long shopId) {
+            afterSales.put(caseId, new Object[] {buyer, shopId});
+        }
+
+        void product(long productId, long shopId) {
+            shopByProduct.put(productId, shopId);
+        }
+
+        @Override
+        public Optional<OrderContext> order(long orderId) {
+            Object[] row = orders.get(orderId);
+            return row == null
+                    ? Optional.empty()
+                    : Optional.of(new OrderContext((String) row[0], (Long) row[1]));
+        }
+
+        @Override
+        public Optional<Long> shopOfProduct(long productId) {
+            return Optional.ofNullable(shopByProduct.get(productId));
+        }
+
+        @Override
+        public Optional<OrderContext> afterSale(long afterSaleId) {
+            Object[] row = afterSales.get(afterSaleId);
+            return row == null
+                    ? Optional.empty()
+                    : Optional.of(new OrderContext((String) row[0], (Long) row[1]));
+        }
+    }
 
     static final class InMemoryPurchases implements PurchasedLinePort {
         private final Map<String, PurchasedLine> lines = new HashMap<>();
@@ -880,7 +979,7 @@ class ReviewEntitlementTest {
         boolean failNext;
 
         @Override
-        public void deliver(DurableMessage message) {
+        public void deliver(DurableMessage message, List<String> participants) {
             if (failNext) {
                 failNext = false;
                 throw new IllegalStateException("the socket is down");

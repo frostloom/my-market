@@ -11,9 +11,18 @@ public interface AfterSaleRepository {
      * <p>The reservation and the insert must be one conditional write: reading
      * the remaining budget and inserting afterwards lets two concurrent requests
      * both pass a check only one should.
+     *
+     * <p>{@code commandKey} is the buyer's idempotency token. A retry carries
+     * the same key and returns the original request; a genuinely new request
+     * carries a new key. The key is not derived from the reason or quantity,
+     * because two same-sized refunds are distinct commands.
+     *
+     * <p>{@code unitOffset} is how many of the line's units are already
+     * occupied (reserved + refunded). The refund amount is computed from it so
+     * two requests created before either settles claim different units.
      */
     long reserveAndCreate(long lineId, String subjectId, long shopId, int quantity, String reason,
-            long refundCents);
+            String commandKey, int unitOffset, long refundCents);
 
     Optional<Request> find(long requestId);
 
@@ -52,6 +61,15 @@ public interface AfterSaleRepository {
         public Request withReversed(long newReversedCents) {
             return new Request(requestId, lineId, subjectId, shopId, quantity, reason, refundCents,
                     status, version, newReversedCents, generation);
+        }
+
+        /**
+         * The stable refund reference for this request, shared by Billing and
+         * the channel. It is per-request, not per-(line, quantity): two
+         * same-sized refunds on one line must not share an idempotency key.
+         */
+        public String refundRef() {
+            return "mall-refund:" + requestId;
         }
     }
 }

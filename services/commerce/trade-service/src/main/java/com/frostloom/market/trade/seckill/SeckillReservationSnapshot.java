@@ -34,8 +34,14 @@ public record SeckillReservationSnapshot(
         }
     }
 
-    /** Whether the frozen window had already closed when the command arrived. */
-    public boolean windowClosedAt(long nowMillis) {
-        return nowMillis >= endAtMillis;
+    /**
+     * Whether Go accepted the reservation after its campaign window had closed.
+     *
+     * <p>The acceptance time is the frozen fact, not the broker's delivery
+     * time: a message queued before the window closed is valid however late it
+     * is consumed.
+     */
+    public boolean acceptedAfterWindowClose() {
+        return acceptedAtMillis >= endAtMillis;
     }
 }

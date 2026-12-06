@@ -99,11 +99,42 @@ class MessagingSocketTest {
         RecordingSession session = new RecordingSession(attributes);
         handler.afterConnectionEstablished(session);
 
-        handler.deliver(new DurableMessage(1L, 42L, 7L, "buyer-1", "在吗", List.of()));
+        handler.deliver(new DurableMessage(1L, 42L, 7L, "buyer-1", "在吗", List.of()),
+                List.of("buyer-1", "merchant-9"));
 
         assertEquals(1, session.sent.size());
         assertTrue(session.sent.get(0).contains("\"conversationId\":42"));
         assertTrue(session.sent.get(0).contains("\"sequence\":7"));
+    }
+
+    /**
+     * Fails if a message is pushed to a socket whose subject is not a
+     * participant of the conversation.
+     *
+     * <p>Before this test, {@code deliver} broadcast every stored message to
+     * every connected session. Buyer A, merely online, would receive buyer B's
+     * private message to a merchant. The push must be addressed by the
+     * conversation's participant set, not by "whoever is connected".
+     */
+    @Test
+    void aMessageIsNotPushedToANonParticipant() {
+        MessagingSocketHandler handler = new MessagingSocketHandler();
+        RecordingSession participant = session("buyer-1");
+        RecordingSession stranger = session("buyer-2");
+        handler.afterConnectionEstablished(participant);
+        handler.afterConnectionEstablished(stranger);
+
+        handler.deliver(new DurableMessage(1L, 42L, 7L, "buyer-1", "在吗", List.of()),
+                List.of("buyer-1", "merchant-9"));
+
+        assertEquals(1, participant.sent.size(), "the participant receives the message");
+        assertEquals(0, stranger.sent.size(), "a connected non-participant receives nothing");
+    }
+
+    private static RecordingSession session(String subjectId) {
+        Map<String, Object> attributes = new HashMap<>();
+        attributes.put("subjectId", subjectId);
+        return new RecordingSession(attributes);
     }
 
     /** A minimal session that records what was written and whether it was closed. */

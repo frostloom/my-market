@@ -65,15 +65,6 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository, Auto
         return rows.stream().findFirst();
     }
 
-    /** Takes quantity from the allocation; the condition is the allocation's own arithmetic. */
-    @Override
-    public boolean reserveFromAllocation(long allocationId, long quantity) {
-        return jdbc.update(
-                "UPDATE inventory_allocation SET held = held + ?"
-                        + " WHERE id = ? AND quantity - returned - held >= ?",
-                quantity, allocationId, quantity) > 0;
-    }
-
     @Override
     public Optional<Long> findOrder(String reservationId) {
         List<Long> ids = jdbc.query(
@@ -99,34 +90,58 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository, Auto
     }
 
     /**
-     * Inserts the reservation; its own primary key is the order id.
+     * Takes the allocation's stock and inserts the reservation atomically.
      *
-     * <p>A duplicate is a concurrent redelivery, so it returns the winner's
-     * order rather than failing the caller's retry.
+     * <p>The reserve is the allocation's own conditional update, so two
+     * concurrent commands for the last unit cannot both match. The insert
+     * follows in the same transaction: a duplicate key is the other delivery of
+     * this same reservation winning the race, and rolling back takes this
+     * transaction's reserve with it, so the allocation never ends up holding a
+     * unit no order owns. The snapshot is written from Go's accepted facts, not
+     * re-read from the campaign, so a later edit cannot change what was sold.
      */
     @Override
-    public long insertOrder(String reservationId, long allocationId, long quantity) {
-        KeyHolder keys = new GeneratedKeyHolder();
-        try {
-            jdbc.update(connection -> {
-                PreparedStatement statement = connection.prepareStatement(
-                        "INSERT INTO seckill_reservation (reservation_id, allocation_id, activity_id,"
-                                + " sku_id, quantity, seckill_price_cent, ordinary_price_cent,"
-                                + " promotion_version, accepted_at_ms)"
-                                + " SELECT ?, a.id, a.activity_id, a.sku_id, ?, 0, 0, 0, 0"
-                                + " FROM inventory_allocation a WHERE a.id = ?",
-                        Statement.RETURN_GENERATED_KEYS);
-                statement.setString(1, reservationId);
-                statement.setLong(2, quantity);
-                statement.setLong(3, allocationId);
-                return statement;
-            }, keys);
-        } catch (DuplicateKeyException replay) {
-            return findOrder(reservationId)
-                    .orElseThrow(() -> new IllegalStateException(
-                            "a duplicate reservation with no original row", replay));
-        }
-        return keys.getKey().longValue();
+    public long reserveAndInsert(String reservationId, long allocationId, long quantity,
+            long seckillPriceCents, long ordinaryPriceCents, long promotionVersion,
+            long acceptedAtMillis) {
+        return transaction.execute(status -> {
+            int taken = jdbc.update(
+                    "UPDATE inventory_allocation SET held = held + ?"
+                            + " WHERE id = ? AND quantity - returned - held >= ?",
+                    quantity, allocationId, quantity);
+            if (taken == 0) {
+                throw new IllegalStateException("allocation " + allocationId
+                        + " has no stock left for reservation " + reservationId);
+            }
+            KeyHolder keys = new GeneratedKeyHolder();
+            try {
+                jdbc.update(connection -> {
+                    PreparedStatement statement = connection.prepareStatement(
+                            "INSERT INTO seckill_reservation (reservation_id, allocation_id,"
+                                    + " activity_id, sku_id, quantity, seckill_price_cent,"
+                                    + " ordinary_price_cent, promotion_version, accepted_at_ms)"
+                                    + " SELECT ?, a.id, a.activity_id, a.sku_id, ?, ?, ?, ?, ?"
+                                    + " FROM inventory_allocation a WHERE a.id = ?",
+                            Statement.RETURN_GENERATED_KEYS);
+                    statement.setString(1, reservationId);
+                    statement.setLong(2, quantity);
+                    statement.setLong(3, seckillPriceCents);
+                    statement.setLong(4, ordinaryPriceCents);
+                    statement.setLong(5, promotionVersion);
+                    statement.setLong(6, acceptedAtMillis);
+                    statement.setLong(7, allocationId);
+                    return statement;
+                }, keys);
+            } catch (DuplicateKeyException concurrentReplay) {
+                // The other delivery of this reservation won. Undo our reserve
+                // with the insert, then read the winner's order.
+                status.setRollbackOnly();
+                return findOrder(reservationId)
+                        .orElseThrow(() -> new IllegalStateException(
+                                "a duplicate reservation with no original row", concurrentReplay));
+            }
+            return keys.getKey().longValue();
+        });
     }
 
     /**

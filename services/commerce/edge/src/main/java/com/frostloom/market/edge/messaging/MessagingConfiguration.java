@@ -3,13 +3,13 @@ package com.frostloom.market.edge.messaging;
 import com.frostloom.market.governance.AuditTrail;
 import com.frostloom.market.governance.JdbcReportStore;
 import com.frostloom.market.messaging.AttachmentScope;
+import com.frostloom.market.messaging.ConversationContextPort;
 import com.frostloom.market.messaging.ConversationRepository;
 import com.frostloom.market.messaging.DurableMessageService;
 import com.frostloom.market.messaging.JdbcMessagingStore;
 import com.frostloom.market.messaging.MessageRepository;
 import com.frostloom.market.messaging.ReadCursorRepository;
 import com.frostloom.market.messaging.ShopContactDirectory;
-import java.util.List;
 import javax.sql.DataSource;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -59,20 +59,18 @@ public class MessagingConfiguration implements WebSocketConfigurer {
     @Bean
     @ConditionalOnBean({JdbcMessagingStore.class, JdbcReportStore.class})
     public DurableMessageService durableMessageService(JdbcMessagingStore messaging,
-            JdbcReportStore governance, MessagingSocketHandler socketHandler) {
+            JdbcReportStore governance, MessagingSocketHandler socketHandler, DataSource dataSource) {
         ConversationRepository conversations = messaging;
         MessageRepository messages = messaging;
         ReadCursorRepository cursors = messaging;
         AttachmentScope attachments = (conversationId, ref) -> ref.startsWith("att:" + conversationId + ":");
-        // The shop's contact directory is shop data owned by the merchant
-        // module; this release has no directory table, so the shop's members
-        // are resolved from membership by the controller before send. Until
-        // then a draft's participants are just its initiator, which is what a
-        // draft is.
-        ShopContactDirectory contacts = shopId -> List.of();
+        // The shop's members are the people a buyer may talk to, read from the
+        // same membership authority every shop-level right uses.
+        ShopContactDirectory contacts = new JdbcShopContactDirectory(dataSource);
         AuditTrail audit = governance;
+        ConversationContextPort contexts = new JdbcConversationContextPort(dataSource);
         return new DurableMessageService(conversations, messages, socketHandler, attachments,
-                contacts, cursors, audit);
+                contacts, cursors, audit, contexts);
     }
 
     @Override

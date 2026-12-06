@@ -1,5 +1,6 @@
 package com.frostloom.market.trade.checkout;
 
+import com.frostloom.market.catalog.EntitlementKind;
 import com.frostloom.market.catalog.SellableOfferSnapshot;
 import com.frostloom.market.trade.inventory.InsufficientStockException;
 import com.frostloom.market.trade.order.Checkout;
@@ -43,15 +44,18 @@ public final class CheckoutService {
     private final InventoryPort inventory;
     private final OutboxPort outbox;
     private final Clock clock;
+    private final BeneficiaryWorkspacePort workspaces;
 
     public CheckoutService(CartRepository carts, OfferReader offers, CheckoutRepository checkouts,
-            InventoryPort inventory, OutboxPort outbox, Clock clock) {
+            InventoryPort inventory, OutboxPort outbox, Clock clock,
+            BeneficiaryWorkspacePort workspaces) {
         this.carts = carts;
         this.offers = offers;
         this.checkouts = checkouts;
         this.inventory = inventory;
         this.outbox = outbox;
         this.clock = clock;
+        this.workspaces = workspaces;
     }
 
     public CheckoutPreview preview(String subjectId, long cartId, long cartVersion,
@@ -98,7 +102,7 @@ public final class CheckoutService {
                 reserved.add(reservation);
                 lines.add(new OrderLine(line.lineId(), line.skuId(), line.productId(), line.shopId(),
                         line.quantity(), line.unitPriceCents(), line.allocatedCents(),
-                        snapshot.planRefs().get(line.skuId())));
+                        snapshot.planRefs().get(line.skuId()), line.beneficiaryWorkspaceId()));
             }
             long checkoutId = checkouts.nextId();
             Checkout checkout = new Checkout(checkoutId, live.payableCents(), lines,
@@ -137,7 +141,10 @@ public final class CheckoutService {
             CartLine cartLine = cartLines.get(i);
             SellableOfferSnapshot offer = resolved.get(i);
             lines.add(new PreviewLine(i + 1L, cartLine.skuId(), cartLine.productId(), cartLine.shopId(),
-                    cartLine.quantity(), offer.priceCents(), allocated[i], offer.entitlementPlanRef()));
+                    cartLine.quantity(), offer.priceCents(), allocated[i], offer.entitlementPlanRef(),
+                    offer.entitlementKind(),
+                    offer.entitlementKind() == EntitlementKind.NONE
+                            ? 0L : requireWorkspace(subjectId)));
             planRefs.put(cartLine.skuId(), offer.entitlementPlanRef());
         }
         long payable = goods + shipping.feeCents();
@@ -184,17 +191,23 @@ public final class CheckoutService {
         return orders;
     }
 
+    /**
+     * Splits the checkout by how each line is delivered.
+     *
+     * <p>The offer's entitlement kind decides, not the presence of a plan
+     * reference: a monthly subscription and a one-off top-up both name a plan,
+     * but one is activated and the other is credited. A physical line is
+     * shipped no matter what else it carries.
+     */
     private static List<FulfillmentGroup> fulfillmentGroups(CheckoutPreview preview, long checkoutId) {
         List<Long> physical = new ArrayList<>();
         List<Long> aiCredit = new ArrayList<>();
+        List<Long> subscription = new ArrayList<>();
         for (PreviewLine line : preview.lines()) {
-            // An AI product carries an entitlement plan; its line is fulfilled
-            // by Billing granting the credit, not by a shipper. Anything else is
-            // physical.
-            if (line.entitlementPlanRef() != null && !line.entitlementPlanRef().isBlank()) {
-                aiCredit.add(line.lineId());
-            } else {
-                physical.add(line.lineId());
+            switch (line.entitlementKind()) {
+                case SUBSCRIPTION -> subscription.add(line.lineId());
+                case CREDIT -> aiCredit.add(line.lineId());
+                default -> physical.add(line.lineId());
             }
         }
         List<FulfillmentGroup> groups = new ArrayList<>();
@@ -204,7 +217,23 @@ public final class CheckoutService {
         if (!aiCredit.isEmpty()) {
             groups.add(new FulfillmentGroup(checkoutId * 10 + 2, "AI_CREDIT", aiCredit));
         }
+        if (!subscription.isEmpty()) {
+            groups.add(new FulfillmentGroup(checkoutId * 10 + 3, "SUBSCRIPTION", subscription));
+        }
         return groups;
+    }
+
+    /**
+     * The tenant an entitlement line is granted to.
+     *
+     * <p>Resolved from the verified buyer, never from the request. An AI line
+     * with no workspace is refused here rather than at fulfilment: the grant
+     * would have no target, and guessing one credits the wrong tenant after the
+     * buyer has paid.
+     */
+    private long requireWorkspace(String subjectId) {
+        return workspaces.workspaceFor(subjectId).orElseThrow(() -> new ForbiddenException(
+                "buyer " + subjectId + " has no AI workspace to grant an entitlement to"));
     }
 
     private static String hash(List<PreviewLine> lines, ShippingSelection shipping) {

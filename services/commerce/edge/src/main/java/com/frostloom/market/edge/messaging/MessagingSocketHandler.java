@@ -2,6 +2,7 @@ package com.frostloom.market.edge.messaging;
 
 import com.frostloom.market.messaging.DurableMessage;
 import com.frostloom.market.messaging.RealtimeDelivery;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -51,15 +52,25 @@ public final class MessagingSocketHandler extends TextWebSocketHandler implement
     }
 
     /**
-     * Pushes a stored message to its sender and participants that are online.
+     * Pushes a stored message to its participants that are online.
+     *
+     * <p>The audience is the conversation's participant set, passed in by the
+     * application service. Only subjects in that set are pushed to; a socket
+     * that is connected but not a participant receives nothing, so the socket
+     * never becomes a passive listener on other people's conversations.
      *
      * <p>Delivery is best-effort by design: the store already has the message,
      * so a failed push is a retry for the transport, never a data loss.
      */
     @Override
-    public void deliver(DurableMessage message) {
+    public void deliver(DurableMessage message, List<String> participants) {
         String payload = json(message);
-        sessionsBySubject.values().forEach(sessions -> sessions.forEach(session -> push(session, payload)));
+        for (String subject : participants) {
+            Set<WebSocketSession> sessions = sessionsBySubject.get(subject);
+            if (sessions != null) {
+                sessions.forEach(session -> push(session, payload));
+            }
+        }
     }
 
     private static void push(WebSocketSession session, String payload) {

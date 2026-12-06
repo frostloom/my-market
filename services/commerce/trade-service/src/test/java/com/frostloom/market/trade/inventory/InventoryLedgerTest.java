@@ -59,12 +59,8 @@ class InventoryLedgerTest {
     }
 
     private static void applyMigration() throws IOException, SQLException {
-        String sql;
-        try (InputStream in = InventoryLedgerTest.class.getClassLoader()
-                .getResourceAsStream("db/migration/V1__inventory.sql")) {
-            assertTrue(in != null, "V1__inventory.sql must be on the test classpath");
-            sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        }
+        String sql = read("db/migration/V1__inventory.sql") + "\n"
+                + read("db/migration/V8__inventory_movement.sql");
         // Strip line comments before splitting on ';'. A ';' inside a comment
         // would otherwise split a statement in half, and MySQL rejects the
         // fragment that follows.
@@ -81,6 +77,14 @@ class InventoryLedgerTest {
                     statement.execute(part);
                 }
             }
+        }
+    }
+
+    private static String read(String resource) throws IOException {
+        try (InputStream in = InventoryLedgerTest.class.getClassLoader()
+                .getResourceAsStream(resource)) {
+            assertTrue(in != null, resource + " must be on the test classpath");
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 
@@ -229,6 +233,40 @@ class InventoryLedgerTest {
         ledger.returnAllocation(allocation, 2, "return-3");
         assertEquals(10, ledger.available(sku));
         assertEquals(0, ledger.allocated(sku));
+        assertEquals(10, ledger.traceableTotal(sku));
+    }
+
+    /**
+     * Fails if a retried goods receipt doubles the stock. The idempotency key
+     * is the receipt's identity: the same receipt delivered twice is one
+     * movement, not two.
+     */
+    @Test
+    void aReplayedStockInDoesNotDoubleTheStock() {
+        long sku = 1008L;
+
+        ledger.stockIn(sku, 5, "receipt", "receipt-1008");
+        ledger.stockIn(sku, 5, "receipt", "receipt-1008");
+
+        assertEquals(5, ledger.available(sku), "the same receipt must move stock once");
+        assertEquals(5, ledger.traceableTotal(sku));
+    }
+
+    /**
+     * Fails if a retried return credits the allocation twice. A retried return
+     * with the same key is the same command; only the first one moves stock.
+     */
+    @Test
+    void aReplayedReturnDoesNotDoubleTheReturn() {
+        long sku = 1009L;
+        ledger.stockIn(sku, 10, "seed", "seed-1009");
+        long allocation = ledger.allocateToSeckill(sku, 6, "campaign-d", "alloc-d");
+
+        ledger.returnAllocation(allocation, 4, "return-d1");
+        ledger.returnAllocation(allocation, 4, "return-d1");
+
+        assertEquals(8, ledger.available(sku), "one return of four, not two");
+        assertEquals(2, ledger.allocated(sku));
         assertEquals(10, ledger.traceableTotal(sku));
     }
 

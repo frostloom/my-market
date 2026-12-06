@@ -40,7 +40,7 @@ public final class ProductApplicationService {
         }
         return catalog.save(new Product(
                 0L, shopId, command.name(), command.spec(), command.aiProduct(),
-                command.entitlementPlanRef(), ProductStatus.DRAFT, 1L)).id();
+                command.entitlementPlanRef(), command.entitlementKind(), ProductStatus.DRAFT, 1L)).id();
     }
 
     /** Moves a draft into the review queue; only a draft may be submitted. */
@@ -56,8 +56,8 @@ public final class ProductApplicationService {
                     + "; only a DRAFT can be submitted");
         }
         catalog.save(new Product(product.id(), product.shopId(), product.name(), product.spec(),
-                product.aiProduct(), product.entitlementPlanRef(), ProductStatus.PENDING_REVIEW,
-                product.version() + 1));
+                product.aiProduct(), product.entitlementPlanRef(), product.entitlementKind(),
+                ProductStatus.PENDING_REVIEW, product.version() + 1));
     }
 
     /** Approves or rejects a pending product at the version the reviewer saw. */
@@ -76,6 +76,7 @@ public final class ProductApplicationService {
                 ? ProductStatus.PUBLISHED
                 : ProductStatus.DELISTED;
         catalog.save(new Product(product.id(), product.shopId(), product.name(), product.spec(),
-                product.aiProduct(), product.entitlementPlanRef(), next, product.version() + 1));
+                product.aiProduct(), product.entitlementPlanRef(), product.entitlementKind(), next,
+                product.version() + 1));
     }
 }

@@ -605,6 +605,8 @@ services:
       MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
       MYSQL_DATABASE: commerce
       MIGRATION_DIRS: core=/migrations/core:trade=/migrations/trade
+      # edge 账号只读这三张贸易表来校验会话上下文；写权限只给表所属模块。
+      READ_ONLY_GRANTS: commerce=merchant_order,checkout,after_sale_request
     volumes:
       - ./commerce-migrate.sh:/migrate.sh:ro
       - ../../services/commerce/commerce-core/src/main/resources/db/migration:/migrations/core:ro
