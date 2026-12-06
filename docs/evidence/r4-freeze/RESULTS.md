@@ -4,6 +4,32 @@ All paths are relative to this directory. Commands were run from the
 `feat/r4-freeze` worktree at `642d3125`, against the private project
 `my-market-r4-verify` rebuilt from that source (`R4_IMAGE_TAG=642d3125-freeze`).
 
+## Re-freeze at 5f96b0e7
+
+Plan 2 moved the contracts (`proto/mall/v1` → `contracts/proto/commerce`,
+`services/mall-gen` → `gen/go`) and wired realm service tokens through
+mall-bff/mall-goods/mall-order/mall-seckill. That touched 89 tracked R4-owned
+files and deleted 13, so the `8203d480` manifest could no longer validate any
+plan — the gate compares every frozen file against both the git object and the
+working tree. Per the R4 plan ("只有 R4-owned 路径 Hash 漂移才停止并重新冻结"),
+this is a re-freeze, not a defect.
+
+The re-freeze re-ran the four checks that need no private infrastructure at
+the new HEAD and left the rest as clearly-labelled carry-over evidence:
+
+| File | What it is | Where it ran |
+|---|---|---|
+| `freeze-r4-tests-at-refreeze.log` | `go test ./tools/freeze-r4` — exit 0 | 5f96b0e7 |
+| `go-tests-at-refreeze.log` | bff/goods/seckill-app/libs/pkg — exit 0, 10 packages | 5f96b0e7 |
+| `build-at-refreeze.log` | `CGO_ENABLED=0 go build ./...` — exit 0 | 5f96b0e7 |
+| `verify-platform-plans-at-refreeze.log` | `make verify-platform-plans` — 199 tests, 26 docs | 5f96b0e7 |
+
+The stack boot, deploy, order-worker, RocketMQ bridge, suite, owned-schema and
+smoke evidence still describes `642d3125`; the private stack's env file was
+lost with the deleted worktree, so it was not re-run. Each of those entries in
+`observed-results.json` now says so instead of claiming the product trees are
+byte-identical — they are not.
+
 | File | What it is |
 |---|---|
 | `freeze-r4-tests.log` | `go test ./tools/freeze-r4` — 12 PASS |
