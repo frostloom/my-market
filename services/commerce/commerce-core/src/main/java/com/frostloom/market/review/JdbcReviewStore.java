@@ -1,0 +1,152 @@
+package com.frostloom.market.review;
+
+import java.sql.PreparedStatement;
+import java.sql.Statement;
+import java.util.List;
+import java.util.Optional;
+import javax.sql.DataSource;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+
+/**
+ * JDBC persistence for reviews.
+ *
+ * <p>Every transition is a conditional update: the status the caller expects
+ * and the version it read are in the WHERE clause, so a stale moderator
+ * matches no row and loses instead of overwriting a newer state. A zero-row
+ * update is reported as a lost race, never as success.
+ */
+public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
+
+    private final JdbcTemplate jdbc;
+
+    public JdbcReviewStore(String url, String username, String password) {
+        this(dataSource(url, username, password));
+    }
+
+    public JdbcReviewStore(DataSource dataSource) {
+        this.jdbc = new JdbcTemplate(dataSource);
+    }
+
+    @Override
+    public void close() {
+        // JdbcTemplate holds no connection of its own.
+    }
+
+    @Override
+    public Optional<Long> findByCommandKey(String subjectId, long orderId, long lineId,
+            String idemKey) {
+        List<Long> ids = jdbc.query(
+                "SELECT id FROM review WHERE subject_id = ? AND order_id = ? AND line_id = ?"
+                        + " AND command_key = ?",
+                (rs, rowNum) -> rs.getLong("id"), subjectId, orderId, lineId, idemKey);
+        return ids.stream().findFirst();
+    }
+
+    @Override
+    public boolean existsForLine(long orderId, long lineId, String subjectId) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM review WHERE order_id = ? AND line_id = ? AND subject_id = ?",
+                Integer.class, orderId, lineId, subjectId);
+        return count != null && count > 0;
+    }
+
+    /**
+     * Inserts a review.
+     *
+     * <p>The unique key on the line is the one-review-per-line rule; the unique
+     * key on the command is the replay deduplicator. A duplicate is a replay,
+     * so it returns the stored id rather than failing the caller's retry.
+     */
+    @Override
+    public long insert(Review review) {
+        KeyHolder keys = new GeneratedKeyHolder();
+        try {
+            jdbc.update(connection -> {
+                PreparedStatement statement = connection.prepareStatement(
+                        "INSERT INTO review (subject_id, order_id, line_id, shop_id, rating, text,"
+                                + " verified_purchase, status, merchant_reply, command_key, version)"
+                                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        Statement.RETURN_GENERATED_KEYS);
+                statement.setString(1, review.subjectId());
+                statement.setLong(2, review.orderId());
+                statement.setLong(3, review.lineId());
+                statement.setLong(4, review.shopId());
+                statement.setInt(5, review.rating());
+                statement.setString(6, review.text());
+                statement.setBoolean(7, review.verifiedPurchase());
+                statement.setString(8, review.status());
+                statement.setString(9, review.merchantReply());
+                statement.setString(10, review.commandKey());
+                statement.setLong(11, review.version());
+                return statement;
+            }, keys);
+        } catch (DuplicateKeyException replay) {
+            return findByCommandKey(review.subjectId(), review.orderId(), review.lineId(),
+                    review.commandKey())
+                    .orElseThrow(() -> new IllegalStateException(
+                            "a duplicate review with no original row", replay));
+        }
+        return keys.getKey().longValue();
+    }
+
+    @Override
+    public Optional<Review> find(long reviewId) {
+        List<Review> rows = jdbc.query(
+                "SELECT id, subject_id, order_id, line_id, shop_id, rating, text,"
+                        + " verified_purchase, status, merchant_reply, version, command_key"
+                        + " FROM review WHERE id = ?",
+                (rs, rowNum) -> map(rs), reviewId);
+        return rows.stream().findFirst();
+    }
+
+    @Override
+    public Optional<Review> findByLine(long orderId, long lineId) {
+        List<Review> rows = jdbc.query(
+                "SELECT id, subject_id, order_id, line_id, shop_id, rating, text,"
+                        + " verified_purchase, status, merchant_reply, version, command_key"
+                        + " FROM review WHERE order_id = ? AND line_id = ?",
+                (rs, rowNum) -> map(rs), orderId, lineId);
+        return rows.stream().findFirst();
+    }
+
+    @Override
+    public boolean moveStatus(long reviewId, String from, String to, long expectedVersion) {
+        return jdbc.update(
+                "UPDATE review SET status = ?, version = version + 1"
+                        + " WHERE id = ? AND status = ? AND version = ?",
+                to, reviewId, from, expectedVersion) > 0;
+    }
+
+    @Override
+    public boolean setVerified(long reviewId, boolean verified) {
+        return jdbc.update(
+                "UPDATE review SET verified_purchase = ? WHERE id = ?", verified, reviewId) > 0;
+    }
+
+    @Override
+    public boolean saveReply(long reviewId, String reply, long expectedVersion) {
+        return jdbc.update(
+                "UPDATE review SET merchant_reply = ?, version = version + 1"
+                        + " WHERE id = ? AND status = 'PUBLISHED' AND version = ?",
+                reply, reviewId, expectedVersion) > 0;
+    }
+
+    private static Review map(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new Review(rs.getLong("id"), rs.getString("subject_id"), rs.getLong("order_id"),
+                rs.getLong("line_id"), rs.getLong("shop_id"), rs.getInt("rating"),
+                rs.getString("text"), rs.getBoolean("verified_purchase"), rs.getString("status"),
+                rs.getString("merchant_reply"), rs.getLong("version"),
+                rs.getString("command_key"));
+    }
+
+    private static DataSource dataSource(String url, String username, String password) {
+        org.springframework.jdbc.datasource.DriverManagerDataSource source =
+                new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                        url, username, password);
+        source.setDriverClassName("com.mysql.cj.jdbc.Driver");
+        return source;
+    }
+}

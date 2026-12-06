@@ -20,6 +20,10 @@ dependencies {
     implementation(libs.spring.boot.starter.jdbc)
     implementation(project(":libs:java:health-starter"))
     implementation(libs.spring.boot.starter.web)
+    // WebSocket is the realtime delivery seam only: a message is stored in MySQL
+    // first, and the socket carries a copy. The dependency lives in edge because
+    // it is an adapter, not a domain concern.
+    implementation(libs.spring.boot.starter.websocket)
     implementation(libs.spring.boot.starter.actuator)
     implementation(libs.spring.boot.starter.oauth2.resource.server)
     implementation(libs.micrometer.registry.prometheus)

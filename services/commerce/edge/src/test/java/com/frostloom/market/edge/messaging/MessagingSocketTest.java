@@ -1,0 +1,204 @@
+package com.frostloom.market.edge.messaging;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.frostloom.market.messaging.DurableMessage;
+import com.frostloom.market.security.PrincipalContext;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.socket.WebSocketSession;
+
+/**
+ * The socket is a delivery seam, not an authority.
+ *
+ * <p>A handshake with no verified principal is refused, and a message is only
+ * ever pushed from a record the durable store already produced. These are the
+ * two properties that keep the WebSocket from becoming a second, weaker read
+ * path into conversations.
+ */
+class MessagingSocketTest {
+
+    @AfterEach
+    void clearContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    private static PrincipalContext principal(String subjectId) {
+        return new PrincipalContext(subjectId, "issuer", List.of("customer"),
+                Instant.parse("2027-01-01T00:00:00Z"), false);
+    }
+
+    private static Map<String, Object> attributes(PrincipalContext principal) {
+        Map<String, Object> details = new HashMap<>();
+        details.put("principal", principal);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal.subjectId(), "n/a", List.of()) {{
+                    setDetails(details);
+                }});
+        return new HashMap<>();
+    }
+
+    /**
+     * Fails if a handshake without a verified principal is admitted. A socket
+     * that identifies nobody must not join a subject's session set.
+     */
+    @Test
+    void anUnauthenticatedHandshakeIsRefused() {
+        SubjectHandshakeInterceptor interceptor = new SubjectHandshakeInterceptor();
+
+        boolean admitted = interceptor.beforeHandshake(null, null, null, new HashMap<>());
+
+        assertFalse(admitted);
+    }
+
+    /**
+     * Fails if the subject is read from anywhere but the verified principal.
+     * The attribute the handler delivers by is the principal's subject.
+     */
+    @Test
+    void theHandshakeAttributesTheVerifiedSubject() {
+        Map<String, Object> attributes = attributes(principal("buyer-1"));
+        SubjectHandshakeInterceptor interceptor = new SubjectHandshakeInterceptor();
+
+        assertTrue(interceptor.beforeHandshake(null, null, null, attributes));
+        assertEquals("buyer-1", attributes.get("subjectId"));
+    }
+
+    /**
+     * Fails if delivery is attempted for a session that was never attributed.
+     * The handler drops a session with no subject instead of broadcasting to it.
+     */
+    @Test
+    void anUnattributedSessionIsNotRegistered() {
+        MessagingSocketHandler handler = new MessagingSocketHandler();
+        RecordingSession session = new RecordingSession(new HashMap<>());
+
+        handler.afterConnectionEstablished(session);
+
+        assertEquals(0, handler.sessionCount("buyer-1"));
+        assertTrue(session.closed, "the unattributed socket is closed");
+    }
+
+    /**
+     * Fails if a stored message is not pushed to the open session. The payload
+     * carries the conversation and sequence the store assigned.
+     */
+    @Test
+    void aStoredMessageIsPushedToAnOpenSession() {
+        MessagingSocketHandler handler = new MessagingSocketHandler();
+        Map<String, Object> attributes = new HashMap<>();
+        attributes.put("subjectId", "buyer-1");
+        RecordingSession session = new RecordingSession(attributes);
+        handler.afterConnectionEstablished(session);
+
+        handler.deliver(new DurableMessage(1L, 42L, 7L, "buyer-1", "在吗", List.of()));
+
+        assertEquals(1, session.sent.size());
+        assertTrue(session.sent.get(0).contains("\"conversationId\":42"));
+        assertTrue(session.sent.get(0).contains("\"sequence\":7"));
+    }
+
+    /** A minimal session that records what was written and whether it was closed. */
+    private static final class RecordingSession implements WebSocketSession {
+        private final Map<String, Object> attributes;
+        private final List<String> sent = new java.util.ArrayList<>();
+        private boolean closed;
+        private boolean open = true;
+
+        RecordingSession(Map<String, Object> attributes) {
+            this.attributes = attributes;
+        }
+
+        @Override
+        public String getId() {
+            return "session-1";
+        }
+
+        @Override
+        public Map<String, Object> getAttributes() {
+            return attributes;
+        }
+
+        @Override
+        public boolean isOpen() {
+            return open;
+        }
+
+        @Override
+        public void sendMessage(org.springframework.web.socket.WebSocketMessage<?> message) {
+            sent.add(String.valueOf(message.getPayload()));
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+            open = false;
+        }
+
+        @Override
+        public void close(org.springframework.web.socket.CloseStatus status) {
+            close();
+        }
+
+        @Override
+        public java.net.URI getUri() {
+            return java.net.URI.create("ws://localhost/api/messaging/socket");
+        }
+
+        @Override
+        public org.springframework.http.HttpHeaders getHandshakeHeaders() {
+            return new org.springframework.http.HttpHeaders();
+        }
+
+        @Override
+        public java.security.Principal getPrincipal() {
+            return null;
+        }
+
+        @Override
+        public java.net.InetSocketAddress getLocalAddress() {
+            return null;
+        }
+
+        @Override
+        public java.net.InetSocketAddress getRemoteAddress() {
+            return null;
+        }
+
+        @Override
+        public String getAcceptedProtocol() {
+            return null;
+        }
+
+        @Override
+        public void setTextMessageSizeLimit(int messageSizeLimit) {
+        }
+
+        @Override
+        public int getTextMessageSizeLimit() {
+            return 0;
+        }
+
+        @Override
+        public void setBinaryMessageSizeLimit(int messageSizeLimit) {
+        }
+
+        @Override
+        public int getBinaryMessageSizeLimit() {
+            return 0;
+        }
+
+        @Override
+        public List<org.springframework.web.socket.WebSocketExtension> getExtensions() {
+            return List.of();
+        }
+    }
+}
