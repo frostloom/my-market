@@ -13,9 +13,13 @@ dependencies {
     implementation(project(":libs:java:health-starter"))
     implementation(libs.spring.boot.starter.web)
     implementation(libs.spring.boot.starter.actuator)
+    implementation(libs.spring.boot.starter.jdbc)
     implementation(libs.micrometer.registry.prometheus)
 
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.spring.boot.starter.test)
+    testImplementation(libs.testcontainers.junit)
+    testImplementation(libs.testcontainers.mysql)
+    testImplementation(libs.mysql.connector.j)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
