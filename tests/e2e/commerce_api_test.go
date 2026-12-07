@@ -1,4 +1,4 @@
-//go:build e2e_commerce
+//go:build e2e_commerce || e2e_commerce_async
 
 // Package e2e holds the cross-service parity tests for the commerce cutover.
 //

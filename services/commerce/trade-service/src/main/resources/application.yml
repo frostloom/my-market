@@ -19,13 +19,24 @@ market:
     # 这个端点没有用户 token，验签就是它唯一的信任边界。
     callback-secret: ${PAY_CALLBACK_SECRET:}
 
+rocketmq:
+  # RocketMQ 5.x SDK 连接 Proxy 的 gRPC endpoint，不是 NameServer :9876。
+  # 为空时 producer/consumer 都不装配，outbox 如实保持 PENDING。
+  endpoints: ${ROCKETMQ_ENDPOINTS:}
+  task-topic: ${ROCKETMQ_TASK_TOPIC:commerce_trade_tasks_v1}
+  task-group: ${ROCKETMQ_TASK_GROUP:trade_fulfillment_worker_v1}
+  seckill-topic: ${ROCKETMQ_SECKILL_TOPIC:mall_seckill_orders_v2}
+  seckill-group: ${ROCKETMQ_SECKILL_GROUP:trade_seckill_order_v1}
+  seckill-consumer-enabled: ${ROCKETMQ_SECKILL_CONSUMER_ENABLED:false}
+  batch-size: ${ROCKETMQ_BATCH_SIZE:100}
+
 # trade 是库存与订单的唯一写入方：没有数据库就不能接单，没有 Broker 就不能
 # 可靠投递，没有身份提供方就不能验签。三者缺一 readiness 保持 DOWN。
 commerce:
   health:
     required-config-keys:
       - spring.datasource.url
-      - rocketmq.name-server
+      - rocketmq.endpoints
       - spring.security.oauth2.resourceserver.jwt.issuer-uri
       # 没有回调密钥时所有支付回调都被拒绝（401），订单永远停在待支付：
       # 服务能接流量却收不到钱，所以这同样是「不能服务」的状态。

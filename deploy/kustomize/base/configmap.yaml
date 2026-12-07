@@ -5,7 +5,7 @@
 #
 # 键名是 Spring 的 environment 绑定：SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI
 # 绑定到 spring.security.oauth2.resourceserver.jwt.issuer-uri，
-# ROCKETMQ_NAME_SERVER 绑定到 rocketmq.name-server。edge 的 readiness 检查
+# ROCKETMQ_ENDPOINTS 绑定到 rocketmq.endpoints（5.x Proxy gRPC 端口）。edge 的 readiness 检查
 # 前者，core/trade 检查后两者——所以每个键都必须在这里出现，否则对应服务的
 # readiness 永远 503、Pod 永远不 Ready。
 apiVersion: v1
@@ -18,5 +18,9 @@ data:
   MARKET_OIDC_ISSUER: "http://keycloak.my-market.svc:8080/realms/my-market"
   MARKET_OIDC_AUDIENCE: "my-market-api"
   SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: "http://keycloak.my-market.svc:8080/realms/my-market"
-  # core / trade：Broker 地址。没有它，两个服务的 readiness 保持 DOWN。
-  ROCKETMQ_NAME_SERVER: "rocketmq-namesrv.my-market.svc:9876"
+  # core / trade：Broker Proxy endpoint。没有它，两个服务的 readiness 保持 DOWN。
+  ROCKETMQ_ENDPOINTS: "rocketmq-proxy.my-market.svc:8081"
+  ROCKETMQ_TASK_TOPIC: "commerce_trade_tasks_v1"
+  ROCKETMQ_SECKILL_TOPIC: "mall_seckill_orders_v2"
+  ROCKETMQ_SECKILL_GROUP: "trade_seckill_order_v1"
+  ROCKETMQ_SECKILL_CONSUMER_ENABLED: "false"

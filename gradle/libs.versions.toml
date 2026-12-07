@@ -15,6 +15,9 @@ springDependencyManagement = "1.1.7"
 mybatis = "3.0.5"
 flyway = "13.13.0"
 rocketmq = "5.5.1"
+# The Java 5.x SDK speaks to the RocketMQ Proxy endpoint; its release line is
+# independent from the broker/proxy server version above.
+rocketmqClientJava = "5.0.7"
 grpc = "1.68.1"
 protobuf = "3.25.5"
 # Java 契约生成：plugin 版本固定，produce/consume 与 gen/go 同一份 contracts/proto。
@@ -49,6 +52,7 @@ mybatis-spring-boot-starter = { module = "org.mybatis.spring.boot:mybatis-spring
 flyway-core = { module = "org.flywaydb:flyway-core", version.ref = "flyway" }
 flyway-mysql = { module = "org.flywaydb:flyway-mysql", version.ref = "flyway" }
 rocketmq-client = { module = "org.apache.rocketmq:rocketmq-client", version.ref = "rocketmq" }
+rocketmq-client-java = { module = "org.apache.rocketmq:rocketmq-client-java", version.ref = "rocketmqClientJava" }
 grpc-netty-shaded = { module = "io.grpc:grpc-netty-shaded", version.ref = "grpc" }
 grpc-protobuf = { module = "io.grpc:grpc-protobuf", version.ref = "grpc" }
 grpc-stub = { module = "io.grpc:grpc-stub", version.ref = "grpc" }

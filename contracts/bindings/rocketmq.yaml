@@ -1,0 +1,20 @@
+version: 1
+broker: rocketmq
+bindings:
+  - owner: commerce/trade
+    topic: commerce_trade_tasks_v1
+    producer: trade-service
+    consumer_group: trade_fulfillment_worker_v1
+    kinds: [PAYMENT_DUE, FULFILLMENT_DUE, REFUND_REQUIRED]
+    note: FULFILLMENT_DUE is actionable in this release; SQL remains recovery authority.
+  - owner: commerce/trade
+    topic: mall_seckill_orders_v2
+    producer: mall-seckill
+    consumer_group: trade_seckill_order_v1
+    kinds: [seckill.reservation]
+    enabled_by_default: false
+    note: >-
+      Independent dark-launch group; never resets or replaces the frozen R4
+      group. Only the seckill.reservation tag is subscribed. Go declares
+      seckill.reservation.release_requested but publishes nothing yet, so a
+      release is recorded as poison and acknowledged rather than guessed.

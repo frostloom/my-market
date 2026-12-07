@@ -8,7 +8,7 @@ commerce:
   health:
     required-config-keys:
       - spring.datasource.url
-      - rocketmq.name-server
+      - rocketmq.endpoints
 
 management:
   endpoints:

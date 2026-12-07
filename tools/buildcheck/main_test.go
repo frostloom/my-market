@@ -126,6 +126,24 @@ func TestToolVersionsArePinned(t *testing.T) {
 	}
 }
 
+func TestRocketMqJavaClientAndGroupsArePinned(t *testing.T) {
+	root := repoRoot(t)
+	catalog := read(t, root, "gradle/libs.versions.toml")
+	if !regexp.MustCompile(`rocketmqClientJava\s*=\s*"5\.0\.7"`).MatchString(catalog) {
+		t.Fatal("RocketMQ Java gRPC client must be pinned to 5.0.7")
+	}
+	binding := read(t, root, "contracts/bindings/rocketmq.yaml")
+	if !strings.Contains(binding, "trade_seckill_order_v1") ||
+		!strings.Contains(binding, "commerce_trade_tasks_v1") {
+		t.Fatal("runtime RocketMQ topic/group binding is missing")
+	}
+	for _, frozen := range []string{"mall_seckill_persist_v2", "mall_order_worker_v1", "seckill-persist"} {
+		if regexp.MustCompile(`consumer_group:\s*` + regexp.QuoteMeta(frozen) + `$`).MatchString(binding) {
+			t.Fatalf("Java runtime binding reused frozen consumer group %s", frozen)
+		}
+	}
+}
+
 // TestGradleWrapperDistributionIsByteStable records the wrapper's checksum so
 // a distribution that changes under the same URL is caught. The wrapper
 // downloads whatever the URL serves; without this, "pinned to 8.10.2" is only

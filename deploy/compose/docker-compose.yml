@@ -680,10 +680,14 @@ services:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/commerce?useSSL=false&allowPublicKeyRetrieval=true
       SPRING_DATASOURCE_USERNAME: trade
       SPRING_DATASOURCE_PASSWORD: trade
-      # readiness 需要 broker 地址；RocketMQ 不在 compose 里（R4 用独立 verify
-      # 栈），这里给一个显式不可达地址，让 readiness 如实报告 DOWN 而不是伪造
-      # 一个能投递的假象。
-      ROCKETMQ_NAME_SERVER: ${ROCKETMQ_NAME_SERVER:-rocketmq-namesrv:9876}
+      # RocketMQ 5.x Java SDK 连 Proxy gRPC endpoint（8081），不是 NameServer 9876。
+      # 主 compose 的 rocketmq profile 在后续工作包加入；外接 broker 时显式覆盖。
+      ROCKETMQ_ENDPOINTS: ${ROCKETMQ_ENDPOINTS:-rmq-proxy:8081}
+      ROCKETMQ_TASK_TOPIC: ${ROCKETMQ_TASK_TOPIC:-commerce_trade_tasks_v1}
+      ROCKETMQ_SECKILL_TOPIC: ${ROCKETMQ_SECKILL_TOPIC:-mall_seckill_orders_v2}
+      ROCKETMQ_SECKILL_GROUP: ${ROCKETMQ_SECKILL_GROUP:-trade_seckill_order_v1}
+      # 暗启：入口切换前 Java 不与旧 consumer 同时执行业务。
+      ROCKETMQ_SECKILL_CONSUMER_ENABLED: ${ROCKETMQ_SECKILL_CONSUMER_ENABLED:-false}
       # 购物接口由 trade-service 自己出：它用同一 realm 验签，audience 与 Go 侧
       # 及 edge 一致。没有 issuer 时链上 fail-closed，所有 /api 路径拒绝。
       MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}

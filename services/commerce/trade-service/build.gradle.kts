@@ -56,6 +56,9 @@ dependencies {
     // 带上它，镜像里的进程会以 "Could not load JDBC driver class" 启动失败。
     runtimeOnly(libs.mysql.connector.j)
     implementation(libs.micrometer.registry.prometheus)
+    // RocketMQ 5.x gRPC client: applications connect to the Proxy endpoint,
+    // never directly to the NameServer address used by broker administration.
+    implementation(libs.rocketmq.client.java)
     // Billing 履约/冲正的 gRPC 客户端依赖；与 commerce-core 的契约生成同版本。
     implementation(libs.protobuf.java)
     implementation(libs.grpc.protobuf)
