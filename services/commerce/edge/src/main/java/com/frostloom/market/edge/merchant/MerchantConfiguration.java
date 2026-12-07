@@ -66,4 +66,18 @@ public class MerchantConfiguration {
     public ShopMembershipService shopMembershipService(ShopMembershipRepository memberships) {
         return new ShopMembershipService(memberships);
     }
+
+    /**
+     * The AI workspace authority.
+     *
+     * <p>The edge process owns the {@code commerce} account and the core tables,
+     * so this is the only writer of a subject's workspace membership. Trade
+     * reads the same table under its cross-authority read grant.
+     */
+    @Bean
+    @ConditionalOnBean(DataSource.class)
+    public com.frostloom.market.edge.account.JdbcWorkspaceMembershipStore workspaceMembershipStore(
+            DataSource dataSource) {
+        return new com.frostloom.market.edge.account.JdbcWorkspaceMembershipStore(dataSource);
+    }
 }

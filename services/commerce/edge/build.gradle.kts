@@ -12,6 +12,13 @@ plugins {
     alias(libs.plugins.spring.boot)
 }
 
+// The two modules keep their migrations in their own resources, where each
+// module's tests apply them directly. Flyway needs them as one directory per
+// module, so this source set copies them into the jar under
+// `db/migration/core` and `db/migration/trade` at build time. The files are
+// not duplicated in the repository: the module resource is the authority, and
+// a missing migration is a build failure, not a stale copy.
+val migrations by sourceSets.creating
 dependencies {
     // Edge 聚合 commerce-core 的领域/应用服务；它自己不持有业务规则。
     // 方向是 edge → core，与 ArchUnit 禁止的 core → trade 相反。
@@ -31,9 +38,41 @@ dependencies {
     implementation(libs.spring.boot.starter.actuator)
     implementation(libs.spring.boot.starter.oauth2.resource.server)
     implementation(libs.micrometer.registry.prometheus)
+    // Flyway applies the schema at deploy time. The migration entry point
+    // (CommerceMigration.main) runs before the service starts; the service
+    // accounts hold no DDL grant.
+    implementation(libs.flyway.core)
+    implementation(libs.flyway.mysql)
 
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(libs.spring.security.test)
+    // The workspace authority is proven against a real MySQL: the default
+    // workspace lookup is a query, and the "one default per subject" rule is a
+    // transaction, neither of which an in-memory fake would test.
+    testImplementation(libs.testcontainers.junit)
+    testImplementation(libs.testcontainers.mysql)
+    testImplementation(libs.mysql.connector.j)
+    // The migration test needs the modules' real migration files, which the
+    // `migrations` source set below adds to the test runtime classpath.
+    testRuntimeOnly(files(sourceSets["migrations"].output))
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+// Copy each module's migrations into the migration source set's output, once,
+// at the path Flyway's location names them.
+tasks.register<Copy>("copyCoreMigrations") {
+    from(rootProject.file("services/commerce/commerce-core/src/main/resources/db/migration"))
+    into(migrations.output.resourcesDir!!.resolve("db/migration/core"))
+    include("*.sql")
+}
+
+tasks.register<Copy>("copyTradeMigrations") {
+    from(rootProject.file("services/commerce/trade-service/src/main/resources/db/migration"))
+    into(migrations.output.resourcesDir!!.resolve("db/migration/trade"))
+    include("*.sql")
+}
+
+tasks.named("processMigrationsResources") {
+    dependsOn("copyCoreMigrations", "copyTradeMigrations")
 }
