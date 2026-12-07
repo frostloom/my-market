@@ -1,0 +1,121 @@
+# 告警规则：只做运行观测，不做业务 BI。
+#
+# 业务经营与 AI 使用分析在 ClickHouse / Operations Web；这里只回答"服务是否
+# 健康"。每条 Critical 告警都链接一个 Runbook，Runbook 写检测、止损、恢复、
+# 验证与升级——凌晨三点不该临场发挥。
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: my-market-platform
+  labels:
+    app.kubernetes.io/part-of: my-market
+spec:
+  groups:
+    - name: http-slo
+      rules:
+        - alert: HTTPErrorRateHigh
+          expr: |
+            sum(rate(gateway_http_requests_total{status=~"5.."}[5m]))
+              / sum(rate(gateway_http_requests_total[5m])) > 0.05
+          for: 10m
+          labels:
+            severity: critical
+            runbook: ops/runbooks/http-error-rate.md
+          annotations:
+            summary: 5xx 比例超过 5% 持续 10 分钟
+            description: 先看 Runbook 的检测节，再判断是单服务还是共享依赖。
+
+        - alert: HTTPLatencyHigh
+          expr: |
+            histogram_quantile(0.99, sum(rate(gateway_http_request_duration_seconds_bucket[5m])) by (le, service)) > 2
+          for: 10m
+          labels:
+            severity: warning
+            runbook: ops/runbooks/http-error-rate.md
+          annotations:
+            summary: p99 延迟超过 2s
+
+    - name: kafka
+      rules:
+        - alert: KafkaConsumerLagHigh
+          expr: kafka_consumergroup_lag_sum > 10000
+          for: 15m
+          labels:
+            severity: critical
+            runbook: ops/runbooks/kafka-lag.md
+          annotations:
+            summary: Kafka 消费组落后超过 1 万条
+            description: 落后不自动代表故障；先确认是流量上升还是消费者停止。
+
+    - name: rocketmq
+      rules:
+        - alert: RocketMqConsumerBacklogHigh
+          expr: rocketmq_consumer_backlog > 10000
+          for: 15m
+          labels:
+            severity: critical
+            runbook: ops/runbooks/rocketmq-backlog.md
+          annotations:
+            summary: RocketMQ 消费积压超过 1 万条
+
+        - alert: RocketMqDlqGrowth
+          expr: increase(rocketmq_dlq_messages_total[15m]) > 0
+          for: 5m
+          labels:
+            severity: critical
+            runbook: ops/runbooks/rocketmq-backlog.md
+          annotations:
+            summary: 死信队列出现新消息
+            description: 一条死信是一条无法按原路径完成的任务；先隔离，不要批量重放。
+
+    - name: datastore
+      rules:
+        - alert: MySQLUnavailable
+          expr: up{job="mysql"} == 0
+          for: 2m
+          labels:
+            severity: critical
+            runbook: ops/runbooks/mysql-outage.md
+          annotations:
+            summary: MySQL 不可达
+
+        - alert: RedisUnavailable
+          expr: up{job="redis"} == 0
+          for: 2m
+          labels:
+            severity: critical
+            runbook: ops/runbooks/redis-failover.md
+          annotations:
+            summary: Redis 不可达
+
+        - alert: ClickHouseUnavailable
+          expr: up{job="clickhouse"} == 0
+          for: 5m
+          labels:
+            severity: critical
+            runbook: ops/runbooks/clickhouse-pause.md
+          annotations:
+            summary: ClickHouse 不可达
+            description: 分析库故障不应阻断在线业务；确认在线链路仍健康后按 Runbook 恢复。
+
+    - name: exporters
+      rules:
+        - alert: LangfuseExporterDropping
+          expr: rate(langfuse_exporter_dropped_spans_total[5m]) > 0
+          for: 10m
+          labels:
+            severity: critical
+            runbook: ops/runbooks/langfuse-offline.md
+          annotations:
+            summary: Langfuse exporter 正在丢弃 span
+            description: 追踪丢失不阻断业务，但它是一条无法回放的审计缺口。
+
+        - alert: BehaviorCollectorDropping
+          expr: rate(behavior_collector_dropped_total[5m]) > 0
+          for: 10m
+          labels:
+            severity: warning
+            runbook: ops/runbooks/kafka-lag.md
+          annotations:
+            summary: 行为采集正在丢弃事件
+            description: 有界缓冲溢出；丢的是低价值行为，但持续丢弃意味着 Kafka 或 Collector 容量不足。
