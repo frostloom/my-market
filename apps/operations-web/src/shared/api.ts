@@ -93,6 +93,17 @@ export class OperationsApi {
     this.baseUrl = baseUrl
   }
 
+  /**
+   * A typed GET for a domain module.
+   *
+   * <p>Domain modules (analytics) reuse this client rather than building their
+   * own request layer: one place resolves the base URL, attaches credentials
+   * and turns a non-2xx into an ApiError.
+   */
+  async get<T>(path: string): Promise<T> {
+    return request<T>(this.baseUrl, path)
+  }
+
   async applyAsMerchant(shopName: string, contactPhone: string): Promise<MerchantApplication> {
     return request<MerchantApplication>(this.baseUrl, '/api/merchants/applications', {
       method: 'POST',

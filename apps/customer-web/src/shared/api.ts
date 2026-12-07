@@ -88,6 +88,10 @@ async function request<T>(baseUrl: string, path: string, init: RequestInit = {})
     }
     throw new ApiError(response.status, message)
   }
+  // A 204 has no body; parsing it would throw on a successful write.
+  if (response.status === 204) {
+    return undefined as T
+  }
   return (await response.json()) as T
 }
 
@@ -110,6 +114,26 @@ export class ApiClient {
 
   constructor(baseUrl: string = '') {
     this.baseUrl = baseUrl
+  }
+
+  /**
+   * A typed GET for a domain module.
+   *
+   * <p>Domain modules (welfare, messaging) reuse this client rather than
+   * building their own request layer: one place resolves the base URL, attaches
+   * credentials and turns a non-2xx into an ApiError.
+   */
+  async get<T>(path: string): Promise<T> {
+    return request<T>(this.baseUrl, path)
+  }
+
+  /** A typed write for a domain module. See {@link get}. */
+  async post<T = void>(path: string, body?: unknown): Promise<T> {
+    const init: RequestInit = { method: 'POST' }
+    if (body !== undefined) {
+      init.body = JSON.stringify(body)
+    }
+    return request<T>(this.baseUrl, path, init)
   }
 
   async getCart(): Promise<Cart> {
