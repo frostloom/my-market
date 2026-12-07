@@ -38,6 +38,9 @@ final class CheckoutPayloadCodec {
         root.put("hash", snapshot.hash());
         root.put("quoteVersion", snapshot.quoteVersion());
         root.put("expiresAt", snapshot.expiresAt().toString());
+        root.put("discountCents", snapshot.discountCents());
+        ArrayNode couponIds = root.putArray("couponIds");
+        snapshot.couponIds().forEach(couponIds::add);
         ObjectNode shipping = root.putObject("shipping");
         shipping.put("method", snapshot.shipping().method());
         shipping.put("feeCents", snapshot.shipping().feeCents());
@@ -100,12 +103,20 @@ final class CheckoutPayloadCodec {
                         node.get("payableCents").asLong(), lineIds));
             }
             JsonNode shipping = root.get("shipping");
+            // A preview stored before coupons existed has neither key; reading
+            // it as "no coupons, no discount" is what it meant.
+            long discount = root.has("discountCents") ? root.get("discountCents").asLong() : 0L;
+            List<Long> couponIds = new ArrayList<>();
+            if (root.has("couponIds")) {
+                root.get("couponIds").forEach(id -> couponIds.add(id.asLong()));
+            }
             return new PreviewSnapshot(root.get("subjectId").asText(),
                     root.get("cartVersion").asLong(), root.get("hash").asText(),
                     root.get("quoteVersion").asLong(),
                     new ShippingSelection(shipping.get("method").asText(),
                             shipping.get("feeCents").asLong()),
-                    Instant.parse(root.get("expiresAt").asText()), planRefs, lines, orders);
+                    Instant.parse(root.get("expiresAt").asText()), planRefs, lines, orders,
+                    discount, couponIds);
         } catch (JsonProcessingException broken) {
             throw new IllegalStateException("the stored preview is not readable", broken);
         }

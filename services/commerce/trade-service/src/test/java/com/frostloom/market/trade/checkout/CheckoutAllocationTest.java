@@ -218,17 +218,23 @@ class CheckoutAllocationTest {
     }
 
     /**
-     * Fails if the coupon path is wired before the coupon ledger exists. Accepting
-     * coupon ids now would take money off the total with no authority to release
-     * or commit the coupon, so the discount would exist only in the order.
+     * Fails if a deployment with no coupon ledger wired quietly accepts a
+     * coupon id. The discount would take money off the total with no authority
+     * able to release or redeem the coupon, so the order would be cheaper than
+     * any coupon allowed and nothing would be holding the coupon.
      */
     @Test
-    void couponPreviewIsRefusedUntilTheCouponLedgerExists() {
+    void couponPreviewIsRefusedWhenNoLedgerIsWired() {
         carts.seed("subject-1", SHOP_A, 101L, 1L, 1L, "c1");
         offers.offer(101L, 1L, 1990L, null);
 
-        assertThrows(UnsupportedOperationException.class,
-                () -> service.previewWithCoupons("subject-1", carts.versionFor("subject-1"), List.of(55L), SHIPPING, "op-1"));
+        CouponRejectedException refusal = assertThrows(CouponRejectedException.class,
+                () -> service.previewWithCoupons("subject-1", carts.versionFor("subject-1"),
+                        List.of(55L), SHIPPING, "op-1"));
+
+        assertEquals("this deployment accepts no coupons", refusal.getMessage(),
+                "the refusal says the deployment has no ledger, not that the coupon is bad");
+        assertEquals(0, checkouts.previewCount(), "a refused preview writes nothing");
     }
 
     /**
@@ -525,6 +531,14 @@ class CheckoutAllocationTest {
         @Override
         public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
                 ShippingSelection shipping, Map<Long, Long> reservationByLine) {
+            return save(checkout, subjectId, idemKey, quoteVersion, shipping, reservationByLine, 0L,
+                    List.of());
+        }
+
+        @Override
+        public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
+                ShippingSelection shipping, Map<Long, Long> reservationByLine, long discountCents,
+                List<Long> couponIds) {
             byId.put(checkout.checkoutId(), checkout);
             byIdem.put(subjectId + "|" + idemKey, checkout);
             return checkout;
@@ -532,6 +546,10 @@ class CheckoutAllocationTest {
 
         int count() {
             return byId.size();
+        }
+
+        int previewCount() {
+            return previews.size();
         }
     }
 

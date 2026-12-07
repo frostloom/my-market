@@ -69,6 +69,7 @@ class CheckoutPersistenceTest {
         "db/migration/V8__inventory_movement.sql",
         "db/migration/V9__cart.sql",
         "db/migration/V10__checkout_reservation.sql",
+        "db/migration/V12__checkout_coupon.sql",
     };
 
     private static final String[] COMMERCE_MIGRATIONS = {
@@ -296,7 +297,8 @@ class CheckoutPersistenceTest {
         Map<Long, String> planRefs = new LinkedHashMap<>();
         planRefs.put(41L, null);
         PreviewSnapshot snapshot = new PreviewSnapshot(subject, 9L, "abc123", 9L,
-                new ShippingSelection("flat", 800L), expiresAt, planRefs, List.of(line), List.of());
+                new ShippingSelection("flat", 800L), expiresAt, planRefs, List.of(line), List.of(),
+                0L, List.of());
 
         checkouts.savePreview(previewId, snapshot);
         PreviewSnapshot read = checkouts.findPreview(previewId).orElseThrow();
@@ -454,7 +456,7 @@ class CheckoutPersistenceTest {
         List<FulfillmentGroup> groups = List.of(
                 new FulfillmentGroup(checkouts.nextId(), "PHYSICAL", List.of(lineA)),
                 new FulfillmentGroup(checkouts.nextId(), "PHYSICAL", List.of(lineB)));
-        return new Checkout(checkoutId, 4480L, 4L, "PENDING_PAYMENT", lines, merchants, groups);
+        return new Checkout(checkoutId, 4480L, 0L, 4L, "PENDING_PAYMENT", lines, merchants, groups);
     }
 
     private static long seedProduct(String status, boolean ai, String planRef, String kind)

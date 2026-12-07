@@ -30,9 +30,11 @@ import java.util.Optional;
  * remainder handed out one fen at a time in line order, so the line allocations
  * always sum to exactly the payable amount (see {@link Allocator}).
  *
- * <p>Coupons are not yet accepted here: {@link #previewWithCoupons} is the seam
- * the coupon ledger will plug into, and it refuses until that integration
- * exists (Task 8's ledger owns the coupon rules; the checkout side is pending).
+ * <p>A coupon discount is never computed here. The coupon ledger is Commerce
+ * Core's authority, and this service asks it what the coupons are worth and
+ * then asks it to lock them for the order. The discount is spread across the
+ * lines by the same allocator as the shipping, so every line's allocation still
+ * sums to what the buyer pays — which is what a refund reads.
  */
 public final class CheckoutService {
 
@@ -45,10 +47,24 @@ public final class CheckoutService {
     private final OutboxPort outbox;
     private final Clock clock;
     private final BeneficiaryWorkspacePort workspaces;
+    private final CouponPort coupons;
 
+    /**
+     * A checkout that accepts no coupons.
+     *
+     * <p>Used by deployments with no coupon ledger wired: a coupon id in the
+     * request is refused rather than silently ignored, because a buyer who
+     * named a coupon and was charged full price has been misled.
+     */
     public CheckoutService(CartRepository carts, OfferReader offers, CheckoutRepository checkouts,
             InventoryPort inventory, OutboxPort outbox, Clock clock,
             BeneficiaryWorkspacePort workspaces) {
+        this(carts, offers, checkouts, inventory, outbox, clock, workspaces, CouponPort.none());
+    }
+
+    public CheckoutService(CartRepository carts, OfferReader offers, CheckoutRepository checkouts,
+            InventoryPort inventory, OutboxPort outbox, Clock clock,
+            BeneficiaryWorkspacePort workspaces, CouponPort coupons) {
         this.carts = carts;
         this.offers = offers;
         this.checkouts = checkouts;
@@ -56,6 +72,7 @@ public final class CheckoutService {
         this.outbox = outbox;
         this.clock = clock;
         this.workspaces = workspaces;
+        this.coupons = coupons;
     }
 
     /**
@@ -70,13 +87,24 @@ public final class CheckoutService {
         if (cartVersion != null && cartVersion != current) {
             throw new PreviewStaleException("the cart changed");
         }
-        return buildPreview(subjectId, current, shipping);
+        return buildPreview(subjectId, current, shipping, List.of());
     }
 
+    /**
+     * Builds the preview with the buyer's coupons applied.
+     *
+     * <p>The coupons are quoted, not trusted: the ledger says what they are
+     * worth to this subject, and the preview shows that. Nothing is locked here
+     * — a preview is a look, not a reservation — so confirm quotes again and
+     * refuses if the discount moved, exactly as it does for a price.
+     */
     public CheckoutPreview previewWithCoupons(String subjectId, Long cartVersion,
             List<Long> couponIds, ShippingSelection shipping, String couponOperationId) {
-        throw new UnsupportedOperationException(
-                "coupons are not accepted until the coupon ledger exists (Task 8)");
+        long current = carts.versionFor(subjectId);
+        if (cartVersion != null && cartVersion != current) {
+            throw new PreviewStaleException("the cart changed");
+        }
+        return buildPreview(subjectId, current, shipping, List.copyOf(couponIds));
     }
 
     public Checkout confirm(String subjectId, long previewId, String previewHash, String idemKey) {
@@ -96,13 +124,20 @@ public final class CheckoutService {
         if (carts.versionFor(subjectId) != snapshot.cartVersion()) {
             throw new PreviewStaleException("the cart changed since the preview was taken");
         }
-        CheckoutPreview live = buildPreview(subjectId, snapshot.cartVersion(), snapshot.shipping());
+        // Re-quote the coupons against the same ledger the preview asked. A
+        // coupon that was used or expired in the meantime changes the total,
+        // and charging the previewed total would hand out a discount the ledger
+        // no longer backs.
+        CheckoutPreview live = buildPreview(subjectId, snapshot.cartVersion(), snapshot.shipping(),
+                snapshot.couponIds());
         if (!live.hash().equals(previewHash)) {
             throw new PreviewStaleException("the offer changed since the preview was taken");
         }
 
         List<Long> reserved = new ArrayList<>();
         java.util.Map<Long, Long> reservationByLine = new java.util.LinkedHashMap<>();
+        long checkoutId = checkouts.nextId();
+        boolean couponsLocked = false;
         try {
             List<OrderLine> lines = new ArrayList<>();
             for (PreviewLine line : live.lines()) {
@@ -114,9 +149,17 @@ public final class CheckoutService {
                         line.quantity(), line.unitPriceCents(), line.allocatedCents(),
                         snapshot.planRefs().get(line.skuId()), line.beneficiaryWorkspaceId()));
             }
-            long checkoutId = checkouts.nextId();
-            Checkout checkout = new Checkout(checkoutId, live.payableCents(), snapshot.quoteVersion(),
-                    "PENDING_PAYMENT", lines, merchantOrders(live), fulfillmentGroups(live));
+            if (!live.couponIds().isEmpty()) {
+                // Locked before the order is written: the ledger's conditional
+                // update is what stops one coupon paying for two orders. The
+                // lock names this checkout, so a failure below releases exactly
+                // these coupons.
+                coupons.reserve(subjectId, checkoutId, live.couponIds(), idemKey);
+                couponsLocked = true;
+            }
+            Checkout checkout = new Checkout(checkoutId, live.payableCents(), live.discountCents(),
+                    snapshot.quoteVersion(), "PENDING_PAYMENT", lines, merchantOrders(live),
+                    fulfillmentGroups(live));
             // Saved before the event is enqueued: an event that points at a
             // checkout which failed to save is a durable intent nothing can act on.
             // The holds are written with the checkout: payment runs from the
@@ -124,18 +167,25 @@ public final class CheckoutService {
             // rows are how it finds the holds to commit (or, on close, to
             // release).
             Checkout stored = checkouts.save(checkout, subjectId, idemKey, snapshot.quoteVersion(),
-                    snapshot.shipping(), reservationByLine);
+                    snapshot.shipping(), reservationByLine, live.discountCents(), live.couponIds());
             outbox.enqueue("PAYMENT_DUE", checkoutId, "checkout:" + checkoutId);
             return stored;
         } catch (RuntimeException failure) {
             for (long reservation : reserved) {
                 inventory.release(reservation);
             }
+            if (couponsLocked) {
+                // The order was not written, so the coupons must be spendable
+                // again; a lock that outlives its checkout takes them out of
+                // circulation for good.
+                coupons.release(checkoutId, idemKey);
+            }
             throw failure;
         }
     }
 
-    private CheckoutPreview buildPreview(String subjectId, long cartVersion, ShippingSelection shipping) {
+    private CheckoutPreview buildPreview(String subjectId, long cartVersion, ShippingSelection shipping,
+            List<Long> couponIds) {
         List<CartLine> cartLines = carts.linesFor(subjectId);
         if (cartLines.isEmpty()) {
             throw new IllegalArgumentException("the cart is empty");
@@ -152,7 +202,8 @@ public final class CheckoutService {
             goodsPerLine[i] = offer.priceCents() * cartLine.quantity();
             goods += goodsPerLine[i];
         }
-        long[] allocated = Allocator.allocate(goodsPerLine, shipping.feeCents());
+        long discount = couponIds.isEmpty() ? 0L : Math.min(coupons.quote(subjectId, couponIds), goods);
+        long[] allocated = Allocator.allocate(goodsPerLine, shipping.feeCents(), discount);
         List<PreviewLine> lines = new ArrayList<>();
         Map<Long, String> planRefs = new LinkedHashMap<>();
         for (int i = 0; i < cartLines.size(); i++) {
@@ -166,14 +217,15 @@ public final class CheckoutService {
                             ? 0L : requireWorkspace(subjectId)));
             planRefs.put(cartLine.skuId(), offer.entitlementPlanRef());
         }
-        long payable = goods + shipping.feeCents();
+        long payable = goods + shipping.feeCents() - discount;
         long previewId = checkouts.nextId();
-        String hash = hash(lines, shipping);
+        String hash = hash(lines, shipping, couponIds, discount);
         Instant expiresAt = clock.instant().plus(PREVIEW_TTL);
         List<PreviewMerchantOrder> merchantOrders = previewMerchantOrders(lines);
         checkouts.savePreview(previewId, new PreviewSnapshot(subjectId, cartVersion, hash, cartVersion,
-                shipping, expiresAt, planRefs, lines, merchantOrders));
-        return new CheckoutPreview(previewId, hash, payable, lines, merchantOrders, expiresAt);
+                shipping, expiresAt, planRefs, lines, merchantOrders, discount, couponIds));
+        return new CheckoutPreview(previewId, hash, payable, discount, couponIds, lines, merchantOrders,
+                expiresAt);
     }
 
     private static List<PreviewMerchantOrder> previewMerchantOrders(List<PreviewLine> lines) {
@@ -258,13 +310,18 @@ public final class CheckoutService {
                 "buyer " + subjectId + " has no AI workspace to grant an entitlement to"));
     }
 
-    private static String hash(List<PreviewLine> lines, ShippingSelection shipping) {
+    private static String hash(List<PreviewLine> lines, ShippingSelection shipping,
+            List<Long> couponIds, long discountCents) {
         StringBuilder canonical = new StringBuilder();
         for (PreviewLine line : lines) {
             canonical.append(line.skuId()).append(':').append(line.quantity()).append(':')
                     .append(line.unitPriceCents()).append(':').append(line.shopId()).append(';');
         }
         canonical.append(shipping.method()).append(':').append(shipping.feeCents());
+        // The coupons and the discount they produced are part of what the buyer
+        // agreed to. Leaving them out would let a coupon appear or vanish
+        // between preview and confirm without the hash noticing.
+        canonical.append('|').append(couponIds).append(':').append(discountCents);
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(canonical.toString().getBytes(StandardCharsets.UTF_8));

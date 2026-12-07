@@ -13,7 +13,10 @@ import java.util.Map;
  *
  * <p>The lines are stored too, not only their plan references: confirm must be
  * able to compare what the buyer saw with the live offers, and the preview's
- * hash is what that comparison is against.
+ * hash is what that comparison is against. The coupons are stored with it
+ * because confirm must lock exactly the coupons the discount was computed from:
+ * a coupon added between preview and confirm would change the price the buyer
+ * agreed to.
  */
 public record PreviewSnapshot(
         String subjectId,
@@ -24,7 +27,9 @@ public record PreviewSnapshot(
         Instant expiresAt,
         Map<Long, String> planRefs,
         List<PreviewLine> lines,
-        List<PreviewMerchantOrder> merchantOrders) {
+        List<PreviewMerchantOrder> merchantOrders,
+        long discountCents,
+        List<Long> couponIds) {
 
     public PreviewSnapshot {
         // A physical SKU has no entitlement plan, so the value is legitimately
@@ -33,8 +38,12 @@ public record PreviewSnapshot(
         planRefs = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(planRefs));
         lines = List.copyOf(lines);
         merchantOrders = List.copyOf(merchantOrders);
+        couponIds = List.copyOf(couponIds);
         if (quoteVersion <= 0) {
             throw new IllegalArgumentException("a preview needs the quote version it bound to");
+        }
+        if (discountCents < 0) {
+            throw new IllegalArgumentException("a discount cannot be negative");
         }
     }
 }

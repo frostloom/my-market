@@ -66,6 +66,52 @@ final class Allocator {
         return allocated;
     }
 
+    /**
+     * Allocates the payable total across the lines, including a discount.
+     *
+     * <p>The discount is taken off before the shipping is spread, so the line
+     * allocations sum to what the buyer actually pays. It is spread by goods
+     * value too, and never more than the goods: a coupon larger than the basket
+     * would otherwise make a line negative, and a refund from a negative
+     * allocation would return money the buyer never paid.
+     *
+     * @param goodsCents each line's own goods value, in line-id order
+     * @param shippingCents the checkout's shipping fee
+     * @param discountCents the coupon discount, already capped at the goods value
+     * @return each line's allocation, in the same order, summing to
+     *     {@code sum(goods) + shipping - discount}
+     */
+    static long[] allocate(long[] goodsCents, long shippingCents, long discountCents) {
+        if (discountCents < 0) {
+            throw new IllegalArgumentException("a discount cannot be negative");
+        }
+        long goodsTotal = 0;
+        for (long goods : goodsCents) {
+            goodsTotal += goods;
+        }
+        if (discountCents > goodsTotal) {
+            throw new IllegalArgumentException("discount " + discountCents
+                    + " exceeds the goods value " + goodsTotal);
+        }
+        if (discountCents == 0) {
+            return allocate(goodsCents, shippingCents);
+        }
+        long[] discounted = new long[goodsCents.length];
+        long taken = 0;
+        for (int i = 0; i < goodsCents.length; i++) {
+            // The discount is weighted the same way as the shipping, floored;
+            // the remainder is handed out below so the sum stays exact.
+            long share = goodsTotal == 0 ? 0 : discountCents * goodsCents[i] / goodsTotal;
+            discounted[i] = goodsCents[i] - share;
+            taken += share;
+        }
+        long remainder = discountCents - taken;
+        for (int i = 0; i < remainder; i++) {
+            discounted[i]--;
+        }
+        return allocate(discounted, shippingCents);
+    }
+
     /** Convenience over {@link #allocate(long[], long)} returning a boxed list. */
     static List<Long> allocateList(List<Long> goodsCents, long shippingCents) {
         long[] values = new long[goodsCents.size()];

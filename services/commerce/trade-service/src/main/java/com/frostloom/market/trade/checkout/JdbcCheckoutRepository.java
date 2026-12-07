@@ -110,6 +110,8 @@ public final class JdbcCheckoutRepository implements CheckoutRepository, AutoClo
     private Checkout read(long checkoutId) {
         long payable = jdbc.queryForObject(
                 "SELECT payable_cents FROM checkout WHERE id = ?", Long.class, checkoutId);
+        long discount = jdbc.queryForObject(
+                "SELECT discount_cents FROM checkout WHERE id = ?", Long.class, checkoutId);
         long quoteVersion = jdbc.queryForObject(
                 "SELECT quote_version FROM checkout WHERE id = ?", Long.class, checkoutId);
         String status = jdbc.queryForObject(
@@ -168,7 +170,8 @@ public final class JdbcCheckoutRepository implements CheckoutRepository, AutoClo
                             .toList();
                 },
                 checkoutId);
-        return new Checkout(checkoutId, payable, quoteVersion, status, lines, merchants, groups);
+        return new Checkout(checkoutId, payable, discount, quoteVersion, status, lines, merchants,
+                groups);
     }
 
     /**
@@ -191,13 +194,29 @@ public final class JdbcCheckoutRepository implements CheckoutRepository, AutoClo
     @Override
     public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
             ShippingSelection shipping, java.util.Map<Long, Long> reservationByLine) {
+        return save(checkout, subjectId, idemKey, quoteVersion, shipping, reservationByLine,
+                checkout.discountCents(), java.util.List.of());
+    }
+
+    @Override
+    public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
+            ShippingSelection shipping, java.util.Map<Long, Long> reservationByLine,
+            long discountCents, java.util.List<Long> couponIds) {
         try {
             return transaction.execute(status -> {
                 jdbc.update("INSERT INTO checkout (id, subject_id, idem_key, payable_cents,"
-                                + " shipping_method, shipping_fee_cents, status, quote_version)"
-                                + " VALUES (?, ?, ?, ?, ?, ?, 'PENDING_PAYMENT', ?)",
+                                + " shipping_method, shipping_fee_cents, status, quote_version,"
+                                + " discount_cents)"
+                                + " VALUES (?, ?, ?, ?, ?, ?, 'PENDING_PAYMENT', ?, ?)",
                         checkout.checkoutId(), subjectId, idemKey, checkout.payableCents(),
-                        shipping.method(), shipping.feeCents(), quoteVersion);
+                        shipping.method(), shipping.feeCents(), quoteVersion, discountCents);
+                for (long couponId : couponIds) {
+                    // The checkout remembers which coupons paid for it, so a
+                    // refund can decide whether to compensate and a dispute can
+                    // be read without joining another authority's tables.
+                    jdbc.update("INSERT INTO checkout_coupon (checkout_id, coupon_id)"
+                            + " VALUES (?, ?)", checkout.checkoutId(), couponId);
+                }
                 for (com.frostloom.market.trade.order.MerchantOrder order : checkout.merchantOrders()) {
                     jdbc.update("INSERT INTO merchant_order (id, checkout_id, shop_id, payable_cents,"
                                     + " status) VALUES (?, ?, ?, ?, 'PENDING_PAYMENT')",

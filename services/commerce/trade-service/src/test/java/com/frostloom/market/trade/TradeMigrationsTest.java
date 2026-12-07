@@ -45,6 +45,7 @@ class TradeMigrationsTest {
         "db/migration/V9__cart.sql",
         "db/migration/V10__checkout_reservation.sql",
         "db/migration/V11__fulfillment_lease.sql",
+        "db/migration/V12__checkout_coupon.sql",
     };
 
     @BeforeAll
@@ -73,7 +74,7 @@ class TradeMigrationsTest {
                             "after_sale_request", "after_sale_budget", "after_sale_refund",
                             "seckill_reservation", "inventory_movement",
                             "cart", "cart_line", "cart_line_command", "checkout_id_seq",
-                            "checkout_reservation")),
+                            "checkout_reservation", "checkout_coupon")),
                     "missing tables: " + tables);
         }
     }

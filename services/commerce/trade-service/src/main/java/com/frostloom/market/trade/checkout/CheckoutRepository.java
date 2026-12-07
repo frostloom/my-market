@@ -44,4 +44,21 @@ public interface CheckoutRepository {
      */
     Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
             ShippingSelection shipping, java.util.Map<Long, Long> reservationByLine);
+
+    /**
+     * Writes the checkout with its stock holds and the coupon discount it took,
+     * in one transaction.
+     *
+     * <p>The discount is stored on the checkout, not re-derived at payment: the
+     * quote a payment binds to must be the discounted one, and a checkout that
+     * only remembered its coupons would charge full price to a buyer who was
+     * promised a discount.
+     *
+     * @param discountCents what the coupons took off the payable amount
+     * @param couponIds the coupons locked for this checkout, recorded on the
+     *     checkout so a refund can decide whether to compensate
+     */
+    Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
+            ShippingSelection shipping, java.util.Map<Long, Long> reservationByLine,
+            long discountCents, java.util.List<Long> couponIds);
 }
