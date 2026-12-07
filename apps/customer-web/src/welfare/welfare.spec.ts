@@ -34,7 +34,7 @@ describe('customer welfare', () => {
    * operation id. The server's claim is idempotent on that key: a retried click
    * with no key claims twice, and two clicks sharing one key claim once.
    */
-  it('claimCoupon posts the id and a fresh operation id', async () => {
+  it('claimCouponPostsTheIdAndAFreshOperationId', async () => {
     const calls = stubFetch({}, 204)
 
     await claimCoupon(new ApiClient('http://api.test'), 42)
