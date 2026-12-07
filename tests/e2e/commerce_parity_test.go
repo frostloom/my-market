@@ -50,6 +50,44 @@ func TestCommerceParity(t *testing.T) {
 		}
 	})
 
+	t.Run("switchedCommerceEntryIsServedByJava", func(t *testing.T) {
+		// After the cutover the ordinary commerce paths are Java's. This runs
+		// against the Java base URL (MARKET_E2E_JAVA_BASE_URL) with the same
+		// buyer's token: the cart the buyer fills in the new entry must answer
+		// in the new entry's shape, and the Go BFF must not still be serving
+		// the same path.
+		javaBase := os.Getenv("MARKET_E2E_JAVA_BASE_URL")
+		if javaBase == "" {
+			t.Skip("MARKET_E2E_JAVA_BASE_URL is not set: the cutover stack is not up")
+		}
+		session := registerFresh(t, client, base)
+		resp := get(t, client, javaBase+"/api/cart", session)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("Java cart: got %d, body %s", resp.StatusCode, readBody(resp))
+		}
+		defer resp.Body.Close()
+		var cart struct {
+			CartID      string `json:"cartId"`
+			PayableCent int64  `json:"payableCents"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&cart); err != nil {
+			t.Fatalf("decode Java cart: %v", err)
+		}
+		if cart.CartID == "" {
+			t.Fatalf("Java cart has no cartId: %+v", cart)
+		}
+
+		// The Go BFF must refuse the same path once COMMERCE_ENTRY=java: two
+		// implementations serving one path is the double-write the cutover
+		// removes.
+		refused := get(t, client, base+"/api/v1/cart", session)
+		defer refused.Body.Close()
+		if refused.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("Go cart after the cutover: got %d, want 503 (body %s)",
+				refused.StatusCode, readBody(refused))
+		}
+	})
+
 	t.Run("seckillReservationIsStillServedByGo", func(t *testing.T) {
 		// Seckill stays on Go. The list call proves the route survived; an empty
 		// list is a valid answer when no campaign is running.

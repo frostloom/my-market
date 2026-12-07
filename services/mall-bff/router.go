@@ -40,6 +40,25 @@ type Config struct {
 	// ControlPlaneToken 是出站 /admin/auth/me 的机器凭据（X-Control-Token），
 	// 与人类管理员会话（X-Admin-Token）角色独立；缺失时管理接口 503。
 	ControlPlaneToken string
+	// CommerceEntry 是普通商城（商品/购物车/订单/支付）的入口："go"（默认）
+	// 由本服务提供；"java" 时这些路径改为 503，由 Java trade-service 提供。
+	// 切换是显式配置，不是探测：两个实现同时服务同一组路径，就是切换要消除的
+	// 双写。秒杀、充值、会话、管理端不受此开关影响。
+	CommerceEntry string
+}
+
+// commerceEntryIsJava 报告普通商城是否已交给 Java。
+func (a *App) commerceEntryIsJava() bool {
+	return a.cfg.CommerceEntry == "java"
+}
+
+// switchedAway 是切换后普通商城路径的统一拒绝。
+//
+// 503 而不是 404：路径仍然存在，只是不由本服务提供；404 会让客户端以为
+// 接口被删。消息点名新入口，部署时一眼能看出请求打错了服务。
+func switchedAway(c *gin.Context) {
+	respondErr(c, http.StatusServiceUnavailable, mallerr.CodeUpstreamUnavailable, false,
+		"普通商城已由 Java trade-service 提供")
 }
 
 // App mall-bff 应用。
@@ -143,7 +162,15 @@ func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingCl
 	api.POST("/auth/login", ipRL, proxyLogin(gw))
 
 	// —— 支付回调（§5，公开；信任边界=验签）——
-	api.POST("/payments/callback", handlePaymentCallback(orders, cfg.PayCallbackSecret))
+	// 切换后回调由 Java 接收；这里一并拒绝，否则同一个回调会被两个实现各结算
+	// 一次。
+	api.POST("/payments/callback", func(c *gin.Context) {
+		if a.commerceEntryIsJava() {
+			switchedAway(c)
+			return
+		}
+		handlePaymentCallback(orders, cfg.PayCallbackSecret)(c)
+	})
 
 	// —— 鉴权路由组（§0.1：除上三端点外全部需要会话）——
 	authed := api.Group("")
@@ -153,24 +180,33 @@ func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingCl
 	// logout 在鉴权组内（撤销当前会话；同时逐出本地会话缓存使登出即时生效）。
 	authed.POST("/auth/logout", handleLogout(gw, a.sessions))
 
+	// 普通商城（§3–§5）。切换后这些路径由 Java 提供，本服务明确拒绝而不是
+	// 继续服务：两套实现同时写同一个订单库，就是切换要消除的双写。
+	commerce := authed.Group("")
+	if a.commerceEntryIsJava() {
+		commerce.Use(func(c *gin.Context) { switchedAway(c); c.Abort() })
+	}
+
 	// 商品（§3）
-	authed.GET("/categories", handleCategories(goods))
-	authed.GET("/goods", handleListGoods(goods))
-	authed.GET("/goods/:id", handleGoodsDetail(goods))
+	commerce.GET("/categories", handleCategories(goods))
+	commerce.GET("/goods", handleListGoods(goods))
+	commerce.GET("/goods/:id", handleGoodsDetail(goods))
 
 	// 购物车（§4）
-	authed.GET("/cart", handleGetCart(orders))
-	authed.POST("/cart/items", handleAddCart(orders))
-	authed.PATCH("/cart/items/:id", handlePatchCartQty(orders))
-	authed.DELETE("/cart/items/:id", handleRemoveCart(orders))
+	commerce.GET("/cart", handleGetCart(orders))
+	commerce.POST("/cart/items", handleAddCart(orders))
+	commerce.PATCH("/cart/items/:id", handlePatchCartQty(orders))
+	commerce.DELETE("/cart/items/:id", handleRemoveCart(orders))
 
-	// 订单与支付（§5）
-	authed.POST("/orders", handleCreateOrder(orders))
-	authed.POST("/orders/:no/pay", handlePay(orders, a.provider))
-	authed.GET("/orders", handleListOrders(orders))
-	authed.GET("/orders/:no", handleGetOrder(orders))
-	authed.POST("/orders/:no/cancel", handleCancelOrder(orders))
-	authed.POST("/orders/:no/refund", handleRefundOrder(orders))
+	// 订单与支付（§5）。支付回调是渠道打进来的公开端点，不属于"买家入口"：
+	// 切换后由 Java 的 /api/payments/callback 接收，Go 侧同样拒绝，避免同一个
+	// 回调被两个实现各结算一次。
+	commerce.POST("/orders", handleCreateOrder(orders))
+	commerce.POST("/orders/:no/pay", handlePay(orders, a.provider))
+	commerce.GET("/orders", handleListOrders(orders))
+	commerce.GET("/orders/:no", handleGetOrder(orders))
+	commerce.POST("/orders/:no/cancel", handleCancelOrder(orders))
+	commerce.POST("/orders/:no/refund", handleRefundOrder(orders))
 
 	// 我的信息（§7）：余额 + 最近 10 条流水；subscription R2.5 前恒 null。
 	authed.GET("/me/overview", handleMeOverview(billing, topups))
