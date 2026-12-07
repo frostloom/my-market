@@ -923,6 +923,33 @@ services:
       timeout: 3s
       retries: 12
 
+  # 只读指标查询（Plan 4 Task 4）。它不接受任意 SQL：指标名是目录的键，
+  # 时间范围是 RFC3339 常量，维度是声明过的名字。
+  query-api:
+    profiles: [analytics]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/mall-service.Dockerfile
+      args:
+        SVC: analytics/query-api
+        CMD: query-api
+    image: my-market/query-api:local
+    environment:
+      QUERY_API_ADDR: ":18120"
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: analytics
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-analytics-local}
+    ports:
+      - "18120:18120"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:18120/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
 volumes:
   mysql-data:
   redis-data:
