@@ -16,8 +16,15 @@ import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
  * missing configuration; Boot's auto-configuration refuses to start instead,
  * which turns "database not configured" into "container crash-loops". The
  * datasource is created explicitly, only when a URL is present.
+ *
+ * <p>Flyway's auto-configuration is excluded for the same reason, and one more:
+ * the schema is applied by the migration Job ({@code CommerceMigration}), under
+ * the migration account, before any service starts. A service that migrated on
+ * startup would apply DDL with an account that holds no DDL grant — it would
+ * fail at boot — and would race its replicas for the same migration.
  */
-@SpringBootApplication(exclude = DataSourceAutoConfiguration.class)
+@SpringBootApplication(exclude = {DataSourceAutoConfiguration.class,
+        org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration.class})
 public class EdgeApplication {
 
     public static void main(String[] args) {

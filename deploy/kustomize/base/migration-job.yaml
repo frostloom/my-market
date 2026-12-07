@@ -1,13 +1,20 @@
-# Migration Job 占位。
+# The schema migration Job.
 #
-# 本阶段没有可执行的 Flyway 迁移：baseline 与迁移顺序由后续计划物化
-# （java-build-standard.md "Flyway baseline" 一节）。这个 Job 存在是为了
-# 固定"迁移与应用就绪分开验证"的形状：
+# It runs the edge image's Flyway entry point (CommerceMigration.main) and exits
+# 0 only when every migration is applied and every checksum validates. It is
+# not a placeholder any more: the command is the real one, and a failing
+# migration fails the Job rather than letting the Deployment start against a
+# schema that does not match its code.
 #
-#   - 它不是一个会成功的空壳：命令是 `false`，任何 apply 后 Job 都是 Failed，
-#     不会被误认为迁移已跑过；
-#   - 真实实现必须换成 pinned 的 Flyway 镜像，并先 validate 再 migrate；
-#   - 应用 readiness 不依赖本 Job 的成功（Job 失败与应用 UP 是两件事）。
+# Ordering: the Deployment does not wait on this Job in-cluster (Kustomize has
+# no dependency edge); the release process applies the Job first and checks its
+# status, which is why the Job is a separate object with its own name. That is
+# the same shape the compose stack uses with `service_completed_successfully`.
+#
+# The migration account is not the service account: DDL is a deployment act and
+# the service accounts hold no DDL grant. Its URL and user are the services'
+# own keys; the password is a separate key, so the overlay supplies the
+# migration account's password without reusing the service account's.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -16,7 +23,8 @@ metadata:
     app.kubernetes.io/name: commerce-migrate
     app.kubernetes.io/component: migration
 spec:
-  # 占位 Job 不应被自动重试放大成 CrashLoop。
+  # A migration that failed must not be retried into a half-applied schema; a
+  # human reads the log and decides.
   backoffLimit: 0
   template:
     metadata:
@@ -26,12 +34,29 @@ spec:
       restartPolicy: Never
       containers:
         - name: migrate
-          # pinned tag；真实实现换成 Flyway 镜像后仍要固定版本。
-          image: eclipse-temurin:21-jre
-          command: ["/bin/sh", "-c", "echo 'migration job is a placeholder; see docs/architecture/build/java-build-standard.md'; false"]
+          # The same image the edge Deployment runs: the migration entry point
+          # and the migrations it applies ship together, so they cannot drift.
+          image: my-market/commerce-edge:local
+          command: ["java", "-cp", "/app/app.jar", "com.frostloom.market.edge.CommerceMigration"]
+          env:
+            - name: MIGRATION_DB_URL
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-db
+                  key: url
+            - name: MIGRATION_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-db
+                  key: username
+            - name: MIGRATION_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-db
+                  key: migration-password
           resources:
             requests:
-              cpu: 50m
-              memory: 64Mi
+              cpu: 100m
+              memory: 256Mi
             limits:
-              memory: 128Mi
+              memory: 512Mi

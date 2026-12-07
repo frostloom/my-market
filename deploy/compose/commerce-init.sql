@@ -5,10 +5,11 @@
 -- through grants, so each account is granted exactly the tables its module's
 -- migrations create — not the whole database.
 --
--- The table lists are not repeated here: `commerce-migrate` derives them from
--- the migrations it just applied (the migrations are the authority on which
--- table belongs to which module) and issues the grants. This file only creates
--- the accounts, with no privilege at all until that runs.
+-- The table lists are not repeated here: `commerce-grant` derives them from the
+-- migration files (the migrations are the authority on which table belongs to
+-- which module) and issues the grants after `commerce-migrate` (Flyway) has
+-- applied them. This file only creates the accounts, with no privilege at all
+-- until the grant step runs.
 --
 -- Why not separate databases: the schema split is a deployment concern, and
 -- the hazard the constraint names — a bug in one authority silently writing

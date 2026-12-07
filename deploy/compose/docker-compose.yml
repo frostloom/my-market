@@ -413,6 +413,9 @@ services:
     environment:
       ORDER_TASK_TRANSPORT: rocketmq
       ORDER_ADDR: mall-order:9112
+      # 普通商城入口：默认 go。置 java 时商品/购物车/订单/支付由 trade-service
+      # 提供，本服务对同一组路径 503（不是回落），避免两套实现同时写订单库。
+      COMMERCE_ENTRY: ${COMMERCE_ENTRY:-go}
       CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?control token required}
       MALLMQ_ENDPOINT: ${MALLMQ_ENDPOINT:-}
       MALLMQ_PLAINTEXT: ${MALLMQ_PLAINTEXT:-false}
@@ -605,13 +608,37 @@ services:
   # 每个服务的 readiness 由 health-starter 的 fail-closed 检查决定（见各自
   # application.yml 的 required-config-keys），所以缺配置时 Pod 保持 DOWN，
   # 而不是假装健康。
-  # 一次性迁移：按模块把 db/migration/V*.sql 应用到 commerce 库，并把版本记进
-  # schema_migration，二次运行即 no-op。Flyway 尚未接入 Java 模块（见 ledger
-  # Task 1–11 的 ruling），所以这里用 mysql 客户端做同一件事，而不是启动一个
-  # 只打印"已迁移"的空容器——那会让栈带着空 schema 冒充迁移完成。
+  # 一次性迁移：用 Flyway 应用 commerce-core 与 trade-service 的迁移，每个模块
+  # 一张 history 表，二次运行即 no-op；已应用文件被改写会在 validate 阶段失败，
+  # 而不是静默重放。镜像就是 edge 的镜像：迁移入口 CommerceMigration 在它里面，
+  # 迁移账号（root）由环境注入，服务账号本身没有 DDL 权限。
+  #
+  # 迁移之后仍要授权：模块账号的读写范围由 migrations 推导（迁移是表归属的
+  # 权威），否则 MySQL 无法用授权把"禁止跨模块写"变成事实。这一步在
+  # commerce-grant.sh 里，与迁移分开运行，因为 Flyway 不理解 MySQL 账号。
   commerce-migrate:
     profiles: [commerce]
-    # 与 mysql 同一镜像：网络可达性一致，且客户端已在镜像里。
+    build:
+      context: ../..
+      dockerfile: deploy/docker/java-service.Dockerfile
+      args: { SVC: services:commerce:edge }
+    image: my-market/commerce-edge:local
+    restart: "no"
+    environment:
+      MIGRATION_DB_URL: jdbc:mysql://mysql:3306/commerce?useSSL=false&allowPublicKeyRetrieval=true
+      MIGRATION_DB_USER: root
+      MIGRATION_DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+    entrypoint: ["java", "-cp", "/app/app.jar", "com.frostloom.market.edge.CommerceMigration"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+        required: false
+
+  # 迁移之后授权：模块账号的读写范围由迁移文件推导，MySQL 由此把"禁止跨模块
+  # 写"变成事实。与迁移分开，因为 Flyway 不理解 MySQL 账号；也分开运行，
+  # 让迁移的成败与授权的成败各自可见。
+  commerce-grant:
+    profiles: [commerce]
     image: docker.m.daocloud.io/library/mysql:8.0.40
     environment:
       MYSQL_HOST: mysql
@@ -620,19 +647,15 @@ services:
       MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
       MYSQL_DATABASE: commerce
       MIGRATION_DIRS: core=/migrations/core:trade=/migrations/trade
-      # 跨模块只读集合，两处都要写明，写权限只给表所属模块：
-      #   commerce（edge）只读这三张贸易表来校验会话上下文；
-      #   trade 只读商品与最新报价来构建结算预览，并只读 shop_membership 来
-      #   判定售后审批人是否属于该店铺——店铺成员关系是 core 的，trade 只读。
-      READ_ONLY_GRANTS: commerce=merchant_order,checkout,after_sale_request:trade=product,sku_price,shop_membership
+      READ_ONLY_GRANTS: commerce=merchant_order,checkout,after_sale_request:trade=product,sku_price,shop_membership,ai_workspace_membership
     volumes:
-      - ./commerce-migrate.sh:/migrate.sh:ro
+      - ./commerce-grant.sh:/grant.sh:ro
       - ../../services/commerce/commerce-core/src/main/resources/db/migration:/migrations/core:ro
       - ../../services/commerce/trade-service/src/main/resources/db/migration:/migrations/trade:ro
-    entrypoint: ["/bin/sh", "/migrate.sh"]
+    entrypoint: ["/bin/sh", "/grant.sh"]
     depends_on:
-      mysql:
-        condition: service_healthy
+      commerce-migrate:
+        condition: service_completed_successfully
         required: false
     restart: "no"
 
@@ -659,7 +682,7 @@ services:
       mysql:
         condition: service_healthy
         required: false
-      commerce-migrate:
+      commerce-grant:
         condition: service_completed_successfully
         required: false
     healthcheck:
@@ -711,7 +734,7 @@ services:
       mysql:
         condition: service_healthy
         required: false
-      commerce-migrate:
+      commerce-grant:
         condition: service_completed_successfully
         required: false
     healthcheck:

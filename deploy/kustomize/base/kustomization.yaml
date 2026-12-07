@@ -1,4 +1,4 @@
-# 三个 Java 部署单元的共享清单：Deployment、Service、ConfigMap、Migration Job 占位。
+# 三个 Java 部署单元的共享清单：Deployment、Service、ConfigMap、Migration Job。
 #
 # 只声明"一个 Java 服务长什么样"，不声明副本数、镜像 tag 或环境值——
 # 那些属于 overlay。HA（多副本、PDB、HPA）不在本阶段。
