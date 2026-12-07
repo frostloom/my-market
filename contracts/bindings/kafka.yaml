@@ -1,0 +1,108 @@
+# Kafka bindings for the shared analytics stream.
+#
+# This is the authority for which topic a fact or behaviour is written to, not a
+# deployment manifest. The frozen R4 topics (billing.events, billing.events.dlq,
+# seckill.orders) are listed here because they already carry traffic; the
+# commerce topics are new in Plan 4 and are named here before any producer
+# writes them, so a consumer can never guess a topic name.
+#
+# What Kafka is for: immutable facts and behaviour. A durable task (ship this,
+# refund that, wake this worker) stays on RocketMQ and is never also sent to
+# Kafka — one intent, one transport.
+version: 1
+broker: kafka
+bindings:
+  - owner: ai/billing
+    topic: billing.events
+    producer: billing outbox relay
+    consumer_group: billing-audit
+    kind: fact
+    event_type: BillingEvent
+    dedup: uk_event_id (audit_events)
+    note: >-
+      Existing R4 stream. The envelope carries the same event_id the outbox row
+      has; a redelivery is absorbed by the unique index, not by an offset check.
+
+  - owner: ai/billing
+    topic: billing.events.dlq
+    producer: billing outbox relay
+    consumer_group: billing-dlq-inspector
+    kind: fact
+    event_type: BillingEvent
+    note: >-
+      A record here failed its consumer deterministically. It is inspected, not
+      replayed blindly: the payload may be the reason it failed.
+
+  - owner: commerce/inventory
+    topic: seckill.orders
+    producer: mall-seckill
+    consumer_group: seckill-persist
+    kind: fact
+    event_type: SeckillReservationAccepted
+    dedup: payload.reservation_id
+    note: >-
+      Frozen R4 topic. Analytics reads it; it does not drive order creation.
+      The command that creates the order is on RocketMQ (mall_seckill_orders_v2).
+
+  - owner: commerce/trade
+    topic: commerce.trade.facts.v1
+    producer: trade-service outbox relay
+    consumer_group: analytics-sink
+    kind: fact
+    event_type: [CheckoutConfirmed, PaymentSucceeded, RefundSucceeded]
+    dedup: event_id
+    partition_key: checkout_id
+    note: >-
+      Written in the same transaction as the order or refund it describes, so a
+      committed fact is never missing and a rolled-back one is never sent. The
+      topic is new in Plan 4; no producer writes it until T1's envelope is in
+      place.
+
+  - owner: commerce/marketing
+    topic: commerce.marketing.facts.v1
+    producer: commerce edge outbox relay
+    consumer_group: analytics-sink
+    kind: fact
+    event_type: [CouponClaimed, CouponRedeemed, CouponReleased]
+    dedup: event_id
+    partition_key: coupon_instance_id
+    note: >-
+      Coupon movements, written by the ledger's own account. The trade service
+      never writes these: the coupon tables are the edge account's.
+
+  - owner: commerce/review
+    topic: commerce.review.facts.v1
+    producer: commerce edge outbox relay
+    consumer_group: analytics-sink
+    kind: fact
+    event_type: [ReviewSubmitted, ReviewModerated]
+    dedup: event_id
+    partition_key: review_id
+    note: Review text is not in the fact; only the verified-purchase relationship and the rating.
+
+  - owner: commerce/messaging
+    topic: commerce.messaging.behavior.v1
+    producer: behavior collector
+    consumer_group: analytics-sink
+    kind: behavior
+    event_type: [ConversationOpened, ConversationMessageSent]
+    dedup: event_id
+    partition_key: conversation_id
+    note: >-
+      Behaviour, never content: message bodies stay in MySQL and are not
+      copied to Kafka. A conversation draft is a fact (commerce/trade), not a
+      behaviour.
+
+  - owner: commerce/trade
+    topic: commerce.behavior.v1
+    producer: behavior collector
+    consumer_group: analytics-sink
+    kind: behavior
+    event_type: [ProductViewed, CartLineAdded, CartLineRemoved, CheckoutPreviewed, SearchPerformed]
+    dedup: event_id
+    partition_key: context.subject_id
+    note: >-
+      Browser-originated behaviour. It reaches Kafka only through the
+      authenticated collector, which overrides the subject from the verified
+      principal and refuses a body-supplied one. A forged subject cannot be
+      written here.
