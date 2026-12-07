@@ -112,6 +112,18 @@ services:
   # 地址一致，所以这里用服务名 keycloak:8080，而不是 deploy/keycloak/compose.yml
   # 的 127.0.0.1:8080（那是给宿主 OIDC smoke 用的）。
   #
+  # KC_HOSTNAME 是钉死的：token 里的 iss 只由它决定，不再随请求从哪个地址进来而
+  # 变。不钉的时候，同一个 realm 经宿主 127.0.0.1:8080 和容器网络 keycloak:8080
+  # 各签发一套 iss，服务按其中一套验签，另一套 token 全部 401——这个失败很隐蔽：
+  # token 本身有效、aud 也对，只有 iss 不匹配。钉死之后，宿主经发布端口换来的
+  # token 也带 keycloak:8080，能被所有服务接受。
+  #
+  # 代价：Keycloak 生成的绝对 URL（登出、账户控制台、找回密码链接）指向
+  # http://keycloak:8080，宿主浏览器解析不了。本栈目前没有浏览器登录流程，前端
+  # 应用跑在 Vite dev server 上；需要宿主浏览器走完整登录时用
+  # deploy/keycloak/compose.yml（它钉 127.0.0.1:8080），那份签发的 token 与本栈
+  # 服务互不认可是有意的——两个环境两个 issuer。
+  #
   # 与 deploy/keycloak/compose.yml 同镜像、同 realm 导入目录，但独立一份服务定义：
   # 那份 compose 是给宿主调试/脚本用的（端口绑 127.0.0.1），这份是给栈内服务互访用的。
   # 真正的共享环境用 start --optimized + 外部库，不在这里。
@@ -123,6 +135,9 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:-admin}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?set KC_BOOTSTRAP_ADMIN_PASSWORD - see deploy/compose/.env.example}
       KC_HEALTH_ENABLED: "true"
+      # 固定 issuer。所有服务（Go 的 MARKET_OIDC_ISSUER、Java 的 issuer-uri）都用
+      # 同一个值验签；改这里就必须同时改那些默认值，否则两边又对不上。
+      KC_HOSTNAME: ${KC_HOSTNAME:-http://keycloak:8080}
     volumes:
       - ../keycloak/realm:/opt/keycloak/data/import:ro
     ports:

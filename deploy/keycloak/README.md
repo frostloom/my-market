@@ -58,6 +58,24 @@ origin，Secure cookie 照常收发）。所以浏览器里走 `http://127.0.0.1
 `spi-cookie-secure`（26.4.2 已经不认这个开关）。用真实浏览器验收，或者在
 测试客户端里显式允许把 Secure cookie 发到回环 http 地址。
 
+## issuer 是钉死的，两套环境两个 issuer
+
+`KC_HOSTNAME` 决定 token 里的 `iss`，与请求从哪个地址进来无关。不钉的时候，
+同一个 realm 经 `127.0.0.1:8080` 和 `keycloak:8080` 各签发一套 `iss`，服务按
+其中一套验签，另一套 token 全部 401——token 本身有效、`aud` 也对，只有 `iss`
+不匹配，排查起来很费时间。
+
+| 用哪份 compose | `KC_HOSTNAME` | 谁用它 |
+|---|---|---|
+| `deploy/keycloak/compose.yml`（本目录） | `http://127.0.0.1:8080` | 宿主浏览器、宿主脚本、`tools/authsmoke` |
+| `deploy/compose/docker-compose.yml` 的 `keycloak` | `http://keycloak:8080` | 栈内所有服务（Go 的 `MARKET_OIDC_ISSUER`、Java 的 `issuer-uri`） |
+
+**两套签发的 token 不通用**：宿主环境签的 token 拿给栈内服务会被拒（`iss` 是
+127.0.0.1），反过来也一样。这是有意的——一个环境一个 issuer，比让两个地址
+都"碰巧能用"更可预测。需要从宿主动栈内服务做 E2E 时，用栈内 Keycloak 的
+issuer 地址签发：在 `deploy/compose` 的网络里起一个客户端，或用
+`MARKET_OIDC_ISSUER=http://keycloak:8080/...` 的容器内脚本。
+
 **共享环境**必须走 TLS：`--proxy-headers` + 真实证书终止，或者直接 https
 暴露。端口只绑回环是本地这份 compose 唯一的补偿控制，改端口映射前先想清楚。
 

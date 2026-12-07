@@ -9,6 +9,11 @@ services:
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?set KC_BOOTSTRAP_ADMIN_PASSWORD}
       KC_HEALTH_ENABLED: "true"
       KC_METRICS_ENABLED: "true"
+      # 钉死 issuer 为宿主能访问的地址：这份 compose 是给浏览器/宿主脚本用的，
+      # 它签发的 token 里 iss 必须是宿主能解析的 127.0.0.1:8080，而不是容器网络
+      # 里的服务名。栈内服务用 deploy/compose/docker-compose.yml 的 keycloak
+      # （钉 keycloak:8080），两套 issuer 不通用是有意的。
+      KC_HOSTNAME: ${KC_HOSTNAME:-http://127.0.0.1:8080}
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
