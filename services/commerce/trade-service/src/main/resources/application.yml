@@ -1,6 +1,15 @@
 spring:
   application:
     name: trade-service
+  # Three sweeps share the @Scheduled scheduler: the outbox relay (2s), the
+  # payment-deadline sweep (30s) and the fulfilment sweep (5s, up to 100 units
+  # each with a 5s Billing deadline). Spring Boot's default pool is one thread,
+  # so a slow fulfilment batch would delay payment timeouts and refunds. Four
+  # threads keep the sweeps independent without unbounded concurrency.
+  task:
+    scheduling:
+      pool:
+        size: ${SCHEDULER_POOL_SIZE:4}
   security:
     oauth2:
       resourceserver:
@@ -33,6 +42,20 @@ rocketmq:
 # trade 是库存与订单的唯一写入方：没有数据库就不能接单，没有 Broker 就不能
 # 可靠投递，没有身份提供方就不能验签。三者缺一 readiness 保持 DOWN。
 commerce:
+  billing:
+    # Billing 的控制面是 token 门禁的。target 与 token 必须成对出现：
+    # 只有 target 时客户端每个调用都被 UNAUTHENTICATED 拒绝，而那个状态与
+    # 「请求根本没到服务端」无法区分，worker 会把它当作结果未知无限重试。
+    # 因此两者缺一都不装配 client，AI 履约不执行（PHYSICAL 不受影响）。
+    target: ${BILLING_TARGET:}
+    control-token: ${BILLING_CONTROL_TOKEN:}
+  fulfillment:
+    # 单实例执行一个任务单元的租约；必须短于一次外部调用的最长可能耗时。
+    lease-seconds: ${FULFILLMENT_LEASE_SECONDS:30}
+    # 结果未知时的首次退避；之后按 2 的幂放大，上限是它的 64 倍。
+    backoff-seconds: ${FULFILLMENT_BACKOFF_SECONDS:30}
+    # 未知结果重试到这个次数仍不成功即终态失败，避免毒单元永久占用补扫。
+    max-attempts: ${FULFILLMENT_MAX_ATTEMPTS:8}
   health:
     required-config-keys:
       - spring.datasource.url

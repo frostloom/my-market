@@ -179,7 +179,7 @@ class FulfillmentPersistenceTest {
         long taskId = seedTask("PHYSICAL", 0L, 0L);
         FulfillmentTask task = store.find(taskId).orElseThrow();
 
-        store.recordShipped(taskId, task.version(), "MOCK-1001-7-1");
+        store.completeShipped(taskId, task.version(), "MOCK-1001-7-1");
 
         assertEquals("SHIPPED", store.state(taskId));
         assertEquals("MOCK-1001-7-1", store.effect(taskId).orElseThrow().shipmentRef());
@@ -272,6 +272,96 @@ class FulfillmentPersistenceTest {
         assertEquals(1, store.countTasksForCheckout(checkoutId));
         assertEquals(5000L, store.taskAmountForCheckout(checkoutId),
                 "the task carries the line's allocated amount as its grant");
+    }
+
+    /**
+     * Fails if the terminal state and the effect it records are not one write.
+     *
+     * <p>A crash between them leaves a DELIVERED task with no effect row, and a
+     * terminal task is never revisited — so the grant Billing made is missing
+     * from Trade's ledger forever, and nothing will ever repair it. The effect
+     * insert is made to fail here by violating its non-negative check; the task
+     * must then be exactly where it started.
+     */
+    @Test
+    void aDeliveredStateAndItsEffectCommitTogetherOrNotAtAll() {
+        long taskId = seedTask("AI_CREDIT", 5000L, 0L);
+        FulfillmentTask task = store.find(taskId).orElseThrow();
+
+        assertThrows(Exception.class,
+                () -> store.completeDelivered(taskId, task.version(), -1L),
+                "the effect insert is rejected by the ledger's own check");
+
+        assertEquals("READY", store.state(taskId),
+                "a failed effect write must not leave the task DELIVERED");
+        assertTrue(store.effect(taskId).isEmpty(), "and no effect may exist on its own");
+    }
+
+    /**
+     * Fails if a completed grant is not recorded. The successful path is the
+     * other half of the same property.
+     */
+    @Test
+    void aCompletedGrantRecordsItsStateAndEffectInOneWrite() {
+        long taskId = seedTask("AI_CREDIT", 5000L, 0L);
+        FulfillmentTask task = store.find(taskId).orElseThrow();
+
+        store.completeDelivered(taskId, task.version(), 5000L);
+
+        assertEquals("DELIVERED", store.state(taskId));
+        assertEquals(5000L, store.effect(taskId).orElseThrow().deliveredCents());
+    }
+
+    /**
+     * Fails if the effect write is not guarded by the version the caller read.
+     * A worker whose lease expired mid-call must not overwrite the state a
+     * second worker already advanced.
+     */
+    @Test
+    void aCompletionAtAStaleVersionIsRefused() {
+        long taskId = seedTask("AI_CREDIT", 5000L, 0L);
+        FulfillmentTask task = store.find(taskId).orElseThrow();
+        store.completeDelivered(taskId, task.version(), 5000L);
+
+        assertThrows(IllegalStateException.class,
+                () -> store.completeDelivered(taskId, task.version(), 5000L),
+                "the same version cannot complete twice");
+    }
+
+    /**
+     * Fails if SHIPPED and its tracking ref are two writes. A crash between
+     * them leaves a reference on a task that is not SHIPPED, and the retry
+     * hands the parcel to the carrier again.
+     */
+    @Test
+    void aShippedStateAndItsTrackingRefCommitTogetherOrNotAtAll() {
+        long taskId = seedTask("PHYSICAL", 0L, 0L);
+        FulfillmentTask task = store.find(taskId).orElseThrow();
+
+        assertThrows(Exception.class,
+                () -> store.completeShipped(taskId, task.version(), "x".repeat(200)),
+                "the effect insert is rejected by the reference column's bound");
+
+        assertEquals("READY", store.state(taskId), "a failed ref write must not leave it SHIPPED");
+        assertTrue(store.effect(taskId).isEmpty(), "and no effect may exist on its own");
+    }
+
+    /**
+     * Fails if an unknown outcome advances the attempt counter twice. The
+     * executor marks unknown, then the worker reschedules — if both increment,
+     * the configured retry budget is halved.
+     */
+    @Test
+    void anUnknownOutcomeAdvancesAttemptsOnce() {
+        long taskId = seedTask("AI_CREDIT", 5000L, 0L);
+        FulfillmentExecutor executor = new FulfillmentExecutor(store, billingClient, new MockShippingClient());
+        billingService.commitThenFail = true;
+
+        assertThrows(ExternalOutcomeUnknownException.class,
+                () -> executor.execute(store.find(taskId).orElseThrow()));
+
+        assertEquals(0, store.find(taskId).orElseThrow().attempts(),
+                "the executor must not bump attempts; the worker's reschedule owns that");
     }
 
     /** Seeds a paid-looking checkout with one line in one group. */

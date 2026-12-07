@@ -1,11 +1,17 @@
 package com.frostloom.market.trade;
 
+import com.frostloom.market.trade.fulfillment.BillingControlPlaneConfigured;
+import com.frostloom.market.trade.fulfillment.BillingPort;
+import com.frostloom.market.trade.fulfillment.FulfillmentExecutor;
 import com.frostloom.market.trade.fulfillment.FulfillmentScheduler;
+import com.frostloom.market.trade.fulfillment.FulfillmentWorker;
 import com.frostloom.market.trade.fulfillment.JdbcFulfillmentStore;
+import com.frostloom.market.trade.fulfillment.PhysicalShipPort;
 import com.frostloom.market.trade.payment.DeadlineWorker;
 import com.frostloom.market.trade.payment.JdbcPaymentStore;
 import com.frostloom.market.trade.payment.PaymentService;
 import java.time.Clock;
+import java.time.Duration;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -16,7 +22,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 
 /**
- * Wires payment and the deadline sweep into the trade context.
+ * Wires payment, the deadline sweep and the fulfilment worker into the trade
+ * context.
  *
  * <p>The services are plain classes: their rules are unit-tested without a
  * container, and this configuration is the only place that knows about Spring.
@@ -28,13 +35,13 @@ import org.springframework.scheduling.annotation.Scheduled;
  *
  * <p>The deadline sweep is the durability floor. A delayed RocketMQ message
  * only wakes a worker sooner; the sweep finds a due row even when no message
- * ever arrived.
+ * ever arrived. The fulfilment sweep has the same shape.
  *
- * <p>The outbox relay is deliberately not registered here. A relay needs a
- * broker sender, and a sender that is not attached must not be simulated: an
- * always-failing sender would make the sweep spin, and a permissive one would
- * mark rows SENT that no broker ever saw. Until the RocketMQ producer is
- * wired, rows stay PENDING, which is the honest state.
+ * <p>The outbox relay is not registered here: it lives in
+ * {@code RocketMqConfiguration}, which knows about the broker. A relay without
+ * a broker must not be simulated — an always-failing sender would make the
+ * sweep spin, and a permissive one would mark rows SENT that no broker ever
+ * saw. Without an endpoint, rows stay PENDING, which is the honest state.
  */
 @Configuration
 @EnableScheduling
@@ -83,6 +90,63 @@ public class TradeConfiguration {
     @Bean
     public DeadlineSweep deadlineSweep(DeadlineWorker worker) {
         return new DeadlineSweep(worker);
+    }
+
+    /**
+     * Executes due fulfilment units.
+     *
+     * <p>Registered only when a working Billing exists: the worker's AI path
+     * cannot act without it, and a worker with a permanently refusing Billing
+     * would burn every sweep turning healthy units into FAILED. Physical units
+     * need no Billing, but a deployment with no Billing has no AI lines to
+     * serve either, so the conditional is the same one.
+     *
+     * <p>PHYSICAL units execute only when a real carrier is configured; until
+     * then they stay READY, which is why the port here is the refusing one and
+     * never the mock.
+     */
+    @Bean
+    @org.springframework.context.annotation.Conditional(BillingControlPlaneConfigured.class)
+    public FulfillmentWorker fulfillmentWorker(JdbcFulfillmentStore store, BillingPort billing,
+            @Value("${commerce.fulfillment.lease-seconds:30}") long leaseSeconds,
+            @Value("${commerce.fulfillment.backoff-seconds:30}") long backoffSeconds,
+            @Value("${commerce.fulfillment.max-attempts:8}") int maxAttempts) {
+        FulfillmentExecutor executor =
+                new FulfillmentExecutor(store, billing, PhysicalShipPort.unconfigured());
+        return new FulfillmentWorker(store, executor, workerId(), Duration.ofSeconds(leaseSeconds),
+                Duration.ofSeconds(backoffSeconds), maxAttempts, Clock.systemUTC());
+    }
+
+    /**
+     * The worker's lease identity.
+     *
+     * <p>Unique per process so two instances never share a claim. The host and
+     * pid are enough for an operator to find the instance that held a lease.
+     */
+    private static String workerId() {
+        String host = System.getenv().getOrDefault("HOSTNAME", "trade");
+        return host + ":" + ProcessHandle.current().pid();
+    }
+
+    /** Runs the fulfilment sweep on a fixed delay; the row, not the tick, is the authority. */
+    @Bean
+    @org.springframework.context.annotation.Conditional(BillingControlPlaneConfigured.class)
+    public FulfillmentSweep fulfillmentSweep(FulfillmentWorker worker) {
+        return new FulfillmentSweep(worker);
+    }
+
+    /** The fulfilment sweep's tick. */
+    public static final class FulfillmentSweep {
+        private final FulfillmentWorker worker;
+
+        FulfillmentSweep(FulfillmentWorker worker) {
+            this.worker = worker;
+        }
+
+        @Scheduled(fixedDelayString = "${commerce.trade.fulfillment-sweep-ms:5000}")
+        public void run() {
+            worker.runOnce(100);
+        }
     }
 
     /** Runs the deadline sweep on a fixed delay. */

@@ -3,7 +3,9 @@ package com.frostloom.market.trade;
 import com.frostloom.market.trade.aftersale.AfterSaleService;
 import com.frostloom.market.trade.aftersale.JdbcAfterSaleStore;
 import com.frostloom.market.trade.aftersale.RefundChannel;
+import com.frostloom.market.trade.fulfillment.BillingControlPlaneConfigured;
 import com.frostloom.market.trade.fulfillment.BillingPort;
+import com.frostloom.market.trade.fulfillment.ControlPlaneTokenInterceptor;
 import com.frostloom.market.trade.fulfillment.GrpcBillingClient;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
@@ -80,15 +82,24 @@ public class AfterSaleConfiguration {
     }
 
     /**
-     * Billing over gRPC, when a target is configured.
+     * Billing over gRPC, when a target and its control token are both
+     * configured.
      *
      * <p>Without a target there is nothing to call; the service's physical path
-     * still works, and an AI reversal is refused instead of pretended.
+     * still works, and an AI reversal is refused instead of pretended. Without
+     * the token, Billing refuses every call with {@code UNAUTHENTICATED} — a
+     * status the executor cannot tell from a lost response — so half the pair
+     * is treated as none of it.
      */
     @Bean(destroyMethod = "close")
-    @ConditionalOnProperty(prefix = "commerce.billing", name = "target")
-    public GrpcBillingClient billingClient(@Value("${commerce.billing.target}") String target) {
-        ManagedChannel channel = ManagedChannelBuilder.forTarget(target).usePlaintext().build();
+    @org.springframework.context.annotation.Conditional(BillingControlPlaneConfigured.class)
+    public GrpcBillingClient billingClient(
+            @Value("${commerce.billing.target}") String target,
+            @Value("${commerce.billing.control-token}") String controlToken) {
+        ManagedChannel channel = ManagedChannelBuilder.forTarget(target)
+                .intercept(new ControlPlaneTokenInterceptor(controlToken))
+                .usePlaintext()
+                .build();
         return new GrpcBillingClient(channel);
     }
 

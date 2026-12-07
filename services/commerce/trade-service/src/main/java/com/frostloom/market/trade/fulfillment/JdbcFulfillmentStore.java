@@ -74,6 +74,17 @@ public final class JdbcFulfillmentStore implements FulfillmentTaskRepository, Au
     }
 
     @Override
+    public Optional<FulfillmentCapture> capture(long taskId) {
+        List<FulfillmentCapture> rows = jdbc.query(
+                "SELECT kind, ref, amount_cents, plan_id, tenant_id FROM fulfillment_execution"
+                        + " WHERE task_id = ?",
+                (rs, rowNum) -> new FulfillmentCapture(rs.getString("kind"), rs.getString("ref"),
+                        rs.getLong("amount_cents"), rs.getLong("plan_id"), rs.getLong("tenant_id")),
+                taskId);
+        return rows.stream().findFirst();
+    }
+
+    @Override
     public void capture(long taskId, String kind) {
         FulfillmentTask task = find(taskId)
                 .orElseThrow(() -> new IllegalArgumentException("no fulfilment task " + taskId));
@@ -104,7 +115,7 @@ public final class JdbcFulfillmentStore implements FulfillmentTaskRepository, Au
                             + " WHERE id = ? AND version = ?",
                     task.state(), task.attempts(), task.taskId(), task.version());
             if (moved == 0) {
-                throw new IllegalStateException("fulfilment task " + task.taskId() + " moved under us");
+                throw new TaskMovedException("fulfilment task " + task.taskId() + " moved under us");
             }
         });
     }
@@ -150,15 +161,45 @@ public final class JdbcFulfillmentStore implements FulfillmentTaskRepository, Au
         return jdbc.queryForObject("SELECT state FROM fulfillment_task WHERE id = ?", String.class, taskId);
     }
 
+    /**
+     * Marks a unit delivered and records its effect in one transaction.
+     *
+     * <p>This is a single write on purpose. The state transition is terminal,
+     * so the worker never revisits the unit: if the state committed and the
+     * effect insert did not, the grant Billing made would be missing from
+     * Trade's ledger forever and nothing would repair it. Sharing one
+     * transaction makes the failure all-or-nothing.
+     *
+     * <p>The update is conditional on the version the caller read, so a worker
+     * whose lease expired mid-call cannot overwrite a state a second worker
+     * already advanced.
+     */
+    @Override
+    public void completeDelivered(long taskId, long expectedVersion, long deliveredCents) {
+        transaction.executeWithoutResult(status -> {
+            int moved = jdbc.update(
+                    "UPDATE fulfillment_task SET state = 'DELIVERED', attempts = attempts + 1,"
+                            + " version = version + 1 WHERE id = ? AND version = ?",
+                    taskId, expectedVersion);
+            if (moved == 0) {
+                throw new TaskMovedException("fulfilment task " + taskId + " moved under us");
+            }
+            jdbc.update("INSERT INTO fulfillment_effect (task_id, delivered_cents) VALUES (?, ?)"
+                            + " ON DUPLICATE KEY UPDATE delivered_cents = VALUES(delivered_cents)",
+                    taskId, deliveredCents);
+        });
+    }
+
     /** Records a shipment and the state it produced in one transaction. */
-    public void recordShipped(long taskId, long expectedVersion, String trackingRef) {
+    @Override
+    public void completeShipped(long taskId, long expectedVersion, String trackingRef) {
         transaction.executeWithoutResult(status -> {
             int moved = jdbc.update(
                     "UPDATE fulfillment_task SET state = 'SHIPPED', attempts = attempts + 1,"
                             + " version = version + 1 WHERE id = ? AND version = ?",
                     taskId, expectedVersion);
             if (moved == 0) {
-                throw new IllegalStateException("fulfilment task " + taskId + " moved under us");
+                throw new TaskMovedException("fulfilment task " + taskId + " moved under us");
             }
             jdbc.update("INSERT INTO fulfillment_effect (task_id, shipment_ref) VALUES (?, ?)"
                             + " ON DUPLICATE KEY UPDATE shipment_ref = VALUES(shipment_ref)",
@@ -167,6 +208,7 @@ public final class JdbcFulfillmentStore implements FulfillmentTaskRepository, Au
     }
 
     /** Records a carrier tracking number against the task; used by the physical adapter. */
+    @Override
     public void recordShipment(long taskId, String trackingRef) {
         jdbc.update("INSERT INTO fulfillment_effect (task_id, shipment_ref) VALUES (?, ?)"
                         + " ON DUPLICATE KEY UPDATE shipment_ref = VALUES(shipment_ref)",
@@ -182,6 +224,74 @@ public final class JdbcFulfillmentStore implements FulfillmentTaskRepository, Au
                         + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'READY', 0, 0)"
                         + " ON DUPLICATE KEY UPDATE group_id = VALUES(group_id)",
                 groupId, orderId, lineId, kind, quantity, amountCents, planId, tenantId);
+    }
+
+    @Override
+    public boolean claim(long taskId, String worker, java.time.Instant now,
+            java.time.Instant leaseUntil) {
+        int claimed = jdbc.update(
+                "UPDATE fulfillment_task SET state = 'EXECUTING', lease_owner = ?, lease_until = ?"
+                        + " WHERE id = ? AND state IN ('READY', 'RESULT_UNKNOWN', 'EXECUTING')"
+                        + " AND (lease_until IS NULL OR lease_until <= ?)",
+                worker, Timestamp.from(leaseUntil), taskId, Timestamp.from(now));
+        return claimed == 1;
+    }
+
+    @Override
+    public void reschedule(long taskId, String worker, String reason, java.time.Instant now,
+            java.time.Instant nextRunAt) {
+        jdbc.update(
+                "UPDATE fulfillment_task SET state = 'RESULT_UNKNOWN', next_run_at = ?,"
+                        + " lease_owner = NULL, lease_until = NULL, last_error = ?,"
+                        + " attempts = attempts + 1, version = version + 1"
+                        + " WHERE id = ? AND lease_owner = ?",
+                Timestamp.from(nextRunAt), truncate(reason), taskId, worker);
+    }
+
+    @Override
+    public void fail(long taskId, String worker, String reason, java.time.Instant now) {        jdbc.update(
+                "UPDATE fulfillment_task SET state = 'FAILED', lease_owner = NULL,"
+                        + " lease_until = NULL, last_error = ?, attempts = attempts + 1,"
+                        + " version = version + 1 WHERE id = ? AND lease_owner = ?",
+                truncate(reason), taskId, worker);
+    }
+
+    @Override
+    public void release(long taskId, String worker, String reason, java.time.Instant now,
+            java.time.Instant nextRunAt) {
+        jdbc.update(
+                "UPDATE fulfillment_task SET state = 'READY', next_run_at = ?,"
+                        + " lease_owner = NULL, lease_until = NULL, last_error = ?"
+                        + " WHERE id = ? AND lease_owner = ?",
+                Timestamp.from(nextRunAt), truncate(reason), taskId, worker);
+    }
+
+    @Override
+    public java.util.List<FulfillmentTask> due(java.time.Instant now, int limit) {
+        // EXECUTING is included on purpose: the only way a unit comes back from
+        // a crashed worker is this sweep offering it once its lease expires.
+        // Omitting it would strand every unit whose worker died mid-call, since
+        // claim() is only ever called on rows this query returned.
+        return jdbc.query(
+                "SELECT id, group_id, order_id, line_id, kind, quantity, amount_cents, plan_id,"
+                        + " tenant_id, state, attempts, version FROM fulfillment_task"
+                        + " WHERE state IN ('READY', 'RESULT_UNKNOWN', 'EXECUTING') AND next_run_at <= ?"
+                        + " AND (lease_until IS NULL OR lease_until <= ?)"
+                        + " ORDER BY next_run_at, id LIMIT ?",
+                (rs, rowNum) -> new FulfillmentTask(rs.getLong("id"), rs.getLong("group_id"),
+                        rs.getLong("order_id"), rs.getLong("line_id"), rs.getString("kind"),
+                        rs.getLong("quantity"), rs.getLong("amount_cents"), rs.getLong("plan_id"),
+                        rs.getLong("tenant_id"), rs.getString("state"), rs.getInt("attempts"),
+                        rs.getLong("version")),
+                Timestamp.from(now), Timestamp.from(now), limit);
+    }
+
+    /** The reason column is bounded; a driver error can be arbitrarily long. */
+    private static String truncate(String reason) {
+        if (reason == null) {
+            return null;
+        }
+        return reason.length() <= 512 ? reason : reason.substring(0, 512);
     }
 
     /** A checkout id no other test uses. */

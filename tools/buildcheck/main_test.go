@@ -144,6 +144,42 @@ func TestRocketMqJavaClientAndGroupsArePinned(t *testing.T) {
 	}
 }
 
+// TestFulfilmentWorkerIsFailClosed pins the two properties that make the
+// worker safe to deploy: Billing is wired only as a target+token pair, and the
+// mock shipper is never registered as the production carrier.
+func TestFulfilmentWorkerIsFailClosed(t *testing.T) {
+	root := repoRoot(t)
+	config := read(t, root,
+		"services/commerce/trade-service/src/main/java/com/frostloom/market/trade/AfterSaleConfiguration.java")
+	if !strings.Contains(config, "BillingControlPlaneConfigured.class") {
+		t.Fatal("Billing client must be gated on target AND control token, not on the target alone")
+	}
+	if strings.Contains(config, `@ConditionalOnProperty(prefix = "commerce.billing", name = "target")`) {
+		t.Fatal("Billing client is still wired on a target alone; it would be refused on every call")
+	}
+
+	trade := read(t, root,
+		"services/commerce/trade-service/src/main/java/com/frostloom/market/trade/TradeConfiguration.java")
+	if !strings.Contains(trade, "PhysicalShipPort.unconfigured()") {
+		t.Fatal("the worker must use the refusing carrier, not a mock")
+	}
+	if strings.Contains(trade, "MockShippingClient") {
+		t.Fatal("MockShippingClient is test-only and must never be registered in production wiring")
+	}
+
+	// The control-plane token is a credential: it must come from the
+	// environment and must never appear in a ConfigMap.
+	for _, path := range []string{
+		"deploy/kustomize/base/configmap.yaml",
+		"deploy/compose/.env.example",
+	} {
+		body := read(t, root, path)
+		if regexp.MustCompile(`BILLING_CONTROL_TOKEN\s*[:=]\s*[^\s"#]+`).MatchString(body) {
+			t.Fatalf("%s carries a Billing control token value; it must come from a Secret", path)
+		}
+	}
+}
+
 // TestGradleWrapperDistributionIsByteStable records the wrapper's checksum so
 // a distribution that changes under the same URL is caught. The wrapper
 // downloads whatever the URL serves; without this, "pinned to 8.10.2" is only

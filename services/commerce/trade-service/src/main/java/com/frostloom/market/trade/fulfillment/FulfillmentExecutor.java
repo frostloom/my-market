@@ -8,9 +8,10 @@ package com.frostloom.market.trade.fulfillment;
  * never treats "no answer" as "did not happen".
  *
  * <ol>
- *   <li><b>Capture first.</b> The kind and amount are written to an immutable
- *       payload before the call. A later edit to the task row cannot change what
- *       is replayed; the capture is the authority.
+ *   <li><b>Capture first.</b> The kind, amount, plan and tenant are written to
+ *       an immutable payload before the call. Every later attempt reads that
+ *       payload, never the mutable task row, so an operator edit cannot change
+ *       what is replayed.
  *   <li><b>One stable reference.</b> Every attempt for a unit carries the same
  *       {@link FulfillmentRef}. Billing's unique key on that reference is what
  *       makes the second attempt a no-op rather than a second grant.
@@ -41,18 +42,22 @@ public final class FulfillmentExecutor {
         if (isTerminal(current.state())) {
             return;
         }
-        // The captured kind is the authority; the row's mutable kind is only a
-        // hint used until the first capture.
-        String kind = tasks.capturedKind(current.taskId()).orElse(current.kind());
-        if (tasks.capturedKind(current.taskId()).isEmpty()) {
-            tasks.capture(current.taskId(), kind);
-        }
-        validate(current, kind);
+        // The capture is the authority. It is written once, before the first
+        // external call; every later attempt reads it rather than the mutable
+        // row, so an operator edit cannot change what is replayed.
+        FulfillmentCapture capture = tasks.capture(current.taskId()).orElseGet(() -> {
+            tasks.capture(current.taskId(), current.kind());
+            return tasks.capture(current.taskId())
+                    .orElseThrow(() -> new IllegalStateException(
+                            "capture for task " + current.taskId() + " was not persisted"));
+        });
+        String kind = capture.kind();
+        validate(current, capture);
 
         FulfillmentRef ref = new FulfillmentRef(kind, current.orderId(), current.lineId());
         switch (kind) {
-            case "AI_CREDIT" -> credit(current, ref);
-            case "SUBSCRIPTION" -> subscribe(current, ref);
+            case "AI_CREDIT" -> credit(current, capture, ref);
+            case "SUBSCRIPTION" -> subscribe(current, capture, ref);
             case "PHYSICAL" -> ship(current, ref);
             default -> throw new IllegalArgumentException("unknown fulfilment kind: " + kind);
         }
@@ -72,10 +77,10 @@ public final class FulfillmentExecutor {
         return outcome.refundedCents();
     }
 
-    private void credit(FulfillmentTask task, FulfillmentRef ref) {
+    private void credit(FulfillmentTask task, FulfillmentCapture capture, FulfillmentRef ref) {
         BillingPort.CreditOutcome outcome;
         try {
-            outcome = billing.credit(task.tenantId(), task.amountCents(), ref);
+            outcome = billing.credit(capture.tenantId(), capture.amountCents(), ref);
         } catch (BillingRefusalException refused) {
             // A definite refusal is an answer, not ambiguity; retrying it would
             // hide the error.
@@ -87,13 +92,13 @@ public final class FulfillmentExecutor {
         }
         // created=false is Billing saying the same reference already credited:
         // that is the replay converging, not a failure.
-        complete(task, "DELIVERED", task.amountCents());
+        complete(task, "DELIVERED", capture.amountCents());
     }
 
-    private void subscribe(FulfillmentTask task, FulfillmentRef ref) {
+    private void subscribe(FulfillmentTask task, FulfillmentCapture capture, FulfillmentRef ref) {
         BillingPort.SubscriptionOutcome outcome;
         try {
-            outcome = billing.activateSubscription(task.tenantId(), task.planId(), ref);
+            outcome = billing.activateSubscription(capture.tenantId(), capture.planId(), ref);
         } catch (BillingRefusalException refused) {
             throw refused;
         } catch (RuntimeException unknown) {
@@ -107,27 +112,44 @@ public final class FulfillmentExecutor {
     }
 
     private void ship(FulfillmentTask task, FulfillmentRef ref) {
+        String trackingRef;
         try {
-            shipments.ship(task.orderId(), task.lineId(), task.quantity(), ref);
+            trackingRef = shipments.ship(task.orderId(), task.lineId(), task.quantity(), ref);
+        } catch (ShipmentUnavailableException unavailable) {
+            // No carrier exists, so nothing was handed over. The unit stays
+            // READY rather than pretending a parcel is in transit.
+            throw unavailable;
         } catch (RuntimeException unknown) {
             markUnknown(task);
             throw new ExternalOutcomeUnknownException("shipment for " + ref.encode()
                     + " has an unknown outcome: " + unknown.getMessage());
         }
-        // Shipped is not delivered: receipt is a separate, buyer-driven event.
-        complete(task, "SHIPPED", 0L);
+        if (trackingRef == null || trackingRef.isBlank()) {
+            // The carrier accepted the parcel but gave nothing to trace it by.
+            // That is an unknown outcome, not a shipment.
+            markUnknown(task);
+            throw new ExternalOutcomeUnknownException("shipment for " + ref.encode()
+                    + " returned no tracking reference");
+        }
+        // The SHIPPED state and the carrier's reference are one write. Two
+        // writes would leave a reference on a task that is not SHIPPED if the
+        // second failed, and the retry would ship the parcel again.
+        tasks.completeShipped(task.taskId(), task.version(), trackingRef);
+        if (tasks.openUnitsInGroup(task.groupId(), task.taskId()) == 0) {
+            tasks.closeGroup(task.groupId());
+        }
     }
 
-    private void validate(FulfillmentTask task, String kind) {
-        switch (kind) {
+    private void validate(FulfillmentTask task, FulfillmentCapture capture) {
+        switch (capture.kind()) {
             case "AI_CREDIT" -> {
-                if (task.amountCents() <= 0) {
+                if (capture.amountCents() <= 0) {
                     throw new IllegalArgumentException("a credit needs a positive amount: task "
                             + task.taskId());
                 }
             }
             case "SUBSCRIPTION" -> {
-                if (task.planId() <= 0) {
+                if (capture.planId() <= 0) {
                     throw new IllegalArgumentException("a subscription needs a plan: task " + task.taskId());
                 }
             }
@@ -136,18 +158,25 @@ public final class FulfillmentExecutor {
                     throw new IllegalArgumentException("a shipment needs a quantity: task " + task.taskId());
                 }
             }
-            default -> throw new IllegalArgumentException("unknown fulfilment kind: " + kind);
+            default -> throw new IllegalArgumentException("unknown fulfilment kind: " + capture.kind());
         }
     }
 
     private void markUnknown(FulfillmentTask task) {
-        tasks.save(task.withState("RESULT_UNKNOWN", task.attempts() + 1));
+        // The attempt counter belongs to the worker's reschedule, which is the
+        // one place a retry is scheduled. Bumping it here too would halve the
+        // configured retry budget.
+        tasks.save(task.withState("RESULT_UNKNOWN", task.attempts()));
     }
 
     private void complete(FulfillmentTask task, String state, long deliveredCents) {
-        tasks.save(task.withState(state, task.attempts() + 1));
-        if (deliveredCents > 0) {
-            tasks.recordDelivered(task.taskId(), deliveredCents);
+        if ("DELIVERED".equals(state)) {
+            // The terminal state and its effect are one write: a crash between
+            // them would strand a grant outside Trade's ledger, and a terminal
+            // unit is never revisited.
+            tasks.completeDelivered(task.taskId(), task.version(), deliveredCents);
+        } else {
+            tasks.save(task.withState(state, task.attempts() + 1));
         }
         // The group finishes only when every unit has a terminal result. A
         // single line confirming is not the group completing.

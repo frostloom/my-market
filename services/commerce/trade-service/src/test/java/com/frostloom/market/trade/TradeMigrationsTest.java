@@ -44,6 +44,7 @@ class TradeMigrationsTest {
         "db/migration/V8__inventory_movement.sql",
         "db/migration/V9__cart.sql",
         "db/migration/V10__checkout_reservation.sql",
+        "db/migration/V11__fulfillment_lease.sql",
     };
 
     @BeforeAll

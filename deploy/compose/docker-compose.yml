@@ -688,6 +688,13 @@ services:
       ROCKETMQ_SECKILL_GROUP: ${ROCKETMQ_SECKILL_GROUP:-trade_seckill_order_v1}
       # 暗启：入口切换前 Java 不与旧 consumer 同时执行业务。
       ROCKETMQ_SECKILL_CONSUMER_ENABLED: ${ROCKETMQ_SECKILL_CONSUMER_ENABLED:-false}
+      # Billing 控制面 target 与 token 必须成对；缺一不装配 client，AI 履约
+      # 不执行（PHYSICAL 不受影响）。token 只来自环境，不写进仓库。
+      BILLING_TARGET: ${BILLING_TARGET:-}
+      BILLING_CONTROL_TOKEN: ${BILLING_CONTROL_TOKEN:-}
+      FULFILLMENT_LEASE_SECONDS: ${FULFILLMENT_LEASE_SECONDS:-30}
+      FULFILLMENT_BACKOFF_SECONDS: ${FULFILLMENT_BACKOFF_SECONDS:-30}
+      FULFILLMENT_MAX_ATTEMPTS: ${FULFILLMENT_MAX_ATTEMPTS:-8}
       # 购物接口由 trade-service 自己出：它用同一 realm 验签，audience 与 Go 侧
       # 及 edge 一致。没有 issuer 时链上 fail-closed，所有 /api 路径拒绝。
       MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}

@@ -24,3 +24,8 @@ data:
   ROCKETMQ_SECKILL_TOPIC: "mall_seckill_orders_v2"
   ROCKETMQ_SECKILL_GROUP: "trade_seckill_order_v1"
   ROCKETMQ_SECKILL_CONSUMER_ENABLED: "false"
+  # trade：履约 worker 的租约、退避与重试上限。非敏感，所以在这里而不在
+  # Secret；BILLING_CONTROL_TOKEN 是凭据，只能来自 Secret，不写进 ConfigMap。
+  FULFILLMENT_LEASE_SECONDS: "30"
+  FULFILLMENT_BACKOFF_SECONDS: "30"
+  FULFILLMENT_MAX_ATTEMPTS: "8"

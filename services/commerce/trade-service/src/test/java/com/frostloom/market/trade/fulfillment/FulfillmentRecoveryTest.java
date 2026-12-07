@@ -95,6 +95,73 @@ class FulfillmentRecoveryTest {
     }
 
     /**
+     * Fails if the executor reads the grant from the mutable task row after the
+     * capture. The captured payload is the authority: an operator edit must not
+     * change the amount a replay grants.
+     */
+    @Test
+    void theCapturedAmountDecidesTheGrantNotTheMutableRow() {
+        long taskId = tasks.add(aiCreditTask(ORDER, LINE, 5000L));
+        billing.commitThenLoseTheResponse = true;
+        assertThrows(ExternalOutcomeUnknownException.class, () -> executor.execute(tasks.get(taskId)));
+
+        tasks.mutateAmount(taskId, 9999L);
+        executor.execute(tasks.get(taskId));
+
+        assertEquals(5000L, billing.lastCreditAmount,
+                "the captured amount is the authority, not the edited row");
+        assertEquals(5000L, tasks.deliveredCents(taskId), "the effect records what was granted");
+    }
+
+    /**
+     * Fails if the carrier's tracking reference is discarded. A SHIPPED task
+     * with no tracking number is a shipment nobody can trace, and the buyer's
+     * delivery cannot be confirmed against it.
+     */
+    @Test
+    void aShipmentRecordsTheCarriersTrackingRef() {
+        long taskId = tasks.add(physicalTask(ORDER, LINE, 2L));
+
+        executor.execute(tasks.get(taskId));
+
+        assertEquals("tracking-mall-ship:1001:7", tasks.shippedRefs.get(taskId),
+                "the carrier's tracking reference must be persisted with the state");
+    }
+
+    /**
+     * Fails if a carrier that accepted the parcel but returned no reference is
+     * recorded as shipped. Without a reference the shipment cannot be traced, so
+     * the outcome is unknown and must be retried with the same stable ref.
+     */
+    @Test
+    void aShipmentWithNoTrackingRefIsAnUnknownOutcome() {
+        long taskId = tasks.add(physicalTask(ORDER, LINE, 2L));
+        shipments.trackingRef = "";
+
+        assertThrows(ExternalOutcomeUnknownException.class, () -> executor.execute(tasks.get(taskId)));
+
+        assertEquals("RESULT_UNKNOWN", tasks.state(taskId),
+                "a shipment with no traceable reference is unknown, not shipped");
+    }
+
+    /**
+     * Fails if a physical unit is executed with no carrier wired. Guessing a
+     * shipment would create a fake waybill; the unit stays READY until a real
+     * adapter exists.
+     */
+    @Test
+    void withNoCarrierConfiguredAPhysicalUnitStaysReady() {
+        long taskId = tasks.add(physicalTask(ORDER, LINE, 2L));
+        FulfillmentExecutor noCarrier =
+                new FulfillmentExecutor(tasks, billing, PhysicalShipPort.unconfigured());
+
+        assertThrows(ShipmentUnavailableException.class, () -> noCarrier.execute(tasks.get(taskId)));
+
+        assertEquals("READY", tasks.state(taskId), "an unshippable unit stays where it was");
+        assertEquals(0, shipments.calls, "no shipment may be invented");
+    }
+
+    /**
      * Fails if a physical group is handed to Billing. Physical and AI do not
      * share a key: a shipper's tracking number is not a credit reference.
      */
@@ -207,8 +274,9 @@ class FulfillmentRecoveryTest {
     // ---- fakes ----
 
     static final class InMemoryTasks implements FulfillmentTaskRepository {
+        final Map<Long, String> shippedRefs = new HashMap<>();
         private final Map<Long, FulfillmentTask> rows = new HashMap<>();
-        private final Map<Long, String> capturedKind = new HashMap<>();
+        private final Map<Long, FulfillmentCapture> captures = new HashMap<>();
         private final Map<Long, Long> delivered = new HashMap<>();
         private final Map<Long, Long> reversed = new HashMap<>();
         final java.util.Set<Long> closedGroups = new java.util.HashSet<>();
@@ -240,6 +308,13 @@ class FulfillmentRecoveryTest {
                     task.tenantId(), task.state(), task.attempts(), task.version()));
         }
 
+        void mutateAmount(long taskId, long amountCents) {
+            FulfillmentTask task = rows.get(taskId);
+            rows.put(taskId, new FulfillmentTask(task.taskId(), task.groupId(), task.orderId(),
+                    task.lineId(), task.kind(), task.quantity(), amountCents, task.planId(),
+                    task.tenantId(), task.state(), task.attempts(), task.version()));
+        }
+
         String state(long taskId) {
             return rows.get(taskId).state();
         }
@@ -259,12 +334,20 @@ class FulfillmentRecoveryTest {
 
         @Override
         public Optional<String> capturedKind(long taskId) {
-            return Optional.ofNullable(capturedKind.get(taskId));
+            return Optional.ofNullable(captures.get(taskId)).map(FulfillmentCapture::kind);
+        }
+
+        @Override
+        public Optional<FulfillmentCapture> capture(long taskId) {
+            return Optional.ofNullable(captures.get(taskId));
         }
 
         @Override
         public void capture(long taskId, String kind) {
-            capturedKind.putIfAbsent(taskId, kind);
+            FulfillmentTask task = rows.get(taskId);
+            captures.putIfAbsent(taskId, new FulfillmentCapture(kind,
+                    new FulfillmentRef(kind, task.orderId(), task.lineId()).encode(),
+                    task.amountCents(), task.planId(), task.tenantId()));
         }
 
         @Override
@@ -281,6 +364,19 @@ class FulfillmentRecoveryTest {
         @Override
         public void recordDelivered(long taskId, long amountCents) {
             delivered.put(taskId, amountCents);
+        }
+
+        @Override
+        public void completeDelivered(long taskId, long expectedVersion, long deliveredCents) {
+            FulfillmentTask current = rows.get(taskId);
+            if (current.version() != expectedVersion) {
+                throw new IllegalStateException("task " + taskId + " moved under us");
+            }
+            rows.put(taskId, new FulfillmentTask(current.taskId(), current.groupId(),
+                    current.orderId(), current.lineId(), current.kind(), current.quantity(),
+                    current.amountCents(), current.planId(), current.tenantId(), "DELIVERED",
+                    current.attempts() + 1, current.version() + 1));
+            delivered.put(taskId, deliveredCents);
         }
 
         @Override
@@ -305,6 +401,49 @@ class FulfillmentRecoveryTest {
         }
 
         @Override
+        public boolean claim(long taskId, String worker, java.time.Instant now,
+                java.time.Instant leaseUntil) {
+            return true;
+        }
+
+        @Override
+        public void reschedule(long taskId, String worker, String reason, java.time.Instant now,
+                java.time.Instant nextRunAt) {
+        }
+
+        @Override
+        public void release(long taskId, String worker, String reason, java.time.Instant now,
+                java.time.Instant nextRunAt) {
+        }
+
+        @Override
+        public void fail(long taskId, String worker, String reason, java.time.Instant now) {
+        }
+
+        @Override
+        public List<FulfillmentTask> due(java.time.Instant now, int limit) {
+            return List.of();
+        }
+
+        @Override
+        public void completeShipped(long taskId, long expectedVersion, String trackingRef) {
+            FulfillmentTask current = rows.get(taskId);
+            if (current.version() != expectedVersion) {
+                throw new TaskMovedException("task " + taskId + " moved under us");
+            }
+            shippedRefs.put(taskId, trackingRef);
+            rows.put(taskId, new FulfillmentTask(current.taskId(), current.groupId(),
+                    current.orderId(), current.lineId(), current.kind(), current.quantity(),
+                    current.amountCents(), current.planId(), current.tenantId(), "SHIPPED",
+                    current.attempts() + 1, current.version() + 1));
+        }
+
+        @Override
+        public void recordShipment(long taskId, String trackingRef) {
+            shippedRefs.put(taskId, trackingRef);
+        }
+
+        @Override
         public int openUnitsInGroup(long groupId, long exceptTaskId) {
             return (int) rows.values().stream()
                     .filter(t -> t.groupId() == groupId && t.taskId() != exceptTaskId)
@@ -319,6 +458,7 @@ class FulfillmentRecoveryTest {
         boolean commitThenLoseTheResponse;
         long balance;
         int calls;
+        long lastCreditAmount;
         String lastSubscriptionRef;
 
         /**
@@ -329,6 +469,7 @@ class FulfillmentRecoveryTest {
         @Override
         public CreditOutcome credit(long tenantId, long amountCents, FulfillmentRef ref) {
             calls++;
+            lastCreditAmount = amountCents;
             boolean first = credits.getOrDefault(ref.encode(), 0) == 0;
             if (first) {
                 credits.put(ref.encode(), 1);
@@ -373,6 +514,7 @@ class FulfillmentRecoveryTest {
         boolean commitThenLoseTheResponse;
         int calls;
         String lastRef;
+        String trackingRef = "tracking-mall-ship:1001:7";
 
         /** The carrier accepts one shipment per reference; a replay is the same one. */
         @Override
@@ -387,7 +529,7 @@ class FulfillmentRecoveryTest {
                 commitThenLoseTheResponse = false;
                 throw new ExternalOutcomeUnknownException("shipment timed out after acceptance");
             }
-            return "tracking-" + ref.encode();
+            return trackingRef;
         }
     }
 }
