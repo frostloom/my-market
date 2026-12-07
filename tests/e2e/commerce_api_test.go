@@ -46,6 +46,9 @@ import (
 //
 //	go test -tags e2e_commerce ./tests/e2e/... -run TestCommerceApi -v
 //
+// The asynchronous chain has its own tag so the synchronous parity run does not
+// wait on a broker: go test -tags e2e_commerce_async ./tests/e2e/... -run TestCommerceAsyncPipeline
+//
 // Environment:
 //
 //	MARKET_E2E_BASE_URL      the trade service, e.g. http://127.0.0.1:18092

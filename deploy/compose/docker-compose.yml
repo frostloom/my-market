@@ -720,7 +720,75 @@ services:
       timeout: 3s
       retries: 12
 
+  # ================= rocketmq（本地开发 Broker）=================
+  # 独立的本地 5.5.1 集群，仅供 commerce profile 的 outbox relay 与履约 worker
+  # 联调使用。它与冻结的 R4 验证 Broker 不共用镜像 tag、集群名、数据卷或
+  # project，因此绝不会附着或改写那套验证资源。init 只创建本仓库自己的
+  # topic/group，从不 purge/reset。
+  rmq-namesrv:
+    profiles: [rocketmq]
+    image: my-market/rocketmq:5.5.1-local
+    # 覆盖基础镜像的验证 ENTRYPOINT：它只接受私有验证 project，否则 exit 64。
+    entrypoint: ["/bin/sh", "/r4/rocketmq-local-init.sh"]
+    command: [namesrv]
+    volumes:
+      - ../../scripts/rocketmq-local-init.sh:/r4/rocketmq-local-init.sh:ro
+      - rmq-namesrv-data:/data
+    healthcheck:
+      test: [CMD-SHELL, 'bash -c "exec 3<>/dev/tcp/127.0.0.1/9876"']
+      interval: 3s
+      timeout: 2s
+      retries: 40
+
+  rmq-broker:
+    profiles: [rocketmq]
+    image: my-market/rocketmq:5.5.1-local
+    entrypoint: ["/bin/sh", "/r4/rocketmq-local-init.sh"]
+    command: [broker]
+    depends_on:
+      rmq-namesrv: {condition: service_healthy}
+    volumes:
+      - ../../scripts/rocketmq-local-init.sh:/r4/rocketmq-local-init.sh:ro
+      - rmq-broker-data:/data
+    healthcheck:
+      test: [CMD-SHELL, 'bash -c "exec 3<>/dev/tcp/127.0.0.1/10911"']
+      interval: 3s
+      timeout: 2s
+      retries: 60
+
+  rmq-proxy:
+    profiles: [rocketmq]
+    image: my-market/rocketmq:5.5.1-local
+    entrypoint: ["/bin/sh", "/r4/rocketmq-local-init.sh"]
+    command: [proxy]
+    depends_on:
+      rmq-broker: {condition: service_healthy}
+    ports: ["28081:8081"]
+    volumes:
+      - ../../scripts/rocketmq-local-init.sh:/r4/rocketmq-local-init.sh:ro
+      - rmq-proxy-data:/data
+    healthcheck:
+      test: [CMD-SHELL, 'bash -c "exec 3<>/dev/tcp/127.0.0.1/8081"']
+      interval: 3s
+      timeout: 2s
+      retries: 60
+
+  # 一次性资源初始化：只建 commerce_trade_tasks_v1 与 trade_fulfillment_worker_v1。
+  rmq-init:
+    profiles: [rocketmq]
+    image: my-market/rocketmq:5.5.1-local
+    entrypoint: ["/bin/sh", "/r4/rocketmq-local-init.sh"]
+    command: [init]
+    depends_on:
+      rmq-proxy: {condition: service_healthy}
+    volumes:
+      - ../../scripts/rocketmq-local-init.sh:/r4/rocketmq-local-init.sh:ro
+    restart: "no"
+
 volumes:
   mysql-data:
   redis-data:
   kafka-data:
+  rmq-namesrv-data:
+  rmq-broker-data:
+  rmq-proxy-data:
