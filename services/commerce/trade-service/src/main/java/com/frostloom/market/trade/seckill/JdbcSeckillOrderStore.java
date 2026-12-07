@@ -110,7 +110,7 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository, Auto
                             + " WHERE id = ? AND quantity - returned - held >= ?",
                     quantity, allocationId, quantity);
             if (taken == 0) {
-                throw new IllegalStateException("allocation " + allocationId
+                throw new SeckillConflictException("allocation " + allocationId
                         + " has no stock left for reservation " + reservationId);
             }
             KeyHolder keys = new GeneratedKeyHolder();
@@ -137,8 +137,8 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository, Auto
                 // with the insert, then read the winner's order.
                 status.setRollbackOnly();
                 return findOrder(reservationId)
-                        .orElseThrow(() -> new IllegalStateException(
-                                "a duplicate reservation with no original row", concurrentReplay));
+                        .orElseThrow(() -> new SeckillConflictException(
+                                "a duplicate reservation with no original row"));
             }
             return keys.getKey().longValue();
         });

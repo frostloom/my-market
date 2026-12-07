@@ -144,6 +144,35 @@ func TestRocketMqJavaClientAndGroupsArePinned(t *testing.T) {
 	}
 }
 
+// TestSeckillConsumerIsDarkAndOwnsNoFrozenGroup pins the two things that make
+// the Java seckill consumer safe to ship before the entry switch: it is off by
+// default, and it can only ever subscribe as its own group.
+func TestSeckillConsumerIsDarkAndOwnsNoFrozenGroup(t *testing.T) {
+	root := repoRoot(t)
+	properties := read(t, root,
+		"services/commerce/trade-service/src/main/java/com/frostloom/market/trade/messaging/rocketmq/RocketMqProperties.java")
+	if !strings.Contains(properties, "trade_seckill_order_v1") {
+		t.Fatal("the Java seckill consumer group must be trade_seckill_order_v1")
+	}
+	if !regexp.MustCompile(`boolean seckillConsumerEnabled\s*;`).MatchString(properties) {
+		t.Fatal("seckillConsumerEnabled must default to false (no initializer)")
+	}
+	if !strings.Contains(properties, "FROZEN_GROUPS") {
+		t.Fatal("frozen R4 groups must be rejected at validation, not merely avoided")
+	}
+
+	config := read(t, root,
+		"services/commerce/trade-service/src/main/java/com/frostloom/market/trade/messaging/rocketmq/SeckillConsumerConfigured.java")
+	if !strings.Contains(config, "Boolean.parseBoolean(enabled)") {
+		t.Fatal("the seckill consumer must require an explicit true, not a non-empty value")
+	}
+
+	binding := read(t, root, "contracts/bindings/rocketmq.yaml")
+	if !strings.Contains(binding, "enabled_by_default: false") {
+		t.Fatal("the seckill binding must be declared dark by default")
+	}
+}
+
 // TestFulfilmentWorkerIsFailClosed pins the two properties that make the
 // worker safe to deploy: Billing is wired only as a target+token pair, and the
 // mock shipper is never registered as the production carrier.

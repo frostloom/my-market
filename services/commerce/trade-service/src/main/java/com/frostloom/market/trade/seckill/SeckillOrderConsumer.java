@@ -36,11 +36,11 @@ public final class SeckillOrderConsumer {
     public long createOrder(SeckillReservationCommand command) {
         SeckillReservationSnapshot snapshot = command.snapshot();
         SeckillOrderRepository.Allocation allocation = orders.findAllocation(command.allocationId())
-                .orElseThrow(() -> new IllegalStateException(
+                .orElseThrow(() -> new SeckillConflictException(
                         "allocation " + command.allocationId() + " was never issued by Trade"));
         if (allocation.activityId() != snapshot.activityId()
                 || allocation.skuId() != snapshot.skuId()) {
-            throw new IllegalStateException("allocation " + command.allocationId()
+            throw new SeckillConflictException("allocation " + command.allocationId()
                     + " does not belong to activity " + snapshot.activityId()
                     + " and sku " + snapshot.skuId());
         }
@@ -51,7 +51,7 @@ public final class SeckillOrderConsumer {
             return existing.get();
         }
         if (snapshot.acceptedAfterWindowClose()) {
-            throw new IllegalStateException("reservation " + command.reservationId()
+            throw new SeckillConflictException("reservation " + command.reservationId()
                     + " was accepted after its campaign window closed");
         }
         // Reserving and inserting are one repository call because they must be
