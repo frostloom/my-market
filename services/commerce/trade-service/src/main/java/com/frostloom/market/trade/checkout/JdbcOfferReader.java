@@ -70,4 +70,25 @@ public final class JdbcOfferReader implements OfferReader, AutoCloseable {
                 skuId);
         return rows.stream().findFirst();
     }
+
+    /**
+     * Every published product that has a price, newest price version.
+     *
+     * <p>The same rule as {@link #offerFor}: a published product with a price
+     * is an offer, and the price is the newest version. A draft, a delisted
+     * product or one with no price row is not in the list — the catalogue page
+     * must not show something the preview will refuse.
+     */
+    @Override
+    public List<CatalogueEntry> sellable() {
+        return jdbc.query("SELECT p.id, p.shop_id, p.name, sp.price_cents"
+                        + " FROM commerce.product p"
+                        + " JOIN commerce.sku_price sp ON sp.sku_id = p.id"
+                        + " JOIN (SELECT sku_id, MAX(version) AS latest FROM commerce.sku_price"
+                        + "       GROUP BY sku_id) newest"
+                        + "   ON newest.sku_id = sp.sku_id AND newest.latest = sp.version"
+                        + " WHERE p.status = 'PUBLISHED' ORDER BY p.id",
+                (rs, rowNum) -> new CatalogueEntry(rs.getLong("id"), rs.getLong("id"),
+                        rs.getLong("shop_id"), rs.getString("name"), rs.getLong("price_cents")));
+    }
 }

@@ -125,3 +125,30 @@ describe('customer api cart command', () => {
     expect(new Set(keys).size).toBe(2)
   })
 })
+
+describe('customer api catalogue', () => {
+  /**
+   * Fails if the catalogue path drifts from the one the trade service serves.
+   *
+   * <p>The page renders whatever this call returns, so a path change on either
+   * side is an empty shop with no error: the request 404s, the page shows
+   * nothing, and nobody sees a bug. The test pins the one path both ends name.
+   */
+  it('asksForTheServedCataloguePath', async () => {
+    const calls: string[] = []
+    vi.stubGlobal('fetch', (input: string) => {
+      calls.push(input)
+      return Promise.resolve(
+        new Response(JSON.stringify([{ productId: '5001', shopId: '7', name: '保温杯', priceCents: 1990 }]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+    })
+
+    const products = await new ApiClient().listProducts()
+
+    expect(calls).toEqual(['/api/catalog/products'])
+    expect(products).toEqual([{ productId: '5001', shopId: '7', name: '保温杯', priceCents: 1990 }])
+  })
+})

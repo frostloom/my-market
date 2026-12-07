@@ -185,8 +185,14 @@ func TestCommerceApi(t *testing.T) {
 	}
 }
 
-// seedSellableProduct writes a published product with a price and returns its
-// id (which is also its SKU in this release) and the shop it belongs to.
+// seedSellableProduct writes a published product with a price, stocks its SKU
+// in the trade ledger, and returns the product id (which is also its SKU in
+// this release) and the shop it belongs to.
+//
+// The stock row is what the checkout reserves against. Without it the confirm
+// is refused with an insufficient-stock conflict and the test never reaches
+// payment — which is exactly what happened before this seeding existed: the
+// fixture looked complete and the path it was meant to prove could not run.
 //
 // It skips rather than fails when no DSN is configured: the buyer path above is
 // the subject of this test, and a stack without a seeded catalog cannot run it.
@@ -213,6 +219,13 @@ func seedSellableProduct(t *testing.T) (sku, shop int64) {
 	}
 	if _, err := db.Exec(`INSERT INTO sku_price (sku_id, version, price_cents) VALUES (?, 1, 1990)`, id); err != nil {
 		t.Fatalf("seed price: %v", err)
+	}
+	// Enough stock for the two units the buyer orders. The DSN names the
+	// commerce schema, which is also where the trade migrations put the ledger:
+	// both modules share one database, each with its own account and tables.
+	if _, err := db.Exec(`INSERT INTO inventory_ledger
+		(sku_id, ordinary_available, traceable_total) VALUES (?, 10, 10)`, id); err != nil {
+		t.Fatalf("seed inventory: %v", err)
 	}
 	return id, 7
 }

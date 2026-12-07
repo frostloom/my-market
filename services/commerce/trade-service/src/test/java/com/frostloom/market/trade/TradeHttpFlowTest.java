@@ -174,6 +174,13 @@ class TradeHttpFlowTest {
                     + " VALUES (5001, 7, '端到端商品', '500ml', 0, NULL, 'NONE', 'PUBLISHED', 1)");
             statement.execute("INSERT INTO sku_price (sku_id, version, price_cents)"
                     + " VALUES (5001, 1, 1990)");
+            // A draft with a price: priced, but not an offer. The catalogue
+            // must not list it and the preview must refuse it.
+            statement.execute("INSERT INTO product (id, shop_id, name, spec, ai_product,"
+                    + " entitlement_plan_ref, entitlement_kind, status, version)"
+                    + " VALUES (5002, 7, '草稿商品', '1L', 0, NULL, 'NONE', 'DRAFT', 1)");
+            statement.execute("INSERT INTO sku_price (sku_id, version, price_cents)"
+                    + " VALUES (5002, 1, 990)");
         }
     }
 
@@ -374,6 +381,26 @@ class TradeHttpFlowTest {
 
         mvc.perform(get("/api/orders/" + orderId).with(closedToken()))
                 .andExpect(jsonPath("$.status").value("PENDING_PAYMENT"));
+    }
+
+    /**
+     * The customer app's catalogue.
+     *
+     * <p>Fails if the path the customer client calls does not exist: the app
+     * asks for {@code /api/catalog/products} and gets the list a page renders —
+     * id, shop, name and the current price. A product without a price, or one
+     * that is not published, is not an offer and must not be listed.
+     */
+    @Test
+    void aBuyerListsThePublishedCatalogue() throws Exception {
+        mvc.perform(get("/api/catalog/products").with(token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.productId == 5001)].name").value("端到端商品"))
+                .andExpect(jsonPath("$[?(@.productId == 5001)].priceCents").value(1990))
+                .andExpect(jsonPath("$[?(@.productId == 5001)].shopId").value(7))
+                // A priced draft is not an offer: the page must not show one
+                // the preview would refuse.
+                .andExpect(jsonPath("$[?(@.productId == 5002)]").isEmpty());
     }
 
     /**

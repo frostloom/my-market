@@ -71,7 +71,8 @@ class TradeMigrationsTest {
                             "fulfillment_task", "fulfillment_execution", "fulfillment_effect",
                             "after_sale_request", "after_sale_budget", "after_sale_refund",
                             "seckill_reservation", "inventory_movement",
-                            "cart", "cart_line", "cart_line_command", "checkout_id_seq")),
+                            "cart", "cart_line", "cart_line_command", "checkout_id_seq",
+                            "checkout_reservation")),
                     "missing tables: " + tables);
         }
     }
