@@ -1,0 +1,10 @@
+# mTLS component：把服务间流量升级为双向 TLS，应用层授权保持不变。
+#
+# mTLS 是第二层身份：它证明"这是 commerce-edge 的 Pod"，不证明"这个请求
+# 代表哪个买家"。领域授权仍然由应用层按 principal 判定——mTLS 不能替代它，
+# 也不改变它。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Component
+
+resources:
+  - certificate.yaml

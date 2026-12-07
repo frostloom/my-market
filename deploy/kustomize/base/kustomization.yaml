@@ -14,6 +14,7 @@ resources:
   - service-core.yaml
   - service-trade.yaml
   - migration-job.yaml
+  - networkpolicy.yaml
 
 # 公共标签：让 kubectl get 能按组件过滤。
 labels:

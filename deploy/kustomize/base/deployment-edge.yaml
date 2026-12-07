@@ -25,6 +25,11 @@ spec:
         runAsUser: 10001
       containers:
         - name: app
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           image: my-market/commerce-edge:0.1.0
           ports:
             - name: http

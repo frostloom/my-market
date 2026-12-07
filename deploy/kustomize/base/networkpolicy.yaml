@@ -1,0 +1,149 @@
+# 默认拒绝入站与出站，再按方向放行。
+#
+# 每个服务的策略先拒绝一切，然后只允许它真正需要的流量。这样做的原因很实际：
+# 一个没有策略的 Pod 接受集群里任意 Pod 的连接，一个被攻破的 Pod 就能直连
+# 数据库；策略把"能连"从默认变成声明。
+#
+# 出站一律先放行 DNS：拒绝出站却不放行 DNS 的 Pod 解析不了任何服务名，
+# 失败会表现为超时而不是一个可读的配置错误。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: commerce-edge
+  labels:
+    app.kubernetes.io/name: commerce-edge
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: commerce-edge
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # 入口只接受来自 ingress controller 命名空间的流量。服务间调用走集群 DNS
+    # 名称，不经过公网。
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - port: 8080
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    # MySQL、Keycloak 与 trade-service。
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: my-market
+      ports:
+        - port: 3306
+          protocol: TCP
+        - port: 8080
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: commerce-core
+  labels:
+    app.kubernetes.io/name: commerce-core
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: commerce-core
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: commerce-edge
+      ports:
+        - port: 8080
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: my-market
+      ports:
+        - port: 3306
+          protocol: TCP
+        - port: 8081
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: trade-service
+  labels:
+    app.kubernetes.io/name: trade-service
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: trade-service
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # 只有 edge 与 Go BFF 调用普通商城 API；秒杀命令从 RocketMQ 进来，
+    # 不经过 HTTP 入口。
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: commerce-edge
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mall-bff
+      ports:
+        - port: 8080
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: my-market
+      ports:
+        - port: 3306
+          protocol: TCP
+        - port: 8081
+          protocol: TCP
+        - port: 9101
+          protocol: TCP

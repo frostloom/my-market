@@ -1,0 +1,76 @@
+# 服务身份的证书签发与轮换。
+#
+# 用 cert-manager 的 Certificate + 由私有的 Issuer 签发：每个服务一个
+# ServiceAccount 身份，证书 SAN 是它的服务 DNS 名。轮换由 cert-manager 负责，
+# 证书过期不是靠人工续期。
+#
+# 为什么不是"一个共享 CA 给所有服务签一张通配证书"：那样任何一张证书都能冒充
+# 任何服务，mTLS 就只剩加密、没有身份。
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: my-market-internal
+spec:
+  ca:
+    # CA 的私钥来自外部 Secret，不入库、不入清单。
+    secretName: my-market-internal-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: trade-service
+spec:
+  secretName: trade-service-tls
+  duration: 720h # 30d
+  renewBefore: 168h # 7d
+  issuerRef:
+    name: my-market-internal
+    kind: Issuer
+  commonName: trade-service
+  dnsNames:
+    - trade-service
+    - trade-service.my-market.svc
+    - trade-service.my-market.svc.cluster.local
+  usages:
+    - server auth
+    - client auth
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: commerce-edge
+spec:
+  secretName: commerce-edge-tls
+  duration: 720h
+  renewBefore: 168h
+  issuerRef:
+    name: my-market-internal
+    kind: Issuer
+  commonName: commerce-edge
+  dnsNames:
+    - commerce-edge
+    - commerce-edge.my-market.svc
+    - commerce-edge.my-market.svc.cluster.local
+  usages:
+    - server auth
+    - client auth
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: commerce-core
+spec:
+  secretName: commerce-core-tls
+  duration: 720h
+  renewBefore: 168h
+  issuerRef:
+    name: my-market-internal
+    kind: Issuer
+  commonName: commerce-core
+  dnsNames:
+    - commerce-core
+    - commerce-core.my-market.svc
+    - commerce-core.my-market.svc.cluster.local
+  usages:
+    - server auth
+    - client auth
