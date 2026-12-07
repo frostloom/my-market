@@ -35,6 +35,27 @@ bash scripts/dev/seed-keycloak.sh down
 出现 secret 字段，那是错误的，应当删掉而不是填一个占位值——Keycloak 会把
 占位字符串当成真 secret 使用。
 
+**重建容器会轮换这个 secret。** `start-dev` 用 H2 内存库，重建容器等于全新
+导入一次 realm，`commerce-edge-service` 会拿到一个新 secret。而 mall 的
+`mall-bff` / `mall-order` / `mall-seckill-consumer` 从 `deploy/compose/.env`
+的 `MARKET_SERVICE_CLIENT_SECRET` 读旧值，重建后它们换不到服务 token：
+**BFF 对下游 gRPC 的每次调用都会 401**，表现是业务接口莫名失败、日志里只有
+一行 `401`。
+
+重建 Keycloak 之后必须把 `.env` 里的 secret 写回 realm（或反过来把新 secret
+写进 `.env` 并重建依赖它的服务）。写回命令（secret 只经 stdin，不进 argv）：
+
+```bash
+docker exec my-market-mall-bff-1 cat /tmp/svc-secret | docker exec -i my-market-keycloak-1 sh -c '
+  K=/opt/keycloak/bin/kcadm.sh
+  $K config credentials --server http://localhost:8080 --realm master \
+    --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1
+  $K update clients/<client-uuid> -r my-market -s "secret=$(cat)"'
+```
+
+（`/tmp/svc-secret` 是从容器环境里暂存出来的 0600 文件，用完删掉。）
+
+
 ## 身份模型
 
 - `subject_id` 是 Keycloak 的 `sub`，realm 内唯一。Commerce 只保存这个引用

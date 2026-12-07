@@ -18,7 +18,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -49,12 +51,26 @@ import (
 //	MARKET_E2E_BASE_URL      the trade service, e.g. http://127.0.0.1:18092
 //	MARKET_E2E_TOKEN         a bearer token carrying the my-market-api audience
 //	MARKET_E2E_MYSQL_DSN     optional; seeds a product. root:root@tcp(127.0.0.1:3307)/commerce
+//	MARKET_E2E_SKU / MARKET_E2E_SHOP  optional; a product already seeded out of band.
+//	                          When set, the test does not need a DSN at all.
 //	MARKET_E2E_CALLBACK_SECRET  the deployment's PAY_CALLBACK_SECRET, for the signed callback
+//
+// Instead of MARKET_E2E_TOKEN, the test can mint its own token from a
+// password grant when these three are set. That is how a local stack is
+// driven: the realm ships no user, so the credentials are a developer's own
+// throwaway account, never a credential the repository holds.
+//
+//	MARKET_E2E_TOKEN_URL     the realm's token endpoint
+//	MARKET_E2E_CLIENT_ID     a direct-grant client in that realm
+//	MARKET_E2E_USERNAME / MARKET_E2E_PASSWORD   the account to sign in as
 func TestCommerceApi(t *testing.T) {
 	base := os.Getenv("MARKET_E2E_BASE_URL")
 	token := os.Getenv("MARKET_E2E_TOKEN")
+	if token == "" {
+		token = mintToken(t)
+	}
 	if base == "" || token == "" {
-		t.Skip("MARKET_E2E_BASE_URL / MARKET_E2E_TOKEN are not set: no stack to drive")
+		t.Skip("MARKET_E2E_BASE_URL and a token (MARKET_E2E_TOKEN or the grant variables) are not set: no stack to drive")
 	}
 	client := &http.Client{Timeout: 20 * time.Second}
 
@@ -185,6 +201,43 @@ func TestCommerceApi(t *testing.T) {
 	}
 }
 
+// mintToken signs in with a password grant and returns the access token.
+//
+// It returns "" when the grant variables are not set, so the caller skips
+// rather than fails. The token is never logged: a failure names the status
+// and the endpoint, not the response body, because the body is a credential.
+func mintToken(t *testing.T) string {
+	t.Helper()
+	tokenURL := os.Getenv("MARKET_E2E_TOKEN_URL")
+	clientID := os.Getenv("MARKET_E2E_CLIENT_ID")
+	username := os.Getenv("MARKET_E2E_USERNAME")
+	password := os.Getenv("MARKET_E2E_PASSWORD")
+	if tokenURL == "" || clientID == "" || username == "" || password == "" {
+		return ""
+	}
+	form := url.Values{
+		"grant_type": {"password"},
+		"client_id":  {clientID},
+		"username":   {username},
+		"password":   {password},
+	}
+	response, err := http.PostForm(tokenURL, form)
+	if err != nil {
+		t.Fatalf("token endpoint %s: %v", tokenURL, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("token endpoint %s answered %d", tokenURL, response.StatusCode)
+	}
+	var body struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil || body.AccessToken == "" {
+		t.Fatalf("token endpoint %s returned no access token", tokenURL)
+	}
+	return body.AccessToken
+}
+
 // seedSellableProduct writes a published product with a price, stocks its SKU
 // in the trade ledger, and returns the product id (which is also its SKU in
 // this release) and the shop it belongs to.
@@ -194,13 +247,27 @@ func TestCommerceApi(t *testing.T) {
 // payment — which is exactly what happened before this seeding existed: the
 // fixture looked complete and the path it was meant to prove could not run.
 //
-// It skips rather than fails when no DSN is configured: the buyer path above is
-// the subject of this test, and a stack without a seeded catalog cannot run it.
+// It skips rather than fails when neither a DSN nor a pre-seeded SKU is
+// configured: the buyer path above is the subject of this test, and a stack
+// without a seeded catalog cannot run it. A DSN is the usual route; the two
+// SKU variables exist for a stack whose database the test cannot reach, where
+// an operator seeds the product (and its stock) through their own tooling.
 func seedSellableProduct(t *testing.T) (sku, shop int64) {
 	t.Helper()
+	if raw := os.Getenv("MARKET_E2E_SKU"); raw != "" {
+		sku, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			t.Fatalf("MARKET_E2E_SKU is not a number: %v", err)
+		}
+		shop, err := strconv.ParseInt(os.Getenv("MARKET_E2E_SHOP"), 10, 64)
+		if err != nil {
+			t.Fatalf("MARKET_E2E_SHOP is not a number: %v", err)
+		}
+		return sku, shop
+	}
 	dsn := os.Getenv("MARKET_E2E_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("MARKET_E2E_MYSQL_DSN is not set: cannot seed a sellable product")
+		t.Skip("MARKET_E2E_MYSQL_DSN / MARKET_E2E_SKU are not set: cannot seed a sellable product")
 	}
 	db, err := sql.Open("mysql", dsn)
 	if err != nil {
