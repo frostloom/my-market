@@ -1,0 +1,22 @@
+{
+  "name": "analytics-behavior-sink",
+  "config": {
+    "connector.class": "com.clickhouse.kafka.connect.ClickHouseSinkConnector",
+    "tasks.max": "2",
+    "topics": "commerce.behavior.v1,commerce.messaging.behavior.v1",
+    "hostname": "${CLICKHOUSE_HOST}",
+    "port": "${CLICKHOUSE_PORT}",
+    "database": "analytics",
+    "username": "${CLICKHOUSE_USER}",
+    "password": "${CLICKHOUSE_PASSWORD}",
+    "ssl": "false",
+    "exactlyOnce": "false",
+    "errors.tolerance": "none",
+    "tableRefreshInterval": "60",
+    "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+    "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "value.converter.schemas.enable": "false",
+    "topic2TableMap": "commerce.behavior.v1=raw_behavior,commerce.messaging.behavior.v1=raw_behavior",
+    "clickhouseSettings": "async_insert=1,wait_for_async_insert=1"
+  }
+}

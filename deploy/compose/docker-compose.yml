@@ -65,7 +65,7 @@ services:
   # 双 listener：PLAINTEXT(kafka:9092) 供容器内客户端；PLAINTEXT_HOST(宿主 29092) 供宿主本地进程连。
   # 单 advertised=localhost 会让容器内客户端按 advertised 连回自己 localhost → 失败。
   kafka:
-    profiles: [infra]
+    profiles: [infra, analytics]
     image: docker.m.daocloud.io/apache/kafka:3.7.0
     environment:
       KAFKA_NODE_ID: "1"
@@ -95,16 +95,18 @@ services:
       timeout: 30s
       retries: 30
 
-  # 一次性建 topic（幂等）：计费主事件流、死信流与秒杀订单流，各 3 分区。kafka 健康后才执行。
+  # 一次性建 topic（幂等）：计费主事件流、死信流、秒杀订单流，以及 Plan 4 的
+  # 行为/事实流。每个 topic 都显式声明，因为 broker 关闭了 auto-create：一个拼错
+  # 的 topic 名会在写入时失败，而不是悄悄建出一个新流。kafka 健康后才执行。
   # command 必须是单元素数组交给 bash -c 整段执行（字符串会被按空白拆参）。
   kafka-init:
-    profiles: [infra]
+    profiles: [infra, analytics]
     image: docker.m.daocloud.io/apache/kafka:3.7.0
     depends_on:
       kafka:
         condition: service_healthy
     entrypoint: ["/bin/bash", "-c"]
-    command: ["/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic billing.events --partitions 3 --replication-factor 1 --config min.insync.replicas=1 --config flush.messages=1 --config flush.ms=0 && /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic billing.events.dlq --partitions 3 --replication-factor 1 --config min.insync.replicas=1 --config flush.messages=1 --config flush.ms=0 && /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic seckill.orders --partitions 3 --replication-factor 1 --config min.insync.replicas=1"]
+    command: ["set -e; for t in billing.events billing.events.dlq seckill.orders commerce.behavior.v1 commerce.messaging.behavior.v1 commerce.trade.facts.v1 commerce.marketing.facts.v1 commerce.review.facts.v1; do /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $t --partitions 3 --replication-factor 1 --config min.insync.replicas=1; done"]
 
   # ================= identity =================
   # 本地 Keycloak：mall 的 gRPC 服务从 Task 4 起要求每个业务调用带一个本 realm
@@ -808,10 +810,124 @@ services:
       - ../../scripts/rocketmq-local-init.sh:/r4/rocketmq-local-init.sh:ro
     restart: "no"
 
+  # ================= analytics（Plan 4）=================
+  # ClickHouse 只承接分析：业务事实与行为经 Kafka → Kafka Connect Sink 落入
+  # 原始表。它不在任何在线业务路径上——Kafka 或 ClickHouse 故障只让报表变旧，
+  # 不阻断支付、退款、履约或模型响应。
+  #
+  # 单节点、无副本：这是开发/验收栈，不是 HA 演示。K8s 的 HA 在 Task 8 单独验证，
+  # 这里不冒充。
+  clickhouse:
+    profiles: [analytics]
+    image: clickhouse/clickhouse-server:24.8
+    environment:
+      CLICKHOUSE_USER: analytics
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-analytics-local}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports:
+      - "127.0.0.1:28123:8123" # HTTP
+      - "127.0.0.1:29000:9000" # native
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ../../analytics/clickhouse/migrations:/docker-entrypoint-initdb.d/10-migrations:ro
+      - ../../analytics/clickhouse/models:/docker-entrypoint-initdb.d/20-models:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- 'http://127.0.0.1:8123/ping' >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 30
+
+  # 固定版本 Kafka Connect Sink（插件 v1.7.0，见 analytics/connectors/Dockerfile）。
+  # 两个 connector 由 analytics-connect-init 注册，配置文件在 analytics/connectors。
+  connect:
+    profiles: [analytics]
+    build:
+      context: ../../analytics/connectors
+      dockerfile: Dockerfile
+    environment:
+      CONNECT_BOOTSTRAP_SERVERS: kafka:9092
+      CONNECT_REST_ADVERTISED_HOST_NAME: connect
+      CONNECT_GROUP_ID: analytics-connect
+      CONNECT_CONFIG_STORAGE_TOPIC: analytics.connect.configs
+      CONNECT_OFFSET_STORAGE_TOPIC: analytics.connect.offsets
+      CONNECT_STATUS_STORAGE_TOPIC: analytics.connect.status
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: "1"
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: "1"
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: "1"
+      CONNECT_KEY_CONVERTER: org.apache.kafka.connect.storage.StringConverter
+      CONNECT_VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_PLUGIN_PATH: /usr/share/java,/usr/share/java/clickhouse-kafka-connect
+    ports:
+      - "127.0.0.1:28083:8083"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+
+  # 幂等注册两个 connector：已存在则 PUT 更新配置，不存在则 POST 创建。
+  # 注册是部署步骤，不是启动步骤——Connect 重启不应重新创建 connector。
+  analytics-connect-init:
+    profiles: [analytics]
+    image: curlimages/curl:8.10.1
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        for f in /connectors/clickhouse-sink.json /connectors/clickhouse-behavior-sink.json; do
+          name=$(sed -n 's/.*"name": "\([^"]*\)".*/\1/p' "$f" | head -1)
+          body=$(CLICKHOUSE_HOST=clickhouse CLICKHOUSE_PORT=8123 CLICKHOUSE_USER=analytics CLICKHOUSE_PASSWORD="${CLICKHOUSE_PASSWORD:-analytics-local}" envsubst < "$f")
+          if curl -sf "http://connect:8083/connectors/$name" >/dev/null; then
+            curl -sf -X PUT -H 'Content-Type: application/json' --data-binary "$body" "http://connect:8083/connectors/$name/config"
+          else
+            curl -sf -X POST -H 'Content-Type: application/json' --data-binary "$body" "http://connect:8083/connectors"
+          fi
+        done
+    volumes:
+      - ../../analytics/connectors:/connectors:ro
+    depends_on:
+      connect:
+        condition: service_started
+    restart: "no"
+
+  # 浏览器行为进入 Kafka 的唯一入口（Plan 4 Task 2）。
+  behavior-collector:
+    profiles: [analytics]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/mall-service.Dockerfile
+      args:
+        SVC: analytics/behavior-collector
+        CMD: collector
+    image: my-market/behavior-collector:local
+    environment:
+      COLLECTOR_ADDR: ":18110"
+      KAFKA_BROKERS: kafka:9092
+      BEHAVIOR_TOPIC: commerce.behavior.v1
+      MESSAGING_BEHAVIOR_TOPIC: commerce.messaging.behavior.v1
+      BEHAVIOR_ACTOR_SALT: ${BEHAVIOR_ACTOR_SALT:?set BEHAVIOR_ACTOR_SALT (openssl rand -hex 32)}
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
+    ports:
+      - "18110:18110"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:18110/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
 volumes:
   mysql-data:
   redis-data:
   kafka-data:
+  clickhouse-data:
   rmq-namesrv-data:
   rmq-broker-data:
   rmq-proxy-data:
