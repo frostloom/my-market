@@ -1,6 +1,8 @@
 package com.frostloom.market.trade.payment;
 
 import com.frostloom.market.catalog.Money;
+import com.frostloom.market.trade.checkout.CouponPort;
+import com.frostloom.market.trade.checkout.CouponSettlement;
 import com.frostloom.market.trade.messaging.outbox.OutboxEvent;
 import com.frostloom.market.trade.messaging.outbox.OutboxPublisher;
 import java.time.Clock;
@@ -45,15 +47,25 @@ public final class PaymentService {
     private final DeadlineTaskRepository deadlines;
     private final TransactionRunner transactions;
     private final Clock clock;
+    private final CouponSettlement coupons;
 
+    /** A service whose orders carry no coupons. */
     public PaymentService(PaymentRepository payments, CheckoutPort checkouts, OutboxRepository outbox,
             DeadlineTaskRepository deadlines, TransactionRunner transactions, Clock clock) {
+        this(payments, checkouts, outbox, deadlines, transactions, clock,
+                new CouponSettlement(CouponPort.none()));
+    }
+
+    public PaymentService(PaymentRepository payments, CheckoutPort checkouts, OutboxRepository outbox,
+            DeadlineTaskRepository deadlines, TransactionRunner transactions, Clock clock,
+            CouponSettlement coupons) {
         this.payments = payments;
         this.checkouts = checkouts;
         this.outbox = outbox;
         this.deadlines = deadlines;
         this.transactions = transactions;
         this.clock = clock;
+        this.coupons = coupons;
     }
 
     /**
@@ -146,6 +158,11 @@ public final class PaymentService {
             // the settlement's own transaction, or a paid order would hold its
             // units forever.
             checkouts.commitStock(attempt.checkoutId());
+            // The coupons were locked under the buyer's confirm command; paying
+            // redeems them under the same one. Redeeming in the settlement's
+            // transaction means a rolled-back settlement leaves them locked for
+            // the retry, not spent for an order that does not exist.
+            coupons.onPaid(attempt.checkoutId(), checkouts.confirmOperation(attempt.checkoutId()));
             outbox.enqueue(OutboxPublisher.fulfilmentDue(tradeId));
             paid[0] = true;
         });
@@ -191,6 +208,9 @@ public final class PaymentService {
             // with the close: a closed order with a live hold is stock that can
             // never be bought again.
             checkouts.releaseStock(task.checkoutId());
+            // The coupons were only locked; an order that never paid must give
+            // them back, under the confirm command that locked them.
+            coupons.onClosed(task.checkoutId(), checkouts.confirmOperation(task.checkoutId()));
         }
         // A paid or already-closed order still finishes the task: there is
         // nothing left for the deadline to do, and leaving it pending would

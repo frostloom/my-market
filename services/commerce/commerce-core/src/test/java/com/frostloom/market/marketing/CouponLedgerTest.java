@@ -40,6 +40,72 @@ class CouponLedgerTest {
     private final CouponLedgerService service = new CouponLedgerService(coupons, admission);
 
     /**
+     * Fails if the ledger cannot tell a buyer what one of their coupons is
+     * worth. Checkout asks this before showing a discount; without it the
+     * caller would have to compute the amount itself, from a template it does
+     * not own.
+     */
+    @Test
+    void aCouponQuotesItsTemplatesAmountForItsOwner() {
+        long instanceId = service.claim(SUBJECT, TEMPLATE, "claim");
+
+        assertEquals(Optional.of(coupons.discountOf(instanceId)),
+                service.quoteFor(SUBJECT, instanceId));
+    }
+
+    /**
+     * Fails if a coupon quotes for a subject that does not own it. The quote is
+     * the first place a coupon id from a request body is checked, and a wrong
+     * answer here is a discount taken from another buyer's coupon.
+     */
+    @Test
+    void aCouponDoesNotQuoteForAnotherSubject() {
+        long instanceId = service.claim(SUBJECT, TEMPLATE, "claim");
+
+        assertEquals(Optional.empty(), service.quoteFor("someone-else", instanceId));
+    }
+
+    /**
+     * Fails if a spent or locked coupon still quotes. A redeemed coupon is
+     * gone and a lock belongs to another order; quoting either would show a
+     * discount confirm could not honour.
+     */
+    @Test
+    void aSpentOrLockedCouponDoesNotQuote() {
+        long redeemed = service.claim(SUBJECT, TEMPLATE, "a");
+        long locked = service.claim(SUBJECT, TEMPLATE, "b");
+        service.reserveForCheckout(CHECKOUT, List.of(redeemed), "op", SUBJECT);
+        service.commitCheckout(CHECKOUT, "op");
+        service.reserveForCheckout(CHECKOUT + 1, List.of(locked), "op", SUBJECT);
+
+        assertEquals(Optional.empty(), service.quoteFor(SUBJECT, redeemed), "redeemed");
+        assertEquals(Optional.empty(), service.quoteFor(SUBJECT, locked), "locked by a checkout");
+    }
+
+    /**
+     * Fails if an expired coupon still quotes. The status stays AVAILABLE until
+     * something reads the clock, so a quote that only checked the status would
+     * show a discount the lock would then refuse.
+     */
+    @Test
+    void anExpiredCouponDoesNotQuote() {
+        long instanceId = service.claim(SUBJECT, TEMPLATE, "claim");
+        coupons.expire(instanceId);
+
+        assertEquals(Optional.empty(), service.quoteFor(SUBJECT, instanceId));
+    }
+
+    /**
+     * Fails if an unknown coupon id quotes. An id the ledger has no row for has
+     * no amount, and treating it as zero would hide a client bug as a no-op
+     * discount.
+     */
+    @Test
+    void anUnknownCouponDoesNotQuote() {
+        assertEquals(Optional.empty(), service.quoteFor(SUBJECT, 9_999_999L));
+    }
+
+    /**
      * The bound Review Focus case: one claim per subject when the template
      * limits it to one, and a second claim is refused.
      *
@@ -437,6 +503,11 @@ class CouponLedgerTest {
         }
 
         @Override
+        public long discountOf(long instanceId) {
+            return instances.get(instanceId).discountCents();
+        }
+
+        @Override
         public boolean isExpired(long instanceId, java.time.Instant now) {
             return instances.get(instanceId).expired();
         }
@@ -503,18 +574,20 @@ class CouponLedgerTest {
 
     /** One coupon instance. */
     record CouponInstance(long instanceId, String subjectId, long templateId, String status,
-            Long checkoutId, boolean expired) {
+            Long checkoutId, boolean expired, long discountCents) {
 
         CouponInstance(long instanceId, String subjectId, long templateId, String status, Long checkoutId) {
-            this(instanceId, subjectId, templateId, status, checkoutId, false);
+            this(instanceId, subjectId, templateId, status, checkoutId, false, 500L);
         }
 
         CouponInstance withStatus(String newStatus, Long newCheckoutId) {
-            return new CouponInstance(instanceId, subjectId, templateId, newStatus, newCheckoutId, expired);
+            return new CouponInstance(instanceId, subjectId, templateId, newStatus, newCheckoutId,
+                    expired, discountCents);
         }
 
         CouponInstance withExpiredNow() {
-            return new CouponInstance(instanceId, subjectId, templateId, status, checkoutId, true);
+            return new CouponInstance(instanceId, subjectId, templateId, status, checkoutId, true,
+                    discountCents);
         }
     }
 }

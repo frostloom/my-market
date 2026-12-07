@@ -1,6 +1,7 @@
 package com.frostloom.market.trade.web;
 
 import com.frostloom.market.trade.aftersale.ChannelRefusalException;
+import com.frostloom.market.trade.checkout.CouponRejectedException;
 import com.frostloom.market.trade.checkout.ForbiddenException;
 import com.frostloom.market.trade.checkout.PreviewStaleException;
 import com.frostloom.market.trade.inventory.InsufficientStockException;
@@ -71,6 +72,18 @@ public class TradeExceptionHandler {
         StaleLeaseException.class, ChannelRefusalException.class})
     public ResponseEntity<ErrorBody> conflict(RuntimeException refusal) {
         return error(HttpStatus.CONFLICT, "CONFLICT", refusal.getMessage());
+    }
+
+    /**
+     * A coupon the ledger refused: not the buyer's, already spent, expired.
+     *
+     * <p>409 with its own code, not 403 and not 500. The coupon exists and the
+     * request was understood; it is the buyer's basket that must change, and the
+     * page's recovery is to drop that coupon and preview again.
+     */
+    @ExceptionHandler(CouponRejectedException.class)
+    public ResponseEntity<ErrorBody> couponRejected(CouponRejectedException refusal) {
+        return error(HttpStatus.CONFLICT, "COUPON_REJECTED", refusal.getMessage());
     }
 
     /** The caller's request is malformed: a blank reason, a negative quantity. */

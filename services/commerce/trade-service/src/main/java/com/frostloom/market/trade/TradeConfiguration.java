@@ -74,11 +74,21 @@ public class TradeConfiguration {
     }
 
     @Bean
-    public PaymentService paymentService(JdbcPaymentStore store, FulfillmentScheduler scheduler) {
+    public PaymentService paymentService(JdbcPaymentStore store, FulfillmentScheduler scheduler,
+            org.springframework.beans.factory.ObjectProvider<
+                    com.frostloom.market.trade.checkout.CouponPort> coupons) {
         // Scheduling runs inside the settlement's transaction: a paid checkout
         // and its tasks commit together or not at all.
         store.setFulfillmentScheduler(scheduler::schedulePaidCheckout);
-        return new PaymentService(store, store, store, store, store::inTransaction, Clock.systemUTC());
+        // Settlement redeems the checkout's coupons and a deadline-close gives
+        // them back, both under the confirm command that locked them. The port
+        // is optional: a process with no ledger wired (no coupon URL, or no web
+        // configuration at all) still settles payments, it just has no coupons
+        // to redeem.
+        com.frostloom.market.trade.checkout.CouponPort ledger =
+                coupons.getIfAvailable(com.frostloom.market.trade.checkout.CouponPort::none);
+        return new PaymentService(store, store, store, store, store::inTransaction,
+                Clock.systemUTC(), new com.frostloom.market.trade.checkout.CouponSettlement(ledger));
     }
 
     @Bean

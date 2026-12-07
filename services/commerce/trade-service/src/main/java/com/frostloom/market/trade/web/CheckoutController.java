@@ -58,8 +58,11 @@ public class CheckoutController {
     @PostMapping("/preview")
     public ResponseEntity<PreviewView> preview(PrincipalContext principal,
             @RequestBody PreviewRequest request) {
-        CheckoutPreview preview = checkouts.preview(principal.subjectId(), request.cartVersion(),
-                ShippingRate.standard());
+        CheckoutPreview preview = request.couponIds() == null || request.couponIds().isEmpty()
+                ? checkouts.preview(principal.subjectId(), request.cartVersion(),
+                        ShippingRate.standard())
+                : checkouts.previewWithCoupons(principal.subjectId(), request.cartVersion(),
+                        request.couponIds(), ShippingRate.standard(), "preview");
         return ResponseEntity.ok(PreviewView.of(preview));
     }
 
@@ -105,8 +108,14 @@ public class CheckoutController {
      * older client is not rejected for an unknown property, and are ignored:
      * the rate is the platform's.
      */
-    public record PreviewRequest(Long cartVersion, String shippingMethod, long shippingFeeCents,
-            String subjectId) {
+    public record PreviewRequest(Long cartVersion, List<Long> couponIds, String shippingMethod,
+            long shippingFeeCents, String subjectId) {
+
+        /** A request with no coupons, for a client that predates them. */
+        public PreviewRequest(Long cartVersion, String shippingMethod, long shippingFeeCents,
+                String subjectId) {
+            this(cartVersion, List.of(), shippingMethod, shippingFeeCents, subjectId);
+        }
     }
 
     /** A one-shot checkout command; {@code cartId} and {@code subjectId} are ignored. */
@@ -128,12 +137,13 @@ public class CheckoutController {
     }
 
     /** The preview as the client sees it. */
-    public record PreviewView(long previewId, String hash, long payableCents,
-            List<PreviewLineView> lines, List<PreviewMerchantOrderView> merchantOrders,
-            Instant expiresAt) {
+    public record PreviewView(long previewId, String hash, long payableCents, long discountCents,
+            List<Long> couponIds, List<PreviewLineView> lines,
+            List<PreviewMerchantOrderView> merchantOrders, Instant expiresAt) {
 
         static PreviewView of(CheckoutPreview preview) {
             return new PreviewView(preview.previewId(), preview.hash(), preview.payableCents(),
+                    preview.discountCents(), preview.couponIds(),
                     preview.lines().stream().map(PreviewView::line).toList(),
                     preview.merchantOrders().stream().map(PreviewView::order).toList(),
                     preview.expiresAt());

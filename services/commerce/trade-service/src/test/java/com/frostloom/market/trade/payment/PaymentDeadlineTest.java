@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.frostloom.market.catalog.Money;
+import com.frostloom.market.trade.checkout.CouponPort;
+import com.frostloom.market.trade.checkout.CouponSettlement;
 import com.frostloom.market.trade.messaging.outbox.OutboxEvent;
 import com.frostloom.market.trade.messaging.outbox.OutboxPublisher;
 import java.time.Clock;
@@ -60,8 +62,64 @@ class PaymentDeadlineTest {
         }
     };
 
-    private final PaymentService service =
-            new PaymentService(payments, checkouts, outbox, deadlines, transactions, CLOCK);
+    /** Records what the checkout's terminal state does to its coupons. */
+    private final CouponPort coupons = new CouponPort() {
+        @Override
+        public long quote(String subjectId, List<Long> couponIds) {
+            return 0;
+        }
+
+        @Override
+        public void reserve(String subjectId, long checkoutId, List<Long> couponIds,
+                String operationId) {
+        }
+
+        @Override
+        public void commit(long checkoutId, String operationId) {
+            checkouts.couponCommands.add("commit:" + checkoutId + ":" + operationId);
+        }
+
+        @Override
+        public void release(long checkoutId, String operationId) {
+            checkouts.couponCommands.add("release:" + checkoutId + ":" + operationId);
+        }
+    };
+
+    private final PaymentService service = new PaymentService(payments, checkouts, outbox,
+            deadlines, transactions, CLOCK, new CouponSettlement(coupons));
+
+    /**
+     * Fails if a settled payment leaves the checkout's coupons locked. The
+     * order paid with them, so the ledger must redeem the lock under the same
+     * command the confirm used; a lock that outlives payment is never spendable
+     * and never redeemed.
+     */
+    @Test
+    void aSettledPaymentCommitsTheCheckoutsCoupons() {
+        long tradeId = service.beginPayment(CHECKOUT, "subject-1", new Money(PAYABLE),
+                QUOTE_VERSION, "pay-1");
+
+        service.handleCallback("alipay", tradeId, new Money(PAYABLE), "SUCCESS");
+
+        assertEquals(List.of("commit:" + CHECKOUT + ":confirm-1"), checkouts.couponCommands,
+                "settlement redeems the coupons under the confirm command");
+    }
+
+    /**
+     * Fails if closing an unpaid order leaves its coupons locked. Nothing was
+     * bought, so the buyer must be able to spend the coupon again.
+     */
+    @Test
+    void aClosedCheckoutReleasesTheCoupons() {
+        long tradeId = service.beginPayment(CHECKOUT, "subject-1", new Money(PAYABLE),
+                QUOTE_VERSION, "pay-1");
+        // The deadline closes an unpaid order.
+        long taskId = deadlines.forCheckout(CHECKOUT).orElseThrow().taskId();
+        service.processDeadline(taskId, deadlines.forCheckout(CHECKOUT).orElseThrow().generation());
+
+        assertEquals(List.of("release:" + CHECKOUT + ":confirm-1"), checkouts.couponCommands,
+                "a closed order gives its coupons back");
+    }
 
     /**
      * The bound Review Focus case: a provider retry must settle and enqueue the
@@ -375,6 +433,8 @@ class PaymentDeadlineTest {
             this.buyerSubjectId = buyer;
         }
 
+        final List<String> couponCommands = new ArrayList<>();
+
         String snapshot() {
             return status;
         }
@@ -401,6 +461,11 @@ class PaymentDeadlineTest {
         @Override
         public void markPaid(long checkoutId) {
             status = "PAID";
+        }
+
+        @Override
+        public String confirmOperation(long checkoutId) {
+            return "confirm-1";
         }
 
         @Override

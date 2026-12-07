@@ -250,6 +250,26 @@ public final class JdbcCouponStore implements CouponRepository, AutoCloseable {
         return limit == null ? 1 : limit;
     }
 
+    /**
+     * The coupon's discount, read from its template in one statement.
+     *
+     * <p>The instance carries no amount of its own, so this joins the template
+     * the instance was issued under. A missing row is a programming error — the
+     * caller only quotes a coupon it has already found — so it throws rather
+     * than returning zero, which would be a silent free coupon.
+     */
+    @Override
+    public long discountOf(long instanceId) {
+        Long cents = jdbc.queryForObject(
+                "SELECT t.discount_cents FROM coupon_template t JOIN coupon_instance i"
+                        + " ON i.template_id = t.id WHERE i.id = ?",
+                Long.class, instanceId);
+        if (cents == null) {
+            throw new IllegalStateException("coupon " + instanceId + " has no template");
+        }
+        return cents;
+    }
+
     @Override
     public boolean isExpired(long instanceId, Instant now) {
         Boolean expired = jdbc.queryForObject(

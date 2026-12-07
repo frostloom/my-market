@@ -28,6 +28,16 @@ public interface CouponRepository {
     /** The template's per-subject claim limit. */
     int perSubjectLimit(long templateId);
 
+    /**
+     * The coupon's discount, from its template.
+     *
+     * <p>The amount belongs to the template, not to the instance: a coupon is
+     * worth what it was issued under, even if the template's amount changes
+     * later. Reading it from the joined template row is what keeps a quote the
+     * ledger's own answer rather than the caller's.
+     */
+    long discountOf(long instanceId);
+
     /** Whether the coupon's validity has passed, by the database's clock. */
     boolean isExpired(long instanceId, java.time.Instant now);
 

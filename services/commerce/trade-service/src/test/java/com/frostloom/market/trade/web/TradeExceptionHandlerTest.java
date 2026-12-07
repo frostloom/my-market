@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.frostloom.market.catalog.Money;
 import com.frostloom.market.trade.aftersale.ChannelRefusalException;
+import com.frostloom.market.trade.checkout.CouponRejectedException;
 import com.frostloom.market.trade.checkout.ForbiddenException;
 import com.frostloom.market.trade.checkout.PreviewStaleException;
 import com.frostloom.market.trade.inventory.InsufficientStockException;
@@ -119,6 +120,23 @@ class TradeExceptionHandlerTest {
         assertTrue(body.has("error"), body.toString());
         assertTrue(body.get("error").has("code"), body.toString());
         assertTrue(body.get("error").has("message"), body.toString());
+    }
+
+    /**
+     * Fails if a coupon the ledger refused reads as a server fault. The buyer
+     * named a coupon that is not theirs, is spent or has expired; the page must
+     * drop it and re-preview, so the refusal is a conflict with its own code and
+     * the ledger's message, not a 500.
+     */
+    @Test
+    void aRefusedCouponIsAConflict() throws Exception {
+        ResponseEntity<TradeExceptionHandler.ErrorBody> response =
+                handler.couponRejected(new CouponRejectedException("coupon 55 is not subject-1's"));
+
+        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertEquals("COUPON_REJECTED", body(response).get("error").get("code").asText());
+        assertEquals("coupon 55 is not subject-1's",
+                body(response).get("error").get("message").asText());
     }
 
     /** The handler exists so this test can compile against the same types. */

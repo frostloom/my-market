@@ -287,6 +287,11 @@ class OutboxRelayTest {
         }
 
         @Override
+        public String confirmOperation(long checkoutId) {
+            return "confirm-1";
+        }
+
+        @Override
         public void scheduleFulfillment(long checkoutId) {
             // The scheduling rule has its own test; these tests are about payment.
         }

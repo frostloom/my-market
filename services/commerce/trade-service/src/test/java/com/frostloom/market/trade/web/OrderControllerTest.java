@@ -348,6 +348,11 @@ class OrderControllerTest {
         }
 
         @Override
+        public String confirmOperation(long checkoutId) {
+            return "confirm-1";
+        }
+
+        @Override
         public void markClosed(long checkoutId) {
         }
 

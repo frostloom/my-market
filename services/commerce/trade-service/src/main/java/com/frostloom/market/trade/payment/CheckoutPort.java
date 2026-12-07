@@ -41,4 +41,15 @@ public interface CheckoutPort {
      * place is a sale that did not happen.
      */
     void releaseStock(long checkoutId);
+
+    /**
+     * The buyer's confirm command, which is also the coupon lock's operation id.
+     *
+     * <p>Settlement and the deadline both need it to commit or release the
+     * checkout's coupons under the same operation the lock was taken under. It
+     * is the checkout's own idem key, read from the row — never re-derived from
+     * the payment or the callback, which would name a different operation and
+     * match no lock.
+     */
+    String confirmOperation(long checkoutId);
 }

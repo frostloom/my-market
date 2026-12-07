@@ -8,6 +8,7 @@ import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 import javax.sql.DataSource;
 import org.springframework.dao.DuplicateKeyException;
@@ -289,6 +290,14 @@ public final class JdbcPaymentStore implements PaymentRepository, CheckoutPort, 
         List<String> rows = jdbc.query("SELECT status FROM checkout WHERE id = ?",
                 (rs, rowNum) -> rs.getString("status"), checkoutId);
         return rows.stream().findFirst().orElse(null);
+    }
+
+    @Override
+    public String confirmOperation(long checkoutId) {
+        List<String> rows = jdbc.query("SELECT idem_key FROM checkout WHERE id = ?",
+                (rs, rowNum) -> rs.getString("idem_key"), checkoutId);
+        return rows.stream().findFirst()
+                .orElseThrow(() -> new NoSuchElementException("no checkout " + checkoutId));
     }
 
     /**

@@ -89,6 +89,37 @@ public final class CouponLedgerService {
         return coupons.perSubjectLimit(templateId);
     }
 
+    /**
+     * What one coupon is worth to its owner, if it can still pay for an order.
+     *
+     * <p>Empty unless the coupon is the subject's, is AVAILABLE and has not
+     * expired: a redeemed coupon is gone, a locked one belongs to another
+     * order, and an expired one would show a discount confirm could not honour.
+     * The amount is the template's, read here rather than computed by the
+     * caller — a discount the caller invented would come off the total with
+     * nothing on the other side.
+     */
+    public Optional<Long> quoteFor(String subjectId, long couponId) {
+        if (subjectId == null || subjectId.isBlank()) {
+            return Optional.empty();
+        }
+        Optional<CouponRepository.Instance> found = coupons.find(couponId);
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+        CouponRepository.Instance instance = found.get();
+        if (!instance.subjectId().equals(subjectId)) {
+            return Optional.empty();
+        }
+        if (!AVAILABLE.equals(instance.status())) {
+            return Optional.empty();
+        }
+        if (coupons.isExpired(couponId, clock.instant())) {
+            return Optional.empty();
+        }
+        return Optional.of(coupons.discountOf(couponId));
+    }
+
     /** Locks the coupons for a checkout, idempotent on the operation id. */
     public void reserveForCheckout(long checkoutId, List<Long> couponIds, String operationId) {
         reserveForCheckout(checkoutId, couponIds, operationId, null);

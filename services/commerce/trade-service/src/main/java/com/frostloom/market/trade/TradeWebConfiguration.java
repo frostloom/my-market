@@ -4,11 +4,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.frostloom.market.trade.checkout.BeneficiaryWorkspacePort;
 import com.frostloom.market.trade.checkout.CartService;
 import com.frostloom.market.trade.checkout.CheckoutService;
+import com.frostloom.market.trade.checkout.CouponPort;
+import com.frostloom.market.trade.checkout.JdbcBeneficiaryWorkspaceReader;
 import com.frostloom.market.trade.checkout.JdbcCartRepository;
 import com.frostloom.market.trade.checkout.JdbcCheckoutRepository;
 import com.frostloom.market.trade.checkout.JdbcInventoryPort;
 import com.frostloom.market.trade.checkout.JdbcOfferReader;
 import com.frostloom.market.trade.checkout.JdbcOutboxPort;
+import com.frostloom.market.trade.checkout.LedgerCouponPort;
 import com.frostloom.market.trade.inventory.InventoryLedgerService;
 import com.frostloom.market.trade.order.JdbcOrderReader;
 import com.frostloom.market.trade.payment.CallbackPayloads;
@@ -81,23 +84,48 @@ public class TradeWebConfiguration {
     }
 
     /**
-     * No workspace to grant an AI entitlement to.
+     * The buyer's AI workspace, read from Commerce Core's authority.
      *
-     * <p>An empty answer makes checkout refuse an AI line with a 409 and a
-     * reason. Returning a made-up id would credit whichever tenant that id
-     * happened to name.
+     * <p>Trade holds a read-only grant on {@code ai_workspace_membership}; the
+     * edge process is the writer. A buyer with no workspace gets an empty
+     * answer, which makes checkout refuse an AI line with a 409 rather than
+     * credit a guessed tenant.
      */
     @Bean
-    public BeneficiaryWorkspacePort beneficiaryWorkspaces() {
-        return subjectId -> OptionalLong.empty();
+    public JdbcBeneficiaryWorkspaceReader beneficiaryWorkspaces(DataSource dataSource) {
+        return new JdbcBeneficiaryWorkspaceReader(dataSource);
+    }
+
+    /**
+     * The coupon ledger, as checkout sees it.
+     *
+     * <p>The ledger tables are Commerce Core's authority and Trade holds no
+     * write grant on them. The adapter therefore talks to the ledger through
+     * the edge account, which owns the core tables: the lock is written by the
+     * authority, not by Trade on its behalf.
+     *
+     * <p>Without a configured ledger URL, checkout accepts no coupons and
+     * refuses any coupon id rather than silently charging full price.
+     */
+    @Bean
+    public CouponPort couponLedger(
+            @Value("${commerce.coupons.ledger-url:}") String ledgerUrl,
+            @Value("${commerce.coupons.ledger-username:commerce}") String username,
+            @Value("${commerce.coupons.ledger-password:}") String password) {
+        if (ledgerUrl.isBlank() || password.isBlank()) {
+            return CouponPort.none();
+        }
+        return new LedgerCouponPort(new com.frostloom.market.marketing.CouponLedgerService(
+                new com.frostloom.market.marketing.JdbcCouponStore(ledgerUrl, username, password),
+                key -> true));
     }
 
     @Bean
     public CheckoutService checkoutService(JdbcCartRepository carts, JdbcOfferReader offers,
             JdbcCheckoutRepository checkouts, JdbcInventoryPort inventory, JdbcOutboxPort outbox,
-            BeneficiaryWorkspacePort workspaces) {
+            BeneficiaryWorkspacePort workspaces, CouponPort coupons) {
         return new CheckoutService(carts, offers, checkouts, inventory, outbox, Clock.systemUTC(),
-                workspaces);
+                workspaces, coupons);
     }
 
     @Bean

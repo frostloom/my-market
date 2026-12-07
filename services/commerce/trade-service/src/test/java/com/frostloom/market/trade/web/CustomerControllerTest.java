@@ -48,9 +48,10 @@ class CustomerControllerTest {
     private final InMemoryCheckouts checkouts = new InMemoryCheckouts();
     private final InMemoryOffers offers = new InMemoryOffers();
     private final CartService cartService = new CartService(carts);
+    private final FakeCoupons coupons = new FakeCoupons();
     private final CheckoutService checkoutService = new CheckoutService(carts, offers, checkouts,
             new RecordingInventory(), (event, aggregateId, ref) -> { }, CLOCK,
-            subject -> OptionalLong.empty());
+            subject -> OptionalLong.empty(), coupons);
 
     private final CartController cartController = new CartController(cartService, carts, offers);
     private final CheckoutController checkoutController = new CheckoutController(checkoutService);
@@ -141,6 +142,44 @@ class CustomerControllerTest {
     void anAddNeedsTheClientsCommandKey() {
         assertThrows(IllegalArgumentException.class, () -> cartController.add(buyer("subject-1"),
                 new CartController.AddLineRequest(11L, 11L, 7L, 1, null, null)));
+    }
+
+    /**
+     * Fails if a coupon the buyer names never reaches the checkout service.
+     * The preview is where the buyer sees the discount before confirming; a
+     * controller that dropped the ids would show full price and charge full
+     * price, and the coupon would never be used.
+     */
+    @Test
+    void aPreviewCarriesTheCouponsTheBuyerNamed() {
+        carts.add("subject-1", 11L, 11L, 7L, 1, "op-1");
+        offers.offer(11L, 1990L);
+        coupons.offer("subject-1", 55L, 500L);
+
+        CheckoutController.PreviewView view = checkoutController.preview(buyer("subject-1"),
+                new CheckoutController.PreviewRequest(null, List.of(55L), "flat", 800L, null))
+                .getBody();
+
+        assertEquals(2290L, view.payableCents(), "1990 goods + 800 shipping - 500 coupon");
+        assertEquals(500L, view.discountCents());
+        assertEquals(List.of(55L), view.couponIds());
+    }
+
+    /**
+     * Fails if the coupon id comes from the body's subject. A coupon id is not
+     * an ownership claim; the ledger checks it against the verified buyer, and
+     * a body field would let one account spend another's coupon.
+     */
+    @Test
+    void aCouponOfAnotherSubjectIsRefusedAtPreview() {
+        carts.add("subject-1", 11L, 11L, 7L, 1, "op-1");
+        offers.offer(11L, 1990L);
+        coupons.offer("subject-2", 55L, 500L);
+
+        assertThrows(com.frostloom.market.trade.checkout.CouponRejectedException.class,
+                () -> checkoutController.preview(buyer("subject-1"),
+                        new CheckoutController.PreviewRequest(null, List.of(55L), "flat", 800L,
+                                "subject-2")));
     }
 
     /**
@@ -235,6 +274,43 @@ class CustomerControllerTest {
     }
 
     // ---- fakes ----
+
+    /** A coupon ledger keyed by subject and coupon, as checkout sees it. */
+    static final class FakeCoupons implements com.frostloom.market.trade.checkout.CouponPort {
+        private final Map<String, Long> bySubjectAndCoupon = new HashMap<>();
+
+        void offer(String subjectId, long couponId, long discountCents) {
+            bySubjectAndCoupon.put(subjectId + "|" + couponId, discountCents);
+        }
+
+        @Override
+        public long quote(String subjectId, List<Long> couponIds) {
+            long total = 0;
+            for (long couponId : couponIds) {
+                Long discount = bySubjectAndCoupon.get(subjectId + "|" + couponId);
+                if (discount == null) {
+                    throw new com.frostloom.market.trade.checkout.CouponRejectedException(
+                            "coupon " + couponId + " is not " + subjectId + "'s");
+                }
+                total += discount;
+            }
+            return total;
+        }
+
+        @Override
+        public void reserve(String subjectId, long checkoutId, List<Long> couponIds,
+                String operationId) {
+            quote(subjectId, couponIds);
+        }
+
+        @Override
+        public void commit(long checkoutId, String operationId) {
+        }
+
+        @Override
+        public void release(long checkoutId, String operationId) {
+        }
+    }
 
     static final class InMemoryCarts implements CartRepository {
         private final Map<String, List<CartLine>> bySubject = new HashMap<>();
@@ -349,6 +425,14 @@ class CustomerControllerTest {
         @Override
         public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
                 ShippingSelection shipping, Map<Long, Long> reservationByLine) {
+            return save(checkout, subjectId, idemKey, quoteVersion, shipping, reservationByLine, 0L,
+                    List.of());
+        }
+
+        @Override
+        public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
+                ShippingSelection shipping, Map<Long, Long> reservationByLine, long discountCents,
+                List<Long> couponIds) {
             byId.put(checkout.checkoutId(), checkout);
             byIdem.put(subjectId + "|" + idemKey, checkout);
             return checkout;
