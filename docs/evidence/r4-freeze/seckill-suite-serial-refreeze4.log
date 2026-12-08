@@ -1,0 +1,31 @@
+ok  	github.com/frostloom/my-market/services/mall-seckill	0.964s
+ok  	github.com/frostloom/my-market/services/mall-seckill/cmd/consumer	2.043s
+ok  	github.com/frostloom/my-market/services/mall-seckill/cmd/seckillctl	4.189s
+ok  	github.com/frostloom/my-market/services/mall-seckill/internal/app	4.597s
+--- FAIL: TestTask3Fix1PolicyDeferralMakesLegacyPagesFair (0.70s)
+    outbox_concurrency_test.go:125: notready error hidden <nil>
+--- FAIL: TestTask3Fix1PolicyDeferralSQLFailureRollsBack (0.26s)
+    outbox_concurrency_test.go:170: defer SQL failure hidden <nil>
+--- FAIL: TestTask3Policy2OutboxDoesNotCallLegacyAuthority (0.28s)
+    rocketmq_test.go:169: policy2 legacy downgrade 0 <nil>
+FAIL
+FAIL	github.com/frostloom/my-market/services/mall-seckill/internal/consumer	49.446s
+ok  	github.com/frostloom/my-market/services/mall-seckill/internal/seckill	15.749s
+--- FAIL: TestTask6b2bFix1LegacyLoopsRefuseManagedActivity (0.53s)
+    --- FAIL: TestTask6b2bFix1LegacyLoopsRefuseManagedActivity/missing (0.27s)
+        task_6b2b_fix1_legacy_test.go:78: legacy timeout did not refuse managed activity
+    --- FAIL: TestTask6b2bFix1LegacyLoopsRefuseManagedActivity/legacy (0.26s)
+        task_6b2b_fix1_legacy_test.go:78: legacy timeout did not refuse managed activity
+--- FAIL: TestTask6b2bFix2CompletePolicy2RefusedByLegacy (0.26s)
+    task_6b2b_fix2_legacy_test.go:91: legacy timeout accepted policy2 activity
+--- FAIL: TestTask3IntentGuardIdentityAndCursorProgress (2.05s)
+    --- FAIL: TestTask3IntentGuardIdentityAndCursorProgress/policy2 (0.26s)
+        versioned_event_test.go:77: blocked intent not visible policy2
+    --- FAIL: TestTask3IntentGuardIdentityAndCursorProgress/missing_nonlegacy (0.37s)
+        versioned_event_test.go:77: blocked intent not visible missing_nonlegacy
+--- FAIL: TestTask3Policy2NeverUsesLegacyTimeout (0.25s)
+    versioned_event_test.go:126: policy2 timeout not explicitly notready <nil>
+FAIL
+FAIL	github.com/frostloom/my-market/services/mall-seckill/internal/store	326.743s
+?   	github.com/frostloom/my-market/services/mall-seckill/internal/store/storetest	[no test files]
+FAIL

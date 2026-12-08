@@ -37,11 +37,11 @@
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/freeze-r4-tests-refreeze3.log"
+        "docs/evidence/r4-freeze/freeze-r4-tests-refreeze4.log"
       ],
       "unverified": [
         "scope: tools/freeze-r4 only; not the R4 business gate",
-        "run at HEAD ff8c12de; the collector code is unchanged since the 5f96b0e7 re-freeze"
+        "run at HEAD 7863226d"
       ]
     },
     {
@@ -49,11 +49,11 @@
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/build-refreeze3.log"
+        "docs/evidence/r4-freeze/build-refreeze4.log"
       ],
       "unverified": [
         "build only; no runtime behaviour",
-        "run at HEAD ff8c12de; covers contracts/proto and gen/go"
+        "run at HEAD 7863226d; the log is empty because the build printed nothing on success"
       ]
     },
     {
@@ -61,11 +61,11 @@
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/go-tests-refreeze3.log"
+        "docs/evidence/r4-freeze/go-tests-refreeze4.log"
       ],
       "unverified": [
-        "packages that need the private MySQL (mall-order, mall-seckill internal/store and internal/consumer) are excluded; they need an owned random schema",
-        "run at HEAD ff8c12de; 19 packages ok"
+        "packages that need the private MySQL (mall-order, mall-seckill internal/store and internal/consumer) are excluded; they run separately on an owned schema",
+        "run at HEAD 7863226d; 19 packages ok"
       ]
     },
     {
@@ -73,24 +73,23 @@
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/owned-order-schema-refreeze3.log"
+        "docs/evidence/r4-freeze/owned-order-schema-refreeze4.log"
       ],
       "unverified": [
-        "mall-order only; the seckill store/consumer packages are recorded separately",
-        "run at HEAD ff8c12de through scripts/run-order-tests.sh with CI_SCHEMA_DOCKER=1 against an owned random schema on the compose MySQL; TASK_ORDER_TEST_EXIT=0"
+        "run at HEAD 7863226d through scripts/run-order-tests.sh with CI_SCHEMA_DOCKER=1; the dev MySQL was used because no host mysql client is installed",
+        "one owned schema market_rmq_order_234fe50f5dea077c2789c2ac64cb870a, dropped after the run"
       ]
     },
     {
       "command": "go test ./services/mall-seckill/... -count=1 (owned random schema)",
-      "exit_code": 0,
-      "status": "PASS",
+      "exit_code": 1,
+      "status": "FAIL",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/seckill-suite-serial-refreeze3.log"
+        "docs/evidence/r4-freeze/seckill-suite-serial-refreeze4.log"
       ],
       "unverified": [
-        "serial run at HEAD ff8c12de; all 7 packages pass, including internal/store (61.8s) and internal/consumer (3.0s)",
-        "this run does not reproduce the 7 documented policy2/legacy failures; see known_limits for why the same tests fail inside scripts/r4_verify_suite.py but pass here",
-        "the earlier re-freeze recorded this suite as red under host load; this run was serial and the host was quieter"
+        "run at HEAD 7863226d on the private verification MySQL (port 23307) with an owned schema, serially",
+        "five of seven packages pass; internal/consumer and internal/store fail with exactly the seven documented policy2/legacy failures — the same names as the previous re-freeze, so this run confirms them rather than adding new ones"
       ]
     },
     {
@@ -98,42 +97,39 @@
       "exit_code": 1,
       "status": "FAIL",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/verify-suite-refreeze3.log"
+        "docs/evidence/r4-freeze/verify-suite-refreeze4.log"
       ],
       "unverified": [
-        "exit 1: three policy2/legacy tests fail (TestTask3Fix1PolicyDeferralMakesLegacyPagesFair, TestTask3Fix1PolicyDeferralSQLFailureRollsBack, TestTask3Policy2OutboxDoesNotCallLegacyAuthority) — the documented defect, now reproduced at HEAD",
-        "mall-order inside this suite fails with 'new task tests require parent-owned disposable order schema' because the launcher points MARKET_MYSQL_DSN at the shared market schema; the same package passes on an owned schema (see the owned-schema result)",
-        "internal/store hit the 10m package timeout (557s) with tests still running, the documented private-MySQL fault under load",
-        "run at HEAD ff8c12de"
+        "exit 1: the launcher still exports MARKET_MYSQL_DSN=.../market, so mall-order Task6b1 fixtures t.Fatalf on the owned-schema guard and mall-seckill internal/consumer+store fail with the seven documented tests",
+        "run at HEAD 7863226d"
       ]
     },
     {
-      "command": "python3 scripts/r4_verify_rocketmq_bridge.py freeze3",
+      "command": "python3 scripts/r4_verify_rocketmq_bridge.py freeze4",
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/rocketmq-bridge-3.log",
-        "docs/evidence/r4-freeze/refreeze2/rocketmq-bridge-probe-r4.jsonlog"
+        "docs/evidence/r4-freeze/rocketmq-bridge-4.log",
+        "docs/evidence/r4-freeze/refreeze4/task-3-real-probefreeze4.jsonlog"
       ],
       "unverified": [
-        "policy1 diagnostic bridge only; the deployed seckill consumer must be stopped or it claims the same group",
-        "run at ebb4d3ef, not re-executed at ff8c12de: `git diff ebb4d3ef..HEAD -- services/mall-seckill pkg/mallmq` is empty, so the product code under test is byte-identical, but the command itself was not re-run"
+        "run at HEAD 7863226d"
       ]
     },
     {
-      "command": "python3 scripts/r4_verify_order_worker.py refreeze3",
+      "command": "python3 scripts/r4_verify_order_worker.py refreeze4",
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/order-worker-6.log",
-        "docs/evidence/r4-freeze/refreeze3/order-worker-42-real-probe-refreeze3.jsonlog",
-        "docs/evidence/r4-freeze/refreeze3/order-worker-433-ack-index-refreeze3.json",
-        "docs/evidence/r4-freeze/refreeze3/order-worker-433-real-probe-manifest-refreeze3.json",
-        "docs/evidence/r4-freeze/refreeze3/order-worker-431-verify-evidence-refreeze3.log"
+        "docs/evidence/r4-freeze/order-worker-7.log",
+        "docs/evidence/r4-freeze/refreeze4/task-42-real-probe-refreeze4.jsonlog",
+        "docs/evidence/r4-freeze/refreeze4/task-433-ack-index-refreeze4.json",
+        "docs/evidence/r4-freeze/refreeze4/task-433-real-probe-manifest-refreeze4.json",
+        "docs/evidence/r4-freeze/refreeze4/task-431-verify-evidence-refreeze4.log"
       ],
       "unverified": [
-        "mock/fake funds authority, not real money; single broker; probe group, not production group",
-        "run at HEAD ff8c12de; all eight in-probe PROOF lines including TASK4B_ACTUAL_SQL_REAL_MQ_STANDALONE_PROCESS_PROOF_COMPLETE, and the independent ACK index matched 2/2"
+        "run at HEAD 7863226d; all eight PROOF lines present and the independent ACK index matched 2/2",
+        "uses a fake funds authority, not real payment or billing SQL"
       ]
     },
     {
@@ -141,16 +137,15 @@
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/verify-platform-plans-refreeze3.log"
+        "docs/evidence/r4-freeze/verify-platform-plans-refreeze4.log"
       ],
       "unverified": [
-        "document/schema structure only; no business proof",
-        "run at HEAD ff8c12de: 150 tests pass, 26 documents validated"
+        "150 tests, 26 documents; run at HEAD 7863226d"
       ]
     }
   ],
   "known_limits": [
-    "BLOCKING for the seckill suite: 7 tests fail at merge commit 53e89aea itself — TestTask3IntentGuardIdentityAndCursorProgress{policy2,missing_nonlegacy}, TestTask3Policy2NeverUsesLegacyTimeout, TestTask6b2bFix1LegacyLoopsRefuseManagedActivity{missing,legacy}, TestTask6b2bFix2CompletePolicy2RefusedByLegacy, TestTask3Fix1PolicyDeferralMakesLegacyPagesFair, TestTask3Fix1PolicyDeferralSQLFailureRollsBack, TestTask3Policy2OutboxDoesNotCallLegacyAuthority. Cause: legacy loops skip policy2 silently and PullOutbox filters policy2, contradicting plan §92/§94 and the tests added in the same commit. Three of them (TestTask3Fix1PolicyDeferralMakesLegacyPagesFair, TestTask3Fix1PolicyDeferralSQLFailureRollsBack, TestTask3Policy2OutboxDoesNotCallLegacyAuthority) reproduced at ff8c12de inside scripts/r4_verify_suite.py; the same tests pass under a serial `go test ./services/mall-seckill/...` at the same SHA, so the difference is the launcher's shared-schema DSN and load, not the code.",
+    "BLOCKING for the seckill suite: 7 tests fail at merge commit 53e89aea itself — TestTask3IntentGuardIdentityAndCursorProgress{policy2,missing_nonlegacy}, TestTask3Policy2NeverUsesLegacyTimeout, TestTask6b2bFix1LegacyLoopsRefuseManagedActivity{missing,legacy}, TestTask6b2bFix2CompletePolicy2RefusedByLegacy, TestTask3Fix1PolicyDeferralMakesLegacyPagesFair, TestTask3Fix1PolicyDeferralSQLFailureRollsBack, TestTask3Policy2OutboxDoesNotCallLegacyAuthority. Cause: the legacy timeout/sync loops skip policy2 tickets silently and PullOutbox filters policy2 out of the legacy loop, while the tests added in the same commit assert ErrPolicyNotReady is returned. The 7863226d re-freeze reproduced all seven serially on the private MySQL (seckill-suite-serial-refreeze4.log) and three of them inside the launcher, so they are the code's behaviour, not a flaky host.",
     "CI never ran ./services/mall-seckill/... (mall job lists goods/order/bff/pkg only), so the merge landed with this package red.",
     "scripts/r4_verify_suite.py still exports MARKET_MYSQL_DSN=/market; owned-schema guards t.Fatalf on it. Suite exit 1 is therefore not a business verdict.",
     "The private MySQL on this host intermittently times out (i/o timeout, 'invalid connection', 'ownership marker unavailable') under load; several 48907d2f seckill failures are that infrastructure fault, not assertions.",

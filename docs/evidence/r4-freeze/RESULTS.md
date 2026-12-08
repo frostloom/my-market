@@ -193,3 +193,59 @@ Still not green, unchanged in kind:
   cannot boot; the probes run the binaries directly.
 - The performance gate is still not claimed, and the deployment is still single
   broker, arm64, plaintext proxy.
+
+## Re-freeze at 7863226d (2026-12-08)
+
+Plan 4's fault matrix changed R4-owned files again — `HealthController`,
+`TradeConfiguration`, `MerchantConfiguration` and `tests/e2e/commerce_api_test.go`
+— so the `348f09f6` manifest no longer covered the census and the materializer
+refused HEAD with `R4-owned hash drift`. `tools/freeze-r4` was re-run from this
+tree; this section's commit only adds evidence, so the product tree is the one
+the runs below exercised.
+
+| File | What it is | Where it ran |
+|---|---|---|
+| `freeze-r4-tests-refreeze4.log` | `go test ./tools/freeze-r4` — exit 0 | 7863226d |
+| `build-refreeze4.log` | `CGO_ENABLED=0 go build ./...` — exit 0 (empty log) | 7863226d |
+| `go-tests-refreeze4.log` | bff/goods/seckill-app/libs/pkg — exit 0, 19 packages | 7863226d |
+| `owned-order-schema-refreeze4.log` | `scripts/run-order-tests.sh` (CI_SCHEMA_DOCKER=1) on an owned schema — exit 0 | 7863226d |
+| `seckill-suite-serial-refreeze4.log` | `go test ./services/mall-seckill/...` — **exit 1** | 7863226d |
+| `order-worker-7.log` | `r4_verify_order_worker.py refreeze4` — exit 0, all eight PROOF lines, ACK index 2/2 | 7863226d |
+| `refreeze4/` | the raw probe JSON, ACK index, drain manifest and verify log behind that pass | 7863226d |
+| `rocketmq-bridge-4.log` | `r4_verify_rocketmq_bridge.py freeze4` — exit 0 | 7863226d |
+| `verify-suite-refreeze4.log` | `r4_verify_suite.py` — exit 1 (see below) | 7863226d |
+| `verify-platform-plans-refreeze4.log` | `make verify-platform-plans` — 150 tests, 26 docs | 7863226d |
+
+What changed from the `a0db8377` re-freeze, and why:
+
+1. **The RocketMQ bridge now ran at this HEAD.** The previous freeze carried it
+   over from `ebb4d3ef` because two attempts stalled in the private init
+   container. `freeze4` completed at 7863226d, so that carry-over is gone.
+2. **The seckill suite is red again, and the reason is now precise.** It ran
+   serially on the private MySQL (port 23307, owned schema
+   `market_rmq_order_ddc0b32aa45ee4c72e90ac65be606a87`) instead of the dev
+   MySQL. Five of seven packages pass. `internal/consumer` and `internal/store`
+   fail with **exactly the seven documented policy2/legacy tests** — no more, no
+   fewer — which turns the previous freeze's "three reproduce, four do not" into
+   a confirmation: on a private database at the frozen SHA, all seven fail.
+   The previous green was therefore a property of the dev host, not of the code.
+3. **`owned-order-schema-refreeze4.log` used the dev MySQL.** No host `mysql`
+   client is installed, so the script went through the compose container. The
+   guard it exercises is the owned-schema name, which is the same on either
+   server.
+4. **`verify-suite-refreeze4.log` fails for the two launcher reasons plus the
+   seven**: `MARKET_MYSQL_DSN` still points at `market`, so mall-order's Task6b1
+   fixtures `t.Fatalf` on the owned-schema guard (8 failures), and the seckill
+   consumer/store packages reproduce the seven. It is not a business verdict
+   either way, but it is now consistent with the serial run rather than
+   contradicting it.
+
+Still not green, unchanged in kind:
+
+- The seven policy2/legacy tests remain BLOCKING in `known_limits`; they are
+  the code's behaviour at this SHA on a private database.
+- The launcher's shared-schema DSN is still unfixed.
+- The private compose still has no Keycloak wiring, so its Go app containers
+  cannot boot; the probes run the binaries directly.
+- The performance gate is still not claimed, and the deployment is still single
+  broker, arm64, plaintext proxy.

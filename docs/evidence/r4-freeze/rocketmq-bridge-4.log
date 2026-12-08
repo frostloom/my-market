@@ -1,0 +1,5 @@
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'mysql']
+SQL_EXIT=0
+PRIVATE_COMMAND_EXIT=0 operation=['exec', '-T', 'redis']
+TASK3_REAL_INIT_EXIT=0
+TASK3_REAL_PROBE_EXIT=0 evidence=/Users/bytedance/项目/my-market/.superpowers/sdd/2026-11-29-商城RocketMQ与秒杀到期改价/task-3-real-probefreeze4.jsonlog
