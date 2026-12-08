@@ -1,0 +1,98 @@
+# 弹性清单：每个服务的 PodDisruptionBudget 与 HorizontalPodAutoscaler。
+#
+# 为什么放在 base 而不是 overlay：一个服务"能被安全排水"和"能横向扩容"是
+# 它作为可部署单元的性质，不是某个环境的差异。overlay 只能调整数值
+# （副本上下限、CPU 目标），不能决定这些对象存不存在——否则一个忘了复制的
+# overlay 会得到一个"看起来有 HA、实际没有"的部署。
+#
+# 为什么 minAvailable 是 1 而副本是 2：预算的作用是让排水最多摘掉一个副本，
+# 剩一个继续服务。把 minAvailable 写成 2 会让单节点集群永远无法排水。
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: commerce-edge
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: commerce-edge
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: commerce-core
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: commerce-core
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: trade-service
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: trade-service
+---
+# 自动扩缩：CPU 目标 70%，下限 2（低于 2 就没有滚动更新的余量，扩容开始时
+# 服务已经全量不可用），上限 6（超过这个数量要先证明数据库连接池够用，
+# 否则扩容只是把等待时间从应用层搬到 MySQL）。
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: commerce-edge
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: commerce-edge
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: commerce-core
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: commerce-core
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: trade-service
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: trade-service
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

@@ -1,0 +1,146 @@
+# 灰度版本的独立工作负载与 Service，以及分流它的 Ingress。
+#
+# 选择器与稳定版本不同（app.kubernetes.io/track: canary），这是"主 Service 不
+# 选中灰度 Pod"的机制：否则两个版本共享同一批 Pod，权重注解毫无意义。
+#
+# Ingress 依赖 ingress-nginx 的 canary 注解。它不是集群自带的，生产 overlay
+# 必须确保 ingress controller 支持；dev/canary 只要求清单可渲染、可审查。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trade-service-canary
+  labels:
+    app.kubernetes.io/name: trade-service
+    app.kubernetes.io/track: canary
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: trade-service-canary
+      app.kubernetes.io/track: canary
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: trade-service-canary
+        app.kubernetes.io/track: canary
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: app
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: my-market/trade-service:dev
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: commerce-config
+          env:
+            - name: SPRING_DATASOURCE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-db
+                  key: url
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-db
+                  key: username
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-db
+                  key: password
+            - name: PAY_CALLBACK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-callback
+                  key: pay-callback-secret
+          startupProbe:
+            httpGet:
+              path: /health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /health/liveness
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health/readiness
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: trade-service-canary
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: trade-service-canary
+    app.kubernetes.io/track: canary
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# 分流入口：同一个主机名，按权重把请求分给 canary 或稳定版本。
+# 权重不是硬编码，而是来自 canary-routing ConfigMap——回退就是把它改成 0，
+# 稳定版本一直在跑，不需要任何部署动作。
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: trade-service
+  annotations:
+    nginx.ingress.kubernetes.io/canary: "true"
+    # 权重由 kustomization.yaml 的 replacement 从 canary-routing 复制过来，
+    # 这里的 0 只是占位：渲染后必须被覆盖，否则说明 replacement 没生效。
+    nginx.ingress.kubernetes.io/canary-weight: "0"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: trade.my-market.example
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: trade-service-canary
+                port:
+                  name: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: trade-service-stable
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: trade.my-market.example
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: trade-service
+                port:
+                  name: http

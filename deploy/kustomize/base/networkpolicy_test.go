@@ -39,6 +39,26 @@ func manifests(t *testing.T, dir string) map[string]string {
 	return out
 }
 
+// deploymentDocuments returns the documents whose own kind is Deployment.
+//
+// Not "files that contain the word": an HPA names its target with
+// `kind: Deployment` inside scaleTargetRef, so a substring check would read the
+// autoscaler as a workload and demand a securityContext from it.
+func deploymentDocuments(body string) []string {
+	var out []string
+	for _, document := range strings.Split(body, "\n---\n") {
+		// Top-level only: `kind: Deployment` inside scaleTargetRef is indented
+		// and describes the autoscaler's target, not a workload document.
+		for _, line := range strings.Split(document, "\n") {
+			if line == "kind: Deployment" {
+				out = append(out, document)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // deployments returns the Deployment documents' names.
 func deployments(t *testing.T) []string {
 	t.Helper()
@@ -142,12 +162,11 @@ func TestMigrationJobDoesNotRetryForever(t *testing.T) {
 // requests is evicted first under pressure.
 func TestEveryDeploymentHasProbesAndRequests(t *testing.T) {
 	for name, body := range manifests(t, ".") {
-		if !strings.Contains(body, "kind: Deployment") {
-			continue
-		}
-		for _, required := range []string{"readinessProbe:", "livenessProbe:", "resources:", "requests:"} {
-			if !strings.Contains(body, required) {
-				t.Errorf("%s is missing %s", name, required)
+		for _, document := range deploymentDocuments(body) {
+			for _, required := range []string{"readinessProbe:", "livenessProbe:", "resources:", "requests:"} {
+				if !strings.Contains(document, required) {
+					t.Errorf("%s: a Deployment is missing %s", name, required)
+				}
 			}
 		}
 	}
@@ -158,14 +177,13 @@ func TestEveryDeploymentHasProbesAndRequests(t *testing.T) {
 // process and a compromised node.
 func TestEveryDeploymentRunsUnprivileged(t *testing.T) {
 	for name, body := range manifests(t, ".") {
-		if !strings.Contains(body, "kind: Deployment") {
-			continue
-		}
-		if !strings.Contains(body, "runAsNonRoot: true") {
-			t.Errorf("%s runs as root", name)
-		}
-		if !strings.Contains(body, "allowPrivilegeEscalation: false") {
-			t.Errorf("%s allows privilege escalation", name)
+		for _, document := range deploymentDocuments(body) {
+			if !strings.Contains(document, "runAsNonRoot: true") {
+				t.Errorf("%s: a Deployment runs as root", name)
+			}
+			if !strings.Contains(document, "allowPrivilegeEscalation: false") {
+				t.Errorf("%s: a Deployment allows privilege escalation", name)
+			}
 		}
 	}
 }

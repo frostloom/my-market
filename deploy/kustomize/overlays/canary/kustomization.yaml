@@ -1,0 +1,50 @@
+# Canary overlay：把一小部分流量送到一个新版本，其余留在稳定版本。
+#
+# 它存在的原因不是"灰度看起来专业"，而是回退必须是改一个数：权重只写在
+# canary-routing 这一个 ConfigMap 里，Ingress 的注解由 Kustomize 的
+# replacement 从它复制过去。回退就是把这个数改成 0——稳定版本一直在跑，
+# 不需要重新部署、不需要新镜像、不需要编辑第二个文件。
+#
+# 分工：
+#   - trade-service（稳定）继续由 base 的 Deployment/Service 提供；
+#   - trade-service-canary 是独立 Deployment + Service，选择器不同，主 Service
+#     不会选中它——否则"灰度"就是全量；
+#   - Ingress 用 nginx 的 canary 注解做分流，权重来源见 replacements。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: my-market-canary
+
+resources:
+  - ../../base
+  - canary.yaml
+
+# 稳定版本与 canary 版本都用 dev tag；生产 overlay 必须换成 digest，并把
+# canary 的 tag 指向待验证版本——灰度的是版本，不是同一份代码的两份副本。
+images:
+  - name: my-market/trade-service
+    newTag: dev
+
+# 灰度权重的唯一来源：0 表示回退完成（所有流量在稳定版本），100 表示晋级完成。
+# 这两个端点都不是"灰度中"：只有中间值才是有流量的灰度。
+configMapGenerator:
+  - name: canary-routing
+    literals:
+      - weight=10
+    options:
+      disableNameSuffixHash: true
+
+# 把权重复制到 Ingress 注解。Kustomize 不做 shell 变量替换，所以权重不能写成
+# ${CANARY_WEIGHT}——那会原样留在清单里，注解变成非数字，nginx 会忽略它，
+# 于是"灰度"静默地变成全量。replacement 让值只有一份，且渲染后是可校验的数字。
+replacements:
+  - source:
+      kind: ConfigMap
+      name: canary-routing
+      fieldPath: data.weight
+    targets:
+      - select:
+          kind: Ingress
+          name: trade-service
+        fieldPaths:
+          - metadata.annotations.[nginx.ingress.kubernetes.io/canary-weight]
