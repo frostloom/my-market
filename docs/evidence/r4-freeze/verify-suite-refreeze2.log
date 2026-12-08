@@ -1,0 +1,43 @@
+# python3 scripts/r4_verify_suite.py (unchanged launcher) — known red: it exports MARKET_MYSQL_DSN=/market
+# HEAD=48907d2f4f07008db75f60e35af85d4c3d1dec7d
+	/Users/bytedance/.local/go/src/os/file_open_unix.go:15
+os.openFileNolog.func1(...)
+	/Users/bytedance/.local/go/src/os/file_unix.go:261
+os.ignoringEINTR(...)
+	/Users/bytedance/.local/go/src/os/file_posix.go:263
+os.openFileNolog({0x3fa24ac7f9c0, 0x3f}, 0x0, 0x0)
+	/Users/bytedance/.local/go/src/os/file_unix.go:260 +0xd8
+os.OpenFile({0x3fa24ac7f9c0, 0x3f}, 0x0, 0x0)
+	/Users/bytedance/.local/go/src/os/file.go:412 +0x40
+os.Open(...)
+	/Users/bytedance/.local/go/src/os/file.go:390
+os.ReadFile({0x3fa24ac7f9c0?, 0x3fa24ad57450?})
+	/Users/bytedance/.local/go/src/os/file.go:872 +0x44
+go/parser.readSource({0x3fa24ac7f9c0?, 0x0?}, {0x0?, 0x0?})
+	/Users/bytedance/.local/go/src/go/parser/interface.go:41 +0x11c
+go/parser.ParseFile(0x3fa24ab98f60, {0x3fa24ac7f9c0, 0x3f}, {0x0?, 0x0?}, 0x2)
+	/Users/bytedance/.local/go/src/go/parser/interface.go:90 +0x60
+github.com/frostloom/my-market/pkg/importguard.parseImports(0x3fa24ad57456?, {0x3fa24ac7f9c0?, 0x3fa24aa3f2a5?}, {0x0?, 0x0?})
+	/Users/bytedance/项目/my-market/pkg/importguard/boundary.go:129 +0x30
+github.com/frostloom/my-market/pkg/importguard.TestImportBoundary_RepoScanGreen.func1({0x3fa24ac7f9c0, 0x3f}, {0x102b3aad0, 0x3fa24acbd080}, {0x0?, 0x0?})
+	/Users/bytedance/项目/my-market/pkg/importguard/boundary_test.go:149 +0xdc
+path/filepath.walkDir({0x3fa24ac7f9c0, 0x3f}, {0x102b3aad0, 0x3fa24acbd080}, 0x3fa24abe7f10)
+	/Users/bytedance/.local/go/src/path/filepath/path.go:311 +0x44
+path/filepath.walkDir({0x3fa24adf05a0, 0x1e}, {0x102b3aad0, 0x3fa24ad4c180}, 0x3fa24abe7f10)
+	/Users/bytedance/.local/go/src/path/filepath/path.go:333 +0x1fc
+path/filepath.walkDir({0x3fa24abf8c00, 0x14}, {0x102b3aad0, 0x3fa24ac580c0}, 0x3fa24abe7f10)
+	/Users/bytedance/.local/go/src/path/filepath/path.go:333 +0x1fc
+path/filepath.walkDir({0x3fa24ade6dd0, 0xb}, {0x102b3ab78, 0x3fa24ab9beb0}, 0x3fa24abe7f10)
+	/Users/bytedance/.local/go/src/path/filepath/path.go:333 +0x1fc
+path/filepath.WalkDir({0x3fa24ade6dd0, 0xb}, 0x3fa24abe7f10)
+	/Users/bytedance/.local/go/src/path/filepath/path.go:401 +0x74
+github.com/frostloom/my-market/pkg/importguard.TestImportBoundary_RepoScanGreen(0x3fa24ac0a488)
+	/Users/bytedance/项目/my-market/pkg/importguard/boundary_test.go:135 +0x1b4
+testing.tRunner(0x3fa24ac0a488, 0x102b3b170)
+	/Users/bytedance/.local/go/src/testing/testing.go:2195 +0xc4
+created by testing.(*T).Run in goroutine 1
+	/Users/bytedance/.local/go/src/testing/testing.go:2260 +0x3b8
+FAIL	github.com/frostloom/my-market/pkg/importguard	604.496s
+FAIL
+RAW_EXIT 2 1
+exit=1

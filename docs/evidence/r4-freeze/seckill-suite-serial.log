@@ -1,0 +1,128 @@
+# go test ./services/mall-seckill/... -count=1  (SECKILL_TEST_MYSQL_DSN; storetest.New provisions one owned random schema per test)
+# HEAD=48907d2f4f07008db75f60e35af85d4c3d1dec7d  serial run, no other private-stack job running
+ok  	github.com/frostloom/my-market/services/mall-seckill	36.483s
+ok  	github.com/frostloom/my-market/services/mall-seckill/cmd/consumer	22.673s
+ok  	github.com/frostloom/my-market/services/mall-seckill/cmd/seckillctl	29.385s
+ok  	github.com/frostloom/my-market/services/mall-seckill/internal/app	43.845s
+--- FAIL: TestTask3EnvelopeMappingMismatchDurablyIsolated (14.00s)
+    --- FAIL: TestTask3EnvelopeMappingMismatchDurablyIsolated/payload_event_id (2.00s)
+        rocketmq_test.go:219: private SQL preflight: private verification ownership marker unavailable
+--- FAIL: TestTask3MixedBatchAndDeterministicConflictDurable (2.00s)
+    rocketmq_test.go:260: private SQL preflight: private verification ownership marker unavailable
+[mysql] 2026/12/08 13:20:19 packets.go:58 read tcp 127.0.0.1:64950->127.0.0.1:23307: i/o timeout
+[mysql] 2026/12/08 13:20:34 packets.go:58 read tcp 127.0.0.1:64967->127.0.0.1:23307: i/o timeout
+[mysql] 2026/12/08 13:20:39 packets.go:58 read tcp 127.0.0.1:64980->127.0.0.1:23307: i/o timeout
+--- FAIL: TestTask6b2bFix1ValidateManagedSchemaRefusesPartialLayout (58.34s)
+    --- FAIL: TestTask6b2bFix1ValidateManagedSchemaRefusesPartialLayout/quote_version_nullable (2.00s)
+        task_6b2b_fix1_schema_test.go:37: private SQL preflight: private verification ownership marker unavailable
+    --- FAIL: TestTask6b2bFix1ValidateManagedSchemaRefusesPartialLayout/quote_version_wrong_default (9.58s)
+        task_6b2b_fix1_schema_test.go:37: bootstrap owned schema: invalid connection
+    --- FAIL: TestTask6b2bFix1ValidateManagedSchemaRefusesPartialLayout/quote_table_engine_myisam (16.74s)
+        task_6b2b_fix1_schema_test.go:37: bootstrap owned schema: invalid connection
+        storetest.go:253: drop owned schema market_test_93a69740cec3a2a75b67e5d22bd6d8c3: invalid connection
+FAIL
+FAIL	github.com/frostloom/my-market/services/mall-seckill/internal/consumer	295.865s
+ok  	github.com/frostloom/my-market/services/mall-seckill/internal/seckill	97.402s
+panic: test timed out after 10m0s
+	running tests:
+		TestTask5bVerifyStopLedgerPagesAndBudgets (10m0s)
+
+goroutine 37 [running]:
+testing.(*M).startAlarm.func1()
+	/Users/bytedance/.local/go/src/testing/testing.go:2961 +0x2c4
+created by time.goFunc
+	/Users/bytedance/.local/go/src/time/sleep.go:182 +0x38
+
+goroutine 1 [chan receive, 9 minutes]:
+testing.(*T).Run(0x753d998ccfc8, {0x1014a0d77?, 0x753d99f3fa88?}, 0x10231b178)
+	/Users/bytedance/.local/go/src/testing/testing.go:2268 +0x3cc
+testing.runTests.func1(0x753d998ccfc8)
+	/Users/bytedance/.local/go/src/testing/testing.go:2744 +0x38
+testing.tRunner(0x753d998ccfc8, 0x753d99f3fbb8)
+	/Users/bytedance/.local/go/src/testing/testing.go:2195 +0xc4
+testing.runTests({0x10148ed69, 0x1e}, {0x1014bc9cb, 0x43}, 0x753d99ed8390, {0x1023bef10, 0x102, 0x102}, {0x753d99f3fc58?, 0x753d99ec23e0?, ...})
+	/Users/bytedance/.local/go/src/testing/testing.go:2742 +0x400
+testing.(*M).Run(0x753d99bc60a0)
+	/Users/bytedance/.local/go/src/testing/testing.go:2602 +0x578
+main.main()
+	_testmain.go:562 +0x80
+
+goroutine 5 [select]:
+go.opencensus.io/stats/view.(*worker).start(0x753d99a3b180)
+	/Users/bytedance/go/pkg/mod/go.opencensus.io@v0.24.0/stats/view/worker.go:292 +0x88
+created by go.opencensus.io/stats/view.init.0 in goroutine 1
+	/Users/bytedance/go/pkg/mod/go.opencensus.io@v0.24.0/stats/view/worker.go:34 +0x9c
+
+goroutine 19 [IO wait, 7 minutes]:
+internal/poll.runtime_pollWait(0x12fc67c00, 0x72)
+	/Users/bytedance/.local/go/src/runtime/netpoll.go:351 +0xa0
+internal/poll.(*pollDesc).wait(0x753d99e0b300?, 0x753d99ddc000?, 0x0)
+	/Users/bytedance/.local/go/src/internal/poll/fd_poll_runtime.go:84 +0x28
+internal/poll.(*pollDesc).waitRead(...)
+	/Users/bytedance/.local/go/src/internal/poll/fd_poll_runtime.go:89
+internal/poll.(*FD).Read(0x753d99e0b300, {0x753d99ddc000, 0x6903, 0x6903})
+	/Users/bytedance/.local/go/src/internal/poll/fd_unix.go:170 +0x22c
+net.(*netFD).Read(0x753d99e0b300, {0x753d99ddc000?, 0x753d998db318?, 0x1011f2bac?})
+	/Users/bytedance/.local/go/src/net/fd_posix.go:68 +0x28
+net.(*conn).Read(0x753d99902700, {0x753d99ddc000?, 0x753d998db358?, 0x10120a604?})
+	/Users/bytedance/.local/go/src/net/net.go:196 +0x34
+github.com/go-sql-driver/mysql.(*mysqlConn).readWithTimeout(0x753d998db3d8?, {0x753d99ddc000?, 0x1023e8ed0?, 0x0?})
+	/Users/bytedance/go/pkg/mod/github.com/go-sql-driver/mysql@v1.10.0/connection.go:75 +0x9c
+github.com/go-sql-driver/mysql.(*buffer).fill(0x753d9997a690, 0x4, 0x753d998db408)
+	/Users/bytedance/go/pkg/mod/github.com/go-sql-driver/mysql@v1.10.0/buffer.go:72 +0x144
+github.com/go-sql-driver/mysql.(*mysqlConn).readNext(0x753d9997a690, 0x4)
+	/Users/bytedance/go/pkg/mod/github.com/go-sql-driver/mysql@v1.10.0/packets.go:32 +0x40
+github.com/go-sql-driver/mysql.(*mysqlConn).readPacket(0x753d9997a690)
+	/Users/bytedance/go/pkg/mod/github.com/go-sql-driver/mysql@v1.10.0/packets.go:52 +0xc4
+github.com/go-sql-driver/mysql.(*okHandler).readResultSetHeaderPacket(0x753d9997a690)
+	/Users/bytedance/go/pkg/mod/github.com/go-sql-driver/mysql@v1.10.0/packets.go:558 +0xe0
+github.com/go-sql-driver/mysql.(*okHandler).discardResults(0x753d9997a690)
+	/Users/bytedance/go/pkg/mod/github.com/go-sql-driver/mysql@v1.10.0/packets.go:1247 +0x30
+github.com/go-sql-driver/mysql.(*mysqlConn).exec(0x753d9997a690, {0x753d99de9500?, 0x998db680?})
+	/Users/bytedance/go/pkg/mod/github.com/go-sql-driver/mysql@v1.10.0/connection.go:483 +0x104
+github.com/go-sql-driver/mysql.(*mysqlConn).Exec(0x753d9997a690, {0x753d99de9500?, 0x1023f1260?}, {0x753d998db710?, 0x0?, 0x10081587c?})
+	/Users/bytedance/go/pkg/mod/github.com/go-sql-driver/mysql@v1.10.0/connection.go:449 +0x94
+github.com/go-sql-driver/mysql.(*mysqlConn).ExecContext(0x753d9997a690, {0x102308120, 0x1023f1260}, {0x753d99de9500, 0x68fe}, {0x1023f1260?, 0x36?, 0x1?})
+	/Users/bytedance/go/pkg/mod/github.com/go-sql-driver/mysql@v1.10.0/connection.go:664 +0x1b8
+database/sql.ctxDriverExec({0x102308120?, 0x1023f1260?}, {0x12fb2f400?, 0x753d9997a690?}, {0x0?, 0x0?}, {0x753d99de9500?, 0x1021e64a0?}, {0x1023f1260?, 0x10214d916?, ...})
+	/Users/bytedance/.local/go/src/database/sql/ctxutil.go:31 +0xa8
+database/sql.(*DB).execDC.func2()
+	/Users/bytedance/.local/go/src/database/sql/sql.go:1718 +0xe0
+database/sql.withLock({0x1023046f8, 0x753d99960000}, 0x753d998dba28)
+	/Users/bytedance/.local/go/src/database/sql/sql.go:3621 +0x74
+database/sql.(*DB).execDC(0x753d99d7b450?, {0x102308120, 0x1023f1260}, 0x753d99960000, 0x1045281d0?, {0x753d99de9500, 0x68fe}, {0x0, 0x0, 0x0})
+	/Users/bytedance/.local/go/src/database/sql/sql.go:1713 +0x128
+database/sql.(*DB).exec(0x753d99d7b450, {0x102308120, 0x1023f1260}, {0x753d99de9500, 0x68fe}, {0x0, 0x0, 0x0}, 0xfe?)
+	/Users/bytedance/.local/go/src/database/sql/sql.go:1698 +0x98
+database/sql.(*DB).ExecContext.func1(0x0?)
+	/Users/bytedance/.local/go/src/database/sql/sql.go:1677 +0x40
+database/sql.(*DB).retry(0x1?, 0x753d998dbc30)
+	/Users/bytedance/.local/go/src/database/sql/sql.go:1581 +0x4c
+database/sql.(*DB).ExecContext(0x753d99de2a80?, {0x102308120?, 0x1023f1260?}, {0x753d99de9500?, 0x753d99830db0?}, {0x0?, 0xffffffffffffffff?, 0x7f100000004?})
+	/Users/bytedance/.local/go/src/database/sql/sql.go:1676 +0x64
+database/sql.(*DB).Exec(...)
+	/Users/bytedance/.local/go/src/database/sql/sql.go:1690
+github.com/frostloom/my-market/services/mall-seckill/internal/store.fix2Fixture(0x753d99dd0248)
+	/Users/bytedance/项目/my-market/services/mall-seckill/internal/store/promotion_fix2_test.go:52 +0x2c4
+github.com/frostloom/my-market/services/mall-seckill/internal/store.TestTask5bVerifyStopLedgerPagesAndBudgets(0x753d99dd0248)
+	/Users/bytedance/项目/my-market/services/mall-seckill/internal/store/promotion_fix2_test.go:129 +0x30
+testing.tRunner(0x753d99dd0248, 0x10231b178)
+	/Users/bytedance/.local/go/src/testing/testing.go:2195 +0xc4
+created by testing.(*T).Run in goroutine 1
+	/Users/bytedance/.local/go/src/testing/testing.go:2260 +0x3b8
+
+goroutine 21 [select, 10 minutes]:
+github.com/go-sql-driver/mysql.(*mysqlConn).startWatcher.func1()
+	/Users/bytedance/go/pkg/mod/github.com/go-sql-driver/mysql@v1.10.0/connection.go:753 +0x78
+created by github.com/go-sql-driver/mysql.(*mysqlConn).startWatcher in goroutine 19
+	/Users/bytedance/go/pkg/mod/github.com/go-sql-driver/mysql@v1.10.0/connection.go:750 +0xf0
+
+goroutine 20 [select, 10 minutes]:
+database/sql.(*DB).connectionOpener(0x753d99d7b450, {0x1023081c8, 0x753d99ba4c80})
+	/Users/bytedance/.local/go/src/database/sql/sql.go:1266 +0x84
+created by database/sql.OpenDB in goroutine 19
+	/Users/bytedance/.local/go/src/database/sql/sql.go:846 +0x11c
+FAIL	github.com/frostloom/my-market/services/mall-seckill/internal/store	639.484s
+?   	github.com/frostloom/my-market/services/mall-seckill/internal/store/storetest	[no test files]
+FAIL
+exit=1

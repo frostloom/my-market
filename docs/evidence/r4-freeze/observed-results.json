@@ -2,14 +2,15 @@
   "effective_seckill_transport": "rocketmq",
   "effective_order_transport": "rocketmq",
   "image_digests": {
-    "my-market-r4-verify/billing:642d3125-freeze": "sha256:e8c7cfd70500dd1970d6ee061ed3f2c59f5f11b6add01700742e7567f5de6100",
-    "my-market-r4-verify/gateway:642d3125-freeze": "sha256:d8885ba00b1595ef0236f37f967b4a6b3996666a2689e4c48301ec30f6e30688",
-    "my-market-r4-verify/mall-goods:642d3125-freeze": "sha256:f1dee252985435aabb158ce4e2607510ba5498ffacdaa6d53f3251789d34383c",
-    "my-market-r4-verify/mall-order:642d3125-freeze": "sha256:7523ab9649b37ba862145dce57a8e21378385fa9233b9655c16401a828805cfa",
-    "my-market-r4-verify/mall-seckill:642d3125-freeze": "sha256:97c59f9c7e1fa4a69f29d8f0ff958dfe28a6b0c710b28c89e88e76e2a80ebd56",
-    "my-market-r4-verify/mall-seckill-consumer:642d3125-freeze": "sha256:f2db8058b08a70e8a6b459fc1f3fb86c536aae8ad9014b5f9b172d630c553c62",
-    "my-market-r4-verify/mall-bff:642d3125-freeze": "sha256:819706f7f21f4b0b6b6710b6f2e4ff63b7c4a0e7503ab400926ccce10f0b484a",
-    "my-market-r4-verify/mall-order-worker:642d3125-freeze": "sha256:793780505ab8c796abcc7199e954f3a11fb1de85d140fc0026ea072d71b3499b"
+    "my-market-r4-verify/billing:48907d2-refreeze": "sha256:0c32c25d2ba3ca4f16c20b284fe44ebe5ec69d732d664bb3a27d45dd1db1da9c",
+    "my-market-r4-verify/gateway:48907d2-refreeze": "sha256:ddd513ccaa00cc65a733f9b227722f38d0863617db65b54d3645bc6d758376a9",
+    "my-market-r4-verify/mall-goods:48907d2-refreeze": "sha256:7e57ed8bde6917ccb8b26324f7cbc7dec615449ba332cc7732fc486d7ea62d9e",
+    "my-market-r4-verify/mall-order:48907d2-refreeze": "sha256:938fdf5225662c00ad1746e93c988bb32a1d7af411a8052c7d6a1bc29a40085e",
+    "my-market-r4-verify/mall-order-worker:48907d2-refreeze": "sha256:1cbbaef2406ff97b46f2884cfc4521df2ccb62432ca11ec24d99f8de5c1c66d6",
+    "my-market-r4-verify/mall-seckill:48907d2-refreeze": "sha256:b4a8b11883c63d79dbd5ff64eb374c3cdb241037fa14df9c747cfb1bd2be7712",
+    "my-market-r4-verify/mall-seckill-consumer:48907d2-refreeze": "sha256:178d075b2cf8b2e14bd73db8fff3ccbf9e15ba9fc56ac5cfc051332e5ee75130",
+    "my-market-r4-verify/mall-bff:48907d2-refreeze": "sha256:43b950b9af4874f7ef4c9003282779800b640a38f07a890854162df41450669d",
+    "my-market-r4-verify/seckillctl:48907d2-refreeze": "sha256:5c1a86b90698aa5d388d7b3a3c56f2c487ba3db2d8131a6685405b9fa4a51fd9"
   },
   "kafka_topics": [
     "seckill.orders",
@@ -36,108 +37,11 @@
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/freeze-r4-tests.log",
-        "docs/evidence/r4-freeze/freeze-r4-tests-at-refreeze.log"
+        "docs/evidence/r4-freeze/freeze-r4-tests-refreeze2.log"
       ],
       "unverified": [
         "scope: tools/freeze-r4 only; not the R4 business gate",
-        "original 642d3125 run and a re-run at the 5f96b0e7 re-freeze SHA both exit 0; the collector code is unchanged by Plan 2"
-      ]
-    },
-    {
-      "command": "bash scripts/r4-verify-stack.sh",
-      "exit_code": 0,
-      "status": "PASS",
-      "evidence_paths": [
-        "docs/evidence/r4-freeze/stack-boot.log"
-      ],
-      "unverified": [
-        "single host, single arch; 12 containers healthy; no production TLS/HA",
-        "NOT re-executed after the 642d3125 freeze: the private stack still runs 642d3125-freeze images from a deleted worktree. Plan 2 changed 78 tracked Go product files (service-token wiring, contract import move), so the product tree is NOT byte-identical to 642d3125 and this PASS describes the older tree only"
-      ]
-    },
-    {
-      "command": "python3 scripts/r4_verify_deploy.py --deploy",
-      "exit_code": 0,
-      "status": "PASS",
-      "evidence_paths": [
-        "docs/evidence/r4-freeze/deploy-rocketmq.log"
-      ],
-      "unverified": [
-        "effective env verified for the 4 app services only; billing/gateway unchanged",
-        "NOT re-executed after the 642d3125 freeze; describes the 642d3125 containers"
-      ]
-    },
-    {
-      "command": "python3 scripts/r4_verify_order_worker.py freeze2",
-      "exit_code": 0,
-      "status": "PASS",
-      "evidence_paths": [
-        "docs/evidence/r4-freeze/order-worker-2.log"
-      ],
-      "unverified": [
-        "mock/fake funds authority, not real money; single broker; probe group, not production group",
-        "NOT re-executed after the 642d3125 freeze; describes the 642d3125 images"
-      ]
-    },
-    {
-      "command": "python3 scripts/r4_verify_rocketmq_bridge.py freeze2",
-      "exit_code": 0,
-      "status": "PASS",
-      "evidence_paths": [
-        "docs/evidence/r4-freeze/rocketmq-bridge-2.log"
-      ],
-      "unverified": [
-        "policy1 diagnostic bridge only; deployed consumer must be stopped or it claims the same group",
-        "NOT re-executed after the 642d3125 freeze; describes the 642d3125 images"
-      ]
-    },
-    {
-      "command": "python3 scripts/r4_verify_suite.py",
-      "exit_code": 1,
-      "status": "FAIL",
-      "evidence_paths": [
-        "docs/evidence/r4-freeze/verify-suite.log"
-      ],
-      "unverified": [
-        "183 FAIL: 111 owned-schema guards (script still points MARKET_MYSQL_DSN at /market) + 7 real seckill failures",
-        "NOT re-executed after the 642d3125 freeze; the 7 failures are known to reproduce from merge commit 53e89aea, so Plan 2 is not their cause"
-      ]
-    },
-    {
-      "command": "go test ./services/mall-seckill/... ./services/mall-order/ -count=1 (owned random schema)",
-      "exit_code": 1,
-      "status": "FAIL",
-      "evidence_paths": [
-        "docs/evidence/r4-freeze/verify-mall-seckill-order.log"
-      ],
-      "unverified": [
-        "exactly 7 failures in store+consumer; all reproduce at merge commit 53e89aea; mall-order package PASS",
-        "NOT re-executed after the 642d3125 freeze; requires the private MySQL, whose env file was lost with the deleted worktree"
-      ]
-    },
-    {
-      "command": "bash scripts/smoke-r4.sh",
-      "exit_code": 1,
-      "status": "FAIL",
-      "evidence_paths": [
-        "docs/evidence/r4-freeze/smoke-r4.log"
-      ],
-      "unverified": [
-        "MALL_40001: smoke seeds legacy activities while SECKILL_MANAGED_INGRESS=on; not re-run under legacy ingress",
-        "NOT re-executed after the 642d3125 freeze; describes the 642d3125 runtime"
-      ]
-    },
-    {
-      "command": "go test ./services/mall-bff/... ./services/mall-goods/... ./services/mall-seckill/internal/app/ ./libs/... ./pkg/... -count=1",
-      "exit_code": 0,
-      "status": "PASS",
-      "evidence_paths": [
-        "docs/evidence/r4-freeze/go-tests-at-refreeze.log"
-      ],
-      "unverified": [
-        "packages that need the private MySQL (mall-order, mall-seckill internal/store and internal/consumer) are excluded; they need an owned random schema",
-        "run at the 5f96b0e7 re-freeze SHA; this is the only business-path test run that exercises the Plan 2 service-token and contract-move changes"
+        "run at HEAD 48907d2f; the collector code is unchanged since the 5f96b0e7 re-freeze"
       ]
     },
     {
@@ -145,12 +49,106 @@
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/build.log",
-        "docs/evidence/r4-freeze/build-at-refreeze.log"
+        "docs/evidence/r4-freeze/build-refreeze2.log"
       ],
       "unverified": [
         "build only; no runtime behaviour",
-        "re-run at the 5f96b0e7 re-freeze SHA: exit 0. Unlike the 642d3125 run this covers the moved contracts/proto and gen/go trees, so it is a real build of the current product tree, not a carry-over"
+        "run at HEAD 48907d2f; covers contracts/proto and gen/go"
+      ]
+    },
+    {
+      "command": "go test ./services/mall-bff/... ./services/mall-goods/... ./services/mall-seckill/internal/app/ ./libs/... ./pkg/... -count=1",
+      "exit_code": 0,
+      "status": "PASS",
+      "evidence_paths": [
+        "docs/evidence/r4-freeze/go-tests-refreeze2.log"
+      ],
+      "unverified": [
+        "packages that need the private MySQL (mall-order, mall-seckill internal/store and internal/consumer) are excluded; they need an owned random schema",
+        "run at HEAD 48907d2f; 19 packages ok"
+      ]
+    },
+    {
+      "command": "go test ./services/mall-order/ -count=1 (owned random schema)",
+      "exit_code": 0,
+      "status": "PASS",
+      "evidence_paths": [
+        "docs/evidence/r4-freeze/owned-order-schema-refreeze2.log"
+      ],
+      "unverified": [
+        "mall-order only; the seckill store/consumer packages are recorded separately and are red",
+        "run at HEAD 48907d2f against an owned random schema on the private MySQL"
+      ]
+    },
+    {
+      "command": "go test ./services/mall-seckill/... -count=1 (owned random schema)",
+      "exit_code": 1,
+      "status": "FAIL",
+      "evidence_paths": [
+        "docs/evidence/r4-freeze/seckill-suite-serial.log"
+      ],
+      "unverified": [
+        "serial run at HEAD 48907d2f; 5 of 7 packages pass, internal/store and internal/consumer fail",
+        "the 3 failures this run surfaced (TestTask3EnvelopeMappingMismatchDurablyIsolated, TestTask3MixedBatchAndDeterministicConflictDurable, TestTask6b2bFix1ValidateManagedSchemaRefusesPartialLayout) are private-MySQL timeouts ('ownership marker unavailable', 'invalid connection', i/o timeout), not assertions; the store package also hit the 10m package timeout",
+        "the documented 7 policy2/legacy failures are NOT reproduced in this listing because the package timed out first; this run therefore neither confirms nor clears them"
+      ]
+    },
+    {
+      "command": "python3 scripts/r4_verify_suite.py",
+      "exit_code": 1,
+      "status": "FAIL",
+      "evidence_paths": [
+        "docs/evidence/r4-freeze/verify-suite-refreeze2.log"
+      ],
+      "unverified": [
+        "exit 1: the unchanged launcher still exports MARKET_MYSQL_DSN=.../market, so owned-schema guards t.Fatalf instead of skipping",
+        "run at HEAD 48907d2f while the host was overloaded; pkg/importguard hit the 600s package timeout and the run ended in RAW_EXIT 2 1",
+        "not a business verdict: it neither isolates the documented 7 failures nor clears them"
+      ]
+    },
+    {
+      "command": "python3 scripts/r4_verify_rocketmq_bridge.py freeze3",
+      "exit_code": 0,
+      "status": "PASS",
+      "evidence_paths": [
+        "docs/evidence/r4-freeze/rocketmq-bridge-3.log",
+        "docs/evidence/r4-freeze/refreeze2/rocketmq-bridge-probe-r4.jsonlog"
+      ],
+      "unverified": [
+        "policy1 diagnostic bridge only; the deployed seckill consumer must be stopped or it claims the same group",
+        "run at ebb4d3ef, three commits before HEAD. `git diff ebb4d3ef..HEAD -- services/mall-seckill pkg/mallmq` is empty, so the product code under test is byte-identical, but the command itself was not re-executed at 48907d2f: two attempts stalled in the private RocketMQ init container under a host load average above 50 and were discarded rather than recorded"
+      ]
+    },
+    {
+      "command": "python3 scripts/r4_verify_order_worker.py freeze9",
+      "exit_code": 0,
+      "status": "PASS",
+      "evidence_paths": [
+        "docs/evidence/r4-freeze/order-worker-4.log",
+        "docs/evidence/r4-freeze/refreeze2/order-worker-probe-freeze9.jsonlog",
+        "docs/evidence/r4-freeze/refreeze2/order-worker-ack-index-freeze9.json",
+        "docs/evidence/r4-freeze/refreeze2/order-worker-manifest-freeze9.json",
+        "docs/evidence/r4-freeze/refreeze2/order-worker-evidence-freeze9.log"
+      ],
+      "unverified": [
+        "mock/fake funds authority, not real money; single broker; probe group, not production group",
+        "run at HEAD 48907d2f; all eight in-probe PROOF lines including TASK4B_ACTUAL_SQL_REAL_MQ_STANDALONE_PROCESS_PROOF_COMPLETE, and the independent ACK index matched 2/2"
+      ]
+    },
+    {
+      "command": "python3 scripts/r4_verify_order_worker.py freeze10",
+      "exit_code": 0,
+      "status": "PASS",
+      "evidence_paths": [
+        "docs/evidence/r4-freeze/order-worker-5.log",
+        "docs/evidence/r4-freeze/refreeze2/order-worker-probe-freeze10.jsonlog",
+        "docs/evidence/r4-freeze/refreeze2/order-worker-ack-index-freeze10.json",
+        "docs/evidence/r4-freeze/refreeze2/order-worker-manifest-freeze10.json",
+        "docs/evidence/r4-freeze/refreeze2/order-worker-evidence-freeze10.log"
+      ],
+      "unverified": [
+        "mock/fake funds authority, not real money; single broker; probe group, not production group",
+        "repeat run at HEAD 48907d2f confirming the probe is not a one-off pass; ACK index matched 2/2"
       ]
     },
     {
@@ -158,25 +156,25 @@
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/verify-platform-plans.log",
-        "docs/evidence/r4-freeze/verify-platform-plans-at-refreeze.log"
+        "docs/evidence/r4-freeze/verify-platform-plans-refreeze2.log"
       ],
       "unverified": [
         "document/schema structure only; no business proof",
-        "re-run at the 5f96b0e7 re-freeze SHA: 199 tests pass, 26 documents validated"
+        "run at HEAD 48907d2f: 150 tests pass, 26 documents validated"
       ]
     }
   ],
   "known_limits": [
-    "BLOCKING for the seckill suite: 7 tests fail at merge commit 53e89aea itself — TestTask3IntentGuardIdentityAndCursorProgress{policy2,missing_nonlegacy}, TestTask3Policy2NeverUsesLegacyTimeout, TestTask6b2bFix1LegacyLoopsRefuseManagedActivity{missing,legacy}, TestTask6b2bFix2CompletePolicy2RefusedByLegacy, TestTask3Fix1PolicyDeferralMakesLegacyPagesFair, TestTask3Fix1PolicyDeferralSQLFailureRollsBack, TestTask3Policy2OutboxDoesNotCallLegacyAuthority. Cause: legacy loops skip policy2 silently and PullOutbox filters policy2, contradicting plan §92/§94 and the tests added in the same commit.",
+    "BLOCKING for the seckill suite: 7 tests fail at merge commit 53e89aea itself — TestTask3IntentGuardIdentityAndCursorProgress{policy2,missing_nonlegacy}, TestTask3Policy2NeverUsesLegacyTimeout, TestTask6b2bFix1LegacyLoopsRefuseManagedActivity{missing,legacy}, TestTask6b2bFix2CompletePolicy2RefusedByLegacy, TestTask3Fix1PolicyDeferralMakesLegacyPagesFair, TestTask3Fix1PolicyDeferralSQLFailureRollsBack, TestTask3Policy2OutboxDoesNotCallLegacyAuthority. Cause: legacy loops skip policy2 silently and PullOutbox filters policy2, contradicting plan §92/§94 and the tests added in the same commit. They were not re-isolated in the 48907d2f re-freeze runs because the packages hit private-MySQL timeouts and the 10m package timeout first.",
     "CI never ran ./services/mall-seckill/... (mall job lists goods/order/bff/pkg only), so the merge landed with this package red.",
-    "scripts/r4_verify_suite.py still exports MARKET_MYSQL_DSN=/market; 111 tests t.Fatalf on the owned-schema guard. Suite exit 1 is therefore not a business verdict.",
-    "smoke-r4.sh not verified under the deployed managed-ingress runtime: it seeds legacy policy0 activities which managed ingress rejects with MALL_40001.",
+    "scripts/r4_verify_suite.py still exports MARKET_MYSQL_DSN=/market; owned-schema guards t.Fatalf on it. Suite exit 1 is therefore not a business verdict.",
+    "The private MySQL on this host intermittently times out (i/o timeout, 'invalid connection', 'ownership marker unavailable') under load; several 48907d2f seckill failures are that infrastructure fault, not assertions.",
+    "smoke-r4.sh not verified at this runtime: it seeds legacy policy0 activities which managed ingress rejects with MALL_40001.",
     "Performance gate NOT passed: load report records one of eight rounds at P99<100ms; sustained QPS/10min, list/order P99 and HPA curves untested.",
     "Single broker, single architecture (arm64), plaintext private proxy; production TLS/HA/AMD64 capacity unverified.",
     "Order worker probe uses a fake funds authority (mock credits/subscriptions), not real payment or billing SQL.",
     "deploy/compose/docker-compose.yml still defaults SECKILL_TRANSPORT=kafka and ORDER_TASK_TRANSPORT=legacy; only the private verification env sets rocketmq.",
-    "The private verification stack has not been re-run since the 642d3125 freeze: it still runs 642d3125-freeze images from a deleted worktree (.claude/worktrees/r4-freeze), and its .env.r4-verify is gone. Plan 2 changed 78 tracked Go product files, so the stack evidence describes the older product tree."
+    "The private compose file has no Keycloak/IdP wiring, so its Go app containers cannot pass the inbound OIDC interceptor added in Plan 2; the 48907d2f evidence therefore builds and inspects the app images but does not boot mall-goods/mall-order/mall-bff/mall-seckill as containers. The order-worker and RocketMQ-bridge probes run the binaries directly against the private MySQL/Redis/broker and do not depend on that wiring."
   ],
   "rollback_entrypoints": [
     "scripts/seckillctl end -activity=<id> (private project only; refuses pending handoff or live durable order)",
@@ -198,15 +196,14 @@
   ],
   "test_commands": [
     "go test ./tools/freeze-r4 -count=1",
-    "bash scripts/r4-verify-stack.sh",
-    "python3 scripts/r4_verify_deploy.py --deploy",
-    "python3 scripts/r4_verify_order_worker.py freeze2",
-    "python3 scripts/r4_verify_rocketmq_bridge.py freeze2",
-    "python3 scripts/r4_verify_suite.py",
-    "go test ./services/mall-seckill/... ./services/mall-order/ -count=1 (owned random schema)",
-    "bash scripts/smoke-r4.sh",
-    "go test ./services/mall-bff/... ./services/mall-goods/... ./services/mall-seckill/internal/app/ ./libs/... ./pkg/... -count=1",
     "CGO_ENABLED=0 go build ./...",
+    "go test ./services/mall-bff/... ./services/mall-goods/... ./services/mall-seckill/internal/app/ ./libs/... ./pkg/... -count=1",
+    "go test ./services/mall-order/ -count=1 (owned random schema)",
+    "go test ./services/mall-seckill/... -count=1 (owned random schema)",
+    "python3 scripts/r4_verify_suite.py",
+    "python3 scripts/r4_verify_rocketmq_bridge.py freeze11",
+    "python3 scripts/r4_verify_order_worker.py freeze9",
+    "python3 scripts/r4_verify_order_worker.py freeze10",
     "make verify-platform-plans"
   ]
 }

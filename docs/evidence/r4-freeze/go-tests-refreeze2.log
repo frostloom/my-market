@@ -1,0 +1,29 @@
+ok  	github.com/frostloom/my-market/services/mall-bff	3.340s
+ok  	github.com/frostloom/my-market/services/mall-goods	1.887s
+ok  	github.com/frostloom/my-market/services/mall-seckill/internal/app	3.720s
+ok  	github.com/frostloom/my-market/libs/go/authcontext	4.802s
+ok  	github.com/frostloom/my-market/libs/go/servicecall	3.981s
+ok  	github.com/frostloom/my-market/libs/go/telemetry	3.491s
+ok  	github.com/frostloom/my-market/pkg/analytics	2.736s
+?   	github.com/frostloom/my-market/pkg/config	[no test files]
+ok  	github.com/frostloom/my-market/pkg/controlplane	3.162s
+?   	github.com/frostloom/my-market/pkg/gatewayclient	[no test files]
+ok  	github.com/frostloom/my-market/pkg/importguard	12.272s
+ok  	github.com/frostloom/my-market/pkg/jev	3.174s
+?   	github.com/frostloom/my-market/pkg/kafka	[no test files]
+?   	github.com/frostloom/my-market/pkg/logger	[no test files]
+ok  	github.com/frostloom/my-market/pkg/mallerr	2.924s
+ok  	github.com/frostloom/my-market/pkg/mallmq	24.960s
+ok  	github.com/frostloom/my-market/pkg/mallpage	2.582s
+ok  	github.com/frostloom/my-market/pkg/mallsale	3.673s
+ok  	github.com/frostloom/my-market/pkg/metrics	2.604s
+ok  	github.com/frostloom/my-market/pkg/observability	8.950s
+?   	github.com/frostloom/my-market/pkg/proto/billing/v1	[no test files]
+?   	github.com/frostloom/my-market/pkg/quota	[no test files]
+?   	github.com/frostloom/my-market/pkg/redisx	[no test files]
+ok  	github.com/frostloom/my-market/pkg/supportconfig	1.504s
+ok  	github.com/frostloom/my-market/pkg/tokens	1.319s
+?   	github.com/frostloom/my-market/pkg/trace	[no test files]
+ok  	github.com/frostloom/my-market/pkg/upstream	1.161s
+?   	github.com/frostloom/my-market/pkg/xid	[no test files]
+go-tests exit=0
