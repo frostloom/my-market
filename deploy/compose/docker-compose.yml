@@ -851,6 +851,12 @@ services:
     environment:
       CONNECT_BOOTSTRAP_SERVERS: kafka:9092
       CONNECT_REST_ADVERTISED_HOST_NAME: connect
+      # cp-kafka-connect 的 /etc/confluent/docker/healthcheck.sh 探测
+      # http://$CONNECT_REST_ADVERTISED_HOST_NAME:$CONNECT_REST_PORT/connectors。
+      # Confluent 的启动脚本只给自己的工作进程补默认 8083，不导出给 healthcheck
+      # 子 shell；这里不显式设置，探测 URL 的端口就是空的（http://connect:/connectors），
+      # curl 永远 000，容器永远 unhealthy——而 REST 本身一直是 200。
+      CONNECT_REST_PORT: "8083"
       CONNECT_GROUP_ID: analytics-connect
       CONNECT_CONFIG_STORAGE_TOPIC: analytics.connect.configs
       CONNECT_OFFSET_STORAGE_TOPIC: analytics.connect.offsets
@@ -882,9 +888,24 @@ services:
         set -e
         # $$ 才是给 shell 的 $：单个 $ 会被 compose 在交给 shell 之前替换成空串，
         # 循环就一次都不执行、connector 一个都不注册，而命令仍以 0 退出。
+        #
+        # 这里不用 envsubst：curlimages/curl 里没有它（只有 gettext 的发行版才有），
+        # 一旦真的走到这一步就是 "envsubst: not found" 加非零退出。改用 sed，
+        # 并把口令里的 \\ & | 转义掉——它们是 sed 替换串的元字符，未转义时
+        # 一个含 & 的口令会被替换成"整个匹配"，connector 注册上一个错口令。
+        escape() { printf '%s' "$$1" | sed 's/[\\&|]/\\&/g'; }
+        CH_HOST=clickhouse
+        CH_PORT=8123
+        CH_USER=analytics
+        CH_PASS=$${CLICKHOUSE_PASSWORD:-analytics-local}
         for f in /connectors/clickhouse-sink.json /connectors/clickhouse-behavior-sink.json; do
           name=$$(sed -n 's/.*"name": "\([^"]*\)".*/\1/p' "$$f" | head -1)
-          body=$$(CLICKHOUSE_HOST=clickhouse CLICKHOUSE_PORT=8123 CLICKHOUSE_USER=analytics CLICKHOUSE_PASSWORD="${CLICKHOUSE_PASSWORD:-analytics-local}" envsubst < "$$f")
+          body=$$(sed \
+            -e "s|\$${CLICKHOUSE_HOST}|$$(escape "$$CH_HOST")|g" \
+            -e "s|\$${CLICKHOUSE_PORT}|$$(escape "$$CH_PORT")|g" \
+            -e "s|\$${CLICKHOUSE_USER}|$$(escape "$$CH_USER")|g" \
+            -e "s|\$${CLICKHOUSE_PASSWORD}|$$(escape "$$CH_PASS")|g" \
+            "$$f")
           if curl -sf "http://connect:8083/connectors/$$name" >/dev/null; then
             curl -sf -X PUT -H 'Content-Type: application/json' --data-binary "$$body" "http://connect:8083/connectors/$$name/config"
           else

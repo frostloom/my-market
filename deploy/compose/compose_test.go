@@ -11,7 +11,15 @@
 //     脚本里的 `$f` / `$name` 会先被替成空串，循环一次都不执行、connector
 //     一个都不注册，且命令以 0 退出。要保留给 shell 的 `$` 必须写成 `$$`。
 //
-// 让它们失败的改动：把 initdb 挂载改回目录；或从 init 脚本里去掉 `$$` 转义。
+//  3. cp-kafka-connect 基础镜像自带 `/etc/confluent/docker/healthcheck.sh`，
+//     它探测的是 `http://$CONNECT_REST_ADVERTISED_HOST_NAME:$CONNECT_REST_PORT/connectors`。
+//     Confluent 的入口脚本只在自己的进程里补默认值 8083，不会把
+//     CONNECT_REST_PORT 导出给 healthcheck 那个子 shell；compose 里没写这个
+//     变量，探测 URL 就成了 `http://connect:/connectors`（端口为空），curl
+//     永远返回 000，容器永远 unhealthy——而 REST 接口本身一直是 200。
+//
+// 让它们失败的改动：把 initdb 挂载改回目录；从 init 脚本里去掉 `$$` 转义；
+// 或删掉 connect 的 CONNECT_REST_PORT。
 package compose_test
 
 import (
@@ -77,6 +85,73 @@ func TestClickHouseInitMountsFilesNotDirectories(t *testing.T) {
 		if !strings.HasSuffix(source, ".sql") {
 			t.Errorf("initdb mount %q is not a .sql file; ClickHouse's entrypoint ignores directories", mount)
 		}
+	}
+}
+
+// TestConnectHealthcheckCanResolveItsPort guards the healthcheck's port.
+//
+// The image's healthcheck.sh probes
+// `http://$CONNECT_REST_ADVERTISED_HOST_NAME:$CONNECT_REST_PORT/connectors`.
+// Confluent's launcher fills CONNECT_REST_PORT with 8083 for its own process but
+// does not export it to the healthcheck subshell, so unless compose sets it the
+// probe becomes `http://connect:/connectors` — empty port, curl exit 7, status
+// 000, and a container that reports unhealthy forever while its REST API answers
+// 200. This was observed on a running stack, not inferred: `curl` against
+// `http://$CONNECT_REST_ADVERTISED_HOST_NAME:$CONNECT_REST_PORT/connectors`
+// inside the container returned 000, and the health log repeated
+// "Kafka Connect HTTP state: 000 (waiting for 200)" 1301 times.
+func TestConnectHealthcheckCanResolveItsPort(t *testing.T) {
+	block := section(t, compose(t), "connect")
+	if !strings.Contains(block, "CONNECT_REST_PORT:") {
+		t.Fatal("connect does not set CONNECT_REST_PORT; the image healthcheck probes http://$CONNECT_REST_ADVERTISED_HOST_NAME:$CONNECT_REST_PORT/connectors and gets an empty port")
+	}
+	// The value must be the port the REST server actually listens on. The
+	// published mapping is "127.0.0.1:28083:8083", so the container port is
+	// whatever follows the last colon — read it from the file rather than
+	// hard-coding, so changing the mapping cannot silently desynchronise them.
+	var containerPort string
+	for _, line := range strings.Split(block, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "- \"") || !strings.Contains(trimmed, ":8083\"") {
+			continue
+		}
+		containerPort = strings.TrimSuffix(strings.TrimPrefix(trimmed, "- \""), "\"")
+		containerPort = containerPort[strings.LastIndex(containerPort, ":")+1:]
+	}
+	if containerPort == "" {
+		t.Fatal("connect has no published port ending in :8083; cannot verify CONNECT_REST_PORT")
+	}
+	want := "CONNECT_REST_PORT: \"" + containerPort + "\""
+	if !strings.Contains(block, want) && !strings.Contains(block, "CONNECT_REST_PORT: "+containerPort) {
+		t.Errorf("connect must set CONNECT_REST_PORT to the REST port %s", containerPort)
+	}
+}
+
+// TestConnectorInitUsesOnlyToolsTheInitImageHas guards a dependency the init
+// image does not provide. `curlimages/curl` is a minimal Alpine image: it has
+// busybox sed but no `envsubst` (that ships with gettext). The script used
+// envsubst, so the first time it actually reached that line it died with
+// "envsubst: not found" and exit 1 — no connector registered, and the failure
+// only shows once the `$$` escaping above is correct enough to get there.
+func TestConnectorInitUsesOnlyToolsTheInitImageHas(t *testing.T) {
+	block := section(t, compose(t), "analytics-connect-init")
+	// Comments name the missing tool on purpose, so they must not count as use.
+	var code strings.Builder
+	for _, line := range strings.Split(block, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		code.WriteString(line)
+		code.WriteString("\n")
+	}
+	if strings.Contains(code.String(), "envsubst") {
+		t.Error("analytics-connect-init calls envsubst, which curlimages/curl does not ship")
+	}
+	// The replacement values go through sed, whose replacement string treats
+	// \ & | specially: an unescaped `&` in a password re-inserts the whole
+	// match, registering the connector with the wrong credential.
+	if !strings.Contains(block, "escape()") {
+		t.Error("analytics-connect-init substitutes without escaping sed metacharacters")
 	}
 }
 
