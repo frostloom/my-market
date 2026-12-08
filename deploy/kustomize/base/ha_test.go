@@ -205,3 +205,35 @@ func render(t *testing.T, kubectl, overlay string) (string, error) {
 	output, err := exec.Command(kubectl, "kustomize", overlay).Output()
 	return string(output), err
 }
+
+// Fails if the canary workload has no NetworkPolicy of its own. The base's
+// policies select by app.kubernetes.io/name, and the canary deliberately uses a
+// different name so the stable Service will not route to it — which also means
+// no base policy selects it, and a pod with no policy accepts every connection
+// in the cluster.
+func TestCanaryWorkloadKeepsADenyByDefaultPolicy(t *testing.T) {
+	kubectl, err := lookPath(t)
+	if err != nil {
+		t.Skip("kubectl not installed: the render check needs it")
+	}
+	rendered, err := render(t, kubectl, "../overlays/canary")
+	if err != nil {
+		t.Fatalf("the canary overlay does not render: %v", err)
+	}
+	covered := false
+	for _, document := range documents(t, rendered) {
+		if !strings.Contains(document, "kind: NetworkPolicy") {
+			continue
+		}
+		if !strings.Contains(document, "app.kubernetes.io/name: trade-service-canary") {
+			continue
+		}
+		covered = true
+		if !strings.Contains(document, "- Ingress") || !strings.Contains(document, "- Egress") {
+			t.Error("the canary policy does not deny both directions")
+		}
+	}
+	if !covered {
+		t.Fatal("the canary workload has no NetworkPolicy: it would accept every pod in the cluster")
+	}
+}

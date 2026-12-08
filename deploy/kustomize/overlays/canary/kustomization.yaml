@@ -18,6 +18,7 @@ namespace: my-market-canary
 resources:
   - ../../base
   - canary.yaml
+  - networkpolicy.yaml
 
 # 稳定版本与 canary 版本都用 dev tag；生产 overlay 必须换成 digest，并把
 # canary 的 tag 指向待验证版本——灰度的是版本，不是同一份代码的两份副本。
