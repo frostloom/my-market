@@ -17,7 +17,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 
@@ -48,14 +47,37 @@ import org.springframework.scheduling.annotation.Scheduled;
 @ConditionalOnProperty(prefix = "spring.datasource", name = "url")
 public class TradeConfiguration {
 
+    /**
+     * A pooled datasource, built lazily.
+     *
+     * <p>It was a {@code DriverManagerDataSource}, which opens a connection per
+     * {@code getConnection()} and closes it again: one {@code GET /api/cart}
+     * opened five, and every JDBC call paid a TCP connect and an auth handshake.
+     * At 200 ms of link latency that turned a 15 ms read into 6 s and a
+     * checkout into 33 s.
+     *
+     * <p>Hikari does not dial at construction, which is what lets the process
+     * boot with MySQL down and answer readiness 503 instead of crash-looping.
+     * The connect timeout is short for the same reason the readiness probe is:
+     * a refused or blackholed database must fail a request promptly rather than
+     * hold the probe for the driver's default half minute.
+     */
     @Bean
     public DataSource dataSource(
             @Value("${spring.datasource.url}") String url,
             @Value("${spring.datasource.username:}") String username,
             @Value("${spring.datasource.password:}") String password) {
-        DriverManagerDataSource source = new DriverManagerDataSource(url, username, password);
-        source.setDriverClassName("com.mysql.cj.jdbc.Driver");
-        return source;
+        com.zaxxer.hikari.HikariConfig config = new com.zaxxer.hikari.HikariConfig();
+        config.setJdbcUrl(url);
+        config.setUsername(username);
+        config.setPassword(password);
+        config.setDriverClassName("com.mysql.cj.jdbc.Driver");
+        config.setMaximumPoolSize(10);
+        config.setMinimumIdle(1);
+        config.setConnectionTimeout(2_000);
+        config.setInitializationFailTimeout(-1);
+        config.setPoolName("trade");
+        return new com.zaxxer.hikari.HikariDataSource(config);
     }
 
     @Bean
