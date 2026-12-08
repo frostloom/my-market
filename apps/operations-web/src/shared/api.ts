@@ -31,6 +31,9 @@ export interface ApprovedMerchant {
 
 export type ProductStatus = 'DRAFT' | 'PENDING_REVIEW' | 'PUBLISHED' | 'DELISTED'
 
+/** The two decisions the review endpoint accepts. */
+export type ReviewDecision = 'APPROVE' | 'REJECT'
+
 export interface Product {
   productId: string
   shopId: string
@@ -71,19 +74,11 @@ export class OperationsApi {
     return request<T>(this.baseUrl, path)
   }
 
-  async applyAsMerchant(shopName: string, contactPhone: string): Promise<MerchantApplication> {
-    return request<MerchantApplication>(this.baseUrl, '/api/merchants/applications', {
+  async applyAsMerchant(shopName: string, contactPhone: string): Promise<number> {
+    return request<number>(this.baseUrl, '/api/merchants/applications', {
       method: 'POST',
       body: JSON.stringify({ shopName, contactPhone }),
     })
-  }
-
-  async approveApplication(applicationId: string, expectedVersion: number): Promise<ApprovedMerchant> {
-    return request<ApprovedMerchant>(
-      this.baseUrl,
-      `/api/merchants/applications/${encodeURIComponent(applicationId)}/approve`,
-      { method: 'POST', body: JSON.stringify({ expectedVersion }) },
-    )
   }
 
   async createProductDraft(shopId: string, name: string, priceCents: number): Promise<Product> {
@@ -100,10 +95,22 @@ export class OperationsApi {
     })
   }
 
-  async publishProduct(productId: string, expectedVersion: number): Promise<Product> {
+  /**
+   * Approves or rejects a product under review.
+   *
+   * <p>The decision is explicit rather than a boolean: a rejection is a
+   * different command from an approval, and a `publish` that always sent
+   * APPROVE made a rejection impossible to express. Only a platform operator
+   * may call this; the server reads the role from the verified principal.
+   */
+  async reviewProduct(
+    productId: string,
+    decision: ReviewDecision,
+    expectedVersion: number,
+  ): Promise<Product> {
     return request<Product>(this.baseUrl, `/api/products/${encodeURIComponent(productId)}/review`, {
       method: 'POST',
-      body: JSON.stringify({ decision: 'APPROVE', expectedVersion }),
+      body: JSON.stringify({ decision, expectedVersion }),
     })
   }
 }

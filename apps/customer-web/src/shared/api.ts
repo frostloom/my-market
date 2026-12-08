@@ -28,6 +28,18 @@ export interface Cart {
   payableCents: number
 }
 
+/** One line of an order, carrying the price it was sold at. */
+export interface OrderLine {
+  lineId: string
+  skuId: number
+  productId: number
+  shopId: number
+  quantity: number
+  unitPriceCents: number
+  /** This line's share of the payable amount, after any discount was spread. */
+  allocatedCents: number
+}
+
 export interface Order {
   orderId: string
   merchantOrderIds: string[]
@@ -35,6 +47,10 @@ export interface Order {
   /** The quote a payment binds to; the server refuses an attempt naming another. */
   quoteVersion?: number
   status: 'PENDING_PAYMENT' | 'PAID' | 'FULFILLED' | 'CANCELLED'
+  /** When the order was written; absent on an older response shape. */
+  createdAt?: string
+  /** The immutable lines. Present on GET, absent from the checkout response. */
+  lines?: OrderLine[]
 }
 
 export interface Product {
@@ -42,6 +58,43 @@ export interface Product {
   shopId: string
   name: string
   priceCents: number
+}
+
+/**
+ * One line of a priced checkout.
+ *
+ * <p>{@code allocatedCents} is this line's share of the payable amount after
+ * the discount is spread — not its own price times quantity. The page shows
+ * the server's allocation so the lines add up to the total it displays.
+ */
+export interface PreviewLine {
+  lineId: string
+  skuId: number
+  productId: number
+  shopId: number
+  quantity: number
+  unitPriceCents: number
+  allocatedCents: number
+}
+
+/** A priced checkout, before the buyer confirms it. */
+export interface CheckoutPreview {
+  previewId: number
+  /** What a confirm binds to; the server refuses a confirm naming another. */
+  hash: string
+  payableCents: number
+  discountCents: number
+  couponIds: number[]
+  lines: PreviewLine[]
+  /** When the quote stops being honourable. */
+  expiresAt: string
+}
+
+/** An after-sale request the buyer filed. */
+export interface AfterSaleRequest {
+  requestId: number
+  lineId: number
+  status: string
 }
 
 /** Formats fen as yuan with two decimals; never floating point arithmetic. */
@@ -125,5 +178,73 @@ export class ApiClient {
 
   async listProducts(): Promise<Product[]> {
     return request<Product[]>(this.baseUrl, '/api/catalog/products')
+  }
+
+  /**
+   * The buyer's orders, newest first.
+   *
+   * <p>The server scopes them to the verified subject; there is no buyer id in
+   * the path, so a caller cannot ask for someone else's history.
+   */
+  async listOrders(): Promise<Order[]> {
+    return request<Order[]>(this.baseUrl, '/api/orders')
+  }
+
+  /**
+   * Sets a line's quantity; zero removes it.
+   *
+   * <p>The line's identity is its SKU — one SKU is one line — so the path
+   * carries the SKU, not a separate line id.
+   */
+  async setCartQuantity(skuId: string, quantity: number): Promise<Cart> {
+    return request<Cart>(this.baseUrl, `/api/cart/lines/${encodeURIComponent(skuId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ quantity }),
+    })
+  }
+
+  /** Removes a line. Removing one that is already gone is a no-op on the server. */
+  async removeCartLine(skuId: string): Promise<Cart> {
+    return request<Cart>(this.baseUrl, `/api/cart/lines/${encodeURIComponent(skuId)}`, {
+      method: 'DELETE',
+    })
+  }
+
+  /**
+   * Prices a checkout without writing it.
+   *
+   * <p>The response's hash is what a later confirm binds to; the page shows the
+   * payable total and the discount from this answer and never recomputes them.
+   * Coupon ids travel here because this is where the server settles them — the
+   * discount is the server's number.
+   */
+  async previewCheckout(cartVersion: number | null, couponIds: number[]): Promise<CheckoutPreview> {
+    const body: Record<string, unknown> = { couponIds }
+    if (cartVersion !== null) {
+      body.cartVersion = cartVersion
+    }
+    return request<CheckoutPreview>(this.baseUrl, '/api/checkout/preview', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  }
+
+  /**
+   * Requests an after-sale against one of the buyer's paid lines.
+   *
+   * <p>The operation id is the server's command key: a retried request returns
+   * the original rather than claiming the units twice.
+   */
+  async requestAfterSale(
+    lineId: string,
+    quantity: number,
+    reason: string,
+    operationId: string,
+  ): Promise<AfterSaleRequest> {
+    return request<AfterSaleRequest>(
+      this.baseUrl,
+      `/api/orders/lines/${encodeURIComponent(lineId)}/after-sales`,
+      { method: 'POST', body: JSON.stringify({ quantity, reason, operationId }) },
+    )
   }
 }

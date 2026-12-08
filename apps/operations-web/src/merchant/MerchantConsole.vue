@@ -1,29 +1,39 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { MerchantApplication, OperationsApi, Product } from '../shared/api'
+import type { OperationsApi, Product, ReviewDecision } from '../shared/api'
 import { ApiError } from '../shared/api'
 
 /**
  * Onboarding → product, in one thin console.
  *
  * <p>The applicant is the verified token's subject, so the form carries only
- * the shop's own facts. Approval returns the shop id the product draft needs;
- * until then there is no shop and no draft button. Each command sends the
- * version the screen read, so a stale screen loses on the server.
+ * the shop's own facts. Every command sends the version the screen read, so a
+ * stale screen loses on the server instead of overwriting.
+ *
+ * <p>Approval is deliberately absent: the edge service exposes only
+ * `POST /api/merchants/applications`, and the approval handler its service
+ * layer already implements has no HTTP route yet. A button for it would be a
+ * button that can only ever 404, so the console shows the application's id and
+ * waits for the operator's action elsewhere.
  */
 const props = defineProps<{ api: OperationsApi }>()
 
 const shopName = ref('')
 const contactPhone = ref('')
-const application = ref<MerchantApplication | null>(null)
+const applicationId = ref<number | null>(null)
 const shopId = ref('')
 const productName = ref('')
 const priceYuan = ref('')
 const product = ref<Product | null>(null)
 const error = ref('')
+const notice = ref('')
 const busy = ref(false)
 
-const canDraft = computed(() => application.value?.status === 'APPROVED' && !!shopId.value)
+/**
+ * A draft needs a shop. The shop is minted by the approval, and this app has no
+ * approval route yet, so the merchant enters the shop id it was issued.
+ */
+const canDraft = computed(() => shopId.value.trim() !== '')
 
 function message(failure: unknown, fallback: string): string {
   return failure instanceof ApiError ? failure.message : fallback
@@ -31,9 +41,11 @@ function message(failure: unknown, fallback: string): string {
 
 async function apply() {
   error.value = ''
+  notice.value = ''
   busy.value = true
   try {
-    application.value = await props.api.applyAsMerchant(shopName.value, contactPhone.value)
+    applicationId.value = await props.api.applyAsMerchant(shopName.value, contactPhone.value)
+    notice.value = `申请已提交（编号 ${applicationId.value}），等待平台审核`
   } catch (failure) {
     error.value = message(failure, '申请提交失败')
   } finally {
@@ -41,38 +53,14 @@ async function apply() {
   }
 }
 
-async function approve() {
-  if (!application.value) {
-    return
-  }
-  error.value = ''
-  busy.value = true
-  try {
-    const approved = await props.api.approveApplication(
-      application.value.applicationId,
-      application.value.version,
-    )
-    shopId.value = approved.shopId
-    // The application's own version moved with the approval; re-read the
-    // status from the server's answer rather than assuming it.
-    application.value = { ...application.value, status: 'APPROVED', version: application.value.version + 1 }
-  } catch (failure) {
-    error.value = message(failure, '审核失败')
-  } finally {
-    busy.value = false
-  }
-}
-
 async function createProduct() {
-  if (!canDraft.value) {
-    return
-  }
   error.value = ''
+  notice.value = ''
   busy.value = true
   try {
     // The price is entered in yuan and crosses the wire as integer fen.
     const priceCents = Math.round(Number(priceYuan.value) * 100)
-    product.value = await props.api.createProductDraft(shopId.value, productName.value, priceCents)
+    product.value = await props.api.createProductDraft(shopId.value.trim(), productName.value, priceCents)
   } catch (failure) {
     error.value = message(failure, '商品草稿创建失败')
   } finally {
@@ -85,6 +73,7 @@ async function submitProduct() {
     return
   }
   error.value = ''
+  notice.value = ''
   busy.value = true
   try {
     product.value = await props.api.submitProduct(product.value.productId, product.value.version)
@@ -95,16 +84,17 @@ async function submitProduct() {
   }
 }
 
-async function publishProduct() {
+async function review(decision: ReviewDecision) {
   if (!product.value) {
     return
   }
   error.value = ''
+  notice.value = ''
   busy.value = true
   try {
-    product.value = await props.api.publishProduct(product.value.productId, product.value.version)
+    product.value = await props.api.reviewProduct(product.value.productId, decision, product.value.version)
   } catch (failure) {
-    error.value = message(failure, '审核失败')
+    error.value = message(failure, decision === 'APPROVE' ? '审核通过失败' : '驳回失败')
   } finally {
     busy.value = false
   }
@@ -116,6 +106,7 @@ async function publishProduct() {
     <h1>商家控制台</h1>
 
     <p v-if="error" data-test="error" role="alert">{{ error }}</p>
+    <p v-if="notice" data-test="notice">{{ notice }}</p>
 
     <section>
       <h2>开店申请</h2>
@@ -128,19 +119,15 @@ async function publishProduct() {
         <input v-model="contactPhone" data-test="contact-phone" type="tel" />
       </label>
       <button type="button" data-test="apply" :disabled="busy" @click="apply">提交申请</button>
+    </section>
 
-      <p v-if="application" data-test="application">
-        {{ application.applicationId }} — {{ application.status }}
-      </p>
-      <button
-        v-if="application && application.status === 'PENDING'"
-        type="button"
-        data-test="approve"
-        :disabled="busy"
-        @click="approve"
-      >
-        通过审核
-      </button>
+    <section>
+      <h2>店铺</h2>
+      <label>
+        店铺编号
+        <input v-model="shopId" data-test="shop-id" type="text" />
+      </label>
+      <p v-if="!canDraft" data-test="shop-required">审核通过后填入店铺编号即可上架商品</p>
     </section>
 
     <section v-if="canDraft">
@@ -158,7 +145,7 @@ async function publishProduct() {
       </button>
 
       <div v-if="product" data-test="product">
-        <p>{{ product.productId }} — {{ product.name }} — {{ product.status }}</p>
+        <p data-test="product-status">{{ product.productId }} — {{ product.name }} — {{ product.status }}</p>
         <button
           v-if="product.status === 'DRAFT'"
           type="button"
@@ -168,15 +155,14 @@ async function publishProduct() {
         >
           提交审核
         </button>
-        <button
-          v-if="product.status === 'PENDING_REVIEW'"
-          type="button"
-          data-test="publish-product"
-          :disabled="busy"
-          @click="publishProduct"
-        >
-          审核通过
-        </button>
+        <template v-if="product.status === 'PENDING_REVIEW'">
+          <button type="button" data-test="approve-product" :disabled="busy" @click="review('APPROVE')">
+            审核通过
+          </button>
+          <button type="button" data-test="reject-product" :disabled="busy" @click="review('REJECT')">
+            驳回
+          </button>
+        </template>
       </div>
     </section>
   </main>

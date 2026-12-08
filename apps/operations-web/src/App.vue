@@ -1,0 +1,75 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { OperationsApi } from './shared/api'
+import MerchantConsole from './merchant/MerchantConsole.vue'
+import AnalyticsPage from './analytics/AnalyticsPage.vue'
+
+/**
+ * The operations app's routes.
+ *
+ * <p>Two screens and a hash, for the same reason the customer app has no
+ * router: the browser already routes, and a dependency that exists to switch
+ * between two components is a dependency the bundle carries forever.
+ */
+const props = defineProps<{ api?: OperationsApi }>()
+
+const api = props.api ?? new OperationsApi(import.meta.env.VITE_API_BASE_URL ?? '')
+
+type Route = 'merchant' | 'analytics'
+
+const ROUTES: { id: Route; label: string }[] = [
+  { id: 'merchant', label: '商家与商品' },
+  { id: 'analytics', label: '经营分析' },
+]
+
+function routeFromHash(): Route {
+  const raw = window.location.hash.replace(/^#\/?/, '')
+  return (ROUTES.find((r) => r.id === raw)?.id ?? 'merchant') as Route
+}
+
+const route = ref<Route>(routeFromHash())
+
+window.addEventListener('hashchange', () => {
+  route.value = routeFromHash()
+})
+
+function go(next: Route) {
+  window.location.hash = `#/${next}`
+  route.value = next
+}
+
+const current = computed(() => route.value)
+</script>
+
+<template>
+  <nav class="tabs">
+    <button
+      v-for="item in ROUTES"
+      :key="item.id"
+      type="button"
+      :data-test="`nav-${item.id}`"
+      :aria-current="current === item.id ? 'page' : undefined"
+      @click="go(item.id)"
+    >
+      {{ item.label }}
+    </button>
+  </nav>
+
+  <MerchantConsole v-if="current === 'merchant'" :api="api" />
+  <AnalyticsPage v-else :api="api" />
+</template>
+
+<style scoped>
+.tabs {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: center;
+  padding: 1rem;
+  border-bottom: 1px solid #eee;
+}
+
+.tabs button[aria-current='page'] {
+  font-weight: 600;
+  text-decoration: underline;
+}
+</style>
