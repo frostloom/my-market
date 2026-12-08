@@ -16,5 +16,9 @@ dependencies {
     implementation(libs.spring.boot.starter.actuator)
 
     testImplementation(libs.junit.jupiter)
+    // ApplicationContextRunner: the starter's own job is wiring, and the only
+    // way to prove it picks up the host service's datasource is to build a
+    // context with one in it.
+    testImplementation(libs.spring.boot.starter.test)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
