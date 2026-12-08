@@ -829,8 +829,12 @@ services:
       - "127.0.0.1:29000:9000" # native
     volumes:
       - clickhouse-data:/var/lib/clickhouse
-      - ../../analytics/clickhouse/migrations:/docker-entrypoint-initdb.d/10-migrations:ro
-      - ../../analytics/clickhouse/models:/docker-entrypoint-initdb.d/20-models:ro
+      # ClickHouse 的 entrypoint 只执行 initdb 目录下的**文件**，子目录整条
+      # "ignoring" 跳过——挂目录表就永远不存在，而容器仍然 healthy。所以逐个
+      # 挂文件，顺序由文件名前缀决定。
+      - ../../analytics/clickhouse/migrations/0001_raw_facts.sql:/docker-entrypoint-initdb.d/10-raw-facts.sql:ro
+      - ../../analytics/clickhouse/migrations/0002_projections.sql:/docker-entrypoint-initdb.d/20-projections.sql:ro
+      - ../../analytics/clickhouse/models/query_api.sql:/docker-entrypoint-initdb.d/30-query-api.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O- 'http://127.0.0.1:8123/ping' >/dev/null 2>&1 || exit 1"]
       interval: 10s
@@ -876,13 +880,15 @@ services:
     command:
       - |
         set -e
+        # $$ 才是给 shell 的 $：单个 $ 会被 compose 在交给 shell 之前替换成空串，
+        # 循环就一次都不执行、connector 一个都不注册，而命令仍以 0 退出。
         for f in /connectors/clickhouse-sink.json /connectors/clickhouse-behavior-sink.json; do
-          name=$(sed -n 's/.*"name": "\([^"]*\)".*/\1/p' "$f" | head -1)
-          body=$(CLICKHOUSE_HOST=clickhouse CLICKHOUSE_PORT=8123 CLICKHOUSE_USER=analytics CLICKHOUSE_PASSWORD="${CLICKHOUSE_PASSWORD:-analytics-local}" envsubst < "$f")
-          if curl -sf "http://connect:8083/connectors/$name" >/dev/null; then
-            curl -sf -X PUT -H 'Content-Type: application/json' --data-binary "$body" "http://connect:8083/connectors/$name/config"
+          name=$$(sed -n 's/.*"name": "\([^"]*\)".*/\1/p' "$$f" | head -1)
+          body=$$(CLICKHOUSE_HOST=clickhouse CLICKHOUSE_PORT=8123 CLICKHOUSE_USER=analytics CLICKHOUSE_PASSWORD="${CLICKHOUSE_PASSWORD:-analytics-local}" envsubst < "$$f")
+          if curl -sf "http://connect:8083/connectors/$$name" >/dev/null; then
+            curl -sf -X PUT -H 'Content-Type: application/json' --data-binary "$$body" "http://connect:8083/connectors/$$name/config"
           else
-            curl -sf -X POST -H 'Content-Type: application/json' --data-binary "$body" "http://connect:8083/connectors"
+            curl -sf -X POST -H 'Content-Type: application/json' --data-binary "$$body" "http://connect:8083/connectors"
           fi
         done
     volumes:

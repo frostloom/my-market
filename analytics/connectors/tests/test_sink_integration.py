@@ -59,14 +59,21 @@ def connect(method, path, body=None):
         return exc.code, exc.read().decode()
 
 
+# 测试与 compose 栈之间的桥：Kafka 的 CLI 不在宿主上，所以用一个同网络的
+# 一次性容器执行。网络名必须可覆盖——写死某个项目名会让测试只能对着那一套
+# 栈跑，换一套（例如开发栈 my-market_default）就永远发布不出去。
+KAFKA_NETWORK = os.environ.get("KAFKA_NETWORK", "my-market_default")
+KAFKA_BROKER_IN_NETWORK = os.environ.get("KAFKA_BROKER_IN_NETWORK", "kafka:9092")
+
+
 def kafka_topics_create(topic, partitions=1):
     # The broker has auto-create disabled; the test creates its own topic with
     # the same helper the deployment uses (dockerised kafka CLI).
     import subprocess
     subprocess.run(
-        ["docker", "run", "--rm", "--network", "my-market-r4-verify_default",
+        ["docker", "run", "--rm", "--network", KAFKA_NETWORK,
          "apache/kafka:3.7.0", "sh", "-c",
-         "/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create "
+         "/opt/kafka/bin/kafka-topics.sh --bootstrap-server " + KAFKA_BROKER_IN_NETWORK + " --create "
          f"--if-not-exists --topic {topic} --partitions {partitions} --replication-factor 1"],
         check=True, capture_output=True)
 
@@ -75,9 +82,9 @@ def produce(topic, records):
     import subprocess
     payload = "".join(json.dumps(r) + "\n" for r in records)
     subprocess.run(
-        ["docker", "run", "--rm", "-i", "--network", "my-market-r4-verify_default",
+        ["docker", "run", "--rm", "-i", "--network", KAFKA_NETWORK,
          "apache/kafka:3.7.0", "sh", "-c",
-         f"/opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic {topic}"],
+         f"/opt/kafka/bin/kafka-console-producer.sh --bootstrap-server {KAFKA_BROKER_IN_NETWORK} --topic {topic}"],
         input=payload.encode(), check=True, capture_output=True)
 
 
@@ -141,11 +148,14 @@ def unregister(connector):
 
 
 def sink_config(topic, table):
+    # 默认值是 compose 里的服务名。Connect 在它自己的容器里解析这个名字，
+    # 而 127.0.0.1 在那边是 Connect 自己——写回环地址会让任务永远
+    # "Connection to ClickHouse is not active"。
     return {
         "connector.class": "com.clickhouse.kafka.connect.ClickHouseSinkConnector",
         "tasks.max": "1",
         "topics": topic,
-        "hostname": os.environ.get("CLICKHOUSE_HOST", "ch-probe"),
+        "hostname": os.environ.get("CLICKHOUSE_HOST", "clickhouse"),
         "port": os.environ.get("CLICKHOUSE_PORT", "8123"),
         "database": "analytics",
         "username": CLICKHOUSE_USER,
