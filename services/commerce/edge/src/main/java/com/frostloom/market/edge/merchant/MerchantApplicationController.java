@@ -1,11 +1,17 @@
 package com.frostloom.market.edge.merchant;
 
+import com.frostloom.market.merchant.Actor;
+import com.frostloom.market.merchant.ApprovedMerchant;
+import com.frostloom.market.merchant.MerchantApplication;
 import com.frostloom.market.merchant.MerchantApplicationService;
 import com.frostloom.market.merchant.MerchantApplyCommand;
 import com.frostloom.market.security.PrincipalContext;
+import java.util.List;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -15,6 +21,11 @@ import org.springframework.web.bind.annotation.RestController;
  * Onboarding endpoints. The applicant is the verified principal, never a body
  * field: the request type accepts {@code subjectId} only so a client that sends
  * one is not rejected for an unknown property, and it is ignored.
+ *
+ * <p>Approval and the queue are the platform's: whether the caller is an
+ * operator is read from the verified principal's realm roles, and the service
+ * refuses anyone else. The version the reviewer saw travels with the approval,
+ * so a stale screen loses instead of minting a second merchant.
  *
  * <p>Conditional on the service bean, which is itself conditional on a
  * datasource: without a database there is nothing to apply against, and the
@@ -39,6 +50,10 @@ public class MerchantApplicationController {
     public record ApplyRequest(String shopName, String contactPhone, String subjectId) {
     }
 
+    /** The version the reviewer saw, and nothing else: the actor is the token. */
+    public record ApproveRequest(long expectedVersion, String subjectId) {
+    }
+
     @PostMapping
     public ResponseEntity<Long> apply(PrincipalContext principal, @RequestBody ApplyRequest request) {
         // The subject comes from the verified principal. request.subjectId() is
@@ -48,5 +63,59 @@ public class MerchantApplicationController {
         long id = service.apply(principal.subjectId(),
                 new MerchantApplyCommand(request.shopName(), request.contactPhone()));
         return ResponseEntity.status(HttpStatus.CREATED).body(id);
+    }
+
+    /**
+     * The queue of applications waiting for a decision.
+     *
+     * <p>Without this an operator could only approve an id they were told out of
+     * band, which is not a review queue. Operators only; the service refuses
+     * anyone else.
+     */
+    @GetMapping
+    public ResponseEntity<List<ApplicationView>> pending(PrincipalContext principal) {
+        return ResponseEntity.ok(service.pending(actor(principal)).stream()
+                .map(ApplicationView::of).toList());
+    }
+
+    /**
+     * Approves a pending application and mints its merchant and shop.
+     *
+     * <p>{@code expectedVersion} is the version the reviewer read. A stale one
+     * is refused, so two reviewers on one screen cannot both mint a merchant.
+     */
+    @PostMapping("/{applicationId}/approve")
+    public ResponseEntity<ApprovedMerchantView> approve(PrincipalContext principal,
+            @PathVariable long applicationId, @RequestBody ApproveRequest request) {
+        ApprovedMerchant approved = service.approve(applicationId, actor(principal),
+                request.expectedVersion());
+        return ResponseEntity.ok(new ApprovedMerchantView(applicationId, approved.merchantId(),
+                approved.shopId()));
+    }
+
+    /**
+     * The acting identity, derived from the verified token.
+     *
+     * <p>{@code platformOperator} comes from the realm roles and nowhere else.
+     * The service takes this decision as an {@link Actor}; it never re-derives
+     * it and never reads a body field to make it.
+     */
+    private static Actor actor(PrincipalContext principal) {
+        return new Actor(principal.subjectId(), principal.roleSet().contains("platform-operator")
+                || principal.roleSet().contains("admin"));
+    }
+
+    /** An application as the operator's queue shows it. */
+    public record ApplicationView(long applicationId, String shopName, String contactPhone,
+            String status, long version) {
+
+        static ApplicationView of(MerchantApplication application) {
+            return new ApplicationView(application.id(), application.shopName(),
+                    application.contactPhone(), application.status().name(), application.version());
+        }
+    }
+
+    /** What the approval minted. The shop id is what the merchant drafts against. */
+    public record ApprovedMerchantView(long applicationId, long merchantId, long shopId) {
     }
 }

@@ -137,6 +137,27 @@ class MerchantApplicationServiceTest {
         }
 
         @Override
+        public List<MerchantApplication> findAllPending() {
+            return byId.values().stream()
+                    .filter(a -> a.status() == ApplicationStatus.PENDING)
+                    .sorted(java.util.Comparator.comparingLong(MerchantApplication::id))
+                    .toList();
+        }
+
+        @Override
+        public Optional<ApprovedMerchant> approve(long applicationId, long expectedVersion) {
+            MerchantApplication application = byId.get(applicationId);
+            if (application == null || application.version() != expectedVersion
+                    || application.status() != ApplicationStatus.PENDING) {
+                return Optional.empty();
+            }
+            byId.put(applicationId, new MerchantApplication(application.id(),
+                    application.subjectId(), application.shopName(), application.contactPhone(),
+                    ApplicationStatus.APPROVED, application.version() + 1));
+            return Optional.of(new ApprovedMerchant(applicationId, applicationId));
+        }
+
+        @Override
         public MerchantApplication save(MerchantApplication application) {
             MerchantApplication stored = application.id() == 0
                     ? new MerchantApplication(nextId++, application.subjectId(), application.shopName(),

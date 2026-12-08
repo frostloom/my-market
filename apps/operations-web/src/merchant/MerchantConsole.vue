@@ -1,26 +1,37 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import type { OperationsApi, Product, ReviewDecision } from '../shared/api'
+import { computed, onMounted, ref } from 'vue'
+import type { MerchantApplication, OperationsApi, Product, ReviewDecision } from '../shared/api'
 import { ApiError } from '../shared/api'
 
 /**
- * Onboarding → product, in one thin console.
+ * Onboarding → approval → product, in one thin console.
  *
- * <p>The applicant is the verified token's subject, so the form carries only
- * the shop's own facts. Every command sends the version the screen read, so a
- * stale screen loses on the server instead of overwriting.
+ * <p>Two roles on one screen, because the platform operator is the one person
+ * who runs both sides of this flow today. The applicant is the verified token's
+ * subject, so the form carries only the shop's own facts; the queue and the
+ * approval are the platform's, and the server refuses them to a token without
+ * the operator role — a refusal this screen shows rather than hides.
  *
- * <p>Approval is deliberately absent: the edge service exposes only
- * `POST /api/merchants/applications`, and the approval handler its service
- * layer already implements has no HTTP route yet. A button for it would be a
- * button that can only ever 404, so the console shows the application's id and
- * waits for the operator's action elsewhere.
+ * <p>Every command sends the version the screen read, so a stale screen loses
+ * on the server instead of overwriting. An approval answers the shop id it
+ * minted, which is filled in below: the merchant then drafts against a shop
+ * that exists, instead of typing an id nothing recognises.
  */
 const props = defineProps<{ api: OperationsApi }>()
 
 const shopName = ref('')
 const contactPhone = ref('')
 const applicationId = ref<number | null>(null)
+const queue = ref<MerchantApplication[]>([])
+/**
+ * Whether the queue has answered at least once.
+ *
+ * <p>An empty list before the read returns is not the same fact as "nothing is
+ * waiting": a page that showed the empty state on first render would tell an
+ * operator the queue is clear while the request is still in flight — or while
+ * it is hanging.
+ */
+const queueLoaded = ref(false)
 const shopId = ref('')
 const productName = ref('')
 const priceYuan = ref('')
@@ -29,10 +40,6 @@ const error = ref('')
 const notice = ref('')
 const busy = ref(false)
 
-/**
- * A draft needs a shop. The shop is minted by the approval, and this app has no
- * approval route yet, so the merchant enters the shop id it was issued.
- */
 const canDraft = computed(() => shopId.value.trim() !== '')
 
 function message(failure: unknown, fallback: string): string {
@@ -46,8 +53,47 @@ async function apply() {
   try {
     applicationId.value = await props.api.applyAsMerchant(shopName.value, contactPhone.value)
     notice.value = `申请已提交（编号 ${applicationId.value}），等待平台审核`
+    await loadQueue()
   } catch (failure) {
     error.value = message(failure, '申请提交失败')
+  } finally {
+    busy.value = false
+  }
+}
+
+/**
+ * The operator's queue.
+ *
+ * <p>A 403 is shown, not treated as "no applications": the two mean different
+ * things, and an empty list would tell an operator without the role that
+ * nothing is waiting.
+ */
+async function loadQueue() {
+  error.value = ''
+  try {
+    queue.value = await props.api.listApplications()
+  } catch (failure) {
+    queue.value = []
+    error.value = message(failure, '审核队列加载失败')
+  } finally {
+    queueLoaded.value = true
+  }
+}
+
+async function approve(application: MerchantApplication) {
+  error.value = ''
+  notice.value = ''
+  busy.value = true
+  try {
+    const approved = await props.api.approveApplication(
+      application.applicationId,
+      application.version,
+    )
+    shopId.value = String(approved.shopId)
+    notice.value = `已通过「${application.shopName}」，店铺编号 ${approved.shopId}`
+    await loadQueue()
+  } catch (failure) {
+    error.value = message(failure, '审核通过失败')
   } finally {
     busy.value = false
   }
@@ -99,6 +145,8 @@ async function review(decision: ReviewDecision) {
     busy.value = false
   }
 }
+
+onMounted(loadQueue)
 </script>
 
 <template>
@@ -122,12 +170,31 @@ async function review(decision: ReviewDecision) {
     </section>
 
     <section>
+      <h2>待审核</h2>
+      <p v-if="queueLoaded && queue.length === 0" data-test="no-applications">暂无待审核申请</p>
+      <ul>
+        <li v-for="application in queue" :key="application.applicationId" data-test="application">
+          <span data-test="application-shop">{{ application.shopName }}</span>
+          <span data-test="application-phone">{{ application.contactPhone }}</span>
+          <button
+            type="button"
+            :data-test="`approve-${application.applicationId}`"
+            :disabled="busy"
+            @click="approve(application)"
+          >
+            通过
+          </button>
+        </li>
+      </ul>
+    </section>
+
+    <section>
       <h2>店铺</h2>
       <label>
         店铺编号
         <input v-model="shopId" data-test="shop-id" type="text" />
       </label>
-      <p v-if="!canDraft" data-test="shop-required">审核通过后填入店铺编号即可上架商品</p>
+      <p v-if="!canDraft" data-test="shop-required">审核通过后店铺编号会自动填入</p>
     </section>
 
     <section v-if="canDraft">
@@ -179,6 +246,19 @@ async function review(decision: ReviewDecision) {
 label {
   display: block;
   margin: 0.5rem 0;
+}
+
+ul {
+  list-style: none;
+  padding: 0;
+}
+
+li {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid #eee;
 }
 
 button {

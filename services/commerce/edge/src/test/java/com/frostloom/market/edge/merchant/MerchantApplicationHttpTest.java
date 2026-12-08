@@ -99,6 +99,17 @@ class MerchantApplicationHttpTest {
                 }
 
                 @Override
+                public java.util.List<MerchantApplication> findAllPending() {
+                    return java.util.List.of();
+                }
+
+                @Override
+                public Optional<com.frostloom.market.merchant.ApprovedMerchant> approve(
+                        long applicationId, long expectedVersion) {
+                    return Optional.empty();
+                }
+
+                @Override
                 public int countApplicationsFor(String subjectId) {
                     return 0;
                 }

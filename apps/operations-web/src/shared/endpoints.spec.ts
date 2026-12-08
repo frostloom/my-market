@@ -5,11 +5,10 @@ import { OperationsApi } from './api'
  * The operations client calls endpoints the edge service actually exposes.
  *
  * <p>Every path here was read from `ProductController` and
- * `MerchantApplicationController`. Two calls in this client used to have no
- * server behind them — `approveApplication` posted to
- * `/api/merchants/applications/{id}/approve` and there is no such handler — so
- * the console offered an approval button that could only ever 404. Those
- * methods are gone; what remains is what the edge serves.
+ * `MerchantApplicationController`. The approval routes were added with the
+ * operator queue: `GET /api/merchants/applications` lists what is waiting and
+ * `POST .../{id}/approve` mints the merchant and shop at the version the queue
+ * showed.
  *
  * <p>Each test names the change that would break it.
  */
@@ -74,8 +73,18 @@ describe('the operations client matches the edge service', () => {
     })
   })
 
-  it('has no approveApplication: the edge exposes no such endpoint', () => {
-    const api = new OperationsApi('http://edge.test')
-    expect('approveApplication' in api).toBe(false)
+  it('lists the approval queue with GET /api/merchants/applications', async () => {
+    const calls = stubFetch([{ applicationId: 1, shopName: '小店', status: 'PENDING', version: 1 }])
+    await new OperationsApi('http://edge.test').listApplications()
+    expect(calls[0].url).toBe('http://edge.test/api/merchants/applications')
+    expect(calls[0].init?.method ?? 'GET').toBe('GET')
+  })
+
+  it('approves at the version the queue showed', async () => {
+    const calls = stubFetch({ applicationId: 1, merchantId: 2, shopId: 3 })
+    await new OperationsApi('http://edge.test').approveApplication('1', 4)
+    expect(calls[0].url).toBe('http://edge.test/api/merchants/applications/1/approve')
+    expect(calls[0].init?.method).toBe('POST')
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ expectedVersion: 4 })
   })
 })

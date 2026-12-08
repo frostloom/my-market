@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import MerchantConsole from './MerchantConsole.vue'
-import { ApiError, OperationsApi, type Product, type ReviewDecision } from '../shared/api'
+import {
+  ApiError,
+  OperationsApi,
+  type ApprovedMerchant,
+  type MerchantApplication,
+  type Product,
+  type ReviewDecision,
+} from '../shared/api'
 
 /**
  * The merchant console drives only the endpoints the edge service has.
@@ -16,6 +23,25 @@ class FakeOps extends OperationsApi {
   reviews: { productId: string; decision: ReviewDecision; expectedVersion: number }[] = []
   calls: { path: string; body: unknown }[] = []
   failReview: ApiError | null = null
+  queue: MerchantApplication[] = []
+  failQueue: ApiError | null = null
+  approvals: { applicationId: string; expectedVersion: number }[] = []
+
+  override async listApplications(): Promise<MerchantApplication[]> {
+    if (this.failQueue) {
+      throw this.failQueue
+    }
+    return this.queue
+  }
+
+  override async approveApplication(
+    applicationId: string,
+    expectedVersion: number,
+  ): Promise<ApprovedMerchant> {
+    this.approvals.push({ applicationId, expectedVersion })
+    this.queue = this.queue.filter((a) => a.applicationId !== applicationId)
+    return { applicationId, merchantId: '5', shopId: '7' }
+  }
 
   override async applyAsMerchant(shopName: string, contactPhone: string): Promise<number> {
     this.calls.push({ path: '/api/merchants/applications', body: { shopName, contactPhone } })
@@ -84,13 +110,54 @@ describe('merchant console', () => {
     expect(wrapper.find('[data-test="notice"]').text()).toContain('9')
   })
 
-  it('offers no approval button, because the edge has no approval route', async () => {
-    const { wrapper } = await mounted()
-    await wrapper.find('[data-test="shop-name"]').setValue('小店')
-    await wrapper.find('[data-test="apply"]').trigger('click')
+  it('lists the waiting applications and approves at the version it showed', async () => {
+    const api = new FakeOps()
+    api.queue = [
+      { applicationId: '3', shopName: '小店', contactPhone: '13800000000', status: 'PENDING', version: 4 },
+    ]
+    const { wrapper } = await mounted(api)
+    expect(wrapper.find('[data-test="application-shop"]').text()).toBe('小店')
+
+    await wrapper.find('[data-test="approve-3"]').trigger('click')
     await flushPromises()
-    // A button here could only ever 404; the console must not offer it.
-    expect(wrapper.find('[data-test="approve"]').exists()).toBe(false)
+
+    expect(api.approvals).toEqual([{ applicationId: '3', expectedVersion: 4 }])
+    expect(wrapper.find('[data-test="application"]').exists()).toBe(false)
+  })
+
+  it('fills the minted shop id in, so the draft targets a shop that exists', async () => {
+    const api = new FakeOps()
+    api.queue = [
+      { applicationId: '3', shopName: '小店', contactPhone: '13800000000', status: 'PENDING', version: 1 },
+    ]
+    const { wrapper } = await mounted(api)
+    await wrapper.find('[data-test="approve-3"]').trigger('click')
+    await flushPromises()
+
+    expect((wrapper.find('[data-test="shop-id"]').element as HTMLInputElement).value).toBe('7')
+    expect(wrapper.find('[data-test="create-product"]').exists()).toBe(true)
+  })
+
+  it('does not claim the queue is empty before it has answered', async () => {
+    const api = new FakeOps()
+    let release: (value: MerchantApplication[]) => void = () => {}
+    api.listApplications = () => new Promise((resolve) => { release = resolve })
+
+    const wrapper = mount(MerchantConsole, { props: { api } })
+    // The read is still in flight: "nothing waiting" would be a claim the page
+    // has no evidence for.
+    expect(wrapper.find('[data-test="no-applications"]').exists()).toBe(false)
+
+    release([])
+    await flushPromises()
+    expect(wrapper.find('[data-test="no-applications"]').exists()).toBe(true)
+  })
+
+  it('shows a refused queue as an error, not as an empty queue', async () => {
+    const api = new FakeOps()
+    api.failQueue = new ApiError(403, '只有平台运营可以查看申请')
+    const { wrapper } = await mounted(api)
+    expect(wrapper.find('[data-test="error"]').text()).toBe('只有平台运营可以查看申请')
   })
 
   it('converts a yuan price to integer fen on the wire', async () => {

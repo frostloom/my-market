@@ -49,6 +49,11 @@ public final class MerchantApplicationService {
      * the reviewer saw. Two reviewers acting on the same stale screen must not
      * both mint a merchant, so the version check is what makes approval safe
      * under concurrency.
+     *
+     * <p>The mint itself is the repository's transaction: the status flip, the
+     * merchant, the shop and the owner's membership commit together or not at
+     * all. The service decides whether this caller may act; the store decides
+     * whether the row is still the one they saw.
      */
     public ApprovedMerchant approve(long applicationId, Actor actor, long expectedVersion) {
         if (!actor.platformOperator()) {
@@ -64,11 +69,19 @@ public final class MerchantApplicationService {
         if (application.status() != ApplicationStatus.PENDING) {
             throw new IllegalStateException("application " + applicationId + " is " + application.status());
         }
-        applications.save(new MerchantApplication(
-                application.id(), application.subjectId(), application.shopName(),
-                application.contactPhone(), ApplicationStatus.APPROVED, application.version() + 1));
-        // The merchant and shop ids are derived from the application in this
-        // minimal model; a real schema allocates them from their own sequences.
-        return new ApprovedMerchant(applicationId, applicationId);
+        // The read above is the friendly refusal; the conditional write below is
+        // the one that holds under concurrency, because another reviewer can
+        // move the row between the two.
+        return applications.approve(applicationId, expectedVersion)
+                .orElseThrow(() -> new OptimisticLockException(
+                        "application " + applicationId + " moved while it was being approved"));
+    }
+
+    /** The applications waiting for a decision, oldest first. Operators only. */
+    public java.util.List<MerchantApplication> pending(Actor actor) {
+        if (!actor.platformOperator()) {
+            throw new ForbiddenException(actor.subjectId() + " is not a platform operator");
+        }
+        return applications.findAllPending();
     }
 }

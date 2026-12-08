@@ -25,6 +25,7 @@ export interface MerchantApplication {
 }
 
 export interface ApprovedMerchant {
+  applicationId: string
   merchantId: string
   shopId: string
 }
@@ -79,6 +80,32 @@ export class OperationsApi {
       method: 'POST',
       body: JSON.stringify({ shopName, contactPhone }),
     })
+  }
+
+  /**
+   * The applications waiting for a decision.
+   *
+   * <p>Operators only: the server refuses anyone without the platform-operator
+   * role, so a 403 here is the queue saying this caller is not an operator.
+   * Each row carries the version the approval must send back.
+   */
+  async listApplications(): Promise<MerchantApplication[]> {
+    return request<MerchantApplication[]>(this.baseUrl, '/api/merchants/applications')
+  }
+
+  /**
+   * Approves an application and mints its merchant and shop.
+   *
+   * <p>{@code expectedVersion} is the version the queue showed. A stale one is
+   * refused rather than minting a second merchant, so the operator re-reads and
+   * retries instead of clicking through.
+   */
+  async approveApplication(applicationId: string, expectedVersion: number): Promise<ApprovedMerchant> {
+    return request<ApprovedMerchant>(
+      this.baseUrl,
+      `/api/merchants/applications/${encodeURIComponent(applicationId)}/approve`,
+      { method: 'POST', body: JSON.stringify({ expectedVersion }) },
+    )
   }
 
   async createProductDraft(shopId: string, name: string, priceCents: number): Promise<Product> {
