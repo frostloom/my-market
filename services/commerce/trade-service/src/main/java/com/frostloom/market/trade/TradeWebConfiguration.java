@@ -115,9 +115,65 @@ public class TradeWebConfiguration {
         if (ledgerUrl.isBlank() || password.isBlank()) {
             return CouponPort.none();
         }
-        return new LedgerCouponPort(new com.frostloom.market.marketing.CouponLedgerService(
+        return new LedgerCouponPort(couponLedgerService(ledgerUrl, username, password));
+    }
+
+    /**
+     * The deployment's clock, for the coupon endpoints.
+     *
+     * <p>The welfare read and the claim's expiry checks must agree on "now":
+     * a page that says a coupon is expired and a claim that accepts it would
+     * both be true against different instants. One bean makes them one
+     * judgement, and a test can replace it.
+     */
+    @Bean
+    public Clock clock() {
+        return Clock.systemUTC();
+    }
+
+    /**
+     * The ledger's authority, shared by checkout and the welfare endpoints.
+     *
+     * <p>One service over one store, so a claim and a checkout lock are the same
+     * rules against the same rows. Admission is {@code key -> true}: the Redis
+     * gate is not part of this deployment yet, and a claim that is refused
+     * because a gate that is not there said no would be a lie about the budget.
+     * The database's conditional decrement is the real limit, and it is the one
+     * that runs.
+     *
+     * <p>Conditional on the ledger connection like the read model: without one
+     * this bean would hold a datasource that cannot connect, and the first
+     * claim would report a connection failure as a coupon refusal.
+     */
+    @Bean
+    @org.springframework.context.annotation.Conditional(CouponLedgerConfigured.class)
+    public com.frostloom.market.marketing.CouponLedgerService couponLedgerService(
+            @Value("${commerce.coupons.ledger-url:}") String ledgerUrl,
+            @Value("${commerce.coupons.ledger-username:commerce}") String username,
+            @Value("${commerce.coupons.ledger-password:}") String password) {
+        return new com.frostloom.market.marketing.CouponLedgerService(
                 new com.frostloom.market.marketing.JdbcCouponStore(ledgerUrl, username, password),
-                key -> true));
+                key -> true);
+    }
+
+    /**
+     * The buyer's welfare read model.
+     *
+     * <p>Built over the same ledger connection the service writes with, so the
+     * page's "what may I claim" and the claim's own checks read one database.
+     *
+     * <p>The controller is conditional on the same class: a page whose read
+     * model is missing but whose claim still worked would show an empty
+     * welfare list to a buyer who can claim, and a claim endpoint with no list
+     * behind it cannot say what is offered.
+     */
+    @Bean
+    @org.springframework.context.annotation.Conditional(CouponLedgerConfigured.class)
+    public com.frostloom.market.marketing.CouponWelfare couponWelfare(
+            @Value("${commerce.coupons.ledger-url:}") String ledgerUrl,
+            @Value("${commerce.coupons.ledger-username:commerce}") String username,
+            @Value("${commerce.coupons.ledger-password:}") String password) {
+        return new com.frostloom.market.marketing.JdbcCouponWelfare(ledgerUrl, username, password);
     }
 
     @Bean

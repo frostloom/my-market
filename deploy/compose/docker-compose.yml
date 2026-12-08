@@ -735,6 +735,13 @@ services:
       # 报错（与 mall-bff 同一个 :? 写法），而不是让服务带着「拒绝一切回调」
       # 的状态起来——那样它 readiness 会 DOWN、订单永远停在待支付。
       PAY_CALLBACK_SECRET: ${PAY_CALLBACK_SECRET:?PAY_CALLBACK_SECRET is required - see deploy/compose/.env.example}
+      # 券台账是 Commerce Core 的权威，trade 账号在 coupon_* 上没有写权限。
+      # 这里给它一条到 commerce 账号的连接：领券、锁券、核销都经它写，
+      # 与 edge 写核心表是同一个账户。缺这条连接时 checkout 拒收任何券
+      # （不会静默按全价收款），/api/me/coupons 也整个不装配。
+      COMMERCE_COUPONS_LEDGER_URL: jdbc:mysql://mysql:3306/commerce?useSSL=false&allowPublicKeyRetrieval=true
+      COMMERCE_COUPONS_LEDGER_USERNAME: commerce
+      COMMERCE_COUPONS_LEDGER_PASSWORD: commerce
     ports:
       - "18092:8080"
     depends_on:
