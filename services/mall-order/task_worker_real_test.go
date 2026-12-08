@@ -2,10 +2,17 @@ package main
 
 import (
 	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,10 +23,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/frostloom/my-market/gen/go/commerce"
+	"github.com/frostloom/my-market/libs/go/authcontext"
 	"github.com/frostloom/my-market/pkg/controlplane"
 	"github.com/frostloom/my-market/pkg/mallmq"
 	billingv1 "github.com/frostloom/my-market/pkg/proto/billing/v1"
-	"github.com/frostloom/my-market/gen/go/commerce"
 	"github.com/frostloom/my-market/services/mall-order/internal/taskworker"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -204,6 +212,99 @@ func task4bLogTail(t *testing.T, p *task4bProcess, offset int64) string {
 	return string(b[offset:])
 }
 
+// task4bIdentity is the realm stand-in for the probe. The order service
+// verifies every business call, so a probe that called it without a token
+// would be testing a service that no longer exists. It mints the same
+// client-credentials token a real caller gets and publishes the key that
+// signed it, which is exactly what the realm does.
+type task4bIdentity struct {
+	key      *rsa.PrivateKey
+	kid      string
+	issuer   string
+	audience string
+}
+
+func b64url(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+
+// newTask4bIdentity starts a JWKS endpoint and a token endpoint on one loopback
+// listener, and returns the issuer URL the order service must be configured
+// with.
+func newTask4bIdentity(t *testing.T) (*task4bIdentity, string) {
+	t.Helper()
+	key, e := rsa.GenerateKey(rand.Reader, 2048)
+	if e != nil {
+		t.Fatalf("generate key: %v", e)
+	}
+	ln, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		t.Fatalf("listen: %v", e)
+	}
+	base := "http://" + ln.Addr().String()
+	id := &task4bIdentity{key: key, kid: "task4b-key", issuer: base + "/realms/my-market", audience: "my-market-api"}
+	pub := key.PublicKey
+	entry := map[string]any{
+		"kid": id.kid, "kty": "RSA", "use": "sig", "alg": "RS256",
+		"n": b64url(pub.N.Bytes()),
+		"e": b64url(big.NewInt(int64(pub.E)).Bytes()),
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/realms/my-market/protocol/openid-connect/certs", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]any{entry}})
+	})
+	mux.HandleFunc("/realms/my-market/protocol/openid-connect/token", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.PostForm.Get("grant_type") != "client_credentials" {
+			http.Error(w, "wrong grant", http.StatusBadRequest)
+			return
+		}
+		header := b64url([]byte(`{"alg":"RS256","typ":"JWT","kid":"` + id.kid + `"}`))
+		claims, _ := json.Marshal(map[string]any{
+			"iss": id.issuer, "sub": "task4b-service-account", "azp": "commerce-edge-service",
+			"aud": []string{id.audience}, "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
+			"preferred_username": "service-account-commerce-edge-service",
+		})
+		input := header + "." + b64url(claims)
+		digest := sha256.Sum256([]byte(input))
+		sig, e := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
+		if e != nil {
+			http.Error(w, "sign", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": input + "." + b64url(sig), "expires_in": 3600, "token_type": "Bearer"})
+	})
+	srv := &httptest.Server{Listener: ln, Config: &http.Server{Handler: mux}}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return id, id.issuer
+}
+
+// outgoing attaches the control-plane token and a verified service token, the
+// two credentials every real caller of the order service presents.
+func (id *task4bIdentity) outgoing(t *testing.T, token string) context.Context {
+	t.Helper()
+	ctx := metadata.AppendToOutgoingContext(context.Background(), controlplane.MetadataKey, token)
+	req, e := http.NewRequest(http.MethodPost, id.issuer+"/protocol/openid-connect/token", strings.NewReader("grant_type=client_credentials"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, e := http.DefaultClient.Do(req)
+	if e != nil {
+		t.Fatalf("token endpoint: %v", e)
+	}
+	defer resp.Body.Close()
+	var doc struct {
+		AccessToken string `json:"access_token"`
+	}
+	if e := json.NewDecoder(resp.Body).Decode(&doc); e != nil || doc.AccessToken == "" {
+		t.Fatalf("token endpoint returned no token: %v", e)
+	}
+	md := authcontext.AuthMetadata(doc.AccessToken)
+	return metadata.AppendToOutgoingContext(ctx, "authorization", md.Get("authorization")[0])
+}
+
 func task4bPort(t *testing.T) string {
 	t.Helper()
 	ln, e := net.Listen("tcp", "127.0.0.1:0")
@@ -279,7 +380,16 @@ func TestTask4bRealIndependentWorker(t *testing.T) {
 	go billingGS.Serve(billingLn)
 	defer billingGS.Stop()
 	grpcAddr, httpAddr, workerHTTP := task4bPort(t), task4bPort(t), task4bPort(t)
-	env := append(os.Environ(), "ORDER_TASK_TRANSPORT=rocketmq", "ORDER_GRPC_ADDR="+grpcAddr, "ORDER_HTTP_ADDR="+httpAddr, "BILLING_ADDR="+billingLn.Addr().String(), "ORDER_ADDR="+grpcAddr, "ORDER_WORKER_HTTP_ADDR="+workerHTTP)
+	// The order service authenticates every business call, and so does its
+	// worker on the way back. Both processes get the same stand-in realm and
+	// service credential the deployment gives them; without it the probe would
+	// prove only that an unauthenticated caller is refused.
+	identity, issuer := newTask4bIdentity(t)
+	env := append(os.Environ(),
+		"ORDER_TASK_TRANSPORT=rocketmq", "ORDER_GRPC_ADDR="+grpcAddr, "ORDER_HTTP_ADDR="+httpAddr,
+		"BILLING_ADDR="+billingLn.Addr().String(), "ORDER_ADDR="+grpcAddr, "ORDER_WORKER_HTTP_ADDR="+workerHTTP,
+		"MARKET_OIDC_ISSUER="+issuer, "MARKET_OIDC_AUDIENCE=my-market-api",
+		"MARKET_SERVICE_CLIENT_ID=commerce-edge-service", "MARKET_SERVICE_CLIENT_SECRET=task4b-secret")
 	api := task4bStart(t, runID, "api", filepath.Join(work, "runtime/order-api"), env, work)
 	clientHTTP := &http.Client{Timeout: 6 * time.Second}
 	healthy := func(addr string) bool {
@@ -297,7 +407,7 @@ func TestTask4bRealIndependentWorker(t *testing.T) {
 	}
 	defer conn.Close()
 	orders := mallv1.NewOrderServiceClient(conn)
-	ctx := metadata.AppendToOutgoingContext(context.Background(), controlplane.MetadataKey, token)
+	ctx := identity.outgoing(t, token)
 	create := func(idem string, goods uint64) *mallv1.OrderReply {
 		call, end := context.WithTimeout(ctx, 5*time.Second)
 		defer end()
