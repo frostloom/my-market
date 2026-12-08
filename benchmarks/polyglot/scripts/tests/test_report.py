@@ -40,7 +40,8 @@ RESOURCES = {
 def make_run(root, index, *, runtime="go", scenario="lua_admission",
              p99=10.0, throughput=1000.0, correctness=True,
              resources=None, profile=True, warmup_seconds=120,
-             duration_seconds=300, status="ok"):
+             duration_seconds=300, status="ok", measured_seconds=300.0,
+             warmup_performed=True):
     """Writes one run directory in the shape run-suite.py produces."""
     run_dir = os.path.join(root, f"run-{index}")
     os.makedirs(run_dir)
@@ -54,7 +55,10 @@ def make_run(root, index, *, runtime="go", scenario="lua_admission",
         "image_digest": "sha256:" + "a" * 64,
         "started_at": "2026-12-05T10:00:00Z",
         "warmup_seconds": warmup_seconds,
+        "warmup_performed": warmup_performed,
         "duration_seconds": duration_seconds,
+        # What the run actually took, as opposed to what the protocol asks for.
+        "measured_seconds": measured_seconds,
         "resources": resources or dict(RESOURCES),
         "dependencies": {
             "redis": "redis:7-alpine",
@@ -101,6 +105,14 @@ def make_run(root, index, *, runtime="go", scenario="lua_admission",
             f.write(b"\x00profile")
 
     return run_dir
+
+
+def _set_meta(run_dir, **fields):
+    path = os.path.join(run_dir, "meta.json")
+    with open(path, encoding="utf-8") as f:
+        meta = json.load(f)
+    meta.update(fields)
+    _write_json(path, meta)
 
 
 def _write_json(path, obj):
@@ -250,7 +262,9 @@ class RunSuiteShapeTest(unittest.TestCase):
                 "image_digest": "sha256:" + "b" * 64,
                 "started_at": "2026-12-05T10:00:00Z",
                 "warmup_seconds": run_suite.WARMUP_SECONDS,
+                "warmup_performed": True,
                 "duration_seconds": run_suite.DURATION_SECONDS,
+                "measured_seconds": float(run_suite.DURATION_SECONDS),
                 "resources": run_suite._resources(),
                 "dependencies": {"redis": "redis:7-alpine"},
             })
@@ -261,6 +275,10 @@ class RunSuiteShapeTest(unittest.TestCase):
                                   {"tool": "ghz", "p50_ms": 1.0, "p95_ms": 2.0,
                                    "p99_ms": 3.0 + i, "throughput": 1000.0 + i,
                                    "requests": 1000, "errors": 0})
+            # run-suite.py always writes the raw generator output beside the
+            # summary; the report now requires it to be present and to agree.
+            run_suite._write_json(os.path.join(run_dir, "load.json"),
+                                  {"count": 1000, "rps": 1000.0 + i})
             run_suite._write_json(os.path.join(run_dir, "docker-stats.json"),
                                   {"samples": [{"cpu_percent": 40.0,
                                                 "mem_bytes": 1024 * 1024}]})
@@ -291,6 +309,128 @@ class FailedLoadTest(unittest.TestCase):
         with self.assertRaises(report.ReportError) as ctx:
             report.build(self.root)
         self.assertIn("every request failed", str(ctx.exception).lower())
+
+
+class ProtocolTest(unittest.TestCase):
+    """The declared protocol must be the performed one.
+
+    run-suite.py used to write `warmup_seconds: 120` and `duration_seconds: 300`
+    into every meta.json while running neither: it drove ghz by a fixed request
+    count, so the unary runs lasted 5–19 s and the stream runs 15–25 s, with no
+    warm-up at all. The report's gate read the declared field, so it could not
+    tell. JVM JIT warm-up is exactly what a short run hides, which made the
+    admission gap an upper bound on Go's advantage rather than a measurement.
+
+    These tests pin the two ways that can regress: a declared duration the run
+    did not take, and a warm-up that is declared but not performed.
+    """
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="bench-protocol-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def test_rejects_run_that_finished_long_before_its_declared_duration(self):
+        for i in range(1, 6):
+            d = make_run(self.root, i)
+            if i == 1:
+                # A 300 s declaration over a run that lasted 12 s: the shape the
+                # old fixed-request-count driver produced.
+                _set_meta(d, measured_seconds=12.0)
+        with self.assertRaises(report.ReportError) as ctx:
+            report.build(self.root)
+        self.assertIn("duration", str(ctx.exception).lower())
+
+    def test_rejects_a_declared_warmup_that_was_not_performed(self):
+        for i in range(1, 6):
+            d = make_run(self.root, i)
+            if i == 1:
+                # The declaration is the protocol's (120 s), so only the
+                # performed-flag check can catch this. The old driver wrote
+                # exactly this shape: a plausible warmup_seconds with no
+                # warm-up ever run.
+                _set_meta(d, warmup_seconds=120, warmup_performed=False)
+        with self.assertRaises(report.ReportError) as ctx:
+            report.build(self.root)
+        self.assertIn("warm-up", str(ctx.exception).lower())
+
+    def test_rejects_a_declared_duration_shorter_than_the_protocol(self):
+        for i in range(1, 6):
+            d = make_run(self.root, i, duration_seconds=30, measured_seconds=30.0)
+        with self.assertRaises(report.ReportError) as ctx:
+            report.build(self.root)
+        self.assertIn("duration", str(ctx.exception).lower())
+
+    def test_accepts_a_run_that_kept_the_protocol(self):
+        for i in range(1, 6):
+            make_run(self.root, i, duration_seconds=300, measured_seconds=301.5)
+        report.build(self.root)  # must not raise
+
+
+class RawEvidenceTest(unittest.TestCase):
+    """The raw load file and the summary beside it must describe the same run.
+
+    run-suite.py computes the summary in-process from ghz's stdout and writes the
+    raw file separately. Nothing compared them, so a run whose raw file was
+    overwritten by an earlier invocation (a reused --output path) passed the gate
+    silently: reports/2026-12-05/java-virtual-stream/run-1/load.json recorded
+    200 000 requests at concurrency 128 while its load-summary.json and
+    command.txt recorded 5 000 at concurrency 32.
+
+    The summary is what the report reads, so that one run's median came from a
+    number whose own evidence contradicted it. This is the check that would have
+    caught it.
+    """
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="bench-raw-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def _rewrite_raw(self, run_dir, **fields):
+        path = os.path.join(run_dir, "load.json")
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+        raw.update(fields)
+        _write_json(path, raw)
+
+    def test_rejects_raw_file_that_disagrees_with_its_summary(self):
+        for i in range(1, 6):
+            d = make_run(self.root, i)
+            if i == 1:
+                # The real defect: the raw file is from a different, much
+                # larger run than the one the summary describes.
+                self._rewrite_raw(d, count=200000, rps=1000.0)
+        with self.assertRaises(report.ReportError) as ctx:
+            report.build(self.root)
+        self.assertIn("raw", str(ctx.exception).lower())
+
+    def test_rejects_a_missing_raw_file(self):
+        for i in range(1, 6):
+            d = make_run(self.root, i)
+            if i == 1:
+                os.remove(os.path.join(d, "load.json"))
+        with self.assertRaises(report.ReportError) as ctx:
+            report.build(self.root)
+        self.assertIn("load.json", str(ctx.exception).lower())
+
+    def test_rejects_raw_that_is_not_json(self):
+        for i in range(1, 6):
+            d = make_run(self.root, i)
+            if i == 1:
+                with open(os.path.join(d, "load.json"), "w", encoding="utf-8") as f:
+                    f.write("truncated")
+        with self.assertRaises(report.ReportError) as ctx:
+            report.build(self.root)
+        self.assertIn("raw", str(ctx.exception).lower())
+
+    def test_accepts_raw_that_matches(self):
+        for i in range(1, 6):
+            d = make_run(self.root, i)
+            summary_path = os.path.join(d, "load-summary.json")
+            with open(summary_path, encoding="utf-8") as f:
+                summary = json.load(f)
+            # ghz's own field names, which is what the raw file really holds.
+            self._rewrite_raw(d, count=summary["requests"], rps=summary["throughput"])
+        report.build(self.root)  # must not raise
 
 
 class OutlierTest(unittest.TestCase):

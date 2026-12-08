@@ -78,9 +78,17 @@ python3 benchmarks/polyglot/scripts/report.py benchmarks/polyglot/reports/<run-i
 ```
 
 `run-suite.py` runs the adapter's own test suite as the correctness gate, then
-five independent runs. `report.py` refuses to summarise a set that has fewer
-than five runs, mixed resource envelopes, a failed gate, a missing profile, a
-short warm-up, a dropped run, or a run whose requests all failed.
+five independent runs. Each run performs the protocol before declaring it: a
+warm-up pass whose output is discarded, then a measured pass driven by
+`ghz -z` for `--duration` seconds. `report.py` refuses to summarise a set that
+has fewer than five runs, mixed resource envelopes, a failed gate, a missing
+profile, a short warm-up, a declared warm-up that was not performed, a run
+shorter than its declared duration, a raw `load.json` that disagrees with its
+`load-summary.json`, a dropped run, or a run whose requests all failed.
+
+Passing `--duration 0` falls back to `--requests`; that shape is still useful
+for smoke-testing the harness, and `report.py` rejects it rather than reporting
+a number from it.
 
 Profiles are taken once per group, after the timed runs: JFR and pprof both
 cost throughput, and a run that is being timed must not also be profiled. The
