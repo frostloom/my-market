@@ -87,6 +87,23 @@ class CommerceMigrationTest {
         assertEquals(CommerceMigration.Outcome.CHECKSUM_MISMATCH, migration.validate());
     }
 
+    /**
+     * Fails if validation is run before the schema has ever been migrated.
+     *
+     * <p>Flyway's validate treats a pending migration as a failure — that is
+     * correct after a deploy has started, and wrong before the first one. The
+     * deployment entry point validates first and stops on a mismatch, so a
+     * fresh database would report CHECKSUM_MISMATCH and never get a schema.
+     * The other tests call migrate() directly and cannot see this ordering.
+     */
+    @Test
+    void aFreshDatabaseValidatesBeforeAnyMigrationHasRun() throws Exception {
+        String database = freshDatabase();
+
+        assertEquals(CommerceMigration.Outcome.VALID, migrationFor(database).validate(),
+                "a database with nothing applied has nothing to mismatch");
+    }
+
     // ---- helpers ----
 
     /**

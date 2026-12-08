@@ -1,0 +1,17 @@
+[....] MySQL 可达（127.0.0.1:3307）
+[....] 目标 schema: market_rmq_order_696b9f5e6cf3d668d7040b9b33b5c5ac
+time="2026-12-08T16:10:43+08:00" level=warning msg="The \"t\" variable is not set. Defaulting to a blank string."
+time="2026-12-08T16:10:43+08:00" level=warning msg="The \"t\" variable is not set. Defaulting to a blank string."
+[....] DDL 完成：22 张表
+time="2026-12-08T16:10:43+08:00" level=warning msg="The \"t\" variable is not set. Defaulting to a blank string."
+time="2026-12-08T16:10:43+08:00" level=warning msg="The \"t\" variable is not set. Defaulting to a blank string."
+[....] ai_gateway.plans 种子就绪
+time="2026-12-08T16:10:44+08:00" level=warning msg="The \"t\" variable is not set. Defaulting to a blank string."
+time="2026-12-08T16:10:44+08:00" level=warning msg="The \"t\" variable is not set. Defaulting to a blank string."
+[....] goods 种子就绪：44 条
+[....] 已写入 $GITHUB_ENV（schema=market_rmq_order_696b9f5e6cf3d668d7040b9b33b5c5ac）
+[PASS] owned schema ready: market_rmq_order_696b9f5e6cf3d668d7040b9b33b5c5ac
+[....] schema=market_rmq_order_696b9f5e6cf3d668d7040b9b33b5c5ac TZ=Asia/Shanghai CGO_ENABLED=0
+[....] 日志：/Users/bytedance/项目/my-market/.superpowers/sdd/order-tests/order-tests-20261208-161042.jsonlog
+TASK_ORDER_TEST_EXIT=0
+[....] 已清理专属 schema market_rmq_order_696b9f5e6cf3d668d7040b9b33b5c5ac

@@ -138,6 +138,11 @@ func payAnOrder(t *testing.T, base string) int64 {
 	}
 	sku, shop := seedSellableProduct(t)
 	client := &http.Client{Timeout: 20 * time.Second}
+	// The buyer's cart persists between runs; old lines would join this
+	// checkout and make its task/effect counts describe more than this test.
+	if left := emptyCart(t, client, base, token); left != 0 {
+		t.Fatalf("cart still holds %d line(s) after emptying it", left)
+	}
 
 	var cart struct {
 		PayableCents int64 `json:"payableCents"`

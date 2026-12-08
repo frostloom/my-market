@@ -64,18 +64,24 @@ tables_of() {
         | sort -u
 }
 
+# Identifiers are backtick-quoted so a table named like a keyword still works.
+#
+# The escaping is `\`` (one backslash, one backtick): inside double quotes that
+# is a literal backtick. Writing `\\`` would be a backslash followed by an
+# unescaped backtick, which starts a command substitution — the shell would run
+# `commerce` and `order_line` as commands, grant nothing, and still exit 0.
 grant_crud() {
     account=$1
     dir=$2
     for table in $(tables_of "${dir}"); do
-        mysql ${mysql_args} -e "GRANT SELECT, INSERT, UPDATE, DELETE ON \\`${MYSQL_DATABASE}\\`.\\`${table}\\` TO '${account}'@'%'"
+        mysql ${mysql_args} -e "GRANT SELECT, INSERT, UPDATE, DELETE ON \`${MYSQL_DATABASE}\`.\`${table}\` TO '${account}'@'%'"
     done
 }
 
 grant_read() {
     account=$1
     table=$2
-    mysql ${mysql_args} -e "GRANT SELECT ON \\`${MYSQL_DATABASE}\\`.\\`${table}\\` TO '${account}'@'%'"
+    mysql ${mysql_args} -e "GRANT SELECT ON \`${MYSQL_DATABASE}\`.\`${table}\` TO '${account}'@'%'"
 }
 
 for pair in $(echo "${MIGRATION_DIRS}" | tr ':' ' '); do

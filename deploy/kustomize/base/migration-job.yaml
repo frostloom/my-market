@@ -36,8 +36,19 @@ spec:
         - name: migrate
           # The same image the edge Deployment runs: the migration entry point
           # and the migrations it applies ship together, so they cannot drift.
+          #
+          # The launcher is not optional. A bootJar keeps its classes under
+          # BOOT-INF/classes, which the plain application class loader cannot
+          # see, so `java -cp /app/app.jar <class>` fails with
+          # ClassNotFoundException. PropertiesLauncher with loader.main is the
+          # entry point that resolves classes from inside the jar.
           image: my-market/commerce-edge:local
-          command: ["java", "-cp", "/app/app.jar", "com.frostloom.market.edge.CommerceMigration"]
+          command:
+            - java
+            - -cp
+            - /app/app.jar
+            - -Dloader.main=com.frostloom.market.edge.CommerceMigration
+            - org.springframework.boot.loader.launch.PropertiesLauncher
           env:
             - name: MIGRATION_DB_URL
               valueFrom:

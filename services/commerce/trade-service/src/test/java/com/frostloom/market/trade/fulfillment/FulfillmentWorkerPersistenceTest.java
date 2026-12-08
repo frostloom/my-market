@@ -89,6 +89,12 @@ class FulfillmentWorkerPersistenceTest {
         long taskId = newTask("credit-7");
         Instant now = Instant.parse("2026-12-07T10:00:00Z");
         store.claim(taskId, "worker-a", now, now.plusSeconds(30));
+        // The sweep's other condition is next_run_at <= now. schedule() stamps
+        // that from the database clock — the real present — so a test pinned to
+        // a fixed past instant only passes on the day it was written: the sweep
+        // then sees a row due "tomorrow". Pin the due time to the test's clock,
+        // leaving the lease untouched, so the assertion is about the lease.
+        pinNextRunAt(taskId, now);
 
         assertEquals(0, store.due(now.plusSeconds(29), 10).stream()
                 .filter(t -> t.taskId() == taskId).count(),
@@ -145,6 +151,25 @@ class FulfillmentWorkerPersistenceTest {
                 "a released unit waits for its backoff instead of spinning the sweep");
         assertEquals(1, store.due(now.plusSeconds(60), 10).stream()
                 .filter(t -> t.taskId() == taskId).count(), "it becomes due at the backoff moment");
+    }
+
+    /**
+     * Sets a task's due time without touching its lease or state.
+     *
+     * <p>Only the sweep's clock needs pinning: {@code schedule()} stamps
+     * {@code next_run_at} from the database, so a test whose "now" is a fixed
+     * instant would otherwise depend on the wall clock staying behind it.
+     */
+    private static void pinNextRunAt(long taskId, Instant due) {
+        try (Connection connection = open();
+                java.sql.PreparedStatement statement = connection.prepareStatement(
+                        "UPDATE fulfillment_task SET next_run_at = ? WHERE id = ?")) {
+            statement.setTimestamp(1, java.sql.Timestamp.from(due));
+            statement.setLong(2, taskId);
+            statement.executeUpdate();
+        } catch (SQLException e) {
+            throw new IllegalStateException("pin next_run_at", e);
+        }
     }
 
     private long newTask(String tag) {

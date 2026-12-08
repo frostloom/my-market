@@ -63,6 +63,11 @@ dependencies {
     implementation(libs.protobuf.java)
     implementation(libs.grpc.protobuf)
     implementation(libs.grpc.stub)
+    // The transport. Grpc.newChannelBuilder resolves a provider at runtime;
+    // without this the jar starts only when Billing is *not* wired, and a
+    // Billing-wired deployment dies with "No functional channel service
+    // provider found". Test classpaths had it, so no test could see it.
+    implementation(libs.grpc.netty.shaded)
     // 生成的 gRPC stub 引用 javax.annotation.Generated；Java 21 已不再内置它。
     compileOnly(libs.tomcat.annotations.api)
 
@@ -76,4 +81,12 @@ dependencies {
     testImplementation(libs.testcontainers.mysql)
     testImplementation(libs.mysql.connector.j)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+// PackagedGrpcTransportTest asserts on the artifact that ships, so the test
+// depends on building it rather than hoping about task order.
+tasks.named<Test>("test") {
+    val bootJar = tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar")
+    dependsOn(bootJar)
+    systemProperty("trade.bootJar", bootJar.flatMap { it.archiveFile }.get().asFile.absolutePath)
 }
