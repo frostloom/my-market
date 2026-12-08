@@ -133,3 +133,63 @@ Still not green, and why:
    containers cannot pass the inbound OIDC interceptor. The re-freeze builds
    and inspects those images but does not boot them; the order-worker and
    bridge probes run the binaries directly and do not depend on that wiring.
+
+## Re-freeze at a0db8377 (2026-12-08)
+
+The Plan 4 work added product files (`deploy/docker/rocketmq-local.Dockerfile`,
+the commerce packaging tests, `tests/e2e/commerce_ai_fulfillment_test.go`) and
+edited several R4-owned ones, so the `bfebf821` manifest no longer covered the
+census. `tools/freeze-r4` was re-run from a clean worktree at `a0db8377`; that
+commit only adds evidence, so the product tree is the one the runs below
+exercised.
+
+| File | What it is | Where it ran |
+|---|---|---|
+| `freeze-r4-tests-refreeze3.log` | `go test ./tools/freeze-r4` — exit 0 | a0db8377 |
+| `build-refreeze3.log` | `CGO_ENABLED=0 go build ./...` — exit 0 | a0db8377 |
+| `go-tests-refreeze3.log` | bff/goods/seckill-app/libs/pkg — exit 0, 19 packages | a0db8377 |
+| `owned-order-schema-refreeze3.log` | `scripts/run-order-tests.sh` (CI_SCHEMA_DOCKER=1) on an owned schema — exit 0 | a0db8377 |
+| `seckill-suite-serial-refreeze3.log` | `go test ./services/mall-seckill/...` — exit 0, all 7 packages | a0db8377 |
+| `order-worker-6.log` | `r4_verify_order_worker.py refreeze3` — exit 0, all eight PROOF lines, ACK index 2/2 | a0db8377 |
+| `refreeze3/` | the raw probe JSON, ACK index, drain manifest and init log behind that pass | a0db8377 |
+| `verify-suite-refreeze3.log` | `r4_verify_suite.py` — exit 1 (see below) | a0db8377 |
+| `verify-platform-plans-refreeze3.log` | `make verify-platform-plans` — 150 tests, 26 docs | a0db8377 |
+
+What changed from the `bfebf821` re-freeze, and why:
+
+1. **The seckill suite is green.** `go test ./services/mall-seckill/...` passed
+   all seven packages, including `internal/store` (61.8 s) and
+   `internal/consumer` (3.0 s). The previous red was the private MySQL timing
+   out under a host load above 15, not an assertion. This is the first freeze
+   where the whole seckill package tree passes at the frozen SHA.
+2. **The verify suite reproduced three of the seven documented failures.**
+   `TestTask3Fix1PolicyDeferralMakesLegacyPagesFair`,
+   `TestTask3Fix1PolicyDeferralSQLFailureRollsBack` and
+   `TestTask3Policy2OutboxDoesNotCallLegacyAuthority` failed in
+   `internal/consumer` inside the launcher, while the same three passed in the
+   serial package run at the same SHA. The difference is the launcher's
+   shared-schema `MARKET_MYSQL_DSN` and the concurrency it creates, not the
+   code. The other four documented failures did not appear in either run.
+3. **mall-order inside the launcher fails on its guard, not its logic.**
+   `new task tests require parent-owned disposable order schema` — the same
+   package passes through `scripts/run-order-tests.sh`, whose whole purpose is
+   to give it an owned schema. The launcher still has not been fixed; that
+   remains a known limit rather than a cleared one.
+4. **The order-worker probe ran at this HEAD**, not carried over, and produced
+   all eight PROOF lines with the independent ACK index matching 2/2.
+5. **The RocketMQ bridge still ran at `ebb4d3ef`.** `git diff ebb4d3ef..a0db8377
+   -- services/mall-seckill pkg/mallmq` is empty, so the product code under
+   test is byte-identical, but the command was not re-executed at this SHA and
+   the evidence entry says so.
+
+Still not green, unchanged in kind:
+
+- `r4_verify_suite.py` exits 1 for the two launcher reasons above. It is not a
+  business verdict either way.
+- The seven policy2/legacy failures remain BLOCKING in `known_limits`. Three
+  reproduce, four do not, and no code changed between the runs that would
+  explain the difference — the launcher's schema and load do.
+- The private compose still has no Keycloak wiring, so its Go app containers
+  cannot boot; the probes run the binaries directly.
+- The performance gate is still not claimed, and the deployment is still single
+  broker, arm64, plaintext proxy.
