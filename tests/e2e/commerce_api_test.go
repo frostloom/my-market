@@ -77,6 +77,12 @@ func TestCommerceApi(t *testing.T) {
 	}
 	client := &http.Client{Timeout: 20 * time.Second}
 
+	// The cart belongs to the buyer and survives between runs, so a second run
+	// would otherwise start with the previous run's lines and fail on "one line
+	// of two units". Emptying it through the API is also the honest setup: the
+	// test's subject is the buyer's path, and that path includes removing lines.
+	emptyCart(t, client, base, token)
+
 	sku, shop := seedSellableProduct(t)
 
 	var cart struct {
@@ -202,6 +208,28 @@ func TestCommerceApi(t *testing.T) {
 	if afterSale.RequestID == 0 || afterSale.Status != "REQUESTED" {
 		t.Fatalf("after-sale returned %+v", afterSale)
 	}
+}
+
+// emptyCart removes every line the buyer's cart currently holds.
+//
+// A cart is per subject and outlives a test run; the DELETE endpoint is a no-op
+// for a line that is not there, so calling it for each visible line converges.
+// It returns the remaining line count so a caller that needs an empty cart can
+// fail loudly instead of asserting against a dirty one.
+func emptyCart(t *testing.T, client *http.Client, base, token string) int {
+	t.Helper()
+	var view struct {
+		Lines []struct {
+			SkuID int64 `json:"skuId"`
+		} `json:"lines"`
+	}
+	callJSON(t, client, http.MethodGet, base+"/api/cart", token, nil, &view)
+	for _, line := range view.Lines {
+		callJSON(t, client, http.MethodDelete,
+			fmt.Sprintf("%s/api/cart/lines/%d", base, line.SkuID), token, nil, &view)
+	}
+	callJSON(t, client, http.MethodGet, base+"/api/cart", token, nil, &view)
+	return len(view.Lines)
 }
 
 // mintToken signs in with a password grant and returns the access token.

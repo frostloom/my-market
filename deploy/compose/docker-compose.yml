@@ -630,7 +630,12 @@ services:
       MIGRATION_DB_URL: jdbc:mysql://mysql:3306/commerce?useSSL=false&allowPublicKeyRetrieval=true
       MIGRATION_DB_USER: root
       MIGRATION_DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
-    entrypoint: ["java", "-cp", "/app/app.jar", "com.frostloom.market.edge.CommerceMigration"]
+    entrypoint:
+      - java
+      - -cp
+      - /app/app.jar
+      - -Dloader.main=com.frostloom.market.edge.CommerceMigration
+      - org.springframework.boot.loader.launch.PropertiesLauncher
     depends_on:
       mysql:
         condition: service_healthy
@@ -788,7 +793,9 @@ services:
     command: [proxy]
     depends_on:
       rmq-broker: {condition: service_healthy}
-    ports: ["28081:8081"]
+    # 宿主端口必须避开私有验证栈的 28081/28080/28090：两套栈可能同时运行，
+    # 占用同一端口会让本 profile 直接以 "port is already allocated" 起不来。
+    ports: ["28082:8081"]
     volumes:
       - ../../scripts/rocketmq-local-init.sh:/r4/rocketmq-local-init.sh:ro
       - rmq-proxy-data:/data

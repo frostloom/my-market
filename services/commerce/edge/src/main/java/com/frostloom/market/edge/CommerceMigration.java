@@ -101,6 +101,14 @@ public final class CommerceMigration {
                 .baselineOnMigrate(true)
                 .baselineVersion("0")
                 .validateOnMigrate(false)
+                // validate() runs before the first migrate, so on a fresh
+                // database every file is "pending" — which validate reports as
+                // a failure by default. Ignoring pending migrations leaves the
+                // property this class exists for intact: an applied migration
+                // whose file changed is still a mismatch, because it is no
+                // longer pending. Without this the entry point refuses to
+                // create the schema it was invoked to create.
+                .ignoreMigrationPatterns("*:pending")
                 .load();
     }
 

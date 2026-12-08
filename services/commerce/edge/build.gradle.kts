@@ -76,3 +76,21 @@ tasks.register<Copy>("copyTradeMigrations") {
 tasks.named("processMigrationsResources") {
     dependsOn("copyCoreMigrations", "copyTradeMigrations")
 }
+
+// The copy above feeds the test runtime, but the migration entry point runs
+// from this module's bootJar — so the SQL has to be inside the jar too. A
+// source set that only the test classpath sees made Flyway report "No
+// migrations found on disk" and the Job exit 0 against an empty schema.
+sourceSets["main"].resources.srcDir(files(migrations.output.resourcesDir!!))
+tasks.named("processResources") {
+    dependsOn("copyCoreMigrations", "copyTradeMigrations")
+}
+
+// PackagedMigrationsTest reads the artifact that actually ships, not a path it
+// guesses: the property points at this module's bootJar, and building it is a
+// prerequisite of the test rather than a hope about task order.
+tasks.named<Test>("test") {
+    val bootJar = tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar")
+    dependsOn(bootJar)
+    systemProperty("edge.bootJar", bootJar.flatMap { it.archiveFile }.get().asFile.absolutePath)
+}
