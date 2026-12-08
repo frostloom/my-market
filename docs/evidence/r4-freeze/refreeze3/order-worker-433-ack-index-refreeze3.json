@@ -1,0 +1,27 @@
+{
+ "run_id": "1c801d394ba8624a31f4e3baf51ccd9b",
+ "schema": "market_rmq_worker_1c801d394ba8624a31f4e3baf51ccd9b",
+ "group": "mall_order_worker_verify_1c801d394ba8624a31f4e3baf51ccd9b",
+ "started_ms": 1796717716907,
+ "created_ms": 1796717818348,
+ "entries": [
+  {
+   "stage": "requeue",
+   "log_path": "/Users/bytedance/项目/my-market/.superpowers/sdd/2026-11-29-商城RocketMQ与秒杀到期改价/task-42-process-1c801d394ba8624a31f4e3baf51ccd9b-worker-resume-1796717726016948000.log",
+   "start_byte": 0,
+   "kind": "fulfillment",
+   "id": 2,
+   "generation": 1,
+   "event_id": "order.fulfillment:2:1"
+  },
+  {
+   "stage": "credit_replay",
+   "log_path": "/Users/bytedance/项目/my-market/.superpowers/sdd/2026-11-29-商城RocketMQ与秒杀到期改价/task-42-process-1c801d394ba8624a31f4e3baf51ccd9b-worker-resume-1796717726016948000.log",
+   "start_byte": 1356,
+   "kind": "fulfillment",
+   "id": 4,
+   "generation": 1,
+   "event_id": "order.fulfillment:4:1"
+  }
+ ]
+}
