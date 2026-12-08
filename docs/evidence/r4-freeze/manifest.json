@@ -1,5 +1,5 @@
 {
-  "git_sha": "3822602d4761c133dfeb0855473363011e34ef84",
+  "git_sha": "5fb8c5bf90ff6bffe6391274ee3d468b56df11bb",
   "schema_sha256": "a0f02753db686d8ff21ee66a3952863db48cb6fe44d20143d146f8317932f0b5",
   "proto_sha256": "af504e2c952a0d3482ad0f712059488cb08b11539f2f40a12c594804ee608dc3",
   "go_sum_sha256": "2119bb7e3e0c04cff674aa4db7b58576f24ccad8c6519bc9aa9daa0f10b51722",
@@ -113,7 +113,7 @@
         "docs/evidence/r4-freeze/verify-suite-refreeze4.log"
       ],
       "unverified": [
-        "exit 1: the launcher still exports MARKET_MYSQL_DSN=.../market, so mall-order Task6b1 fixtures t.Fatalf on the owned-schema guard and mall-seckill internal/consumer+store fail with the seven documented tests",
+        "exit 1: the launcher still exports MARKET_MYSQL_DSN pointing at the shared market schema, so mall-order Task6b1 fixtures t.Fatalf on the owned-schema guard and mall-seckill internal/consumer+store fail with the seven documented tests",
         "run at HEAD 7863226d"
       ]
     },
