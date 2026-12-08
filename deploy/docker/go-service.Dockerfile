@@ -22,11 +22,13 @@ WORKDIR /src
 ARG SVC
 COPY go.mod go.sum ./
 RUN go mod download
-# 单模块构建面：pkg/（mall 与 ai 公共库 + billing proto）+ proto/（mall 契约源）+
-# services/（各服务入口与 internal，含 go:embed 的 web/dist）。tools/、eval/、docs/、
-# deploy/ 由 .dockerignore 排除，不进上下文。
+# 单模块构建面：pkg/（mall 与 ai 公共库 + billing proto）+ gen/（由 contracts/proto
+# 生成的 Go 契约）+ libs/go + services/（各服务入口与 internal，含 go:embed 的
+# web/dist）。契约源在 contracts/，构建只用生成物；proto/ 已在契约迁移时删除，
+# 继续 COPY 它会让镜像构建在需要回滚的那天才失败。
+# tools/、eval/、docs/、deploy/ 由 .dockerignore 排除，不进上下文。
 COPY pkg ./pkg
-COPY proto ./proto
+COPY gen ./gen
 COPY libs/go ./libs/go
 COPY services ./services
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app ./${SVC}

@@ -251,3 +251,31 @@ func TestGoModuleIsSingle(t *testing.T) {
 		t.Fatalf("expected exactly one go.mod, found %d: %v", len(found), found)
 	}
 }
+
+// TestGoDockerfileCopiesOnlyRealTrees fails if a Dockerfile COPY names a path
+// the repository does not contain. The failure it prevents is quiet until a
+// deploy: the build context is the repo root, so a COPY of a directory that a
+// refactor removed fails only when the image is built — exactly when a
+// rollback needs that image. `proto/` was such a path after the contracts moved
+// to contracts/proto and gen/go.
+func TestGoDockerfileCopiesOnlyRealTrees(t *testing.T) {
+	root := repoRoot(t)
+	for _, dockerfile := range []string{"deploy/docker/go-service.Dockerfile", "deploy/docker/mall-service.Dockerfile"} {
+		body := read(t, root, dockerfile)
+		for _, line := range strings.Split(body, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 3 || fields[0] != "COPY" {
+				continue
+			}
+			// Skip multi-stage copies: their source is another image.
+			if fields[1] == "--from" || strings.HasPrefix(fields[1], "--from=") {
+				continue
+			}
+			for _, source := range fields[1 : len(fields)-1] {
+				if _, err := os.Stat(filepath.Join(root, source)); err != nil {
+					t.Errorf("%s: COPY source %q does not exist in the repository", dockerfile, source)
+				}
+			}
+		}
+	}
+}
