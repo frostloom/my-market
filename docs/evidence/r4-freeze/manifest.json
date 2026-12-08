@@ -1,5 +1,5 @@
 {
-  "git_sha": "84465eb984324633b173b075c97339da1a08f4f8",
+  "git_sha": "5cf5238ad72ca3b9f1c3d99bc3cd52db31d85be5",
   "schema_sha256": "a0f02753db686d8ff21ee66a3952863db48cb6fe44d20143d146f8317932f0b5",
   "proto_sha256": "af504e2c952a0d3482ad0f712059488cb08b11539f2f40a12c594804ee608dc3",
   "go_sum_sha256": "2119bb7e3e0c04cff674aa4db7b58576f24ccad8c6519bc9aa9daa0f10b51722",
@@ -115,7 +115,7 @@
         "docs/evidence/r4-freeze/verify-suite-refreeze2.log"
       ],
       "unverified": [
-        "exit 1: the unchanged launcher still exports MARKET_MYSQL_DSN=.../market, so owned-schema guards t.Fatalf instead of skipping",
+        "exit 1: the unchanged launcher still exports MARKET_MYSQL_DSN=\u003cdb\u003e/market, so owned-schema guards t.Fatalf instead of skipping",
         "run at HEAD 48907d2f while the host was overloaded; pkg/importguard hit the 600s package timeout and the run ended in RAW_EXIT 2 1",
         "not a business verdict: it neither isolates the documented 7 failures nor clears them"
       ]
