@@ -101,7 +101,7 @@
         "docs/evidence/r4-freeze/verify-suite-refreeze2.log"
       ],
       "unverified": [
-        "exit 1: the unchanged launcher still exports MARKET_MYSQL_DSN=<db>/market, so owned-schema guards t.Fatalf instead of skipping",
+        "exit 1: the unchanged launcher still points MARKET_MYSQL_DSN at the shared market database, so owned-schema guards t.Fatalf instead of skipping",
         "run at HEAD 48907d2f while the host was overloaded; pkg/importguard hit the 600s package timeout and the run ended in RAW_EXIT 2 1",
         "not a business verdict: it neither isolates the documented 7 failures nor clears them"
       ]
