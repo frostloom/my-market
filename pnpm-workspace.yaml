@@ -6,3 +6,4 @@
 packages:
   - "apps/customer-web"
   - "apps/operations-web"
+  - "packages/web"

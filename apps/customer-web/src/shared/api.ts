@@ -3,18 +3,14 @@
  *
  * <p>Types mirror the Java services' JSON: camelCase keys, integer fen for
  * every amount. The client is a class so a test can subclass it and record
- * requests; the app never constructs a second HTTP layer.
+ * requests; the transport itself lives in `@my-market/web`, so this app and
+ * operations-web cannot grow two answers to "what does a 204 mean".
  */
 
-export class ApiError extends Error {
-  readonly status: number
+import { ApiError, join, request } from '@my-market/web'
 
-  constructor(status: number, message: string) {
-    super(message)
-    this.name = 'ApiError'
-    this.status = status
-  }
-}
+// Re-exported so a module importing the client keeps its error type.
+export { ApiError }
 
 export interface CartLine {
   lineId: string
@@ -53,46 +49,6 @@ export function yuan(cents: number): string {
   const sign = cents < 0 ? '-' : ''
   const absolute = Math.abs(Math.trunc(cents))
   return `${sign}${Math.floor(absolute / 100)}.${String(absolute % 100).padStart(2, '0')}`
-}
-
-/**
- * Joins a base URL and a path without doubling or dropping the separator.
- *
- * <p>The base is deployment configuration: an operator may write it with a
- * trailing slash, and a request that produced `//api/cart` would 404.
- */
-function join(baseUrl: string, path: string): string {
-  if (!baseUrl) {
-    return path
-  }
-  return `${baseUrl.replace(/\/+$/, '')}${path}`
-}
-
-async function request<T>(baseUrl: string, path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(join(baseUrl, path), {
-    ...init,
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
-  })
-  if (!response.ok) {
-    let message = `${path} → ${response.status}`
-    try {
-      const body = await response.json()
-      if (body?.error?.message) {
-        message = body.error.message
-      } else if (typeof body?.error === 'string') {
-        message = body.error
-      }
-    } catch {
-      // A non-JSON error body keeps the status line as the message.
-    }
-    throw new ApiError(response.status, message)
-  }
-  // A 204 has no body; parsing it would throw on a successful write.
-  if (response.status === 204) {
-    return undefined as T
-  }
-  return (await response.json()) as T
 }
 
 /**

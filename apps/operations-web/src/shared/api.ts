@@ -5,17 +5,14 @@
  * verified token); approval is a platform operator's. Product review is the
  * platform's, and the merchant's product commands carry the version they read,
  * so a stale screen loses instead of overwriting.
+ *
+ * <p>The transport lives in `@my-market/web`: this app and customer-web must
+ * not grow two answers to "what does a 204 mean".
  */
 
-export class ApiError extends Error {
-  readonly status: number
+import { ApiError, request } from '@my-market/web'
 
-  constructor(status: number, message: string) {
-    super(message)
-    this.name = 'ApiError'
-    this.status = status
-  }
-}
+export { ApiError }
 
 export type ApplicationStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
 
@@ -49,36 +46,6 @@ export interface Product {
  * <p>The base is deployment configuration: an operator may write it with a
  * trailing slash, and a request that produced `//api/products` would 404.
  */
-function join(baseUrl: string, path: string): string {
-  if (!baseUrl) {
-    return path
-  }
-  return `${baseUrl.replace(/\/+$/, '')}${path}`
-}
-
-async function request<T>(baseUrl: string, path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(join(baseUrl, path), {
-    ...init,
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
-  })
-  if (!response.ok) {
-    let message = `${path} → ${response.status}`
-    try {
-      const body = await response.json()
-      if (body?.error?.message) {
-        message = body.error.message
-      } else if (typeof body?.error === 'string') {
-        message = body.error
-      }
-    } catch {
-      // Keep the status line.
-    }
-    throw new ApiError(response.status, message)
-  }
-  return (await response.json()) as T
-}
-
 export class OperationsApi {
   /**
    * The API's origin.
