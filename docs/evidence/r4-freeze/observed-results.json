@@ -100,7 +100,7 @@
         "docs/evidence/r4-freeze/verify-suite-refreeze4.log"
       ],
       "unverified": [
-        "exit 1: the launcher still exports MARKET_MYSQL_DSN=.../market, so mall-order Task6b1 fixtures t.Fatalf on the owned-schema guard and mall-seckill internal/consumer+store fail with the seven documented tests",
+        "exit 1: the launcher still exports MARKET_MYSQL_DSN pointing at the shared market schema, so mall-order Task6b1 fixtures t.Fatalf on the owned-schema guard and mall-seckill internal/consumer+store fail with the seven documented tests",
         "run at HEAD 7863226d"
       ]
     },
