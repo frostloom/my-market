@@ -1,0 +1,4 @@
+ok  	github.com/frostloom/my-market/deploy/kustomize/base	9.948s
+ok  	github.com/frostloom/my-market/deploy/kustomize/components/mtls	5.058s
+ok  	github.com/frostloom/my-market/deploy/compose	11.286s
+ok  	github.com/frostloom/my-market/tests/chaos	7.108s
