@@ -80,3 +80,56 @@ path is unverified at this runtime.
 both use group `mall_seckill_persist_v2`, so the deployed consumer claimed the
 probe message first and durably isolated it as a policy1 diagnostic. That is
 correct behaviour, but it means the probe must own the group while it runs.
+
+## Re-freeze at 84465eb9 (2026-12-08)
+
+Plan 3 added product files — the analytics ClickHouse migrations and models,
+`deploy/compose/commerce-init.sql`, the Java commerce Flyway set, and
+`contracts/proto/commerce/seckill/reservation.proto` — so the `5f96b0e7`
+manifest no longer covered the census. `tools/freeze-r4` was re-run from a
+clean worktree at `84465eb9`; that commit only adds evidence, so the product
+tree is the same one the probes below exercised.
+
+| File | What it is | Where it ran |
+|---|---|---|
+| `freeze-r4-tests-refreeze2.log` | `go test ./tools/freeze-r4` — exit 0 | 84465eb9 |
+| `build-refreeze2.log` | `CGO_ENABLED=0 go build ./...` — exit 0 | 84465eb9 |
+| `go-tests-refreeze2.log` | bff/goods/seckill-app/libs/pkg — exit 0, 19 packages | 84465eb9 |
+| `owned-order-schema-refreeze2.log` | `go test ./services/mall-order/` on an owned schema — exit 0 | 84465eb9 |
+| `seckill-app-refreeze2.log` | `go test ./services/mall-seckill/` — exit 0 | 84465eb9 |
+| `order-worker-4.log`, `order-worker-5.log` | `r4_verify_order_worker.py freeze9` / `freeze10` — exit 0 twice, all eight PROOF lines, ACK index 2/2 | 84465eb9 |
+| `refreeze2/` | the raw probe JSON logs, ACK indices and drain manifests behind those two passes | 84465eb9 |
+| `rocketmq-bridge-3.log`, `rocketmq-bridge-3.jsonlog` | `r4_verify_rocketmq_bridge.py freeze3` — exit 0 | ebb4d3ef |
+| `seckill-suite-serial.log` | `go test ./services/mall-seckill/...` — exit 1 | 84465eb9 |
+| `verify-suite-refreeze2.log` | `r4_verify_suite.py` — exit 1 | 84465eb9 |
+| `verify-platform-plans-refreeze2.log` | `make verify-platform-plans` — 150 tests, 26 docs | 84465eb9 |
+
+The order-worker probe was the blocker for this re-freeze and is worth
+recording: it authenticated correctly but the worker never consumed a
+delivered message. The cause was not the consumer. Docker's VM disk had
+filled to 97%, and the broker refuses sends while its store is above the
+water mark — the relay logged only "retained for retry". Reclaiming 61 GB
+of rebuildable build cache made the probe pass on the next run and again on
+a repeat.
+
+Still not green, and why:
+
+1. `seckill-suite-serial.log` exits 1. The five packages that do not need
+   private SQL pass. `internal/store` and `internal/consumer` fail with
+   `ownership marker unavailable`, `invalid connection` and MySQL i/o
+   timeouts, and the store package also hit the 10-minute package timeout —
+   the private MySQL times out under load on this host. The documented seven
+   policy2/legacy failures are neither confirmed nor cleared by this run.
+2. `verify-suite-refreeze2.log` exits 1. The unchanged launcher still
+   exports `MARKET_MYSQL_DSN=.../market`, so owned-schema guards `t.Fatalf`
+   instead of skipping; `pkg/importguard` also hit its 600s package timeout
+   under the same load.
+3. `rocketmq-bridge-3.log` ran at `ebb4d3ef`, not at `84465eb9`:
+   `git diff ebb4d3ef..HEAD -- services/mall-seckill pkg/mallmq` is empty, so
+   the code under test is identical, but two attempts to re-run it at HEAD
+   stalled inside the private RocketMQ init container while the host load
+   average was above 50. They were discarded rather than recorded.
+4. The private compose file has no Keycloak wiring, so its Go app
+   containers cannot pass the inbound OIDC interceptor. The re-freeze builds
+   and inspects those images but does not boot them; the order-worker and
+   bridge probes run the binaries directly and do not depend on that wiring.
