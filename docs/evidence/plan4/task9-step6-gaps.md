@@ -154,8 +154,10 @@ request, not a refund.
 the app's **real** modules (`CheckoutFlow`, `MerchantConsole`, `ApiClient`,
 `OperationsApi`, the welfare module) against the real API; the only difference
 from production is that the page carries the bearer in a field instead of
-relying on a reverse proxy. Each harness is a second Vite build entry, so it
-ships in the build and the modules under test are the modules the app uses.
+relying on a reverse proxy. Each harness is a Vite entry compiled with the same
+config as the app, so the modules under test are the modules the app uses; the
+production build includes it only when `VITE_BROWSER_HARNESS=1` (see the
+post-review corrections below), and the suite runs it from the dev server.
 
 `globalSetup` mints the buyer token once per run (five-minute tokens do not
 outlive a suite), writing it to a private temp file the workers read — because
@@ -171,7 +173,8 @@ Playwright's global setup runs in its own process.
 ✓ operations: the console is the app, not a stub
 ✓ operations: submitting an application reaches the edge and returns an id
 ✓ operations: the analytics read reaches the query API and returns the reviewed shape
-7 passed
+✓ operations: approving without a platform role is refused and shown
+8 passed
 ```
 
 Mutation-checked: removing the `Authorization` header from the harness client
@@ -252,12 +255,37 @@ covered by the Java suites rather than the browser.
 | `go test ./deploy/...` | ok (compose, kustomize base, mtls) |
 | `go test ./tools/freeze-r4/` | ok |
 | `go vet -tags 'e2e_analytics e2e_agent_commerce' ./tests/e2e/` | clean |
-| `pnpm -r --filter customer-web --filter operations-web test` | 22 tests |
+| `pnpm -r --filter customer-web --filter operations-web test` | 24 tests, plus 5 in `packages/web` |
 | `pnpm -r --filter customer-web --filter operations-web build` | both built |
-| `pnpm --dir apps/browser-e2e test` (with the stack up) | 7 passed |
+| `pnpm --dir apps/browser-e2e test` (with the stack up) | 8 passed |
 | `make verify-platform-plans` | 150 tests, 26 docs |
 | R4 freeze (`e9e89d16` ancestor; `tools/freeze-r4`) | intact |
 
 `tools/buildcheck` `TestGoModuleIsSingle` still fails on a second `go.mod`
 under the user's untracked `.claude/worktrees/analytics-connect-fix/` — that is
 the user's own worktree, not this pass.
+
+## Post-review corrections (2026-12-09)
+
+The independent review found that some of what this document first recorded
+was true of the tool layer but not of the running system, and that one live
+run's cohort was measured differently on the two sides. Corrected here rather
+than left to the stronger claim:
+
+- **The reconciliation cohort.** Both sides now use one lookback
+  (`MARKET_E2E_RECONCILE_LOOKBACK`, default 24 h), and the ClickHouse side is
+  bounded by the fact's own `created_ms` instead of `today() - 1`. Re-run live
+  against activity 1436: `reconciled 1 ClickHouse fact(s) against 1 MySQL
+  voucher(s)`; deleting the fact from ClickHouse then fails the test with
+  `the reserved voucher never reached ClickHouse`, which is the loss path
+  working.
+- **The browser suite is 8 tests**, not 7. The earlier run predates the
+  approve-refusal and analytics tests; `operations.spec.ts` now also asserts
+  the approval refusal is the server's 403 and that the analytics read writes
+  an outcome the page can show (and it fails when the button does nothing).
+- **The harness is no longer in the production bundle.** Both Vite builds
+  include it only with `VITE_BROWSER_HARNESS=1`; a default build contains only
+  `index.html`. The Playwright suite runs it from the dev server.
+- **`NewCommerceRuntime` still has no caller.** The chat loop is not wired to
+  the commerce tools; the reasons and the cost are recorded in
+  `acceptance.md` under "Rulings".

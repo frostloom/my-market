@@ -13,9 +13,9 @@ one: every line names the evidence file or the command that produced it.
 | 2 — behavior collector | done | `services/analytics/behavior-collector/collector_test.go` |
 | 3 — Kafka Connect → ClickHouse raw facts | done | `analytics/connectors/sink_integration_test.go`; `sink_config_test.go` pins that only shared-envelope topics go to `raw_fact` and `seckill.orders` goes to `raw_seckill`; chaos: ClickHouse pause |
 | 4 — ClickHouse semantic models + query API | done | `services/analytics/query-api/golden_test.go` |
-| 5 — AI commerce tools + confirmation | done | `services/agent/agent/commerce_tools_test.go`, `commerce_reader_http_test.go`, `commerce_after_sale_test.go`; cross-language `TestAgentCommerceToolsDriveTrade` |
+| 5 — AI commerce tools + confirmation | done | `services/agent/agent/commerce_tools_test.go`, `commerce_reader_http_test.go`, `commerce_after_sale_test.go`; cross-language `TestAgentCommerceToolsDriveTrade`. The chat loop does not call the tools yet — see the review ruling below |
 | 6 — Langfuse extension and evaluation | done | `pkg/observability/*_test.go`, `tools/verify/langfuse-eval.py` |
-| 7 — Customer/Operations web extraction | done | `pnpm -r test` → 24 unit tests in 2 apps; `apps/browser-e2e` → 8 browser tests in real Chrome |
+| 7 — Customer/Operations web extraction | **done for the routes the server exposes** | `pnpm -r test` → 29 unit tests in 2 apps + 5 in the shared `packages/web`; `apps/browser-e2e` → 8 browser tests in real Chrome. The route inventory is narrower than the plan lists — no server route exists for auth, after-sale, review, messaging, AI chat, fulfillment or promotions; see the review ruling below |
 | 8 — K8s deployability, resilience, security | **done** | `kind-smoke.md`: every workload runs in a real Kind cluster; PDB, HPA, NetworkPolicy and the canary split observed live |
 | 9 — observability, HA and DR drills | **partial** | see below |
 
@@ -29,14 +29,17 @@ one: every line names the evidence file or the command that produced it.
 | Recovery evidence for duplicate messages, broker restart, DB timeout, unknown downstream outcome, pod restart | **met**: `docs/evidence/plan4/chaos/{pod-kill,broker-restart,network-delay}.md` plus the store-level lease tests; ClickHouse pause and Redis stop are also recorded |
 | ClickHouse metrics reconcile with MySQL authority within tolerance | **met for `seckill.orders`**: `TestSeckillFactsReconcileWithMySQL -tags e2e_analytics` reserves a unit, waits for the fact through the real sink, and reconciles the cohort against `market.seckill_orders` (no phantom, no loss, price agrees), mutation-checked live. The commerce fact topics have no producer yet, so they cannot be reconciled — `task9-step6-gaps.md` records that |
 | K8s probes, HPA, PDB, NetworkPolicy, Secret, backup/restore and alerts tested, with single-node/HA boundaries stated accurately | **met at single-node scope**: `kind-smoke.md` records a live Kind cluster where every workload is Ready, readiness fails closed on a stopped MySQL, HPA scales 2→6 and back to 2 on real metrics, the PDB refuses an eviction at its floor, NetworkPolicy is verified from both sides by probes, and the canary split measures 10% / 50% / 0% at the ingress. Single-node boundaries and what is not proven are stated there. Backup/restore has a real drill (restore-drill.md) and alerts/runbooks have a coverage test |
-| All branches reviewed before asking for commit/push/merge authorisation | not applicable yet — work is on `main` locally, nothing pushed by this pass |
+| All branches reviewed before asking for commit/push/merge authorisation | **the independent review ran** (2026-12-09, fresh-context reviewer over the Plan-4 surface). Its Critical/Important findings are fixed and pinned by tests; the rulings and deferred minors are listed below. Nothing is pushed or merged by this pass |
 
 ## Task 8 — what exists and what does not
 
 Exists, with tests that read the rendered manifests:
 
-- Service/Deployment/ServiceAccount, probes, resource requests, non-root and
-  read-only filesystem (`deploy/kustomize/base/networkpolicy_test.go`)
+- Service/Deployment, probes, resource requests, non-root and read-only
+  filesystem (`deploy/kustomize/base/networkpolicy_test.go`)
+- one ServiceAccount per Java workload, `automountServiceAccountToken: false`,
+  each Deployment naming its own (`deployability_test.go`); this was claimed in
+  the package comment but absent until the review, so it is pinned now
 - deny-by-default NetworkPolicy per service, DNS allowed, no inlined secrets
 - migration Job with `backoffLimit: 0` and the Spring Boot launcher
 - PDB + HPA per deployment, two replicas in the base (`ha_test.go`)
@@ -49,6 +52,10 @@ Does not exist:
 
 - a multi-node cluster: the smoke is one node, so node-drain behaviour and
   scheduling past one node are not observed
+- K8s manifests for the Go services: `deploy/kustomize` declares only the three
+  Java workloads. "Every workload runs in a real Kind cluster" is true of those
+  three; gateway, agent, mall-*, behavior-collector and query-api have no
+  manifests in this repository and run only under compose
 - mTLS handshake or certificate rotation: the `components/mtls` Certificates are
   not in either overlay
 - the performance gate: the HPAs' scale-up (2→6) and scale-down (6→2) were both
@@ -131,3 +138,103 @@ running one.
    the frozen SHA (`docs/evidence/r4-freeze/RESULTS.md`, re-freeze 7863226d).
    That is a pre-existing R4 defect, not introduced by Plan 4, and it is not
    being waved through: it is BLOCKING in the freeze manifest's known_limits.
+
+## Independent review — findings, fixes, rulings
+
+A fresh-context reviewer read the whole Plan-4 surface (not only the last
+commits) on 2026-12-09. This section records what each finding turned out to
+be, what now pins it, and the two places where the code stands unchanged and
+why. Tests named here were watched failing before the fix unless the entry
+says otherwise.
+
+**Fixed, with the test that pins it:**
+
+1. **The order read tools could never succeed.** `HTTPCommerceReader.Order`
+   decoded trade's `long orderId` into a Go `string`, so `GetOrder` and
+   `GetAfterSale` (which delegates) failed on every real order.
+   `TestHTTPReaderReadsTheOrderTheServerSends` speaks the server's actual
+   shape.
+2. **The cart preview misdescribed the write and confirm ignored a moved
+   cart.** The preview said "set quantity to N" while trade adds;
+   `TestPreviewDescribesTheWriteAsAnAddition`. Confirm now re-reads the cart
+   version after redeeming the token; `TestConfirmRefusesWhenTheCartMovedSinceThePreview`.
+3. **`errors.tolerance: none` with no dead-letter queue.** One malformed record
+   would have stopped a sink task permanently — the failure mode the
+   `raw_seckill` fix had just cleared. Both connector configs now name a DLQ
+   topic, the compose `kafka-init` creates them, and
+   `TestABadRecordIsQuarantinedInsteadOfStoppingTheSink` plus
+   `TestTheQuarantineTopicIsProvisioned` pin it. Applied to the running
+   connectors, which stayed RUNNING and kept reconciling.
+4. **No ServiceAccount per workload.** Three now exist with
+   `automountServiceAccountToken: false`, each Deployment names its own, and
+   `TestEveryDeploymentUsesItsOwnServiceAccount` reads the rendered manifests.
+5. **The analytics browser test could not fail.** `.catch(() => {})` swallowed
+   the assertion. Rewritten to require a new output line that is not the
+   previous step's; re-mutated and it now bites.
+6. **The reconcile compared mismatched cohorts.** ClickHouse was bounded by
+   `today() - 1`, MySQL by all time. Both sides now share one lookback
+   (`MARKET_E2E_RECONCILE_LOOKBACK`, default 24 h), the ClickHouse bound is the
+   fact's own `created_ms`, and the live run was re-executed and
+   mutation-checked (deleting the fact fails it).
+7. **The query API's window compared RFC3339Nano strings.** `occurred_at` is
+   stored with fractional seconds; the API formatted the bound as RFC3339, and
+   `.` sorts before `Z`, so boundary events were misclassified. The bound is now
+   RFC3339Nano.
+8. **Dimensioned queries returned ungrouped scalars.** Grouping needs a
+   per-metric projection the models do not have. `Query` now refuses
+   `dimensions` with `ErrDimensionsNotSupported` (HTTP 501) instead of echoing
+   a breakdown it did not compute; `TestADimensionedQueryIsRefusedRatherThanMisreported`.
+9. **The Langfuse redaction contract guarded a helper nothing called.** The
+   real tool spans recorded their input through the general mask list, not the
+   closed allowlist. `Operation.Commerce` is now the only way a commerce
+   attribute reaches a span, and
+   `TestCommerceToolSpanCarriesOnlyAllowlistedIdentifiers` reads the exported
+   span (it caught an allowlisted key carrying a phone number when the value
+   check was removed).
+10. **The collector held its lock across a broker write.** A Kafka outage made
+    every concurrent request wait out kafka-go's retries instead of buffering.
+    `TestCollectorDoesNotMakeOneRequestWaitOnAnothersKafkaWrite` holds one
+    write open and requires the next request to return promptly; the publish
+    path no longer waits, and the single-writer rule keeps the buffer's order.
+11. **The browser harness shipped in the production bundle.** Both Vite
+    configs now include it only when `VITE_BROWSER_HARNESS=1`; the build-entry
+    tests pin both directions and a production build was checked to contain
+    only `index.html`.
+12. **The two apps carried two hand-written HTTP layers.** `packages/web`
+    now owns the base-URL join, the error decoding and the 204 case; both
+    clients use it, with their own wire types on top. Its own tests pin the
+    behaviours that were previously duplicated.
+
+**Rulings — the code stands unchanged, and why:**
+
+- **The chat loop does not call the commerce tools.** `NewCommerceRuntime`
+  exists and the tool layer is proven cross-language, but `/chat`
+  authenticates with a tenant API key and forwards that same header as the
+  bearer. Wiring the tools into `llmLoop` without a separate channel for the
+  buyer's Keycloak token would send a tenant key to trade (always 401), and
+  parking a buyer write in the shared `pendingAction` needs a session field
+  the current state does not have. Plan Task 5 binds the tool contract and the
+  cross-language E2E, not the chat transport; the runtime's package comment
+  and `task9-step6-gaps.md` say so. Cost if wrong: the AI cart/after-sale
+  flows are reachable only through the tool API, not through a chat message.
+- **Task 7's route inventory is partial.** The apps render the verticals the
+  server exposes today (customer checkout + welfare; operations onboarding +
+  product + analytics). No controller exists for auth, after-sale, review,
+  messaging, AI chat, fulfillment or promotions — the Java suites cover those
+  domains but expose no HTTP route for a page to call. Building pages against
+  routes that do not exist would produce screens that cannot pass a browser
+  test; the plan's Step 4 is met "for every backend domain with a server
+  route", and `acceptance.md`'s Task 7 row says so. Cost if wrong: the web
+  extraction is narrower than the plan's route list.
+- **The materialized Plan-4 ledger no longer passes its own gate.** It was
+  valid at its own commit (`8a30fcac`, checked in a detached worktree) and is
+  bound to the freeze `bfebf821`. Product commits after it changed R4-owned
+  files (`.gitignore`, `README.md`, compose, the Kustomize base, …), and a
+  later re-freeze at `e9e89d16` predates those changes, so the ledger's census
+  drifts from the tree. Re-pointing `r4_base_sha` by hand would certify an
+  unverified tree; the correct path is the next collected re-freeze
+  (`tools/freeze-r4` on a clean tree with observed results). Until then the
+  plan is an execution record, not a live preflight. The R4 contract itself
+  holds: `654ba52f` and `e9e89d16` are ancestors, and all 24 `.sql`/`.proto`
+  files at `654ba52f` are byte-identical at HEAD — pinned now by
+  `tests/chaos/r4_freeze_test.go`.
