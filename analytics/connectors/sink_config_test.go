@@ -133,3 +133,51 @@ func TestTheRawSeckillTableCarriesTheFrozenPayload(t *testing.T) {
 		t.Fatal("raw_seckill derives its date from occurred_at, which the frozen payload never sends")
 	}
 }
+
+// TestABadRecordIsQuarantinedInsteadOfStoppingTheSink fails if a sink keeps
+// `errors.tolerance: none` with no dead-letter queue.
+//
+// <p>That combination is exactly what froze the offset live: one record whose
+// shape the sink cannot write makes the task FAIL permanently, and every record
+// behind it — from every topic on that connector — stops being ingested. Plan
+// Task 3 Step 1 names "bad schema / DLQ" as a case to cover. The fix is a
+// dead-letter queue: a record the sink rejects goes there with its identity and
+// reason, the task keeps running, and the bad record is recoverable rather than
+// lost.
+func TestABadRecordIsQuarantinedInsteadOfStoppingTheSink(t *testing.T) {
+	for _, name := range []string{"clickhouse-sink.json", "clickhouse-behavior-sink.json"} {
+		file := loadConnector(t, name)
+		tolerance := file.Config["errors.tolerance"]
+		if tolerance != "none" {
+			t.Fatalf("%s: errors.tolerance is %q; this test pins the quarantine design, not a skip-everything policy", name, tolerance)
+		}
+		if file.Config["errors.deadletterqueue.topic.name"] == "" {
+			t.Fatalf("%s: errors.tolerance=none with no dead-letter queue means one bad record stops the whole sink", name)
+		}
+		if file.Config["errors.deadletterqueue.context.headers.enable"] != "true" {
+			t.Fatalf("%s: the DLQ record must carry the reason headers, or an operator cannot tell why it was rejected", name)
+		}
+	}
+}
+
+// TestTheQuarantineTopicIsProvisioned fails if the DLQ topic is named in the
+// connector but not created. A connector configured to write to a topic that
+// does not exist turns the quarantine into the same permanent failure it was
+// meant to prevent.
+func TestTheQuarantineTopicIsProvisioned(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "compose", "docker-compose.yml"))
+	if err != nil {
+		t.Fatalf("read compose: %v", err)
+	}
+	compose := string(raw)
+	for _, name := range []string{"clickhouse-sink.json", "clickhouse-behavior-sink.json"} {
+		file := loadConnector(t, name)
+		topic := file.Config["errors.deadletterqueue.topic.name"]
+		if topic == "" {
+			continue
+		}
+		if !strings.Contains(compose, topic) {
+			t.Fatalf("%s quarantines to %q, but the compose kafka-init does not create it", name, topic)
+		}
+	}
+}

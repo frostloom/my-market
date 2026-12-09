@@ -106,7 +106,7 @@ services:
       kafka:
         condition: service_healthy
     entrypoint: ["/bin/bash", "-c"]
-    command: ["set -e; for t in billing.events billing.events.dlq seckill.orders commerce.behavior.v1 commerce.messaging.behavior.v1 commerce.trade.facts.v1 commerce.marketing.facts.v1 commerce.review.facts.v1; do /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $t --partitions 3 --replication-factor 1 --config min.insync.replicas=1; done"]
+    command: ["set -e; for t in billing.events billing.events.dlq seckill.orders commerce.behavior.v1 commerce.messaging.behavior.v1 commerce.trade.facts.v1 commerce.marketing.facts.v1 commerce.review.facts.v1 analytics.facts.dlq analytics.behavior.dlq; do /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $t --partitions 3 --replication-factor 1 --config min.insync.replicas=1; done"]
 
   # ================= identity =================
   # 本地 Keycloak：mall 的 gRPC 服务从 Task 4 起要求每个业务调用带一个本 realm

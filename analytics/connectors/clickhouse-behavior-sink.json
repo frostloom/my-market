@@ -12,6 +12,8 @@
     "ssl": "false",
     "exactlyOnce": "false",
     "errors.tolerance": "none",
+    "errors.deadletterqueue.topic.name": "analytics.behavior.dlq",
+    "errors.deadletterqueue.context.headers.enable": "true",
     "tableRefreshInterval": "60",
     "key.converter": "org.apache.kafka.connect.storage.StringConverter",
     "value.converter": "org.apache.kafka.connect.json.JsonConverter",
