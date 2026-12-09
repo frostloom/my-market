@@ -50,6 +50,10 @@ func HTTPHandler(api *API) http.Handler {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown metric"})
 		case isUnknownDimension(err):
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "undeclared dimension"})
+		case errors.Is(err, ErrDimensionsNotSupported):
+			// A declared dimension this release cannot group: 501 is the honest
+			// status — the request is valid, the capability is absent.
+			writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "dimensioned queries are not implemented"})
 		case isInvalidRange(err):
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the window must be a non-empty range"})
 		default:
