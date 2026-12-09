@@ -292,7 +292,7 @@ onMounted(async () => {
 
 <style scoped>
 .seckill {
-  max-width: 80rem;
+  max-width: 100%;
 }
 
 .strong {

@@ -171,7 +171,7 @@ onMounted(load)
 
 <style scoped>
 .moderation {
-  max-width: 72rem;
+  max-width: 100%;
 }
 
 .reason {

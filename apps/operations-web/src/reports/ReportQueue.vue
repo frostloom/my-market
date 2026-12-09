@@ -241,7 +241,7 @@ onMounted(load)
 
 <style scoped>
 .reports {
-  max-width: 72rem;
+  max-width: 100%;
 }
 
 .detail {

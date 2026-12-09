@@ -266,9 +266,9 @@ onMounted(loadQueue)
           </thead>
           <tbody>
             <tr v-for="application in queue" :key="application.applicationId" data-test="application">
-              <td class="num is-muted">{{ application.applicationId }}</td>
-              <td data-test="application-shop">{{ application.shopName }}</td>
-              <td class="num" data-test="application-phone">{{ application.contactPhone }}</td>
+              <td class="num is-id is-muted">{{ application.applicationId }}</td>
+              <td class="nowrap" data-test="application-shop">{{ application.shopName }}</td>
+              <td class="num is-id" data-test="application-phone">{{ application.contactPhone }}</td>
               <td class="is-actions">
                 <button
                   type="button"
@@ -329,7 +329,7 @@ onMounted(loadQueue)
       </p>
 
       <div v-if="shopProducts.length > 0" class="table-wrap" data-test="product-list">
-        <table class="table">
+        <table class="table products">
           <thead>
             <tr>
               <th>编号</th>
@@ -347,8 +347,11 @@ onMounted(loadQueue)
               :data-test="`product-row-${listed.productId}`"
             >
               <td class="num is-muted">{{ listed.productId }}</td>
-              <td data-test="listed-name">{{ listed.name }}</td>
-              <td class="is-num" data-test="listed-price">¥{{ money(listed.priceCents) }}</td>
+              <td data-test="listed-name">
+                <span class="thumb" aria-hidden="true">{{ listed.name.slice(0, 1) }}</span>
+                <span class="name">{{ listed.name }}</span>
+              </td>
+              <td class="is-num price" data-test="listed-price">¥{{ money(listed.priceCents) }}</td>
               <td data-test="listed-status">
                 <StatusPill
                   :label="PRODUCT_LABELS[listed.status] ?? listed.status"
@@ -403,7 +406,7 @@ onMounted(loadQueue)
 
 <style scoped>
 .merchant-console {
-  max-width: 64rem;
+  max-width: 100%;
 }
 
 .first {
@@ -419,10 +422,7 @@ onMounted(loadQueue)
 }
 
 .shop {
-  padding: 1rem 1.25rem;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius);
-  background: var(--surface);
+  padding: 1.25rem 1.5rem 1.5rem;
 }
 
 .shop__field {
@@ -435,14 +435,63 @@ onMounted(loadQueue)
   font-size: 12px;
 }
 
+/*
+ * On a narrow screen the table scrolls rather than crushing its cells: a
+ * shop name broken to one character per line and an approval button cut off
+ * at the edge are both worse than a sideways scroll.
+ */
+.table {
+  min-width: 34rem;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+/*
+ * A product row reads like a listing: a thumbnail, the name beside it, and the
+ * price in brand orange. The thumbnail is the name's first character — the
+ * catalog carries no image, and an empty grey box would look broken.
+ */
+.products {
+  min-width: 0;
+}
+.products td[data-test='listed-name'] {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.thumb {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(135deg, var(--brand-soft), #ffe4d6);
+  color: var(--brand);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.name {
+  font-size: 13.5px;
+}
+
+.table .price {
+  color: var(--brand);
+  font-weight: 600;
+}
+
 .table tr.is-selected td {
-  background: var(--seal-soft);
+  background: var(--brand-soft);
 }
 
 .focus {
   margin-top: 1rem;
-  padding: 0.9rem 1.1rem;
-  border: 1px solid var(--rule-strong);
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--brand-line);
   border-radius: var(--radius);
   background: var(--surface);
 }

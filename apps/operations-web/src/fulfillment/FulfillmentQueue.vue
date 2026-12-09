@@ -201,7 +201,7 @@ onMounted(load)
 
 <style scoped>
 .fulfillment {
-  max-width: 80rem;
+  max-width: 100%;
 }
 
 .filters {

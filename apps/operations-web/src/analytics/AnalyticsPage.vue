@@ -142,47 +142,48 @@ onMounted(load)
 
 <style scoped>
 .analytics {
-  max-width: 46rem;
+  max-width: 100%;
 }
 
 .reading {
-  padding: 1.75rem 1.75rem 1.5rem;
-  border: 1px solid var(--rule);
+  padding: 2rem 2rem 1.75rem;
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
 .reading__value {
-  font-size: 3.25rem;
-  font-weight: 500;
+  color: var(--brand);
+  font-size: 3.75rem;
+  font-weight: 600;
   line-height: 1;
   letter-spacing: -0.02em;
 }
 
 .reading__caption {
-  margin-top: 0.75rem;
+  margin-top: 0.85rem;
   color: var(--ink-2);
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .reading__kind {
   margin-left: 0.5rem;
-  padding: 0.05em 0.5em;
-  border: 1px solid var(--rule);
+  padding: 0.05em 0.55em;
   border-radius: 999px;
-  color: var(--ink-3);
-  font-size: 11px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 11.5px;
 }
 
 .reading__window {
-  margin-top: 0.25rem;
+  margin-top: 0.3rem;
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .reading__empty {
-  margin-top: 1rem;
-  padding-top: 1rem;
+  margin-top: 1.1rem;
+  padding-top: 1.1rem;
   border-top: 1px solid var(--rule);
   color: var(--ink-2);
   font-size: 12.5px;
