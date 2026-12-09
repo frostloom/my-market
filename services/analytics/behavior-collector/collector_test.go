@@ -58,6 +58,15 @@ func (p *recordingPublisher) fail(err error) {
 	p.err = err
 }
 
+// pinnedNow is the collector's clock in these tests.
+//
+// The helper below stamps events relative to it rather than to time.Now(): a
+// suite that mixed the two passed only while the wall clock happened to be
+// within the 24-hour skew window of the pinned instant, and then failed on a
+// date with no code change at all. That is how it failed the first time it ran
+// after 2026-12-08.
+var pinnedNow = time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+
 func (p *recordingPublisher) recover() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -82,7 +91,7 @@ func pageView(id string) analytics.Envelope {
 		Kind:             analytics.KindBehavior,
 		Type:             "PageViewed",
 		Version:          "v1",
-		OccurredAt:       time.Now().UTC().Add(-time.Minute),
+		OccurredAt:       pinnedNow.Add(-time.Minute),
 		Producer:         "behavior-collector",
 		AggregateID:      id,
 		AggregateVersion: "1",
@@ -95,7 +104,7 @@ func newCollector(t *testing.T, publisher *recordingPublisher) *behaviorcollecto
 	c, err := behaviorcollector.New(behaviorcollector.Config{
 		Publisher: publisher,
 		ActorSalt: []byte("test-salt"),
-		Now:       func() time.Time { return time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC) },
+		Now:       func() time.Time { return pinnedNow },
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -359,7 +368,7 @@ func TestCollectorBuffersWhileKafkaIsDownAndDropsBeyondTheBound(t *testing.T) {
 	collector, err := behaviorcollector.New(behaviorcollector.Config{
 		Publisher: publisher,
 		ActorSalt: []byte("test-salt"),
-		Now:       func() time.Time { return time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC) },
+		Now:       func() time.Time { return pinnedNow },
 		Buffer:    2,
 	})
 	if err != nil {
@@ -499,7 +508,7 @@ func TestHandlerStampsTheServerReceivedTime(t *testing.T) {
 	collector := newCollector(t, publisher)
 	handler := behaviorcollector.HTTPHandler(collector, behaviorcollector.HTTPConfig{
 		Verifier: fixedVerifier{subject: "subject-1"},
-		Now:      func() time.Time { return time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC) },
+		Now:      func() time.Time { return pinnedNow },
 	})
 
 	body, _ := json.Marshal(map[string]any{
