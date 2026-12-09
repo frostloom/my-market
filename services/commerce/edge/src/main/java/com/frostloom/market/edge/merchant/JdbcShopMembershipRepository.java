@@ -30,4 +30,24 @@ public final class JdbcShopMembershipRepository implements ShopMembershipReposit
                 subjectId, shopId);
         return rows.stream().findFirst();
     }
+
+    /**
+     * Every shop the subject belongs to.
+     *
+     * <p>The join reaches {@code shop} for its name and status so the merchant's
+     * console opens on a named shop rather than an id. A membership whose shop
+     * row is gone is skipped: it is a dangling grant, and offering it would send
+     * the merchant to a shop that cannot answer.
+     */
+    @Override
+    public List<ShopMembership> forSubject(String subjectId) {
+        return jdbc.query(
+                "SELECT m.subject_id, m.shop_id, m.role"
+                        + " FROM shop_membership m"
+                        + " JOIN shop s ON s.id = m.shop_id"
+                        + " WHERE m.subject_id = ? ORDER BY m.shop_id",
+                (rs, rowNum) -> new ShopMembership(
+                        rs.getString("subject_id"), rs.getLong("shop_id"), rs.getString("role")),
+                subjectId);
+    }
 }

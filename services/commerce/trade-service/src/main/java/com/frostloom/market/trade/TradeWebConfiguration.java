@@ -68,6 +68,27 @@ public class TradeWebConfiguration {
         return new JdbcOfferReader(dataSource);
     }
 
+    /** The merchant's order read, scoped to the shop's own lines. */
+    @Bean
+    public com.frostloom.market.trade.order.JdbcShopOrderReader shopOrderReader(
+            DataSource dataSource) {
+        return new com.frostloom.market.trade.order.JdbcShopOrderReader(dataSource);
+    }
+
+    /**
+     * The merchant's hand-over.
+     *
+     * <p>Uses the same task store the worker does, so the SHIPPED state and the
+     * waybill still commit together and a retried command converges.
+     */
+    @Bean
+    public com.frostloom.market.trade.fulfillment.MerchantShipping merchantShipmentService(
+            com.frostloom.market.trade.fulfillment.FulfillmentTaskRepository tasks,
+            DataSource dataSource, Clock clock) {
+        return new com.frostloom.market.trade.fulfillment.MerchantShipmentService(
+                tasks, dataSource, clock);
+    }
+
     @Bean
     public JdbcCheckoutRepository checkoutRepository(DataSource dataSource) {
         return new JdbcCheckoutRepository(dataSource);
