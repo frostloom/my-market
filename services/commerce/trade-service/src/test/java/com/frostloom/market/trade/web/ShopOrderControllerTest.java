@@ -46,7 +46,7 @@ class ShopOrderControllerTest {
 
     private static ShopOrder order(long orderId, long shopId) {
         return new ShopOrder(orderId, shopId, "PAID", "2026-12-08T10:00:00Z",
-                List.of(new ShopLine(91, 1, "手冲滤杯", 2, 12900, 25800, "SHIPPED")));
+                List.of(new ShopLine(91, 1, "手冲滤杯", 2, 12900, 25800, "SHIPPED", 3L)));
     }
 
     /**

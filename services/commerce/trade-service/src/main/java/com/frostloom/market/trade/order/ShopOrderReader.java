@@ -14,7 +14,14 @@ import java.util.Optional;
  */
 public interface ShopOrderReader {
 
-    /** One line of a shop's order, as the merchant reads it. */
+    /**
+     * One line of a shop's order, as the merchant reads it.
+     *
+     * <p>{@code version} is the fulfilment unit's version, which the hand-over
+     * command must send: it is what makes two merchants on one row lose
+     * instead of both marking the same parcel shipped. Zero when the line has
+     * no unit yet (an unpaid checkout).
+     */
     record ShopLine(
             long lineId,
             long productId,
@@ -22,7 +29,8 @@ public interface ShopOrderReader {
             long quantity,
             long unitPriceCents,
             long allocatedCents,
-            String fulfilmentState) {
+            String fulfilmentState,
+            long version) {
     }
 
     /** One checkout as it concerns one shop: the shop's lines, not the buyer's total. */

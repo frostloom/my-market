@@ -65,7 +65,8 @@ public final class JdbcShopOrderReader implements ShopOrderReader {
         }
         args[orderIds.size()] = shopId;
         jdbc.query("SELECT l.checkout_id, l.id, l.product_id, l.quantity, l.unit_price_cents,"
-                        + " l.allocated_cents, t.state, p.name AS product_name"
+                        + " l.allocated_cents, t.state, t.version AS unit_version,"
+                        + " p.name AS product_name"
                         + " FROM order_line l"
                         + " LEFT JOIN fulfillment_task t"
                         + "   ON t.order_id = l.checkout_id AND t.line_id = l.id"
@@ -78,7 +79,7 @@ public final class JdbcShopOrderReader implements ShopOrderReader {
                             .add(new ShopLine(rs.getLong("id"), rs.getLong("product_id"),
                                     name == null ? "" : name, rs.getLong("quantity"),
                                     rs.getLong("unit_price_cents"), rs.getLong("allocated_cents"),
-                                    rs.getString("state")));
+                                    rs.getString("state"), rs.getLong("unit_version")));
                 },
                 args);
 

@@ -1,9 +1,10 @@
-# pnpm Workspace：两个前端应用共享同一份依赖解析。
+# pnpm Workspace：三个前端应用共享同一份依赖解析。
 #
-# 恰好两个应用：Customer 承载购物，Operations 承载商家/平台管理。依赖版本
+# 三个应用：Customer 承载购物，Merchant 承载商家自营，Operations 承载平台运营。依赖版本
 # 在各自的 package.json 里精确钉住（禁止 latest），lockfile 入库，CI 用
 # frozen lockfile。
 packages:
   - "apps/customer-web"
+  - "apps/merchant-web"
   - "apps/operations-web"
   - "packages/web"
