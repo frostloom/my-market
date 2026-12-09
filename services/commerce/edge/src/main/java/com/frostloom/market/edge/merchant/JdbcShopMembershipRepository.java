@@ -30,4 +30,14 @@ public final class JdbcShopMembershipRepository implements ShopMembershipReposit
                 subjectId, shopId);
         return rows.stream().findFirst();
     }
+
+    @Override
+    public void grant(ShopMembership membership) {
+        // Idempotent on the primary key: a retried approval must converge, not
+        // fail. The role is overwritten so a re-grant can also correct it.
+        jdbc.update(
+                "INSERT INTO shop_membership (subject_id, shop_id, role) VALUES (?, ?, ?)"
+                        + " ON DUPLICATE KEY UPDATE role = VALUES(role)",
+                membership.subjectId(), membership.shopId(), membership.role());
+    }
 }

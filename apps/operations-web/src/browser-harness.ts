@@ -36,28 +36,28 @@ class AuthorizedApi extends OperationsApi {
     })
   }
 
-  override async approveApplication(applicationId: string, expectedVersion: number): Promise<{ merchantId: string; shopId: string }> {
+  override async approveApplication(applicationId: number, expectedVersion: number): Promise<{ merchantId: number; shopId: number }> {
     return this.requestWithToken('/api/merchants/applications/' + encodeURIComponent(applicationId) + '/approve', {
       method: 'POST',
       body: JSON.stringify({ expectedVersion }),
     })
   }
 
-  override async createProductDraft(shopId: string, name: string, priceCents: number): Promise<Product> {
+  override async createProductDraft(shopId: number, name: string, priceCents: number): Promise<Product> {
     return this.requestWithToken<Product>('/api/products', {
       method: 'POST',
       body: JSON.stringify({ shopId, name, priceCents }),
     })
   }
 
-  override async submitProduct(productId: string, expectedVersion: number): Promise<Product> {
+  override async submitProduct(productId: number, expectedVersion: number): Promise<Product> {
     return this.requestWithToken<Product>('/api/products/' + encodeURIComponent(productId) + '/submit', {
       method: 'POST',
       body: JSON.stringify({ expectedVersion }),
     })
   }
 
-  override async publishProduct(productId: string, expectedVersion: number): Promise<Product> {
+  override async publishProduct(productId: number, expectedVersion: number): Promise<Product> {
     return this.requestWithToken<Product>('/api/products/' + encodeURIComponent(productId) + '/review', {
       method: 'POST',
       body: JSON.stringify({ decision: 'APPROVE', expectedVersion }),

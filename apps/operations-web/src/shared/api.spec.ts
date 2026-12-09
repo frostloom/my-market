@@ -17,7 +17,7 @@ function stubFetch() {
   vi.stubGlobal('fetch', (input: string) => {
     calls.push(input)
     return Promise.resolve(
-      new Response(JSON.stringify({ applicationId: 'app-1', status: 'PENDING', version: 1 }), {
+      new Response(JSON.stringify({ applicationId: 1, status: 'PENDING', version: 1 }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       }),
@@ -68,5 +68,63 @@ describe('operations api base url', () => {
     await new OperationsApi('http://127.0.0.1:18091/').applyAsMerchant('林记百货', '13800000000')
 
     expect(calls).toEqual(['http://127.0.0.1:18091/api/merchants/applications'])
+  })
+})
+
+describe('operations api application contract', () => {
+  /**
+   * Fails if the client stops decoding the row the edge returns.
+   *
+   * <p>The edge answers {@code POST /api/merchants/applications} with the
+   * stored application — a JSON object whose id is a number. A client that
+   * typed the id as a string still decoded it at runtime, so this test pins the
+   * *shape*: a bare id in the body (which the edge used to send) leaves every
+   * field undefined and the console renders an em dash. The assertion is on
+   * the decoded value, not on a cast.
+   */
+  it('decodesTheApplicationTheEdgeReturns', async () => {
+    vi.stubGlobal('fetch', () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            applicationId: 42,
+            shopName: '林记百货',
+            contactPhone: '13800000000',
+            status: 'PENDING',
+            version: 1,
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        ),
+      ),
+    )
+
+    const application = await new OperationsApi().applyAsMerchant('林记百货', '13800000000')
+
+    expect(application.applicationId).toBe(42)
+    expect(application.status).toBe('PENDING')
+    expect(application.version).toBe(1)
+  })
+
+  /**
+   * Fails if the approve route is not the one the edge maps. The console's
+   * approve button is the second half of onboarding, and a route that drifted
+   * would answer 404 only in a browser.
+   */
+  it('postsApprovalToTheMappedRoute', async () => {
+    const calls: string[] = []
+    vi.stubGlobal('fetch', (input: string) => {
+      calls.push(input)
+      return Promise.resolve(
+        new Response(JSON.stringify({ merchantId: 7, shopId: 7 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+    })
+
+    const approved = await new OperationsApi().approveApplication(42, 1)
+
+    expect(calls).toEqual(['/api/merchants/applications/42/approve'])
+    expect(approved).toEqual({ merchantId: 7, shopId: 7 })
   })
 })

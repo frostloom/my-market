@@ -88,6 +88,11 @@ class ReviewPersistenceTest {
                         ? Optional.of(new ShopMembership(OWNER, SHOP, "OWNER"))
                         : Optional.empty();
             }
+
+            @Override
+            public void grant(ShopMembership membership) {
+                throw new UnsupportedOperationException("review does not grant shop memberships");
+            }
         };
         reviewService = new ReviewEntitlementService(reviews, purchases,
                 new ShopMembershipService(memberships), governance);

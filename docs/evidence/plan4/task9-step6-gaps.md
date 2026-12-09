@@ -197,6 +197,52 @@ test passing.
   token directly. A test of the sign-in redirect is not possible until the apps
   have a login route.
 
+### The browser suite's first real find: submission rendered nothing
+
+The first run of the suite was not green. The console rendered `—` after a
+successful submission: the edge answered `POST /api/merchants/applications`
+with a **bare application id**, while the console decodes a
+`MerchantApplication` object (`applicationId`, `status`, `version`) and shows
+its status. A bare id decodes to an object of undefined fields, so the screen
+showed an em dash and no approve button — and the earlier test had only passed
+because its assertion accepted the duplicate-application *refusal* text.
+
+Fixed test-first, and this is the point of the suite: no unit test could see
+it, because both sides were internally consistent with their own fake.
+
+- The edge now returns the stored row (`MerchantApplicationController`), with
+  `theCreatedApplicationIsReturnedInFull` watched failing first (the body was
+  `java.lang.Integer`, not an object).
+- The console's id fields are `number`, matching the JSON the server sends
+  (`apps/operations-web/src/shared/api.ts`); two client tests pin the decoded
+  shape and the approve route.
+- `approve` was in fact unmapped, as recorded above. It is now implemented
+  (`POST /api/merchants/applications/{id}/approve`), operator-gated from the
+  verified principal's realm roles, version-checked, and it writes the
+  applicant's `OWNER` membership in the same approval — without that row the
+  console's next step (draft a product) is refused by `shop_membership`.
+  `approvingRequiresAPlatformOperator` and `anOperatorApprovesAtTheVersionItRead`
+  were watched failing first (404, then a hardcoded version); the membership
+  grant was watched failing first in `MerchantApplicationServiceTest`.
+
+Live on the rebuilt edge:
+
+```
+approve-as-customer=403
+{"error":{"code":"FORBIDDEN","message":"… is not a platform operator"}}
+apply=201
+{"applicationId":5,"shopName":"验证店-1615","contactPhone":"13800000001","status":"PENDING","version":1}
+```
+
+and the browser suite is now **8 passed**, including a test that clicks the
+console's real 通过审核 button and asserts the rendered 403.
+
+Still not claimed: the approve *success* path is not clicked in a browser. The
+realm requires OTP for `platform-operator`, so a password-granted throwaway
+user cannot hold the role; the success path is covered over HTTP by
+`anOperatorApprovesAtTheVersionItRead`, and product draft/submit/review remain
+covered by the Java suites rather than the browser.
+
 ## Verification run
 
 | Check | Result |

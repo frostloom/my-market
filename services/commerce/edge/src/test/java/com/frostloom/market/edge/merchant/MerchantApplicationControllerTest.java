@@ -3,9 +3,11 @@ package com.frostloom.market.edge.merchant;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.frostloom.market.merchant.ApplicationStatus;
 import com.frostloom.market.merchant.MerchantApplicationRepository;
 import com.frostloom.market.merchant.MerchantApplication;
 import com.frostloom.market.merchant.MerchantApplicationService;
+import com.frostloom.market.merchant.ShopMembershipRepository;
 import com.frostloom.market.merchant.MerchantApplyCommand;
 import com.frostloom.market.security.PrincipalContext;
 import java.time.Instant;
@@ -29,9 +31,10 @@ import org.junit.jupiter.api.Test;
 class MerchantApplicationControllerTest {
 
     private final InMemoryApplications applications = new InMemoryApplications();
-    private final MerchantApplicationService service = new MerchantApplicationService(applications);
+    private final MerchantApplicationService service =
+            new MerchantApplicationService(applications, new InMemoryMemberships());
     private final MerchantApplicationController controller =
-            new MerchantApplicationController(service);
+            new MerchantApplicationController(service, applications);
 
     private static PrincipalContext principal(String subjectId) {
         return new PrincipalContext(subjectId, "https://issuer.example/realms/my-market",
@@ -41,10 +44,26 @@ class MerchantApplicationControllerTest {
     @Test
     void appliesForTheVerifiedSubject() {
         long id = controller.apply(principal("subject-1"),
-                new MerchantApplicationController.ApplyRequest("林记百货", "13800000000", null)).getBody();
+                new MerchantApplicationController.ApplyRequest("林记百货", "13800000000", null))
+                .getBody().applicationId();
 
         assertEquals(1, applications.countApplicationsFor("subject-1"));
         assertEquals(id, applications.findPendingForSubject("subject-1").orElseThrow().id());
+    }
+
+    /**
+     * Fails if the controller answers with an id instead of the row. The
+     * console renders the returned status and gates its approve button on it,
+     * so the body has to be the application the server stored.
+     */
+    @Test
+    void answersWithTheStoredApplication() {
+        var view = controller.apply(principal("subject-1"),
+                new MerchantApplicationController.ApplyRequest("林记百货", "13800000000", null)).getBody();
+
+        assertEquals("林记百货", view.shopName());
+        assertEquals(ApplicationStatus.PENDING, view.status());
+        assertEquals(1L, view.version());
     }
 
     /**
@@ -68,6 +87,22 @@ class MerchantApplicationControllerTest {
 
         assertThrows(IllegalStateException.class, () -> controller.apply(principal("subject-1"),
                 new MerchantApplicationController.ApplyRequest("另一家店", "13900000000", null)));
+    }
+
+    /** The membership store the approval writes the owner's role into. */
+    static final class InMemoryMemberships implements ShopMembershipRepository {
+        private final Map<Long, com.frostloom.market.account.ShopMembership> rows = new HashMap<>();
+
+        @Override
+        public Optional<com.frostloom.market.account.ShopMembership> find(String subjectId, long shopId) {
+            return Optional.ofNullable(rows.get(shopId))
+                    .filter(row -> row.subjectId().equals(subjectId));
+        }
+
+        @Override
+        public void grant(com.frostloom.market.account.ShopMembership membership) {
+            rows.put(membership.shopId(), membership);
+        }
     }
 
     static final class InMemoryApplications implements MerchantApplicationRepository {

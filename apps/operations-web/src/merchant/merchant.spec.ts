@@ -21,7 +21,7 @@ class FakeOps extends OperationsApi {
   override async applyAsMerchant(shopName: string, contactPhone: string): Promise<MerchantApplication> {
     this.calls.push({ path: '/api/merchants/applications', body: { shopName, contactPhone } })
     this.application = {
-      applicationId: 'app-1',
+      applicationId: 1,
       shopName,
       contactPhone,
       status: 'PENDING',
@@ -32,7 +32,7 @@ class FakeOps extends OperationsApi {
     return this.application
   }
 
-  override async approveApplication(applicationId: string, expectedVersion: number) {
+  override async approveApplication(applicationId: number, expectedVersion: number) {
     this.calls.push({
       path: `/api/merchants/applications/${applicationId}/approve`,
       body: { expectedVersion },
@@ -42,13 +42,13 @@ class FakeOps extends OperationsApi {
     }
     this.application = { ...this.application, status: 'APPROVED', version: expectedVersion + 1 }
     this.approved.push(applicationId)
-    return { merchantId: 'merchant-1', shopId: 'shop-1' }
+    return { merchantId: 1, shopId: 1 }
   }
 
-  override async createProductDraft(shopId: string, name: string, priceCents: number): Promise<Product> {
+  override async createProductDraft(shopId: number, name: string, priceCents: number): Promise<Product> {
     this.calls.push({ path: '/api/products', body: { shopId, name, priceCents } })
     const product: Product = {
-      productId: `product-${this.nextProduct++}`,
+      productId: this.nextProduct++,
       shopId,
       name,
       priceCents,
@@ -59,7 +59,7 @@ class FakeOps extends OperationsApi {
     return product
   }
 
-  override async submitProduct(productId: string, expectedVersion: number): Promise<Product> {
+  override async submitProduct(productId: number, expectedVersion: number): Promise<Product> {
     this.calls.push({ path: `/api/products/${productId}/submit`, body: { expectedVersion } })
     const product = this.products[productId]
     if (!product || product.version !== expectedVersion) {
@@ -70,7 +70,7 @@ class FakeOps extends OperationsApi {
     return submitted
   }
 
-  override async publishProduct(productId: string, expectedVersion: number): Promise<Product> {
+  override async publishProduct(productId: number, expectedVersion: number): Promise<Product> {
     this.calls.push({ path: `/api/products/${productId}/review`, body: { decision: 'APPROVE', expectedVersion } })
     const product = this.products[productId]
     if (!product || product.version !== expectedVersion) {
@@ -122,7 +122,7 @@ describe('merchant console', () => {
     // The price crossed the wire as integer fen, never as a float.
     expect(api.calls).toContainEqual({
       path: '/api/products',
-      body: { shopId: 'shop-1', name: '冷萃咖啡豆', priceCents: 29 },
+      body: { shopId: 1, name: '冷萃咖啡豆', priceCents: 29 },
     })
   })
 

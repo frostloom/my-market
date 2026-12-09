@@ -20,7 +20,10 @@ export class ApiError extends Error {
 export type ApplicationStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
 
 export interface MerchantApplication {
-  applicationId: string
+  // Ids are JSON numbers: the edge answers with the stored row, whose id is a
+  // long. Typing them as strings here made a successful application render as
+  // an em dash in a real browser while every unit test passed on a fake.
+  applicationId: number
   shopName: string
   contactPhone: string
   status: ApplicationStatus
@@ -28,15 +31,15 @@ export interface MerchantApplication {
 }
 
 export interface ApprovedMerchant {
-  merchantId: string
-  shopId: string
+  merchantId: number
+  shopId: number
 }
 
 export type ProductStatus = 'DRAFT' | 'PENDING_REVIEW' | 'PUBLISHED' | 'DELISTED'
 
 export interface Product {
-  productId: string
-  shopId: string
+  productId: number
+  shopId: number
   name: string
   priceCents: number
   status: ProductStatus
@@ -111,7 +114,7 @@ export class OperationsApi {
     })
   }
 
-  async approveApplication(applicationId: string, expectedVersion: number): Promise<ApprovedMerchant> {
+  async approveApplication(applicationId: number, expectedVersion: number): Promise<ApprovedMerchant> {
     return request<ApprovedMerchant>(
       this.baseUrl,
       `/api/merchants/applications/${encodeURIComponent(applicationId)}/approve`,
@@ -119,21 +122,21 @@ export class OperationsApi {
     )
   }
 
-  async createProductDraft(shopId: string, name: string, priceCents: number): Promise<Product> {
+  async createProductDraft(shopId: number, name: string, priceCents: number): Promise<Product> {
     return request<Product>(this.baseUrl, '/api/products', {
       method: 'POST',
       body: JSON.stringify({ shopId, name, priceCents }),
     })
   }
 
-  async submitProduct(productId: string, expectedVersion: number): Promise<Product> {
+  async submitProduct(productId: number, expectedVersion: number): Promise<Product> {
     return request<Product>(this.baseUrl, `/api/products/${encodeURIComponent(productId)}/submit`, {
       method: 'POST',
       body: JSON.stringify({ expectedVersion }),
     })
   }
 
-  async publishProduct(productId: string, expectedVersion: number): Promise<Product> {
+  async publishProduct(productId: number, expectedVersion: number): Promise<Product> {
     return request<Product>(this.baseUrl, `/api/products/${encodeURIComponent(productId)}/review`, {
       method: 'POST',
       body: JSON.stringify({ decision: 'APPROVE', expectedVersion }),

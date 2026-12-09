@@ -24,7 +24,7 @@ class MerchantApplicationServiceTest {
 
     private final InMemoryApplications applications = new InMemoryApplications();
     private final InMemoryMemberships memberships = new InMemoryMemberships();
-    private final MerchantApplicationService service = new MerchantApplicationService(applications);
+    private final MerchantApplicationService service = new MerchantApplicationService(applications, memberships);
     private final ShopMembershipService shopAccess = new ShopMembershipService(memberships);
 
     private static final MerchantApplyCommand APPLY =
@@ -117,6 +117,28 @@ class MerchantApplicationServiceTest {
                 "MerchantApplyCommand must not carry a subject: " + components);
     }
 
+    /**
+     * Approval must make the applicant the owner of the shop it mints.
+     *
+     * <p>The console's next step after approval is to draft a product in that
+     * shop, and product drafting is gated on {@code shop_membership}. Approval
+     * that returned a shop id without a membership would hand the applicant a
+     * shop they cannot use — the vertical stops with a 403 on the very next
+     * button. The membership is written as part of the same approval, so a
+     * crash between the two cannot leave an approved merchant with no shop.
+     */
+    @Test
+    void approvalMakesTheApplicantTheOwnerOfTheMintedShop() {
+        long id = service.apply("subject-1", APPLY);
+
+        ApprovedMerchant approved = service.approve(id, OPERATOR, 1L);
+
+        assertTrue(shopAccess.authorize("subject-1", approved.shopId(), ShopPermission.MANAGE_SHOP).allowed(),
+                "the approved applicant must own the shop the approval minted");
+        assertFalse(shopAccess.authorize("someone-else", approved.shopId(), ShopPermission.MANAGE_SHOP).allowed(),
+                "approval must not grant anyone else a role in the new shop");
+    }
+
     // ---- in-memory repositories: real behaviour, no mocking framework ----
 
     static final class InMemoryApplications implements MerchantApplicationRepository {
@@ -165,6 +187,13 @@ class MerchantApplicationServiceTest {
             return rows.stream()
                     .filter(m -> m.subjectId().equals(subjectId) && m.shopId() == shopId)
                     .findFirst();
+        }
+
+        @Override
+        public void grant(ShopMembership membership) {
+            rows.removeIf(m -> m.subjectId().equals(membership.subjectId())
+                    && m.shopId() == membership.shopId());
+            rows.add(membership);
         }
 
         void add(ShopMembership membership) {

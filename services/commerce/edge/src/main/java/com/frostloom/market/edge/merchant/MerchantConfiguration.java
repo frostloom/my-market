@@ -71,15 +71,21 @@ public class MerchantConfiguration {
     }
 
     @Bean
-    @ConditionalOnBean(MerchantApplicationRepository.class)
-    public MerchantApplicationService merchantApplicationService(MerchantApplicationRepository applications) {
-        return new MerchantApplicationService(applications);
-    }
-
-    @Bean
     @ConditionalOnBean(DataSource.class)
     public ShopMembershipRepository shopMembershipRepository(DataSource dataSource) {
         return new JdbcShopMembershipRepository(dataSource);
+    }
+
+    @Bean
+    @ConditionalOnBean({MerchantApplicationRepository.class, ShopMembershipRepository.class})
+    public MerchantApplicationService merchantApplicationService(
+            MerchantApplicationRepository applications, ShopMembershipRepository memberships) {
+        // Approval writes the applicant's owner membership, so the service
+        // needs the membership store: a service wired without it could not
+        // make an approved applicant able to use their shop. Declared after
+        // the membership repository because @ConditionalOnBean sees only the
+        // beans registered before it.
+        return new MerchantApplicationService(applications, memberships);
     }
 
     @Bean

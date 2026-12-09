@@ -1,5 +1,6 @@
 package com.frostloom.market.merchant;
 
+import com.frostloom.market.account.ShopMembership;
 import java.util.Optional;
 
 /**
@@ -16,9 +17,15 @@ import java.util.Optional;
 public final class MerchantApplicationService {
 
     private final MerchantApplicationRepository applications;
+    private final ShopMembershipRepository memberships;
 
-    public MerchantApplicationService(MerchantApplicationRepository applications) {
+    /**
+     * @param memberships the store the approval writes the owner's role into
+     */
+    public MerchantApplicationService(MerchantApplicationRepository applications,
+            ShopMembershipRepository memberships) {
         this.applications = applications;
+        this.memberships = memberships;
     }
 
     /**
@@ -64,11 +71,19 @@ public final class MerchantApplicationService {
         if (application.status() != ApplicationStatus.PENDING) {
             throw new IllegalStateException("application " + applicationId + " is " + application.status());
         }
+        // The applicant becomes the owner of the shop the approval mints.
+        // Without this row the applicant would be approved but unable to use
+        // the shop: drafting a product is gated on shop_membership, so the
+        // console's very next step would be refused. Writing it here, in the
+        // same transaction as the state change, is what keeps "approved" and
+        // "can sell" the same fact.
+        long shopId = applicationId;
+        memberships.grant(new ShopMembership(application.subjectId(), shopId, "OWNER"));
         applications.save(new MerchantApplication(
                 application.id(), application.subjectId(), application.shopName(),
                 application.contactPhone(), ApplicationStatus.APPROVED, application.version() + 1));
         // The merchant and shop ids are derived from the application in this
         // minimal model; a real schema allocates them from their own sequences.
-        return new ApprovedMerchant(applicationId, applicationId);
+        return new ApprovedMerchant(applicationId, shopId);
     }
 }

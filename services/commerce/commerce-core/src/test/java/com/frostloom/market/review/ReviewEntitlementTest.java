@@ -862,6 +862,11 @@ class ReviewEntitlementTest {
         public Optional<ShopMembership> find(String subjectId, long shopId) {
             return Optional.ofNullable(rows.get(subjectId + "|" + shopId));
         }
+
+        @Override
+        public void grant(ShopMembership membership) {
+            rows.put(membership.subjectId() + "|" + membership.shopId(), membership);
+        }
     }
 
     // ---- fakes: messaging ----
