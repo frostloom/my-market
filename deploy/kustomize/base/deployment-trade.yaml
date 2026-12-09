@@ -20,6 +20,7 @@ spec:
         app.kubernetes.io/name: trade-service
         app.kubernetes.io/component: trade
     spec:
+      serviceAccountName: trade-service
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

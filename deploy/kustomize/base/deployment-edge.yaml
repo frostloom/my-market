@@ -20,6 +20,7 @@ spec:
         app.kubernetes.io/name: commerce-edge
         app.kubernetes.io/component: edge
     spec:
+      serviceAccountName: commerce-edge
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

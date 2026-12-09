@@ -12,6 +12,9 @@ resources:
   - deployment-core.yaml
   - deployment-trade.yaml
   - service-edge.yaml
+  - serviceaccount-commerce-edge.yaml
+  - serviceaccount-commerce-core.yaml
+  - serviceaccount-trade-service.yaml
   - service-core.yaml
   - service-trade.yaml
   - migration-job.yaml

@@ -17,6 +17,7 @@ spec:
         app.kubernetes.io/name: commerce-core
         app.kubernetes.io/component: core
     spec:
+      serviceAccountName: commerce-core
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

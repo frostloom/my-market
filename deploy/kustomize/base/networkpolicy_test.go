@@ -2,7 +2,8 @@
 //
 // 这些测试读取真实的 Kustomize 清单，断言部署可用的性质，而不是断言 YAML
 // 文本长得像什么：
-//   - 每个服务都有 Service/Deployment/ServiceAccount，且探针与资源声明齐全；
+//   - 每个服务都有 Service/Deployment，探针与资源声明齐全；ServiceAccount 由
+//     deployability_test.go 断言（每个 Java 工作负载一个，且 Deployment 引用它）；
 //   - 默认拒绝入站与出站，再按需要放行；
 //   - Secret 只被引用，不内联；
 //   - 迁移 Job 幂等，且只在兼容阶段自动回退。

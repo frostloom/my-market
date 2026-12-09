@@ -319,3 +319,52 @@ func TestRenderedManifestsOnlyNameTheirOwnNamespace(t *testing.T) {
 		}
 	}
 }
+
+// Fails if a Deployment runs under the namespace's default service account.
+//
+// The package comment and acceptance doc claim every service has its own
+// ServiceAccount, but none existed: a workload with no serviceAccountName runs
+// as `default`, which any pod in the namespace can also assume, and which
+// grants whatever the namespace default grants. A per-service account is what
+// makes a token's identity the workload's own, and what a per-service RBAC
+// binding would attach to.
+func TestEveryDeploymentUsesItsOwnServiceAccount(t *testing.T) {
+	names := map[string]bool{}
+	for _, body := range manifests(t, ".") {
+		for _, document := range strings.Split(body, "\n---\n") {
+			if !strings.Contains(document, "kind: ServiceAccount") {
+				continue
+			}
+			if match := regexp.MustCompile(`(?m)^\s*name:\s*(\S+)\s*$`).FindStringSubmatch(document); match != nil {
+				names[match[1]] = true
+			}
+		}
+	}
+	if len(names) == 0 {
+		t.Fatal("no ServiceAccount is declared; every workload would run as the namespace default")
+	}
+
+	workloads := 0
+	for name, body := range manifests(t, ".") {
+		for _, document := range deploymentDocuments(body) {
+			if !strings.Contains(document, "kind: Deployment") {
+				continue
+			}
+			workloads++
+			match := regexp.MustCompile(`serviceAccountName:\s*(\S+)`).FindStringSubmatch(document)
+			if match == nil {
+				t.Errorf("%s: a Deployment declares no serviceAccountName", name)
+				continue
+			}
+			if match[1] == "default" {
+				t.Errorf("%s: a Deployment runs as the namespace default account", name)
+			}
+			if !names[match[1]] {
+				t.Errorf("%s: Deployment names service account %q, which no manifest declares", name, match[1])
+			}
+		}
+	}
+	if workloads == 0 {
+		t.Fatal("no Deployment was found")
+	}
+}
