@@ -9,6 +9,7 @@ import com.frostloom.market.messaging.DurableMessageService;
 import com.frostloom.market.messaging.JdbcMessagingStore;
 import com.frostloom.market.messaging.MessageRepository;
 import com.frostloom.market.messaging.ReadCursorRepository;
+import com.frostloom.market.messaging.RealtimeDelivery;
 import com.frostloom.market.messaging.ShopContactDirectory;
 import javax.sql.DataSource;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -50,20 +51,65 @@ public class MessagingConfiguration implements WebSocketConfigurer {
         return socketHandler;
     }
 
+    /**
+     * The attachment scope: a reference must name this conversation.
+     *
+     * <p>An attachment is authorized per conversation, so a reference to
+     * another thread's file is not merely unreadable — it cannot be sent.
+     */
+    @Bean
+    public AttachmentScope attachmentScope() {
+        return (conversationId, ref) -> ref.startsWith("att:" + conversationId + ":");
+    }
+
+    /**
+     * The shop's members, as the people a buyer may talk to.
+     *
+     * <p>Read from the membership authority every shop-level right uses, and
+     * read again at open — a member removed since the draft must not be
+     * admitted to the participant snapshot.
+     */
+    @Bean
+    public ShopContactDirectory shopContactDirectory(DataSource dataSource) {
+        return new JdbcShopContactDirectory(dataSource);
+    }
+
+    /**
+     * The context a conversation is about, as values.
+     *
+     * <p>An order, a product or an after-sale case is identified by one id and
+     * its buyer and shop; each is a read of one table, never a join across
+     * authorities.
+     */
+    @Bean
+    public ConversationContextPort conversationContextPort(DataSource dataSource) {
+        return new JdbcConversationContextPort(dataSource);
+    }
+
+    /**
+     * The messaging service, over the ports.
+     *
+     * <p>Declared on the ports rather than the JDBC adapters so a test can
+     * supply its own. The parameter names match the bean names Spring falls
+     * back to when a type has more than one candidate: the messaging store also
+     * implements {@code ConversationRepository}, {@code MessageRepository} and
+     * {@code ReadCursorRepository}, and the governance store also implements
+     * {@code AuditTrail}, so a second candidate of either would make the
+     * injection ambiguous without the names.
+     *
+     * <p>The socket handler is injected as itself, not as the delivery port:
+     * it is the one transport this release has, and a second one would be a
+     * bean of {@link RealtimeDelivery} that this method then had to choose
+     * between. The service still depends on the port.
+     */
     @Bean
     @ConditionalOnBean({JdbcMessagingStore.class, JdbcReportStore.class})
-    public DurableMessageService durableMessageService(JdbcMessagingStore messaging,
-            JdbcReportStore governance, MessagingSocketHandler socketHandler, DataSource dataSource) {
-        ConversationRepository conversations = messaging;
-        MessageRepository messages = messaging;
-        ReadCursorRepository cursors = messaging;
-        AttachmentScope attachments = (conversationId, ref) -> ref.startsWith("att:" + conversationId + ":");
-        // The shop's members are the people a buyer may talk to, read from the
-        // same membership authority every shop-level right uses.
-        ShopContactDirectory contacts = new JdbcShopContactDirectory(dataSource);
-        AuditTrail audit = governance;
-        ConversationContextPort contexts = new JdbcConversationContextPort(dataSource);
-        return new DurableMessageService(conversations, messages, socketHandler, attachments,
+    public DurableMessageService durableMessageService(
+            ConversationRepository conversations, MessageRepository messages,
+            ReadCursorRepository cursors, MessagingSocketHandler delivery,
+            AttachmentScope attachments, ShopContactDirectory contacts,
+            AuditTrail audit, ConversationContextPort contexts) {
+        return new DurableMessageService(conversations, messages, delivery, attachments,
                 contacts, cursors, audit, contexts);
     }
 

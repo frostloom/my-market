@@ -2,8 +2,11 @@ package com.frostloom.market.messaging;
 
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import javax.sql.DataSource;
 import org.springframework.dao.DuplicateKeyException;
@@ -105,8 +108,43 @@ public final class JdbcMessagingStore implements ConversationRepository, Message
     }
 
     @Override
-    public boolean open(long conversationId, List<String> participants, long expectedVersion) {
-        int moved = jdbc.update(
+    public List<Conversation> findByParticipant(String subjectId) {
+        // One query for the heads, one for their participants: a per-row lookup
+        // would be a query per conversation on a page that lists many.
+        List<Conversation> heads = jdbc.query(
+                "SELECT c.id, c.initiator_subject_id, c.context_kind, c.context_ref, c.shop_id,"
+                        + " c.status, c.blocked_by, c.workspace_id, c.version, c.command_key"
+                        + " FROM conversation c"
+                        + " JOIN conversation_participant p ON p.conversation_id = c.id"
+                        + " WHERE p.subject_id = ? ORDER BY c.id DESC",
+                (rs, rowNum) -> new Conversation(rs.getLong("id"),
+                        rs.getString("initiator_subject_id"), rs.getString("context_kind"),
+                        rs.getLong("context_ref"), rs.getLong("shop_id"), rs.getString("status"),
+                        List.of(), rs.getString("blocked_by"), rs.getString("workspace_id"),
+                        rs.getLong("version"), rs.getString("command_key")),
+                subjectId);
+        if (heads.isEmpty()) {
+            return List.of();
+        }
+        String placeholders = String.join(",",
+                heads.stream().map(head -> "?").toList());
+        Map<Long, List<String>> byConversation = new LinkedHashMap<>();
+        jdbc.query("SELECT conversation_id, subject_id FROM conversation_participant"
+                        + " WHERE conversation_id IN (" + placeholders + ") ORDER BY subject_id",
+                rs -> {
+                    byConversation.computeIfAbsent(rs.getLong("conversation_id"),
+                                    key -> new ArrayList<>())
+                            .add(rs.getString("subject_id"));
+                },
+                heads.stream().map(Conversation::id).toArray());
+        return heads.stream()
+                .map(head -> head.withParticipants(
+                        byConversation.getOrDefault(head.id(), List.of()), head.version()))
+                .toList();
+    }
+
+    @Override
+    public boolean open(long conversationId, List<String> participants, long expectedVersion) {        int moved = jdbc.update(
                 "UPDATE conversation SET status = 'ACTIVE', version = version + 1"
                         + " WHERE id = ? AND status = 'DRAFT' AND version = ?",
                 conversationId, expectedVersion);

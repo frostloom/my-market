@@ -254,6 +254,42 @@ class ReviewPersistenceTest {
     }
 
     /**
+     * Fails if "my conversations" is not scoped to the participant snapshot, or
+     * if a draft is missing from it. The listing is what a page renders; a
+     * query that returned every conversation would leak other buyers' threads,
+     * and one that skipped drafts would leave the initiator unable to find the
+     * thread they must open.
+     */
+    @Test
+    void myConversationsComeFromTheParticipantSnapshot() {
+        long active = chat.createDraft(BUYER, "ORDER", 7601L, SHOP, "draft-a");
+        chat.open(active, BUYER, 1L);
+        long draft = chat.createDraft(BUYER, "ORDER", 7602L, SHOP, "draft-b");
+        // Another buyer's thread, inserted through the store: the service's
+        // context check would refuse a draft about an order the fixture's port
+        // already attributes to this buyer, and the listing's scoping is what
+        // this test is about, not the context rules.
+        long other = messaging.insert(new Conversation(0L, "buyer-2", "ORDER", 7603L, SHOP,
+                Conversation.DRAFT, List.of("buyer-2"), null, null, 1L, "draft-c"));
+
+        List<Long> buyer = chat.myConversations(BUYER).stream()
+                .map(Conversation::id).toList();
+        List<Long> owner = chat.myConversations(OWNER).stream()
+                .map(Conversation::id).toList();
+
+        // The container is shared with the other messaging tests, so the buyer
+        // has their conversations too; what this pins is that both of this
+        // test's threads are listed, newest first, and that the other buyer's
+        // is not.
+        assertTrue(buyer.contains(draft) && buyer.contains(active));
+        assertTrue(buyer.indexOf(draft) < buyer.indexOf(active), "newest first");
+        assertTrue(owner.contains(active), "the owner was snapshotted at open");
+        assertTrue(!owner.contains(draft), "an unopened draft has only its initiator");
+        assertTrue(chat.myConversations("stranger-1").isEmpty());
+        assertTrue(!buyer.contains(other), "another buyer's thread is not listed");
+    }
+
+    /**
      * Fails if a read cursor is shared between participants. Each participant's
      * cursor is its own row, and a lower value never overwrites a higher one.
      */

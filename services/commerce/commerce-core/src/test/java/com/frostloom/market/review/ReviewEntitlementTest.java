@@ -507,6 +507,39 @@ class ReviewEntitlementTest {
     }
 
     /**
+     * Fails if "my conversations" lists a thread the caller is not in, or if a
+     * draft is missing from it. Participation is the permission; the initiator
+     * is a draft's only participant and must be able to find it to open it.
+     */
+    @Test
+    void myConversationsAreTheSubjectsParticipants() {
+        long conversationId = activeConversation();
+        contexts.product(PRODUCT, SHOP);
+        long draft = chat.createDraft(BUYER, "PRODUCT", PRODUCT, SHOP, "draft-mine");
+
+        List<Long> mine = chat.myConversations(BUYER).stream().map(Conversation::id).toList();
+
+        assertEquals(List.of(draft, conversationId), mine, "newest first, draft included");
+        assertTrue(chat.myConversations(STRANGER).isEmpty(),
+                "a stranger is in no conversation");
+    }
+
+    /**
+     * Fails if a header read is not gated on participation. The header carries
+     * the status, participants and version, which is more than a stranger
+     * should learn about a private thread.
+     */
+    @Test
+    void aHeaderIsReadByParticipantsOnly() {
+        long conversationId = activeConversation();
+
+        assertEquals(conversationId,
+                chat.conversation(conversationId, OWNER).id());
+        assertThrows(ForbiddenException.class,
+                () -> chat.conversation(conversationId, STRANGER));
+    }
+
+    /**
      * Fails if a conversation can be opened about an order the initiator never
      * bought, or about a shop the order does not belong to. The context is what
      * the conversation claims to be about, so it is checked against the order
@@ -984,6 +1017,14 @@ class ReviewEntitlementTest {
         @Override
         public Optional<Conversation> find(long conversationId) {
             return Optional.ofNullable(rows.get(conversationId));
+        }
+
+        @Override
+        public List<Conversation> findByParticipant(String subjectId) {
+            return rows.values().stream()
+                    .filter(c -> c.participant(subjectId))
+                    .sorted(Comparator.comparingLong(Conversation::id).reversed())
+                    .toList();
         }
 
         @Override

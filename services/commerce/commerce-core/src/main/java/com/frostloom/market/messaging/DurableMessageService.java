@@ -155,6 +155,29 @@ public final class DurableMessageService {
         return stored;
     }
 
+    /**
+     * The caller's conversations, newest first.
+     *
+     * <p>Participation is the permission, so this lists what the subject may
+     * read without the caller naming an id. A draft is included: the initiator
+     * is its only participant and needs to find it to open it.
+     */
+    public List<Conversation> myConversations(String subjectId) {
+        requireSubject(subjectId);
+        return conversations.findByParticipant(subjectId);
+    }
+
+    /**
+     * Reads one conversation's header. Participation is the permission.
+     *
+     * <p>Separate from {@link #history}: the page needs the status, participants
+     * and version before it can send, and a header read that also returned
+     * history would couple the two limits.
+     */
+    public Conversation conversation(long conversationId, String readerSubjectId) {
+        return requireParticipant(conversationId, readerSubjectId);
+    }
+
     /** Reads durable history after a sequence. Participation is the permission. */
     public List<DurableMessage> history(long conversationId, String readerSubjectId,
             long afterSequence, int limit) {
