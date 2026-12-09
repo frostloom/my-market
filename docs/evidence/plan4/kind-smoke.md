@@ -10,7 +10,8 @@ Cluster: `kind` 0.33.0, Kubernetes v1.37.0, CNI `kindnetd`. Namespaces
 (canary overlay). Images built locally and loaded with `kind load docker-image`.
 
 The overlay used is `deploy/kustomize/overlays/kind`, which is `overlays/dev`
-plus in-cluster MySQL, Keycloak and RocketMQ. It patches nothing: the workloads,
+plus in-cluster MySQL, Keycloak and RocketMQ, with the images retagged `:local`
+(the builds loaded into the node). It patches nothing: the workloads,
 probes, PDBs, HPAs, NetworkPolicies and Secret references under test are the
 base's, unchanged. A test (`TestTheSmokeOverlayAddsDependenciesWithoutPatchingWorkloads`)
 fails if that stops being true.
@@ -226,6 +227,7 @@ the weight is the only value the two Ingresses read.
 ```bash
 kind create cluster --name my-market-smoke
 for img in commerce-core commerce-edge trade-service; do
+  # The build arg is a Gradle module path without the leading colon.
   docker build -f deploy/docker/java-service.Dockerfile \
     --build-arg SVC="services:commerce:$img" -t "my-market/$img:local" .
   kind load docker-image "my-market/$img:local" --name my-market-smoke
