@@ -1,6 +1,7 @@
 import { createApp, h } from 'vue'
 import App from './App.vue'
 import { OperationsApi } from './shared/api'
+import './shared/theme.css'
 
 /**
  * The operations entry point.

@@ -89,7 +89,10 @@ describe('the moderation queue page', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-test="review-id"]').text()).toBe('9')
-    expect(wrapper.find('[data-test="review-rating"]').text()).toBe('5 星')
+    // The rating renders as marks plus its number; the accessible name on the
+    // component says "5 星", which is what a reader hears.
+    expect(wrapper.find('[data-test="review-rating"]').text()).toBe('5')
+    expect(wrapper.find('[data-test="review-rating"] .rating').attributes('aria-label')).toBe('5 星')
     expect(wrapper.find('[data-test="review-text"]').text()).toBe('很好')
   })
 

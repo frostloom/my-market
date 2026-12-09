@@ -1,0 +1,396 @@
+/*
+ * The operations console's design language.
+ *
+ * <p>The subject is a back office: an operator works a queue all day and has to
+ * trust what a row says. So colour is not decoration — it means state. Seal red
+ * is the one loud colour and it means "a person has to act on this"; pine means
+ * resolved, amber means in flight, slate means closed. Everything else is paper,
+ * ink and hairlines.
+ *
+ * <p>Numbers are set in a tabular monospace because this domain is full of
+ * figures that must reconcile at a glance: version numbers, allocation
+ * counters, order ids, cents. Aligned digits are the difference between reading
+ * a column and scanning a paragraph.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Paper and ink */
+  --paper: #f4f5f7;
+  --surface: #ffffff;
+  --surface-2: #fafbfc;
+  --ink: #14171d;
+  --ink-2: #565e6b;
+  --ink-3: #858c98;
+  --rule: #e3e6eb;
+  --rule-strong: #c9ced7;
+
+  /* State: the only saturated colours on the page */
+  --seal: #8e1f2c;
+  --seal-soft: #fbedee;
+  --amber: #7c5310;
+  --amber-soft: #faf2e3;
+  --pine: #2a6350;
+  --pine-soft: #eaf2ee;
+  --slate: #4a5160;
+  --slate-soft: #eef0f3;
+
+  --focus: #2a4bd7;
+
+  /* A geometric humanist for reading, a mono for every figure */
+  --font-ui: 'Avenir Next', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', system-ui,
+    sans-serif;
+  --font-num: 'SF Mono', ui-monospace, Menlo, 'Courier New', monospace;
+
+  --radius: 6px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px/1.55 var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+/* ---- figures ---- */
+
+.num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+  letter-spacing: -0.01em;
+}
+
+/* ---- controls ---- */
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.42em 0.85em;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  line-height: 1.3;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--ink-3);
+  background: var(--surface-2);
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+/* The one filled button on a page: the action the operator came to take. */
+.btn-primary {
+  border-color: var(--seal);
+  background: var(--seal);
+  color: #fff;
+  font-weight: 500;
+}
+
+.btn-primary:hover:not(:disabled) {
+  border-color: #6f1621;
+  background: #6f1621;
+  color: #fff;
+}
+
+/* A terminal or destructive action stays quiet until it is the one hovered. */
+.btn-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.btn-quiet:hover:not(:disabled) {
+  border-color: var(--rule);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.btn-quiet.is-seal {
+  color: var(--seal);
+}
+
+.btn-quiet.is-seal:hover:not(:disabled) {
+  border-color: var(--seal-soft);
+  background: var(--seal-soft);
+  color: var(--seal);
+}
+
+.field {
+  display: grid;
+  gap: 0.3rem;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.field > input,
+.field > select,
+input[type='text'],
+input[type='number'],
+input[type='tel'],
+select {
+  height: 34px;
+  padding: 0 0.6rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+}
+
+input::placeholder {
+  color: var(--ink-3);
+}
+
+/* ---- state pill ---- */
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.1em 0.55em;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.pill__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.pill--seal {
+  background: var(--seal-soft);
+  color: var(--seal);
+}
+
+.pill--amber {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.pill--pine {
+  background: var(--pine-soft);
+  color: var(--pine);
+}
+
+.pill--slate {
+  background: var(--slate-soft);
+  color: var(--slate);
+}
+
+.pill--neutral {
+  background: var(--surface-2);
+  color: var(--ink-2);
+  border: 1px solid var(--rule);
+}
+
+/* ---- messages ---- */
+
+.alert {
+  padding: 0.6rem 0.85rem;
+  border-radius: var(--radius);
+  border-left: 3px solid;
+  font-size: 13px;
+}
+
+.alert--error {
+  border-color: var(--seal);
+  background: var(--seal-soft);
+  color: #6f1621;
+}
+
+.alert--notice {
+  border-color: var(--pine);
+  background: var(--pine-soft);
+  color: var(--pine);
+}
+
+/* ---- empty state: an invitation, not a mood ---- */
+
+.empty {
+  padding: 2.5rem 1rem;
+  border: 1px dashed var(--rule-strong);
+  border-radius: var(--radius);
+  text-align: center;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.empty__hint {
+  margin-top: 0.35rem;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* ---- tables: the console's main surface ---- */
+
+.table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.table th {
+  padding: 0.55rem 0.65rem;
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface-2);
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table td {
+  padding: 0.6rem 0.65rem;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: middle;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.table tbody tr:hover {
+  background: var(--surface-2);
+}
+
+.table .is-num {
+  text-align: right;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.table .is-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.table .is-actions button {
+  margin-left: 0.25rem;
+}
+
+.table .is-muted {
+  color: var(--ink-2);
+}
+
+/*
+ * An identifier — an order id, a review id, a task id — is one token. A break
+ * inside "R-77" makes the row read as two ids, so these cells never wrap; a
+ * table too narrow for them scrolls instead.
+ */
+.table .is-id {
+  white-space: nowrap;
+}
+
+.table .is-wrap {
+  min-width: 14rem;
+  max-width: 28rem;
+}
+
+/* ---- section ---- */
+
+.section {
+  margin-top: 2rem;
+}
+
+.section__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.section__head h2 {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.section__hint {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.stack {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

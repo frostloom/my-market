@@ -210,7 +210,7 @@ describe('merchant console', () => {
     await wrapper.find('[data-test="reject-product"]').trigger('click')
     await flushPromises()
     expect(api.reviews[0].decision).toBe('REJECT')
-    expect(wrapper.find('[data-test="product-status"]').text()).toContain('DRAFT')
+    expect(wrapper.find('[data-test="product-status"]').text()).toContain('草稿')
   })
 
   it('shows a refusal instead of claiming the product was published', async () => {
@@ -222,7 +222,7 @@ describe('merchant console', () => {
     await wrapper.find('[data-test="approve-product"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-test="error"]').text()).toBe('只有平台运营可以审核商品')
-    expect(wrapper.find('[data-test="product-status"]').text()).toContain('PENDING_REVIEW')
+    expect(wrapper.find('[data-test="product-status"]').text()).toContain('待审核')
   })
 
   it('lists the shop’s products after a draft, so a reload does not lose it', async () => {

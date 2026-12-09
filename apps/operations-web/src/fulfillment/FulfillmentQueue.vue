@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ApiError, type OperationsApi } from '../shared/api'
+import Feedback from '../shared/Feedback.vue'
+import StatusPill from '../shared/StatusPill.vue'
+import { money, timestamp, describeFailure } from '../shared/format'
 import {
   FULFILLMENT_STATE_LABELS,
   OPEN_STATES,
@@ -22,8 +25,23 @@ import {
  * grant or a shipment is a decision about money or goods. The page sends the
  * version the row showed, so a stale screen loses and re-reads rather than
  * reviving a unit another operator already revived.
+ *
+ * <p>FAILED and RESULT_UNKNOWN are coloured differently on purpose. FAILED is
+ * an answer — the worker will not try again — while RESULT_UNKNOWN is a
+ * question the worker is still backing off on. An operator treats them
+ * differently, so the row must not look the same.
  */
 const props = defineProps<{ api: OperationsApi }>()
+
+const TONES: Record<string, 'seal' | 'amber' | 'pine' | 'slate'> = {
+  READY: 'slate',
+  EXECUTING: 'amber',
+  RESULT_UNKNOWN: 'amber',
+  FAILED: 'seal',
+  SHIPPED: 'pine',
+  DELIVERED: 'pine',
+  CANCELLED: 'slate',
+}
 
 const units = ref<FulfillmentUnit[]>([])
 const filter = ref<FulfillmentState | null>(null)
@@ -39,12 +57,12 @@ const busy = ref(false)
  */
 const loaded = ref(false)
 
-function message(failure: unknown, fallback: string): string {
-  return failure instanceof ApiError ? failure.message : fallback
-}
+const failedCount = computed(() => units.value.filter((unit) => unit.state === 'FAILED').length)
 
-function yuan(cents: number): string {
-  return (cents / 100).toFixed(2)
+function message(failure: unknown, fallback: string): string {
+  return failure instanceof ApiError
+    ? describeFailure(failure.status, failure.message)
+    : fallback
 }
 
 async function load() {
@@ -86,91 +104,141 @@ onMounted(load)
 </script>
 
 <template>
-  <main class="fulfillment">
-    <h1>履约队列</h1>
+  <div class="fulfillment">
+    <Feedback :error="error" :notice="notice" />
 
-    <p v-if="error" data-test="error" role="alert">{{ error }}</p>
-    <p v-if="notice" data-test="notice">{{ notice }}</p>
-
-    <nav class="filters">
-      <button
-        type="button"
-        data-test="filter-all"
-        :aria-current="filter === null ? 'page' : undefined"
-        :disabled="busy"
-        @click="filterBy(null)"
-      >
-        全部未完成
-      </button>
-      <button
-        v-for="state in OPEN_STATES"
-        :key="state"
-        type="button"
-        :data-test="`filter-${state}`"
-        :aria-current="filter === state ? 'page' : undefined"
-        :disabled="busy"
-        @click="filterBy(state)"
-      >
-        {{ FULFILLMENT_STATE_LABELS[state] }}
-      </button>
-    </nav>
-
-    <p v-if="loaded && units.length === 0 && !busy" data-test="no-units">暂无待处理的履约任务</p>
-
-    <ul>
-      <li v-for="unit in units" :key="unit.taskId" :data-test="`unit-${unit.taskId}`">
-        <span data-test="unit-kind">{{ unit.kind }}</span>
-        <span data-test="unit-order">订单 {{ unit.orderId }} / 行 {{ unit.lineId }}</span>
-        <span data-test="unit-amount">¥{{ yuan(unit.amountCents) }}</span>
-        <span data-test="unit-state">{{ FULFILLMENT_STATE_LABELS[unit.state] ?? unit.state }}</span>
-        <span data-test="unit-attempts">第 {{ unit.attempts }} 次</span>
-        <span v-if="unit.lastError" data-test="unit-error">{{ unit.lastError }}</span>
-        <span v-if="unit.shipmentRef" data-test="unit-tracking">{{ unit.shipmentRef }}</span>
+    <div class="toolbar">
+      <div class="filters" role="group" aria-label="按状态筛选">
         <button
-          v-if="unit.retryable"
           type="button"
-          :data-test="`retry-${unit.taskId}`"
+          :class="filter === null ? 'btn-primary' : 'btn-quiet'"
+          data-test="filter-all"
+          :aria-pressed="filter === null"
           :disabled="busy"
-          @click="retry(unit)"
+          @click="filterBy(null)"
         >
-          重试
+          全部未完成
         </button>
-      </li>
-    </ul>
-  </main>
+        <button
+          v-for="state in OPEN_STATES"
+          :key="state"
+          type="button"
+          :class="filter === state ? 'btn-primary' : 'btn-quiet'"
+          :data-test="`filter-${state}`"
+          :aria-pressed="filter === state"
+          :disabled="busy"
+          @click="filterBy(state)"
+        >
+          {{ FULFILLMENT_STATE_LABELS[state] }}
+        </button>
+      </div>
+      <button type="button" class="btn-quiet refresh" :disabled="busy" @click="load">刷新</button>
+      <span v-if="failedCount > 0" class="attention">
+        {{ failedCount }} 个任务已失败，需要人工处理
+      </span>
+    </div>
+
+    <p v-if="loaded && units.length === 0 && !busy" class="empty" data-test="no-units">
+      暂无待处理的履约任务
+      <span class="empty__hint">已交付和已发货的任务是结果，不在这里。</span>
+    </p>
+
+    <div v-else-if="units.length > 0" class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>任务</th>
+            <th>类型</th>
+            <th>订单·行</th>
+            <th class="is-num">金额</th>
+            <th>状态</th>
+            <th class="is-num">尝试</th>
+            <th>最近错误</th>
+            <th class="is-actions">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="unit in units" :key="unit.taskId" :data-test="`unit-${unit.taskId}`">
+            <td class="num is-id">{{ unit.taskId }}</td>
+            <td data-test="unit-kind">{{ unit.kind }}</td>
+            <td class="num is-id" data-test="unit-order">
+              {{ unit.orderId }}·{{ unit.lineId }}
+            </td>
+            <td class="is-num" data-test="unit-amount">¥{{ money(unit.amountCents) }}</td>
+            <td data-test="unit-state">
+              <StatusPill
+                :label="FULFILLMENT_STATE_LABELS[unit.state] ?? unit.state"
+                :tone="TONES[unit.state] ?? 'slate'"
+              />
+            </td>
+            <td class="is-num" data-test="unit-attempts">{{ unit.attempts }}</td>
+            <td class="is-wrap is-muted error" data-test="unit-error">
+              <span v-if="unit.lastError">{{ unit.lastError }}</span>
+              <span v-else class="none">—</span>
+              <span v-if="unit.shipmentRef" class="tracking num" data-test="unit-tracking">
+                运单 {{ unit.shipmentRef }}
+              </span>
+            </td>
+            <td class="is-actions">
+              <button
+                v-if="unit.retryable"
+                type="button"
+                class="btn-primary"
+                :data-test="`retry-${unit.taskId}`"
+                :disabled="busy"
+                @click="retry(unit)"
+              >
+                重试
+              </button>
+              <span v-else class="none">—</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
 </template>
 
 <style scoped>
 .fulfillment {
-  max-width: 56rem;
-  margin: 0 auto;
-  padding: 2rem 1rem;
-  font-family: system-ui, sans-serif;
+  max-width: 80rem;
 }
 
 .filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-bottom: 1rem;
+  gap: 0.35rem;
 }
 
-.filters button[aria-current='page'] {
-  font-weight: 600;
-  text-decoration: underline;
+.refresh {
+  margin-left: auto;
 }
 
-ul {
-  list-style: none;
-  padding: 0;
+.attention {
+  flex-basis: 100%;
+  color: var(--seal);
+  font-size: 12px;
 }
 
-li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  align-items: center;
-  padding: 0.5rem 0;
-  border-bottom: 1px solid #eee;
+.none {
+  color: var(--ink-3);
+}
+
+/*
+ * The error text is the one column allowed to give up width: it is prose, and
+ * the same information is in the retry button and the state pill. A fixed
+ * minimum here was what pushed the action column past the right edge.
+ */
+.error {
+  min-width: 0;
+  max-width: 18rem;
+  overflow-wrap: anywhere;
+}
+
+.tracking {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--ink-2);
+  font-size: 12px;
 }
 </style>

@@ -82,4 +82,15 @@ describe('analytics page', () => {
     const { wrapper } = await mounted(api)
     expect(wrapper.find('[data-test="error"]').text()).toContain('not in the approved catalogue')
   })
+
+  it('survives a response whose window is missing or unparseable', async () => {
+    const api = new FakeOps()
+    // A malformed window used to throw inside the render function — an invalid
+    // Date makes toISOString a RangeError — which blanked the whole page. The
+    // figure is still the answer; only the caption loses its dates.
+    api.result = { ...metric(0.5), from: 'not-a-date', to: '' }
+    const { wrapper } = await mounted(api)
+    expect(wrapper.find('[data-test="value"]').text()).toBe('50.00%')
+    expect(wrapper.find('[data-test="window"]').text()).toBe('— 至 —')
+  })
 })
