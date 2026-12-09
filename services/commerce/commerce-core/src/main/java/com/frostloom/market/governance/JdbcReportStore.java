@@ -90,13 +90,27 @@ public final class JdbcReportStore implements ReportRepository, AuditTrail, Auto
         List<Report> rows = jdbc.query(
                 "SELECT id, reporter_subject_id, target_type, target_id, shop_id, reason,"
                         + " evidence_ref, status, command_key FROM governance_report WHERE id = ?",
-                (rs, rowNum) -> new Report(rs.getLong("id"), rs.getString("reporter_subject_id"),
-                        rs.getString("target_type"), rs.getLong("target_id"),
-                        rs.getLong("shop_id"), rs.getString("reason"),
-                        rs.getString("evidence_ref"), rs.getString("status"),
-                        rs.getString("command_key")),
+                (rs, rowNum) -> map(rs),
                 reportId);
         return rows.stream().findFirst();
+    }
+
+    @Override
+    public List<Report> findByReporter(String reporterSubjectId) {
+        return jdbc.query(
+                "SELECT id, reporter_subject_id, target_type, target_id, shop_id, reason,"
+                        + " evidence_ref, status, command_key FROM governance_report"
+                        + " WHERE reporter_subject_id = ? ORDER BY id DESC",
+                (rs, rowNum) -> map(rs), reporterSubjectId);
+    }
+
+    @Override
+    public List<Report> findOpen() {
+        return jdbc.query(
+                "SELECT id, reporter_subject_id, target_type, target_id, shop_id, reason,"
+                        + " evidence_ref, status, command_key FROM governance_report"
+                        + " WHERE status <> 'closed' ORDER BY id DESC",
+                (rs, rowNum) -> map(rs));
     }
 
     @Override
@@ -104,6 +118,14 @@ public final class JdbcReportStore implements ReportRepository, AuditTrail, Auto
         return jdbc.update(
                 "UPDATE governance_report SET status = ? WHERE id = ? AND status = ?",
                 to, reportId, from) > 0;
+    }
+
+    private static Report map(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new Report(rs.getLong("id"), rs.getString("reporter_subject_id"),
+                rs.getString("target_type"), rs.getLong("target_id"),
+                rs.getLong("shop_id"), rs.getString("reason"),
+                rs.getString("evidence_ref"), rs.getString("status"),
+                rs.getString("command_key"));
     }
 
     // ---- audit ----

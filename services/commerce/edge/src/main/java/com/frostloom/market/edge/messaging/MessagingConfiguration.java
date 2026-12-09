@@ -46,12 +46,6 @@ public class MessagingConfiguration implements WebSocketConfigurer {
     }
 
     @Bean
-    @ConditionalOnBean(DataSource.class)
-    public JdbcReportStore reportStore(DataSource dataSource) {
-        return new JdbcReportStore(dataSource);
-    }
-
-    @Bean
     public MessagingSocketHandler messagingSocketHandler() {
         return socketHandler;
     }

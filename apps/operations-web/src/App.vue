@@ -4,24 +4,26 @@ import { OperationsApi } from './shared/api'
 import MerchantConsole from './merchant/MerchantConsole.vue'
 import AnalyticsPage from './analytics/AnalyticsPage.vue'
 import ModerationQueue from './reviews/ModerationQueue.vue'
+import ReportQueue from './reports/ReportQueue.vue'
 
 /**
  * The operations app's routes.
  *
- * <p>Three screens and a hash, for the same reason the customer app has no
+ * <p>Four screens and a hash, for the same reason the customer app has no
  * router: the browser already routes, and a dependency that exists to switch
- * between three components is a dependency the bundle carries forever.
+ * between four components is a dependency the bundle carries forever.
  */
 const props = defineProps<{ api?: OperationsApi }>()
 
 const api = props.api ?? new OperationsApi(import.meta.env.VITE_API_BASE_URL ?? '')
 
-type Route = 'merchant' | 'analytics' | 'moderation'
+type Route = 'merchant' | 'analytics' | 'moderation' | 'reports'
 
 const ROUTES: { id: Route; label: string }[] = [
   { id: 'merchant', label: '商家与商品' },
   { id: 'analytics', label: '经营分析' },
   { id: 'moderation', label: '评价审核' },
+  { id: 'reports', label: '举报治理' },
 ]
 
 function routeFromHash(): Route {
@@ -59,7 +61,8 @@ const current = computed(() => route.value)
 
   <MerchantConsole v-if="current === 'merchant'" :api="api" />
   <AnalyticsPage v-else-if="current === 'analytics'" :api="api" />
-  <ModerationQueue v-else :api="api" />
+  <ModerationQueue v-else-if="current === 'moderation'" :api="api" />
+  <ReportQueue v-else :api="api" />
 </template>
 
 <style scoped>

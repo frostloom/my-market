@@ -720,6 +720,63 @@ class ReviewEntitlementTest {
         assertEquals("appealed", reports.find(reportId).orElseThrow().status());
     }
 
+    /**
+     * Fails if the reporter's own list is not scoped to them, or if a closed
+     * case disappears from it. The case is what the reporter reads after it is
+     * decided; hiding it then is hiding it exactly when they need it.
+     */
+    @Test
+    void theReporterSeesTheirOwnCasesInEveryStatus() {
+        long reportId = governance.submit(STRANGER, "REVIEW", 9001L, SHOP, "辱骂", 1, "cmd-1");
+        governance.submit(BUYER, "REVIEW", 9002L, SHOP, "广告", 1, "cmd-2");
+        governance.claimForReview(reportId, new Actor(OPERATOR, true));
+        governance.reject(reportId, new Actor(OPERATOR, true), "证据不足");
+        governance.close(reportId, new Actor(OPERATOR, true));
+
+        assertEquals(List.of(reportId), governance.byReporter(STRANGER).stream()
+                .map(Report::id).toList());
+        assertEquals(1, governance.byReporter(BUYER).size());
+    }
+
+    /**
+     * Fails if the platform queue is readable by a non-operator, or if it lists
+     * closed cases. A closed case is not work; an appealed one is.
+     */
+    @Test
+    void theOpenQueueIsOperatorsOnlyAndExcludesClosedCases() {
+        long closed = governance.submit(STRANGER, "REVIEW", 9001L, SHOP, "辱骂", 1, "cmd-1");
+        long appealed = governance.submit(STRANGER, "REVIEW", 9002L, SHOP, "广告", 1, "cmd-2");
+        governance.claimForReview(closed, new Actor(OPERATOR, true));
+        governance.reject(closed, new Actor(OPERATOR, true), "证据不足");
+        governance.close(closed, new Actor(OPERATOR, true));
+        governance.claimForReview(appealed, new Actor(OPERATOR, true));
+        governance.reject(appealed, new Actor(OPERATOR, true), "证据不足");
+        governance.appeal(appealed, STRANGER, "补充证据");
+
+        assertThrows(ForbiddenException.class,
+                () -> governance.openQueue(new Actor(STRANGER, false)));
+        assertEquals(List.of(appealed), governance.openQueue(new Actor(OPERATOR, true)).stream()
+                .map(Report::id).toList());
+    }
+
+    /**
+     * Fails if a merchant can read a case's timeline, or if the reporter cannot.
+     * The trail names every actor and decision; the shop is the subject of the
+     * case, not a party to its handling.
+     */
+    @Test
+    void theTimelineIsTheReportersAndThePlatformsOnly() {
+        long reportId = governance.submit(STRANGER, "REVIEW", 9001L, SHOP, "辱骂", 1, "cmd-1");
+        governance.claimForReview(reportId, new Actor(OPERATOR, true));
+
+        assertThrows(ForbiddenException.class,
+                () -> governance.timeline(reportId, BUYER, false));
+        assertEquals(List.of("report.submit", "report.claim"),
+                governance.timeline(reportId, STRANGER, false).stream()
+                        .map(AuditTrail.Entry::action).toList());
+        assertEquals(2, governance.timeline(reportId, OPERATOR, true).size());
+    }
+
     // ---- fakes: review ----
 
     /** The order and product facts a conversation's context is checked against. */
@@ -1089,6 +1146,22 @@ class ReviewEntitlementTest {
         @Override
         public Optional<Report> find(long reportId) {
             return Optional.ofNullable(rows.get(reportId));
+        }
+
+        @Override
+        public List<Report> findByReporter(String reporterSubjectId) {
+            return rows.values().stream()
+                    .filter(r -> r.reporterSubjectId().equals(reporterSubjectId))
+                    .sorted(Comparator.comparingLong(Report::id).reversed())
+                    .toList();
+        }
+
+        @Override
+        public List<Report> findOpen() {
+            return rows.values().stream()
+                    .filter(r -> !"closed".equals(r.status()))
+                    .sorted(Comparator.comparingLong(Report::id).reversed())
+                    .toList();
         }
 
         @Override
