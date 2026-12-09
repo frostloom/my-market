@@ -1,6 +1,7 @@
 package com.frostloom.market.merchant;
 
 import com.frostloom.market.account.ShopMembership;
+import java.util.List;
 import java.util.Optional;
 
 /** Persistence port for shop memberships. */
@@ -9,20 +10,16 @@ public interface ShopMembershipRepository {
     Optional<ShopMembership> find(String subjectId, long shopId);
 
     /**
-     * Grants a subject a role in a shop.
+     * Every shop the subject belongs to.
      *
-     * <p>Idempotent on (subject, shop): a replayed grant sets the same role
-     * rather than failing on the primary key, so an approval that is retried
-     * after an ambiguous commit does not turn into a duplicate-key error.
+     * <p>A merchant's console opens by asking "which shops are mine?" — without
+     * this read the page has to be told a shop id out of band, which is not a
+     * merchant console. Ordered by shop id so the list is stable between reads.
      *
-     * <p>Defaulted rather than abstract so the read-only implementors — trade's
-     * cross-authority reader and the tests' membership fakes — stay lambdas.
-     * A store that cannot grant says so loudly instead of silently dropping the
-     * write, which is the failure mode that would leave an approved applicant
-     * unable to use the shop they were just given.
+     * <p>Defaulted to empty so a test double that only answers {@link #find}
+     * still compiles; the JDBC adapter overrides it.
      */
-    default void grant(ShopMembership membership) {
-        throw new UnsupportedOperationException(
-                "this membership store is read-only and cannot grant a role");
+    default List<ShopMembership> forSubject(String subjectId) {
+        return List.of();
     }
 }

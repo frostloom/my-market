@@ -79,7 +79,7 @@ class ReviewEntitlementTest {
 
     /** A delivered line bought by {@link #BUYER} with {@code quantity} units. */
     private static PurchasedLine delivered(int quantity) {
-        return new PurchasedLine(ORDER, LINE, BUYER, SHOP, quantity, 0, "FULFILLED");
+        return new PurchasedLine(ORDER, LINE, BUYER, SHOP, quantity, 0, true);
     }
     private final ReviewEntitlementService service = new ReviewEntitlementService(
             reviews, purchases, new ShopMembershipService(memberships), audit);
@@ -129,7 +129,7 @@ class ReviewEntitlementTest {
      */
     @Test
     void anUndeliveredLineCannotBeReviewed() {
-        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 0, "PAID"));
+        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 0, false));
 
         assertThrows(IllegalStateException.class,
                 () -> service.submit(BUYER, ORDER, LINE, "cmd-1", new ReviewContent(5, "很好")));
@@ -141,7 +141,7 @@ class ReviewEntitlementTest {
      */
     @Test
     void aReviewerCannotReviewAnotherBuyersLine() {
-        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 0, "FULFILLED"));
+        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 0, true));
 
         assertThrows(ForbiddenException.class,
                 () -> service.submit(STRANGER, ORDER, LINE, "cmd-1", new ReviewContent(5, "很好")));
@@ -154,7 +154,7 @@ class ReviewEntitlementTest {
      */
     @Test
     void aDeliveredLineGetsTheVerifiedBadgeFromTheFact() {
-        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 0, "FULFILLED"));
+        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 0, true));
 
         long reviewId = service.submit(BUYER, ORDER, LINE, "cmd-1", new ReviewContent(5, "很好"));
 
@@ -170,7 +170,7 @@ class ReviewEntitlementTest {
      */
     @Test
     void aDuplicateReviewIsRefused() {
-        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 0, "FULFILLED"));
+        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 0, true));
 
         long first = service.submit(BUYER, ORDER, LINE, "cmd-1", new ReviewContent(5, "很好"));
         long replay = service.submit(BUYER, ORDER, LINE, "cmd-1", new ReviewContent(5, "很好"));
@@ -187,7 +187,7 @@ class ReviewEntitlementTest {
      */
     @Test
     void aLineFullyRefundedBeforeSubmissionGetsNoBadge() {
-        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 1, "FULFILLED"));
+        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 1, true));
 
         long reviewId = service.submit(BUYER, ORDER, LINE, "cmd-1", new ReviewContent(2, "一般"));
 
@@ -202,7 +202,7 @@ class ReviewEntitlementTest {
      */
     @Test
     void aFullyRefundedLineLosesTheVerifiedBadge() {
-        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 2, 0, "FULFILLED"));
+        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 2, 0, true));
         long reviewId = service.submit(BUYER, ORDER, LINE, "cmd-1", new ReviewContent(2, "一般"));
 
         service.applyRefundFact(ORDER, LINE, 2);
@@ -218,7 +218,7 @@ class ReviewEntitlementTest {
      */
     @Test
     void aPartialRefundKeepsTheVerifiedBadge() {
-        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 2, 0, "FULFILLED"));
+        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 2, 0, true));
         long reviewId = service.submit(BUYER, ORDER, LINE, "cmd-1", new ReviewContent(2, "一般"));
 
         service.applyRefundFact(ORDER, LINE, 1);
@@ -507,6 +507,39 @@ class ReviewEntitlementTest {
     }
 
     /**
+     * Fails if "my conversations" lists a thread the caller is not in, or if a
+     * draft is missing from it. Participation is the permission; the initiator
+     * is a draft's only participant and must be able to find it to open it.
+     */
+    @Test
+    void myConversationsAreTheSubjectsParticipants() {
+        long conversationId = activeConversation();
+        contexts.product(PRODUCT, SHOP);
+        long draft = chat.createDraft(BUYER, "PRODUCT", PRODUCT, SHOP, "draft-mine");
+
+        List<Long> mine = chat.myConversations(BUYER).stream().map(Conversation::id).toList();
+
+        assertEquals(List.of(draft, conversationId), mine, "newest first, draft included");
+        assertTrue(chat.myConversations(STRANGER).isEmpty(),
+                "a stranger is in no conversation");
+    }
+
+    /**
+     * Fails if a header read is not gated on participation. The header carries
+     * the status, participants and version, which is more than a stranger
+     * should learn about a private thread.
+     */
+    @Test
+    void aHeaderIsReadByParticipantsOnly() {
+        long conversationId = activeConversation();
+
+        assertEquals(conversationId,
+                chat.conversation(conversationId, OWNER).id());
+        assertThrows(ForbiddenException.class,
+                () -> chat.conversation(conversationId, STRANGER));
+    }
+
+    /**
      * Fails if a conversation can be opened about an order the initiator never
      * bought, or about a shop the order does not belong to. The context is what
      * the conversation claims to be about, so it is checked against the order
@@ -720,6 +753,63 @@ class ReviewEntitlementTest {
         assertEquals("appealed", reports.find(reportId).orElseThrow().status());
     }
 
+    /**
+     * Fails if the reporter's own list is not scoped to them, or if a closed
+     * case disappears from it. The case is what the reporter reads after it is
+     * decided; hiding it then is hiding it exactly when they need it.
+     */
+    @Test
+    void theReporterSeesTheirOwnCasesInEveryStatus() {
+        long reportId = governance.submit(STRANGER, "REVIEW", 9001L, SHOP, "辱骂", 1, "cmd-1");
+        governance.submit(BUYER, "REVIEW", 9002L, SHOP, "广告", 1, "cmd-2");
+        governance.claimForReview(reportId, new Actor(OPERATOR, true));
+        governance.reject(reportId, new Actor(OPERATOR, true), "证据不足");
+        governance.close(reportId, new Actor(OPERATOR, true));
+
+        assertEquals(List.of(reportId), governance.byReporter(STRANGER).stream()
+                .map(Report::id).toList());
+        assertEquals(1, governance.byReporter(BUYER).size());
+    }
+
+    /**
+     * Fails if the platform queue is readable by a non-operator, or if it lists
+     * closed cases. A closed case is not work; an appealed one is.
+     */
+    @Test
+    void theOpenQueueIsOperatorsOnlyAndExcludesClosedCases() {
+        long closed = governance.submit(STRANGER, "REVIEW", 9001L, SHOP, "辱骂", 1, "cmd-1");
+        long appealed = governance.submit(STRANGER, "REVIEW", 9002L, SHOP, "广告", 1, "cmd-2");
+        governance.claimForReview(closed, new Actor(OPERATOR, true));
+        governance.reject(closed, new Actor(OPERATOR, true), "证据不足");
+        governance.close(closed, new Actor(OPERATOR, true));
+        governance.claimForReview(appealed, new Actor(OPERATOR, true));
+        governance.reject(appealed, new Actor(OPERATOR, true), "证据不足");
+        governance.appeal(appealed, STRANGER, "补充证据");
+
+        assertThrows(ForbiddenException.class,
+                () -> governance.openQueue(new Actor(STRANGER, false)));
+        assertEquals(List.of(appealed), governance.openQueue(new Actor(OPERATOR, true)).stream()
+                .map(Report::id).toList());
+    }
+
+    /**
+     * Fails if a merchant can read a case's timeline, or if the reporter cannot.
+     * The trail names every actor and decision; the shop is the subject of the
+     * case, not a party to its handling.
+     */
+    @Test
+    void theTimelineIsTheReportersAndThePlatformsOnly() {
+        long reportId = governance.submit(STRANGER, "REVIEW", 9001L, SHOP, "辱骂", 1, "cmd-1");
+        governance.claimForReview(reportId, new Actor(OPERATOR, true));
+
+        assertThrows(ForbiddenException.class,
+                () -> governance.timeline(reportId, BUYER, false));
+        assertEquals(List.of("report.submit", "report.claim"),
+                governance.timeline(reportId, STRANGER, false).stream()
+                        .map(AuditTrail.Entry::action).toList());
+        assertEquals(2, governance.timeline(reportId, OPERATOR, true).size());
+    }
+
     // ---- fakes: review ----
 
     /** The order and product facts a conversation's context is checked against. */
@@ -846,6 +936,38 @@ class ReviewEntitlementTest {
             return true;
         }
 
+        @Override
+        public List<Review> findBySubject(String subjectId) {
+            return rows.values().stream()
+                    .filter(r -> r.subjectId().equals(subjectId))
+                    .sorted(Comparator.comparingLong(Review::id).reversed())
+                    .toList();
+        }
+
+        @Override
+        public List<Review> findPublishedForShop(long shopId) {
+            return rows.values().stream()
+                    .filter(r -> r.shopId() == shopId && "PUBLISHED".equals(r.status()))
+                    .sorted(Comparator.comparingLong(Review::id).reversed())
+                    .toList();
+        }
+
+        @Override
+        public List<Review> findAllForShop(long shopId) {
+            return rows.values().stream()
+                    .filter(r -> r.shopId() == shopId)
+                    .sorted(Comparator.comparingLong(Review::id).reversed())
+                    .toList();
+        }
+
+        @Override
+        public List<Review> findPendingModeration() {
+            return rows.values().stream()
+                    .filter(r -> Review.PENDING_MODERATION.equals(r.status()))
+                    .sorted(Comparator.comparingLong(Review::id).reversed())
+                    .toList();
+        }
+
         int count() {
             return rows.size();
         }
@@ -861,11 +983,6 @@ class ReviewEntitlementTest {
         @Override
         public Optional<ShopMembership> find(String subjectId, long shopId) {
             return Optional.ofNullable(rows.get(subjectId + "|" + shopId));
-        }
-
-        @Override
-        public void grant(ShopMembership membership) {
-            rows.put(membership.subjectId() + "|" + membership.shopId(), membership);
         }
     }
 
@@ -900,6 +1017,14 @@ class ReviewEntitlementTest {
         @Override
         public Optional<Conversation> find(long conversationId) {
             return Optional.ofNullable(rows.get(conversationId));
+        }
+
+        @Override
+        public List<Conversation> findByParticipant(String subjectId) {
+            return rows.values().stream()
+                    .filter(c -> c.participant(subjectId))
+                    .sorted(Comparator.comparingLong(Conversation::id).reversed())
+                    .toList();
         }
 
         @Override
@@ -1062,6 +1187,22 @@ class ReviewEntitlementTest {
         @Override
         public Optional<Report> find(long reportId) {
             return Optional.ofNullable(rows.get(reportId));
+        }
+
+        @Override
+        public List<Report> findByReporter(String reporterSubjectId) {
+            return rows.values().stream()
+                    .filter(r -> r.reporterSubjectId().equals(reporterSubjectId))
+                    .sorted(Comparator.comparingLong(Report::id).reversed())
+                    .toList();
+        }
+
+        @Override
+        public List<Report> findOpen() {
+            return rows.values().stream()
+                    .filter(r -> !"closed".equals(r.status()))
+                    .sorted(Comparator.comparingLong(Report::id).reversed())
+                    .toList();
         }
 
         @Override

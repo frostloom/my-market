@@ -1,0 +1,445 @@
+/*
+ * The storefront's design language.
+ *
+ * <p>The reference is the marketplace the buyer already knows: a warm orange
+ * brand, a white page with light grey bands, product cards with a picture on
+ * top and the price in orange beneath, and a search box that is the loudest
+ * thing in the header. Everything here is built for browsing: the card grid
+ * is the primary surface, and a price is the second thing the eye lands on
+ * after the picture.
+ *
+ * <p>Numbers are set in a tabular face only where they are compared — order
+ * totals and quantities — because a price reads better in the UI face at
+ * display sizes.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Brand: Taobao's orange, and the steps around it */
+  --brand: #ff5000;
+  --brand-deep: #e64600;
+  --brand-soft: #fff1eb;
+  --brand-line: #ffd6c2;
+
+  /* Paper and ink */
+  --paper: #f5f5f5;
+  --surface: #ffffff;
+  --surface-2: #fafafa;
+  --ink: #333333;
+  --ink-2: #666666;
+  --ink-3: #999999;
+  --rule: #f0f0f0;
+  --rule-strong: #e5e5e5;
+
+  /* State */
+  --seal: #f5222d;
+  --seal-soft: #fff1f0;
+  --amber: #fa8c16;
+  --amber-soft: #fff7e6;
+  --pine: #52c41a;
+  --pine-soft: #f6ffed;
+  --slate: #8c8c8c;
+  --slate-soft: #f5f5f5;
+
+  --focus: #ff5000;
+
+  --font-ui: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', tahoma, arial, sans-serif;
+  --font-num: 'SF Mono', ui-monospace, Menlo, 'Courier New', monospace;
+
+  --radius: 10px;
+  --radius-sm: 4px;
+  --shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  --shadow-hover: 0 6px 20px rgba(0, 0, 0, 0.12);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px/1.6 var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--brand);
+  text-decoration: none;
+}
+
+a:hover {
+  color: var(--brand-deep);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+/* ---- figures ---- */
+
+.num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+  letter-spacing: -0.01em;
+}
+
+/* ---- controls ---- */
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4em;
+  height: 36px;
+  padding: 0 1.1rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+/* The one filled button on a page: the action the buyer came to take. */
+.btn-primary {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: #fff;
+  font-weight: 500;
+}
+
+.btn-primary:hover:not(:disabled) {
+  border-color: var(--brand-deep);
+  background: var(--brand-deep);
+  color: #fff;
+  box-shadow: var(--shadow);
+}
+
+.btn-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.btn-quiet:hover:not(:disabled) {
+  border-color: var(--brand-line);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.btn-quiet.is-seal {
+  color: var(--seal);
+}
+
+.btn-quiet.is-seal:hover:not(:disabled) {
+  border-color: var(--seal-soft);
+  background: var(--seal-soft);
+  color: var(--seal);
+}
+
+.field {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.field > input,
+.field > select,
+.field > textarea,
+input[type='text'],
+input[type='number'],
+input[type='tel'],
+select,
+textarea {
+  padding: 0 0.7rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+input[type='text'],
+input[type='number'],
+input[type='tel'],
+select {
+  height: 36px;
+}
+
+textarea {
+  padding: 0.55rem 0.7rem;
+  resize: vertical;
+}
+
+.field > input:focus,
+.field > select:focus,
+.field > textarea:focus,
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--brand);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--brand-soft);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--ink-3);
+}
+
+/* ---- state pill ---- */
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.1em 0.6em;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+
+.pill__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.pill--seal {
+  background: var(--seal-soft);
+  color: var(--seal);
+}
+
+.pill--amber {
+  background: var(--amber-soft);
+  color: #d46b08;
+}
+
+.pill--pine {
+  background: var(--pine-soft);
+  color: #389e0d;
+}
+
+.pill--slate {
+  background: var(--slate-soft);
+  color: var(--slate);
+}
+
+.pill--brand {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+/* ---- messages ---- */
+
+.alert {
+  padding: 0.7rem 1rem;
+  border-radius: var(--radius-sm);
+  border-left: 3px solid;
+  font-size: 13px;
+}
+
+.alert--error {
+  border-color: var(--seal);
+  background: var(--seal-soft);
+  color: #cf1322;
+}
+
+.alert--notice {
+  border-color: var(--pine);
+  background: var(--pine-soft);
+  color: #389e0d;
+}
+
+/* ---- empty state: an invitation, not a mood ---- */
+
+.empty {
+  padding: 3rem 1rem;
+  border-radius: var(--radius);
+  background: var(--surface);
+  text-align: center;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.empty__hint {
+  display: block;
+  margin-top: 0.4rem;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* ---- section: a white card on the grey page ---- */
+
+.section {
+  margin-top: 1rem;
+  padding: 1.25rem 1.5rem 1.5rem;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.section:first-child {
+  margin-top: 0;
+}
+
+.section__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.section__head h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+/* The orange tick that makes a card's heading read as a section marker. */
+.section__head h2::before {
+  content: '';
+  width: 4px;
+  height: 18px;
+  border-radius: 2px;
+  background: var(--brand);
+}
+
+.section__hint {
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.stack {
+  display: grid;
+  gap: 0.6rem;
+}
+
+/* ---- tables ---- */
+
+.table-wrap {
+  overflow-x: auto;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.table th {
+  padding: 0.65rem 0.75rem;
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface-2);
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table td {
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: middle;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.table .is-num {
+  text-align: right;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.table .is-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.table .is-actions button {
+  margin-left: 0.25rem;
+}
+
+.table .is-muted {
+  color: var(--ink-2);
+}
+
+.table .is-id {
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

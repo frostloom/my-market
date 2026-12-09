@@ -1,18 +1,16 @@
 import { createApp, h } from 'vue'
-import CheckoutFlow from './checkout/CheckoutFlow.vue'
+import App from './App.vue'
 import { ApiClient } from './shared/api'
+import './shared/theme.css'
 
 /**
- * The customer entry point: the checkout vertical, mounted with the real HTTP
- * client. The operation id is generated once per page load so a retried click
- * is the same command; a reload is a new intent.
+ * The customer entry point.
+ *
+ * <p>The API origin is build configuration: empty means same origin (a reverse
+ * proxy in production), and the dev server proxies /api when it is not set.
+ * The client is built once here and handed to every screen, so there is one
+ * place that resolves the base URL.
  */
-const operationId = crypto.randomUUID()
-
-// The API origin is build configuration: empty means same origin (a reverse
-// proxy in production), and the dev server proxies /api when it is not set.
 const api = new ApiClient(import.meta.env.VITE_API_BASE_URL ?? '')
 
-createApp({
-  render: () => h(CheckoutFlow, { api, operationId: () => operationId }),
-}).mount('#app')
+createApp({ render: () => h(App, { api }) }).mount('#app')

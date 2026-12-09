@@ -21,6 +21,16 @@ public interface ConversationRepository {
 
     Optional<Conversation> find(long conversationId);
 
+    /**
+     * The conversations one subject participates in, newest first.
+     *
+     * <p>Participation is the permission, so this is the read that answers "my
+     * conversations" without a client naming an id. The join is on the
+     * participant snapshot, not on the shop: a merchant sees the threads they
+     * are a participant of, which is the same rule that lets them read history.
+     */
+    List<Conversation> findByParticipant(String subjectId);
+
     /** DRAFT → ACTIVE with the participant snapshot, conditional on the version. */
     boolean open(long conversationId, List<String> participants, long expectedVersion);
 

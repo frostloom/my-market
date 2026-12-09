@@ -20,6 +20,10 @@ import sys
 
 REQUIRED_RUNS = 5
 MIN_WARMUP_SECONDS = 120
+# The plan asks for 300 s of measured load per run. Declaring it is not doing
+# it, so a run must also have lasted at least this fraction of what it declared.
+MIN_DURATION_SECONDS = 300
+MIN_DURATION_FRACTION = 0.95
 PROFILE_EXTENSIONS = (".pprof", ".jfr", ".prof")
 
 # Five runs of the same system should not differ by more than this. A wider
@@ -42,8 +46,9 @@ def _read_run(run_dir):
     if not os.path.isfile(meta_path):
         raise ReportError(f"{run_dir}: no meta.json")
     # The summary is what run-suite.py normalises the tool's output into; the
-    # raw file (load.json) stays beside it as evidence but is not parsed here,
-    # because its shape belongs to whichever load generator produced it.
+    # raw file (load.json) stays beside it as evidence. Its shape belongs to
+    # whichever load generator produced it, so it is not parsed for metrics —
+    # but it must exist and must describe the same run (see _assert_raw_matches).
     summary_path = os.path.join(run_dir, "load-summary.json")
     if not os.path.isfile(summary_path):
         raise ReportError(f"{run_dir}: no load-summary.json")
@@ -53,6 +58,7 @@ def _read_run(run_dir):
         "correctness": _load(os.path.join(run_dir, "correctness.json")),
         "load": _load(summary_path),
         "stats": _load(os.path.join(run_dir, "docker-stats.json")),
+        "raw_path": os.path.join(run_dir, "load.json"),
     }
     run["profiles"] = [
         os.path.basename(p)
@@ -60,6 +66,66 @@ def _read_run(run_dir):
         if p.endswith(PROFILE_EXTENSIONS)
     ]
     return run
+
+
+# The load generators name these differently; the summary normalises them.
+# Only fields that exist in the raw file are checked, so a generator that omits
+# one is not failed for it.
+RAW_REQUEST_COUNT_KEYS = ("count", "requests")
+RAW_THROUGHPUT_KEYS = ("rps", "throughput")
+
+
+def _first(raw, keys):
+    for key in keys:
+        value = raw.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value)
+    return None
+
+
+def _assert_raw_matches(run):
+    """The raw load file must describe the run its summary claims to describe.
+
+    run-suite.py computes the summary in-process from the load generator's
+    stdout and writes the raw file separately, and nothing compared the two.
+    A raw file overwritten by an earlier invocation — a reused `--output` path —
+    therefore passed every gate: the 2026-12-05 java-virtual-stream run-1 raw
+    file recorded 200 000 requests at concurrency 128 while its summary and
+    command.txt recorded 5 000 at concurrency 32.
+
+    The summary is what the report reads, so without this check the group's
+    median came from a number its own evidence contradicted. A missing raw file
+    is the same failure: evidence that was promised and is not there.
+    """
+    path = run["raw_path"]
+    if not os.path.isfile(path):
+        raise ReportError(f"{run['dir']}: no load.json; the raw evidence the summary came from is missing")
+    try:
+        raw = _load(path)
+    except (ValueError, OSError) as exc:
+        raise ReportError(f"{run['dir']}: load.json is not readable JSON ({exc})") from exc
+    if not isinstance(raw, dict):
+        raise ReportError(f"{run['dir']}: load.json is not a JSON object")
+
+    summary = run["load"]
+    raw_count = _first(raw, RAW_REQUEST_COUNT_KEYS)
+    if raw_count is not None:
+        want = summary.get("requests")
+        if isinstance(want, (int, float)) and raw_count != want:
+            raise ReportError(
+                f"{run['dir']}: raw load.json records {raw_count:g} requests but "
+                f"load-summary.json records {want:g}; the two files are not the same run"
+            )
+    raw_tput = _first(raw, RAW_THROUGHPUT_KEYS)
+    if raw_tput is not None:
+        want = summary.get("throughput")
+        # Rounding differs between generators; 1% is far tighter than any real
+        # disagreement and far looser than float formatting noise.
+        if isinstance(want, (int, float)) and want > 0 and abs(raw_tput - want) / want > 0.01:
+            raise ReportError(
+                f"{run['dir']}: raw load.json records {raw_tput:.1f}/s but "
+                f"load-summary.json records {want:.1f}/s; the two files are not the same run"
+            )
 
 
 def build(root):
@@ -117,17 +183,52 @@ def build(root):
         if load.get("requests", 0) == 0:
             raise ReportError(f"{run['dir']}: zero requests recorded")
 
+    # The summary is trusted above; this proves it still describes the run whose
+    # raw output sits next to it. Checked after the correctness gates so a
+    # failed gate is reported as such rather than as an evidence mismatch.
+    for run in runs:
+        _assert_raw_matches(run)
+
     # Every run needs a profile, or the number it produced cannot be explained.
     for run in runs:
         if not run["profiles"]:
             raise ReportError(f"{run['dir']}: no profile ({', '.join(PROFILE_EXTENSIONS)})")
 
-    # Warm-up and duration are part of the protocol, not a suggestion.
+    # Warm-up and duration are part of the protocol, not a suggestion — and a
+    # declared value is not a performed one. run-suite.py used to write
+    # `warmup_seconds: 120` and `duration_seconds: 300` while driving a fixed
+    # request count with no warm-up at all; the unary runs lasted 5–19 s. The
+    # gate below read only the declaration and therefore could not tell.
     for run in runs:
-        warmup = run["meta"].get("warmup_seconds", 0)
+        meta = run["meta"]
+        warmup = meta.get("warmup_seconds", 0)
         if warmup < MIN_WARMUP_SECONDS:
             raise ReportError(
                 f"{run['dir']}: warm-up {warmup}s is below the required {MIN_WARMUP_SECONDS}s"
+            )
+        if meta.get("warmup_performed") is not True:
+            raise ReportError(
+                f"{run['dir']}: the warm-up is declared but not recorded as performed; "
+                "a JIT that never warmed makes a short run's latency meaningless"
+            )
+        declared = meta.get("duration_seconds", 0)
+        if declared < MIN_DURATION_SECONDS:
+            raise ReportError(
+                f"{run['dir']}: declared duration {declared}s is below the required "
+                f"{MIN_DURATION_SECONDS}s"
+            )
+        measured = meta.get("measured_seconds")
+        if not isinstance(measured, (int, float)) or isinstance(measured, bool):
+            raise ReportError(
+                f"{run['dir']}: meta.json has no measured_seconds; the declared "
+                "duration cannot be checked against what the run took"
+            )
+        # A run may overrun its window; finishing early means it was driven by a
+        # request count, which is the defect this check exists for.
+        if measured < declared * MIN_DURATION_FRACTION:
+            raise ReportError(
+                f"{run['dir']}: the run took {measured:.1f}s against a declared "
+                f"{declared}s; it was not driven by the declared duration"
             )
 
     # Group by (runtime, scenario) and require five independent runs each.

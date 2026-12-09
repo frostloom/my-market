@@ -1,5 +1,6 @@
 package com.frostloom.market.review;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -20,6 +21,25 @@ public interface ReviewRepository {
     Optional<Review> find(long reviewId);
 
     Optional<Review> findByLine(long orderId, long lineId);
+
+    /** The author's own reviews, newest first, every status. */
+    List<Review> findBySubject(String subjectId);
+
+    /** A shop's published reviews, newest first — what a buyer browsing reads. */
+    List<Review> findPublishedForShop(long shopId);
+
+    /** A shop's reviews in every status — what its merchant moderates against. */
+    List<Review> findAllForShop(long shopId);
+
+    /**
+     * The platform's moderation queue: every shop's rows awaiting a decision.
+     *
+     * <p>Newest first. A platform operator is not a member of any shop, so the
+     * per-shop queue above is not a route they can read; this is the read that
+     * makes moderation discoverable rather than something an operator can only
+     * do with an id they were handed out of band.
+     */
+    List<Review> findPendingModeration();
 
     boolean moveStatus(long reviewId, String from, String to, long expectedVersion);
 

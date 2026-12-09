@@ -79,6 +79,71 @@ class ProductControllerTest {
     }
 
     /**
+     * Fails if the view a command answers with reports a price the store does
+     * not hold. A merchant who creates a product at 19.90 and then submits it
+     * must still see 19.90 — the number the buyer will be charged — not a
+     * placeholder. A fake that echoes the request body hides this; the store is
+     * what the screen is reading.
+     */
+    @Test
+    void aStoredProductAnswersWithItsStoredPrice() {
+        catalog.grant("owner-1", 7L);
+        long id = controller.create(principal("owner-1", "merchant-user"),
+                new ProductController.CreateProductRequest(7L, "保温杯", "500ml", 1990L, false,
+                        null, null, null)).getBody().productId();
+
+        ProductController.ProductView submitted = controller.submit(
+                principal("owner-1", "merchant-user"), id,
+                new ProductController.VersionRequest(1L)).getBody();
+
+        assertEquals(1990L, submitted.priceCents());
+        assertEquals(1L, submitted.priceVersion());
+    }
+
+    /**
+     * Fails if a merchant cannot see the products their shop already has. The
+     * console creates a draft and then loses it on reload, so the merchant has
+     * no way back to a product waiting for review.
+     */
+    @Test
+    void aMemberListsTheShopsProductsWithTheirPrices() {
+        catalog.grant("owner-1", 7L);
+        long cup = controller.create(principal("owner-1", "merchant-user"),
+                new ProductController.CreateProductRequest(7L, "保温杯", "500ml", 1990L, false,
+                        null, null, null)).getBody().productId();
+        long key = controller.create(principal("owner-1", "merchant-user"),
+                new ProductController.CreateProductRequest(7L, "机械键盘", "", 29900L, false,
+                        null, null, null)).getBody().productId();
+
+        List<ProductController.ProductView> listed =
+                controller.list(principal("owner-1", "merchant-user"), 7L).getBody();
+
+        assertEquals(2, listed.size());
+        Map<Long, ProductController.ProductView> byId = new HashMap<>();
+        listed.forEach(view -> byId.put(view.productId(), view));
+        assertEquals(1990L, byId.get(cup).priceCents());
+        assertEquals(29900L, byId.get(key).priceCents());
+        assertEquals(1L, byId.get(cup).priceVersion());
+        assertEquals("DRAFT", byId.get(cup).status());
+    }
+
+    /**
+     * Fails if any token can list another shop's catalog. A shop's drafts are
+     * its unannounced offers; the shop id is in the query, so it is not a
+     * secret, and membership is the only thing that makes it the caller's.
+     */
+    @Test
+    void aListingNeedsShopMembership() {
+        catalog.grant("owner-1", 7L);
+        controller.create(principal("owner-1", "merchant-user"),
+                new ProductController.CreateProductRequest(7L, "保温杯", "500ml", 1990L, false,
+                        null, null, null));
+
+        assertThrows(ForbiddenException.class,
+                () -> controller.list(principal("outsider", "merchant-user"), 7L));
+    }
+
+    /**
      * Fails if an AI draft is created without its kind or plan. The service
      * refuses a mismatched pair; the controller must pass both through.
      */
@@ -252,6 +317,11 @@ class ProductControllerTest {
         @Override
         public int countProductsFor(long shopId) {
             return (int) products.values().stream().filter(p -> p.shopId() == shopId).count();
+        }
+
+        @Override
+        public List<Product> findByShop(long shopId) {
+            return products.values().stream().filter(p -> p.shopId() == shopId).toList();
         }
 
         @Override

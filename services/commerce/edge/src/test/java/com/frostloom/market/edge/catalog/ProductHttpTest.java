@@ -1,5 +1,6 @@
 package com.frostloom.market.edge.catalog;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -168,6 +169,38 @@ class ProductHttpTest {
                 .andExpect(jsonPath("$.priceVersion").value(2));
     }
 
+    /**
+     * Fails if the merchant cannot read back what they created, or if the list
+     * answers with a placeholder price. The console reloads and re-reads; the
+     * price it shows must be the one stored, not zero.
+     */
+    @Test
+    void anOwnerListsTheirProductsWithStoredPrices() throws Exception {
+        long first = draftBy("owner-token", 7L, 1990L);
+        long second = draftBy("owner-token", 7L, 29900L);
+
+        mvc.perform(get("/api/products").param("shopId", "7")
+                        .header("Authorization", "Bearer owner-token"))
+                .andExpect(status().isOk())
+                // The context and its stores are shared by the class, so this
+                // asserts the two rows just made are there with their own
+                // prices, not that they are the only rows.
+                .andExpect(jsonPath("$[?(@.productId == " + first + ")].priceCents").value(1990))
+                .andExpect(jsonPath("$[?(@.productId == " + second + ")].priceCents").value(29900))
+                .andExpect(jsonPath("$[?(@.shopId != 7)]").isEmpty());
+    }
+
+    /** Fails if a listing is open to anyone holding a token. */
+    @Test
+    void anOutsiderCannotListAnotherShopsProducts() throws Exception {
+        draftBy("owner-token", 7L, 1990L);
+
+        mvc.perform(get("/api/products").param("shopId", "7")
+                        .header("Authorization", "Bearer outsider-token"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+    }
+
     /** Fails if a caller with no token reaches a product handler. */
     @Test
     void noTokenIsUnauthorized() throws Exception {
@@ -223,6 +256,11 @@ class ProductHttpTest {
         @Override
         public int countProductsFor(long shopId) {
             return (int) products.values().stream().filter(p -> p.shopId() == shopId).count();
+        }
+
+        @Override
+        public List<Product> findByShop(long shopId) {
+            return products.values().stream().filter(p -> p.shopId() == shopId).toList();
         }
 
         @Override

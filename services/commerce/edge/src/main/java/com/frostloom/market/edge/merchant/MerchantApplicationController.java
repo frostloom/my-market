@@ -1,16 +1,16 @@
 package com.frostloom.market.edge.merchant;
 
-import com.frostloom.market.merchant.ApplicationStatus;
-import com.frostloom.market.merchant.ApprovedMerchant;
 import com.frostloom.market.merchant.Actor;
+import com.frostloom.market.merchant.ApprovedMerchant;
 import com.frostloom.market.merchant.MerchantApplication;
-import com.frostloom.market.merchant.MerchantApplicationRepository;
 import com.frostloom.market.merchant.MerchantApplicationService;
 import com.frostloom.market.merchant.MerchantApplyCommand;
 import com.frostloom.market.security.PrincipalContext;
+import java.util.List;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -21,6 +21,11 @@ import org.springframework.web.bind.annotation.RestController;
  * Onboarding endpoints. The applicant is the verified principal, never a body
  * field: the request type accepts {@code subjectId} only so a client that sends
  * one is not rejected for an unknown property, and it is ignored.
+ *
+ * <p>Approval and the queue are the platform's: whether the caller is an
+ * operator is read from the verified principal's realm roles, and the service
+ * refuses anyone else. The version the reviewer saw travels with the approval,
+ * so a stale screen loses instead of minting a second merchant.
  *
  * <p>Conditional on the service bean, which is itself conditional on a
  * datasource: without a database there is nothing to apply against, and the
@@ -37,69 +42,80 @@ import org.springframework.web.bind.annotation.RestController;
 public class MerchantApplicationController {
 
     private final MerchantApplicationService service;
-    private final MerchantApplicationRepository applications;
 
-    public MerchantApplicationController(MerchantApplicationService service,
-            MerchantApplicationRepository applications) {
+    public MerchantApplicationController(MerchantApplicationService service) {
         this.service = service;
-        this.applications = applications;
     }
 
     public record ApplyRequest(String shopName, String contactPhone, String subjectId) {
     }
 
-    /**
-     * The application as the client renders it.
-     *
-     * <p>The response is the row, not its id. The console shows the id and the
-     * status and gates the approve button on {@code PENDING}; a bare id decodes
-     * to an object of undefined fields and the screen renders nothing, even
-     * though the application was created. The status is the stored one, not a
-     * guess, so a client never has to assume what the server just did.
-     */
-    public record ApplicationView(long applicationId, String shopName, String contactPhone,
-            ApplicationStatus status, long version) {
+    /** The version the reviewer saw, and nothing else: the actor is the token. */
+    public record ApproveRequest(long expectedVersion, String subjectId) {
     }
 
     @PostMapping
-    public ResponseEntity<ApplicationView> apply(PrincipalContext principal,
-            @RequestBody ApplyRequest request) {
+    public ResponseEntity<Long> apply(PrincipalContext principal, @RequestBody ApplyRequest request) {
         // The subject comes from the verified principal. request.subjectId() is
         // accepted so a client that sends one is not rejected for an unknown
         // property, and deliberately never read: a body field would let one
         // account open an application in another's name.
         long id = service.apply(principal.subjectId(),
                 new MerchantApplyCommand(request.shopName(), request.contactPhone()));
-        MerchantApplication stored = applications.findById(id)
-                .orElseThrow(() -> new IllegalStateException("application " + id + " vanished after save"));
-        return ResponseEntity.status(HttpStatus.CREATED).body(new ApplicationView(
-                stored.id(), stored.shopName(), stored.contactPhone(), stored.status(), stored.version()));
-    }
-
-    /** The version the reviewer saw. */
-    public record ApproveRequest(long expectedVersion) {
-    }
-
-    /** The merchant and shop the approval minted. */
-    public record ApprovedMerchantView(long merchantId, long shopId) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(id);
     }
 
     /**
-     * Approves a pending application. Platform operators only.
+     * The queue of applications waiting for a decision.
      *
-     * <p>Whether the caller is an operator is read from the verified principal's
-     * realm roles, never from the body. The version is the one the reviewer saw:
-     * two reviewers on the same stale screen must not both mint a merchant, so
-     * the service's version check is what makes approval safe under
-     * concurrency, and a stale one is a 409 the client can resolve by reloading.
+     * <p>Without this an operator could only approve an id they were told out of
+     * band, which is not a review queue. Operators only; the service refuses
+     * anyone else.
+     */
+    @GetMapping
+    public ResponseEntity<List<ApplicationView>> pending(PrincipalContext principal) {
+        return ResponseEntity.ok(service.pending(actor(principal)).stream()
+                .map(ApplicationView::of).toList());
+    }
+
+    /**
+     * Approves a pending application and mints its merchant and shop.
+     *
+     * <p>{@code expectedVersion} is the version the reviewer read. A stale one
+     * is refused, so two reviewers on one screen cannot both mint a merchant.
      */
     @PostMapping("/{applicationId}/approve")
     public ResponseEntity<ApprovedMerchantView> approve(PrincipalContext principal,
             @PathVariable long applicationId, @RequestBody ApproveRequest request) {
-        boolean operator = principal.platformRoles().contains("platform-operator")
-                || principal.platformRoles().contains("admin");
-        ApprovedMerchant approved = service.approve(applicationId,
-                new Actor(principal.subjectId(), operator), request.expectedVersion());
-        return ResponseEntity.ok(new ApprovedMerchantView(approved.merchantId(), approved.shopId()));
+        ApprovedMerchant approved = service.approve(applicationId, actor(principal),
+                request.expectedVersion());
+        return ResponseEntity.ok(new ApprovedMerchantView(applicationId, approved.merchantId(),
+                approved.shopId()));
+    }
+
+    /**
+     * The acting identity, derived from the verified token.
+     *
+     * <p>{@code platformOperator} comes from the realm roles and nowhere else.
+     * The service takes this decision as an {@link Actor}; it never re-derives
+     * it and never reads a body field to make it.
+     */
+    private static Actor actor(PrincipalContext principal) {
+        return new Actor(principal.subjectId(), principal.roleSet().contains("platform-operator")
+                || principal.roleSet().contains("admin"));
+    }
+
+    /** An application as the operator's queue shows it. */
+    public record ApplicationView(long applicationId, String shopName, String contactPhone,
+            String status, long version) {
+
+        static ApplicationView of(MerchantApplication application) {
+            return new ApplicationView(application.id(), application.shopName(),
+                    application.contactPhone(), application.status().name(), application.version());
+        }
+    }
+
+    /** What the approval minted. The shop id is what the merchant drafts against. */
+    public record ApprovedMerchantView(long applicationId, long merchantId, long shopId) {
     }
 }

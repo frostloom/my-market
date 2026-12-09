@@ -1,13 +1,14 @@
 /**
- * The shared HTTP layer both apps use.
+ * The shared HTTP layer, used by both apps.
  *
- * <p>Why one copy: the two apps talk to the same platform through different
- * services, but the parts that were wrong the first time — how the base URL is
- * joined, how a non-2xx becomes an error, how a 204 is handled — are identical
- * and were written twice. A defect fixed in one copy and not the other is how
- * the operations console decoded a numeric id as a string while the customer
- * app got it right. The apps keep their own wire types; this file owns only the
- * request mechanics.
+ * <p>Plan 4 Task 7 Step 3 says the two frontends must not copy components, auth
+ * or the API client. Before this module existed each app carried its own
+ * `join`, `request` and `ApiError`, and the copies had already drifted: the
+ * customer copy returns `undefined` for a 204, the operations copy tried to
+ * parse the empty body and threw on a successful DELETE. One layer, one answer.
+ *
+ * <p>Nothing here knows about customers, merchants or products — it is the
+ * transport only. Each app keeps its own typed client on top.
  */
 
 export class ApiError extends Error {
@@ -21,10 +22,10 @@ export class ApiError extends Error {
 }
 
 /**
- * Joins a base URL and a path without doubling or dropping the separator.
+ * Joins a configured base URL with a path.
  *
  * <p>The base is deployment configuration: an operator may write it with a
- * trailing slash, and a request that produced `//api/products` would 404.
+ * trailing slash, and a request that produced `//api/cart` would 404.
  */
 export function join(baseUrl: string, path: string): string {
   if (!baseUrl) {
@@ -33,32 +34,42 @@ export function join(baseUrl: string, path: string): string {
   return `${baseUrl.replace(/\/+$/, '')}${path}`
 }
 
+/** The error message the server sent, or a status line when it sent none. */
+async function messageFrom(response: Response, path: string): Promise<string> {
+  try {
+    const body = await response.json()
+    if (body?.error?.message) {
+      return body.error.message
+    }
+    if (typeof body?.error === 'string') {
+      return body.error
+    }
+  } catch {
+    // A non-JSON error body keeps the status line as the message.
+  }
+  return `${path} → ${response.status}`
+}
+
 /**
- * Performs one request and decodes a 2xx JSON body.
+ * One request, with the two behaviours both apps depend on.
  *
- * <p>A 204 has no body; parsing it would throw on a successful write. A non-2xx
- * becomes an ApiError carrying the server's own message when it sent one, so
- * the page shows the refusal rather than a bare status line.
+ * <p>Cookies travel with every call: the session is an HttpOnly cookie, so a
+ * client that dropped `credentials` would authenticate as nobody. And a 204 has
+ * no body — parsing it throws on a write that actually succeeded, which is the
+ * drift the two copies had already grown.
  */
-export async function request<T>(baseUrl: string, path: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(
+  baseUrl: string,
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
   const response = await fetch(join(baseUrl, path), {
     ...init,
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
   })
   if (!response.ok) {
-    let message = `${path} → ${response.status}`
-    try {
-      const body = await response.json()
-      if (body?.error?.message) {
-        message = body.error.message
-      } else if (typeof body?.error === 'string') {
-        message = body.error
-      }
-    } catch {
-      // A non-JSON error body keeps the status line as the message.
-    }
-    throw new ApiError(response.status, message)
+    throw new ApiError(response.status, await messageFrom(response, path))
   }
   if (response.status === 204) {
     return undefined as T

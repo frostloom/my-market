@@ -138,6 +138,27 @@ public final class JdbcCatalogRepository implements CatalogRepository, AutoClose
     }
 
     /**
+     * One shop's products, oldest first.
+     *
+     * <p>Ordered by id, not creation time: the id is assigned by the insert and
+     * is the order the merchant created them in, while two rows in one second
+     * would sort ambiguously by timestamp.
+     */
+    @Override
+    public List<Product> findByShop(long shopId) {
+        return jdbc.query(
+                "SELECT id, shop_id, name, spec, ai_product, entitlement_plan_ref,"
+                        + " entitlement_kind, status, version FROM product WHERE shop_id = ?"
+                        + " ORDER BY id",
+                (rs, rowNum) -> new Product(rs.getLong("id"), rs.getLong("shop_id"),
+                        rs.getString("name"), rs.getString("spec"), rs.getBoolean("ai_product"),
+                        rs.getString("entitlement_plan_ref"),
+                        EntitlementKind.valueOf(rs.getString("entitlement_kind")),
+                        ProductStatus.valueOf(rs.getString("status")), rs.getLong("version")),
+                shopId);
+    }
+
+    /**
      * The offer Trade may order from.
      *
      * <p>This release sells one product as one SKU, so the SKU argument must

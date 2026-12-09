@@ -40,6 +40,37 @@ public final class ReportService {
         this.audit = audit;
     }
 
+    /** One case, as its reporter or a platform operator may read it. */
+    public Optional<Report> find(long reportId) {
+        return reports.find(reportId);
+    }
+
+    /**
+     * The reporter's own cases, every status.
+     *
+     * <p>A reporter can see their case after it is closed, and can see that an
+     * appeal moved it; hiding closed rows would make the case vanish the moment
+     * it was decided, which is exactly when the reporter needs to read it.
+     */
+    public java.util.List<Report> byReporter(String reporterSubjectId) {
+        requireSubject(reporterSubjectId);
+        return reports.findByReporter(reporterSubjectId);
+    }
+
+    /**
+     * The platform's queue: every case that is not closed.
+     *
+     * <p>Operators only. An operator who is a member of the reported shop is
+     * <em>not</em> excluded from reading the queue — the exclusion applies to
+     * adjudicating that case, and a queue that hid rows would let a case be
+     * silently starved by whoever happened to belong to the shop. The refusal
+     * happens per case, at the command.
+     */
+    public java.util.List<Report> openQueue(Actor actor) {
+        requirePlatformOperator(actor);
+        return reports.findOpen();
+    }
+
     /**
      * Files a report, capturing the evidence reference at this moment.
      *
@@ -120,6 +151,24 @@ public final class ReportService {
                 null));
     }
 
+    /**
+     * The case's audit trail, oldest first.
+     *
+     * <p>Its reporter and platform operators only. The trail names every actor
+     * and decision — including the reporter's own submit — and it is the record
+     * an appeal is argued from. A merchant sees nothing: the shop is the subject
+     * of the case, not a party to its handling.
+     */
+    public java.util.List<AuditTrail.Entry> timeline(long reportId, String subjectId,
+            boolean platformOperator) {
+        Report report = requireReport(reportId);
+        if (!platformOperator && !report.reporterSubjectId().equals(subjectId)) {
+            throw new ForbiddenException(subjectId + " may not read report " + reportId
+                    + "'s timeline");
+        }
+        return audit.entriesFor("report", reportId);
+    }
+
     private void move(long reportId, String from, String to, String actorSubjectId, String action,
             String detail) {
         Report report = requireReport(reportId);
@@ -140,14 +189,19 @@ public final class ReportService {
      * being reported is judging their own case.
      */
     private void requireImpartialOperator(long reportId, Actor actor) {
-        if (!actor.platformOperator()) {
-            throw new ForbiddenException(actor.subjectId() + " is not a platform operator");
-        }
+        requirePlatformOperator(actor);
         Report report = requireReport(reportId);
         Optional<ShopMembership> membership = memberships.find(actor.subjectId(), report.shopId());
         if (membership.isPresent()) {
             throw new ForbiddenException(actor.subjectId() + " is a member of shop "
                     + report.shopId() + " and cannot adjudicate its own report");
+        }
+    }
+
+    /** The platform flag alone. Reading the queue is not judging a case. */
+    private static void requirePlatformOperator(Actor actor) {
+        if (!actor.platformOperator()) {
+            throw new ForbiddenException(actor.subjectId() + " is not a platform operator");
         }
     }
 

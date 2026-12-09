@@ -5,19 +5,19 @@
  * verified token); approval is a platform operator's. Product review is the
  * platform's, and the merchant's product commands carry the version they read,
  * so a stale screen loses instead of overwriting.
+ *
+ * <p>The transport lives in `@my-market/web`: this app and customer-web must
+ * not grow two answers to "what does a 204 mean".
  */
 
-import { request } from '@my-market/web'
+import { ApiError, request } from '@my-market/web'
 
-export { ApiError } from '@my-market/web'
+export { ApiError }
 
 export type ApplicationStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
 
 export interface MerchantApplication {
-  // Ids are JSON numbers: the edge answers with the stored row, whose id is a
-  // long. Typing them as strings here made a successful application render as
-  // an em dash in a real browser while every unit test passed on a fake.
-  applicationId: number
+  applicationId: string
   shopName: string
   contactPhone: string
   status: ApplicationStatus
@@ -25,28 +25,29 @@ export interface MerchantApplication {
 }
 
 export interface ApprovedMerchant {
-  merchantId: number
-  shopId: number
+  applicationId: string
+  merchantId: string
+  shopId: string
 }
 
 export type ProductStatus = 'DRAFT' | 'PENDING_REVIEW' | 'PUBLISHED' | 'DELISTED'
 
+/** The two decisions the review endpoint accepts. */
+export type ReviewDecision = 'APPROVE' | 'REJECT'
+
 export interface Product {
-  productId: number
-  shopId: number
+  productId: string
+  shopId: string
   name: string
   priceCents: number
   status: ProductStatus
   version: number
 }
-
 /**
- * The operations console's API surface.
+ * Joins a base URL and a path without doubling or dropping the separator.
  *
- * <p>The request mechanics — base-URL join, error decoding — live in
- * `@my-market/web`; this class is the edge's wire types on top. It was a second
- * copy of that layer before the review, which is how the same id decoded as a
- * number here and a string in the customer app.
+ * <p>The base is deployment configuration: an operator may write it with a
+ * trailing slash, and a request that produced `//api/products` would 404.
  */
 export class OperationsApi {
   /**
@@ -73,14 +74,48 @@ export class OperationsApi {
     return request<T>(this.baseUrl, path)
   }
 
-  async applyAsMerchant(shopName: string, contactPhone: string): Promise<MerchantApplication> {
-    return request<MerchantApplication>(this.baseUrl, '/api/merchants/applications', {
+  /**
+   * A typed write for a domain module.
+   *
+   * <p>Review moderation reuses this rather than growing its own transport:
+   * one place resolves the base URL, attaches credentials and turns a non-2xx
+   * into an ApiError. The version in each body is the caller's, not the
+   * client's — the client never invents one.
+   */
+  async post<T>(path: string, body?: unknown): Promise<T> {
+    const init: RequestInit = { method: 'POST' }
+    if (body !== undefined) {
+      init.body = JSON.stringify(body)
+    }
+    return request<T>(this.baseUrl, path, init)
+  }
+
+  async applyAsMerchant(shopName: string, contactPhone: string): Promise<number> {
+    return request<number>(this.baseUrl, '/api/merchants/applications', {
       method: 'POST',
       body: JSON.stringify({ shopName, contactPhone }),
     })
   }
 
-  async approveApplication(applicationId: number, expectedVersion: number): Promise<ApprovedMerchant> {
+  /**
+   * The applications waiting for a decision.
+   *
+   * <p>Operators only: the server refuses anyone without the platform-operator
+   * role, so a 403 here is the queue saying this caller is not an operator.
+   * Each row carries the version the approval must send back.
+   */
+  async listApplications(): Promise<MerchantApplication[]> {
+    return request<MerchantApplication[]>(this.baseUrl, '/api/merchants/applications')
+  }
+
+  /**
+   * Approves an application and mints its merchant and shop.
+   *
+   * <p>{@code expectedVersion} is the version the queue showed. A stale one is
+   * refused rather than minting a second merchant, so the operator re-reads and
+   * retries instead of clicking through.
+   */
+  async approveApplication(applicationId: string, expectedVersion: number): Promise<ApprovedMerchant> {
     return request<ApprovedMerchant>(
       this.baseUrl,
       `/api/merchants/applications/${encodeURIComponent(applicationId)}/approve`,
@@ -88,24 +123,50 @@ export class OperationsApi {
     )
   }
 
-  async createProductDraft(shopId: number, name: string, priceCents: number): Promise<Product> {
+  /**
+   * The products a shop already has.
+   *
+   * <p>The console drafts a product and then reloads; without this read the
+   * draft is unreachable. Membership is checked on the server — a 403 here
+   * means this token does not run that shop, not that the shop is empty.
+   */
+  async listProducts(shopId: string): Promise<Product[]> {
+    return request<Product[]>(
+      this.baseUrl,
+      `/api/products?shopId=${encodeURIComponent(shopId)}`,
+    )
+  }
+
+  async createProductDraft(shopId: string, name: string, priceCents: number): Promise<Product> {
     return request<Product>(this.baseUrl, '/api/products', {
       method: 'POST',
       body: JSON.stringify({ shopId, name, priceCents }),
     })
   }
 
-  async submitProduct(productId: number, expectedVersion: number): Promise<Product> {
+  async submitProduct(productId: string, expectedVersion: number): Promise<Product> {
     return request<Product>(this.baseUrl, `/api/products/${encodeURIComponent(productId)}/submit`, {
       method: 'POST',
       body: JSON.stringify({ expectedVersion }),
     })
   }
 
-  async publishProduct(productId: number, expectedVersion: number): Promise<Product> {
+  /**
+   * Approves or rejects a product under review.
+   *
+   * <p>The decision is explicit rather than a boolean: a rejection is a
+   * different command from an approval, and a `publish` that always sent
+   * APPROVE made a rejection impossible to express. Only a platform operator
+   * may call this; the server reads the role from the verified principal.
+   */
+  async reviewProduct(
+    productId: string,
+    decision: ReviewDecision,
+    expectedVersion: number,
+  ): Promise<Product> {
     return request<Product>(this.baseUrl, `/api/products/${encodeURIComponent(productId)}/review`, {
       method: 'POST',
-      body: JSON.stringify({ decision: 'APPROVE', expectedVersion }),
+      body: JSON.stringify({ decision, expectedVersion }),
     })
   }
 }

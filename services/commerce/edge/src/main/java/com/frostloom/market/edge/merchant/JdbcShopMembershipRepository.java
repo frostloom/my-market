@@ -31,13 +31,23 @@ public final class JdbcShopMembershipRepository implements ShopMembershipReposit
         return rows.stream().findFirst();
     }
 
+    /**
+     * Every shop the subject belongs to.
+     *
+     * <p>The join reaches {@code shop} for its name and status so the merchant's
+     * console opens on a named shop rather than an id. A membership whose shop
+     * row is gone is skipped: it is a dangling grant, and offering it would send
+     * the merchant to a shop that cannot answer.
+     */
     @Override
-    public void grant(ShopMembership membership) {
-        // Idempotent on the primary key: a retried approval must converge, not
-        // fail. The role is overwritten so a re-grant can also correct it.
-        jdbc.update(
-                "INSERT INTO shop_membership (subject_id, shop_id, role) VALUES (?, ?, ?)"
-                        + " ON DUPLICATE KEY UPDATE role = VALUES(role)",
-                membership.subjectId(), membership.shopId(), membership.role());
+    public List<ShopMembership> forSubject(String subjectId) {
+        return jdbc.query(
+                "SELECT m.subject_id, m.shop_id, m.role"
+                        + " FROM shop_membership m"
+                        + " JOIN shop s ON s.id = m.shop_id"
+                        + " WHERE m.subject_id = ? ORDER BY m.shop_id",
+                (rs, rowNum) -> new ShopMembership(
+                        rs.getString("subject_id"), rs.getLong("shop_id"), rs.getString("role")),
+                subjectId);
     }
 }

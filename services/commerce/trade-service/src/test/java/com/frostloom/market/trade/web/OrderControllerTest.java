@@ -57,7 +57,9 @@ class OrderControllerTest {
 
     private OrderView order(String subject, long id) {
         return new OrderView(id, subject, 2790L, 1L, "PAID", CLOCK.instant(),
-                List.of(new OrderLineView(10L + id, 11L, 11L, 7L, 1L, 1990L, 2790L)), List.of(900L + id));
+                List.of(new OrderLineView(10L + id, 11L, 11L, 7L, 1L, 1990L, 2790L, "SHIPPED",
+                        "手冲滤杯")),
+                List.of(900L + id));
     }
 
     /**

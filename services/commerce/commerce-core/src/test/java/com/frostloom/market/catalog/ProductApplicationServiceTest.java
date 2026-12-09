@@ -168,6 +168,51 @@ class ProductApplicationServiceTest {
         assertEquals(1990L, offer.orElseThrow().priceCents());
     }
 
+    /**
+     * Fails if a member cannot see what their shop already has. The merchant
+     * console reloads and re-reads; without this the draft they just made is
+     * unreachable.
+     */
+    @Test
+    void aMemberListsTheShopsProducts() {
+        catalog.grantMembership("owner-1", SHOP);
+        long first = service.createDraft("owner-1", SHOP, DRAFT);
+        long second = service.createDraft("owner-1", SHOP, AI_CREDIT);
+
+        List<Product> mine = service.myProducts("owner-1", SHOP);
+
+        assertEquals(2, mine.size());
+        assertEquals(List.of(first, second).stream().sorted().toList(),
+                mine.stream().map(Product::id).sorted().toList());
+    }
+
+    /**
+     * Fails if the listing is not scoped to the caller's shop: a draft is an
+     * unannounced offer, and one shop's drafts are not another's business.
+     */
+    @Test
+    void aListingIsScopedToTheShop() {
+        catalog.grantMembership("owner-1", SHOP);
+        catalog.grantMembership("owner-1", 8L);
+        service.createDraft("owner-1", SHOP, DRAFT);
+        service.createDraft("owner-1", 8L, DRAFT);
+
+        assertEquals(1, service.myProducts("owner-1", SHOP).size());
+        assertEquals(1, service.myProducts("owner-1", 8L).size());
+    }
+
+    /**
+     * Fails if a non-member can read a shop's catalog. The shop id is in the
+     * query and is not a secret; membership is what makes it the caller's.
+     */
+    @Test
+    void aNonMemberCannotListTheShop() {
+        catalog.grantMembership("owner-1", SHOP);
+        service.createDraft("owner-1", SHOP, DRAFT);
+
+        assertThrows(ForbiddenException.class, () -> service.myProducts("outsider", SHOP));
+    }
+
     static final class InMemoryCatalog implements CatalogRepository {
         private final Map<Long, Product> products = new HashMap<>();
         private final Map<Long, java.util.Set<String>> members = new HashMap<>();
@@ -202,6 +247,11 @@ class ProductApplicationServiceTest {
         @Override
         public int countProductsFor(long shopId) {
             return (int) products.values().stream().filter(p -> p.shopId() == shopId).count();
+        }
+
+        @Override
+        public List<Product> findByShop(long shopId) {
+            return products.values().stream().filter(p -> p.shopId() == shopId).toList();
         }
 
         void recordPrice(long skuId, long priceCents) {

@@ -3,11 +3,9 @@ package com.frostloom.market.edge.merchant;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import com.frostloom.market.merchant.ApplicationStatus;
 import com.frostloom.market.merchant.MerchantApplicationRepository;
 import com.frostloom.market.merchant.MerchantApplication;
 import com.frostloom.market.merchant.MerchantApplicationService;
-import com.frostloom.market.merchant.ShopMembershipRepository;
 import com.frostloom.market.merchant.MerchantApplyCommand;
 import com.frostloom.market.security.PrincipalContext;
 import java.time.Instant;
@@ -31,39 +29,27 @@ import org.junit.jupiter.api.Test;
 class MerchantApplicationControllerTest {
 
     private final InMemoryApplications applications = new InMemoryApplications();
-    private final MerchantApplicationService service =
-            new MerchantApplicationService(applications, new InMemoryMemberships());
+    private final MerchantApplicationService service = new MerchantApplicationService(applications);
     private final MerchantApplicationController controller =
-            new MerchantApplicationController(service, applications);
+            new MerchantApplicationController(service);
 
     private static PrincipalContext principal(String subjectId) {
         return new PrincipalContext(subjectId, "https://issuer.example/realms/my-market",
                 List.of("customer"), Instant.parse("2030-01-01T00:00:00Z"), false);
     }
 
+    private static PrincipalContext operator(String subjectId) {
+        return new PrincipalContext(subjectId, "https://issuer.example/realms/my-market",
+                List.of("platform-operator"), Instant.parse("2030-01-01T00:00:00Z"), false);
+    }
+
     @Test
     void appliesForTheVerifiedSubject() {
         long id = controller.apply(principal("subject-1"),
-                new MerchantApplicationController.ApplyRequest("林记百货", "13800000000", null))
-                .getBody().applicationId();
+                new MerchantApplicationController.ApplyRequest("林记百货", "13800000000", null)).getBody();
 
         assertEquals(1, applications.countApplicationsFor("subject-1"));
         assertEquals(id, applications.findPendingForSubject("subject-1").orElseThrow().id());
-    }
-
-    /**
-     * Fails if the controller answers with an id instead of the row. The
-     * console renders the returned status and gates its approve button on it,
-     * so the body has to be the application the server stored.
-     */
-    @Test
-    void answersWithTheStoredApplication() {
-        var view = controller.apply(principal("subject-1"),
-                new MerchantApplicationController.ApplyRequest("林记百货", "13800000000", null)).getBody();
-
-        assertEquals("林记百货", view.shopName());
-        assertEquals(ApplicationStatus.PENDING, view.status());
-        assertEquals(1L, view.version());
     }
 
     /**
@@ -89,20 +75,69 @@ class MerchantApplicationControllerTest {
                 new MerchantApplicationController.ApplyRequest("另一家店", "13900000000", null)));
     }
 
-    /** The membership store the approval writes the owner's role into. */
-    static final class InMemoryMemberships implements ShopMembershipRepository {
-        private final Map<Long, com.frostloom.market.account.ShopMembership> rows = new HashMap<>();
+    /**
+     * Fails if the operator check is dropped from the route. A customer
+     * approving their own application is the one thing the role exists to stop.
+     */
+    @Test
+    void onlyAPlatformOperatorCanApprove() {
+        long id = controller.apply(principal("subject-1"),
+                new MerchantApplicationController.ApplyRequest("林记百货", "13800000000", null))
+                .getBody();
 
-        @Override
-        public Optional<com.frostloom.market.account.ShopMembership> find(String subjectId, long shopId) {
-            return Optional.ofNullable(rows.get(shopId))
-                    .filter(row -> row.subjectId().equals(subjectId));
-        }
+        assertThrows(com.frostloom.market.merchant.ForbiddenException.class,
+                () -> controller.approve(principal("subject-1"), id,
+                        new MerchantApplicationController.ApproveRequest(1L, null)));
+        assertEquals(0, applications.countApproved(), "a refused approval changes no state");
+    }
 
-        @Override
-        public void grant(com.frostloom.market.account.ShopMembership membership) {
-            rows.put(membership.shopId(), membership);
-        }
+    /**
+     * Fails if the queue is open to anyone with a token. The queue carries every
+     * applicant's shop name and phone number.
+     */
+    @Test
+    void onlyAPlatformOperatorCanListTheQueue() {
+        assertThrows(com.frostloom.market.merchant.ForbiddenException.class,
+                () -> controller.pending(principal("subject-1")));
+    }
+
+    /**
+     * Fails if the approval reads the actor from the body. The body accepts
+     * {@code subjectId} for older clients; the operator is the token's subject.
+     */
+    @Test
+    void anApprovalIgnoresTheBodySubject() {
+        long id = controller.apply(principal("subject-1"),
+                new MerchantApplicationController.ApplyRequest("林记百货", "13800000000", null))
+                .getBody();
+
+        MerchantApplicationController.ApprovedMerchantView view = controller.approve(
+                operator("operator-1"), id,
+                new MerchantApplicationController.ApproveRequest(1L, "forged")).getBody();
+
+        assertEquals(id, view.applicationId());
+        assertEquals(1, applications.countApproved());
+    }
+
+    /**
+     * Fails if the queue shows a stale version. The operator acts at the version
+     * they saw; a queue that answered a constant would make every approval stale.
+     */
+    @Test
+    void theQueueCarriesTheVersionTheOperatorMustSend() {
+        long id = controller.apply(principal("subject-1"),
+                new MerchantApplicationController.ApplyRequest("林记百货", "13800000000", null))
+                .getBody();
+        controller.approve(operator("operator-1"), id,
+                new MerchantApplicationController.ApproveRequest(1L, null));
+
+        controller.apply(principal("subject-2"),
+                new MerchantApplicationController.ApplyRequest("二店", "13900000000", null));
+
+        var queue = controller.pending(operator("operator-1")).getBody();
+        assertEquals(1, queue.size(), "the approved application is not waiting");
+        assertEquals("二店", queue.get(0).shopName());
+        assertEquals(1L, queue.get(0).version());
     }
 
     static final class InMemoryApplications implements MerchantApplicationRepository {
@@ -120,6 +155,30 @@ class MerchantApplicationControllerTest {
         @Override
         public Optional<MerchantApplication> findById(long id) {
             return Optional.ofNullable(byId.get(id));
+        }
+
+        @Override
+        public java.util.List<MerchantApplication> findAllPending() {
+            return byId.values().stream()
+                    .filter(a -> a.status().name().equals("PENDING"))
+                    .sorted(java.util.Comparator.comparingLong(MerchantApplication::id))
+                    .toList();
+        }
+
+        @Override
+        public Optional<com.frostloom.market.merchant.ApprovedMerchant> approve(long applicationId,
+                long expectedVersion) {
+            MerchantApplication application = byId.get(applicationId);
+            if (application == null || application.version() != expectedVersion
+                    || application.status() != com.frostloom.market.merchant.ApplicationStatus.PENDING) {
+                return Optional.empty();
+            }
+            byId.put(applicationId, new MerchantApplication(application.id(),
+                    application.subjectId(), application.shopName(), application.contactPhone(),
+                    com.frostloom.market.merchant.ApplicationStatus.APPROVED,
+                    application.version() + 1));
+            return Optional.of(new com.frostloom.market.merchant.ApprovedMerchant(applicationId,
+                    applicationId));
         }
 
         @Override

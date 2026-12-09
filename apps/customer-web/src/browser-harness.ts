@@ -14,13 +14,17 @@
  */
 import { createApp, h, reactive } from 'vue'
 import CheckoutFlow from './checkout/CheckoutFlow.vue'
-import { ApiClient, ApiError, type Cart, type Order } from './shared/api'
-import { claimCoupon, listCoupons, type Coupon } from './welfare/welfare'
+import { ApiClient, ApiError, type Cart, type CheckoutPreview, type Order } from './shared/api'
+import { claimCoupon, listWelfare, type Coupon } from './welfare/welfare'
 
-// A client that attaches the bearer the page was given. It subclasses the
-// app's ApiClient so every typed method (getCart, checkout, ...) keeps the
-// app's contract; the typed methods that call the parent's private transport
-// are overridden to go through this client's token-carrying transport.
+/**
+ * The app's client with the bearer attached.
+ *
+ * <p>The parent's typed methods call `request(baseUrl, ...)` directly, so
+ * overriding only `get`/`post` would leave them unauthenticated. The typed
+ * methods the harness and `CheckoutFlow` use are therefore re-declared against
+ * the token-carrying transport, with the same paths and bodies the app sends.
+ */
 class AuthorizedClient extends ApiClient {
   private token = ''
   private originUrl = ''
@@ -45,9 +49,6 @@ class AuthorizedClient extends ApiClient {
     return this.requestWithToken<T>(path, init)
   }
 
-  // The typed methods below call the parent's private request() helper, which
-  // does not know about the bearer. Re-declaring them here routes the same
-  // wire contract through the token-carrying transport instead.
   override async getCart(): Promise<Cart> {
     return this.requestWithToken<Cart>('/api/cart', { method: 'GET' })
   }
@@ -68,6 +69,17 @@ class AuthorizedClient extends ApiClient {
 
   override async getOrder(orderId: string): Promise<Order> {
     return this.requestWithToken<Order>(`/api/orders/${encodeURIComponent(orderId)}`, { method: 'GET' })
+  }
+
+  override async previewCheckout(cartVersion: number | null, couponIds: number[]): Promise<CheckoutPreview> {
+    const body: Record<string, unknown> = { couponIds }
+    if (cartVersion !== null) {
+      body.cartVersion = cartVersion
+    }
+    return this.requestWithToken<CheckoutPreview>('/api/checkout/preview', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
   }
 
   private async requestWithToken<T>(path: string, init: RequestInit): Promise<T> {
@@ -95,13 +107,13 @@ class AuthorizedClient extends ApiClient {
     }
     return (await response.json()) as T
   }
-
 }
 
 const api = new AuthorizedClient()
 const operationId = crypto.randomUUID()
 const state = reactive({
   token: '',
+  applied: false,
   output: '',
   error: '',
   coupons: [] as Coupon[],
@@ -143,6 +155,10 @@ const harness = {
           onClick: () => {
             api.setToken(state.token)
             state.output = '已应用令牌'
+            // CheckoutFlow loads the cart on mount; mounting it before the
+            // bearer is set would make that first read 401 and leave the page
+            // in an error state no later click clears.
+            state.applied = true
           },
         },
         '应用令牌',
@@ -156,7 +172,7 @@ const harness = {
         }, '加一件商品'),
         h('button', {
           id: 'harness-preview', 'data-test': 'harness-preview',
-          onClick: () => run('结算预览', () => api.post('/api/checkout/preview', {})),
+          onClick: () => run('结算预览', () => api.previewCheckout(null, [])),
         }, '结算预览'),
         h('button', {
           id: 'harness-checkout', 'data-test': 'harness-checkout',
@@ -164,13 +180,13 @@ const harness = {
         }, '下单'),
         h('button', {
           id: 'harness-load-coupons', 'data-test': 'harness-load-coupons',
-          onClick: () => run('优惠券', async () => (state.coupons = await listCoupons(api))),
+          onClick: () => run('优惠券', async () => (state.coupons = (await listWelfare(api)).coupons)),
         }, '加载优惠券'),
       ]),
       h('p', { id: 'harness-error', 'data-test': 'harness-error', role: 'alert', style: 'color:#b00020' }, state.error),
       h('pre', { id: 'harness-output', 'data-test': 'harness-output' }, state.output),
       h('p', { id: 'harness-coupons', 'data-test': 'harness-coupons' }, `优惠券 ${state.coupons.length} 张`),
-      h(CheckoutFlow, { api, operationId: () => operationId }),
+      state.applied ? h(CheckoutFlow, { api, operationId: () => operationId }) : null,
     ])
   },
 }
@@ -179,3 +195,7 @@ createApp(harness).mount('#app')
 
 // The origin is read from the same build variable the app uses.
 api.setOrigin(import.meta.env.VITE_API_BASE_URL ?? '')
+
+// Claiming is exposed for a suite that wants the write path; unused clicks are
+// harmless, and the module is the app's own.
+void claimCoupon

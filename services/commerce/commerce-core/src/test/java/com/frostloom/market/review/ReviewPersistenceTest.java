@@ -79,7 +79,7 @@ class ReviewPersistenceTest {
 
         PurchasedLinePort purchases = (orderId, lineId) ->
                 orderId == ORDER
-                        ? Optional.of(new PurchasedLine(ORDER, lineId, BUYER, SHOP, 1, 0, "FULFILLED"))
+                        ? Optional.of(new PurchasedLine(ORDER, lineId, BUYER, SHOP, 1, 0, true))
                         : Optional.empty();
         ShopMembershipRepository memberships = new ShopMembershipRepository() {
             @Override
@@ -87,11 +87,6 @@ class ReviewPersistenceTest {
                 return subjectId.equals(OWNER) && shopId == SHOP
                         ? Optional.of(new ShopMembership(OWNER, SHOP, "OWNER"))
                         : Optional.empty();
-            }
-
-            @Override
-            public void grant(ShopMembership membership) {
-                throw new UnsupportedOperationException("review does not grant shop memberships");
             }
         };
         reviewService = new ReviewEntitlementService(reviews, purchases,
@@ -256,6 +251,42 @@ class ReviewPersistenceTest {
         assertEquals(List.of(BUYER, OWNER), opened.participants());
         assertThrows(ForbiddenException.class,
                 () -> chat.history(conversationId, "stranger-1", 0, 50));
+    }
+
+    /**
+     * Fails if "my conversations" is not scoped to the participant snapshot, or
+     * if a draft is missing from it. The listing is what a page renders; a
+     * query that returned every conversation would leak other buyers' threads,
+     * and one that skipped drafts would leave the initiator unable to find the
+     * thread they must open.
+     */
+    @Test
+    void myConversationsComeFromTheParticipantSnapshot() {
+        long active = chat.createDraft(BUYER, "ORDER", 7601L, SHOP, "draft-a");
+        chat.open(active, BUYER, 1L);
+        long draft = chat.createDraft(BUYER, "ORDER", 7602L, SHOP, "draft-b");
+        // Another buyer's thread, inserted through the store: the service's
+        // context check would refuse a draft about an order the fixture's port
+        // already attributes to this buyer, and the listing's scoping is what
+        // this test is about, not the context rules.
+        long other = messaging.insert(new Conversation(0L, "buyer-2", "ORDER", 7603L, SHOP,
+                Conversation.DRAFT, List.of("buyer-2"), null, null, 1L, "draft-c"));
+
+        List<Long> buyer = chat.myConversations(BUYER).stream()
+                .map(Conversation::id).toList();
+        List<Long> owner = chat.myConversations(OWNER).stream()
+                .map(Conversation::id).toList();
+
+        // The container is shared with the other messaging tests, so the buyer
+        // has their conversations too; what this pins is that both of this
+        // test's threads are listed, newest first, and that the other buyer's
+        // is not.
+        assertTrue(buyer.contains(draft) && buyer.contains(active));
+        assertTrue(buyer.indexOf(draft) < buyer.indexOf(active), "newest first");
+        assertTrue(owner.contains(active), "the owner was snapshotted at open");
+        assertTrue(!owner.contains(draft), "an unopened draft has only its initiator");
+        assertTrue(chat.myConversations("stranger-1").isEmpty());
+        assertTrue(!buyer.contains(other), "another buyer's thread is not listed");
     }
 
     /**

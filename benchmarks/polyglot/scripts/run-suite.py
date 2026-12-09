@@ -243,7 +243,15 @@ def _correctness_gate(runtime, scenario):
     }
 
 
-def _run_ghz(target, scenario, out_path, requests):
+def _run_ghz(target, scenario, out_path, requests, duration_seconds=None):
+    """Drives ghz by duration when one is given, by request count otherwise.
+
+    `-z` is the mode the protocol actually requires. `-n` measures a fixed
+    number of requests, so how long the run lasts is whatever the system happens
+    to deliver — the 2026-12-05 suite declared 300 s and ran 5–19 s that way.
+    A run driven by `-z` has a length that is a property of the protocol, not of
+    the machine's throughput on the day.
+    """
     spec = SCENARIOS[scenario]
     cmd = [
         "ghz",
@@ -253,7 +261,12 @@ def _run_ghz(target, scenario, out_path, requests):
         "--insecure",
         "--format", "json",
         "--output", out_path,
-        "-n", str(requests),
+    ]
+    if duration_seconds:
+        cmd += ["-z", f"{int(duration_seconds)}s"]
+    else:
+        cmd += ["-n", str(requests)]
+    cmd += [
         "-c", os.environ.get("GHZ_CONCURRENCY", "64"),
         # More than one client connection, or a single HTTP/2 stream's flow
         # control caps both runtimes at the same low ceiling and hides the
@@ -300,7 +313,14 @@ def main(argv=None):
     p.add_argument("--scenario", required=True, choices=sorted(SCENARIOS))
     p.add_argument("--repeat", type=int, default=5)
     p.add_argument("--target", default=os.environ.get("BENCH_TARGET", "127.0.0.1:9090"))
-    p.add_argument("--requests", type=int, default=50000)
+    p.add_argument("--requests", type=int, default=50000,
+                   help="request count, used only when --duration is 0")
+    p.add_argument("--warmup", type=int, default=WARMUP_SECONDS,
+                   help="seconds of warm-up before the measured pass; 0 disables it "
+                        "and makes the run non-reportable")
+    p.add_argument("--duration", type=int, default=DURATION_SECONDS,
+                   help="seconds of measured load, driven by ghz -z; 0 falls back "
+                        "to --requests, which report.py will reject")
     p.add_argument("--out", default=None)
     args = p.parse_args(argv)
 
@@ -346,7 +366,19 @@ def main(argv=None):
                 "these four services start"
             )
         else:
-            cmd = _run_ghz(args.target, args.scenario, load_path, args.requests)
+            # The protocol is performed here, not just declared in meta.json:
+            # a real warm-up pass, then the measured pass driven by duration.
+            # The warm-up's own output is thrown away — it exists so the JIT and
+            # the connection pool are in their steady state before the clock
+            # starts, and keeping it would put a cold-start tail into the run.
+            if args.warmup:
+                warmup_path = os.path.join(run_dir, "warmup-load.json")
+                _run_ghz(args.target, args.scenario, warmup_path,
+                         args.requests, duration_seconds=args.warmup)
+            started = time.monotonic()
+            cmd = _run_ghz(args.target, args.scenario, load_path,
+                           args.requests, duration_seconds=args.duration)
+            measured = time.monotonic() - started
 
         with open(os.path.join(run_dir, "command.txt"), "w", encoding="utf-8") as f:
             f.write(" ".join(cmd) + "\n")
@@ -359,8 +391,13 @@ def main(argv=None):
             "git_sha": sha,
             "image_digest": _image_digest(f"polyglot-bench/{runtime_name}-bench:local"),
             "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "warmup_seconds": WARMUP_SECONDS,
-            "duration_seconds": DURATION_SECONDS,
+            "warmup_seconds": args.warmup,
+            "warmup_performed": bool(args.warmup),
+            "duration_seconds": args.duration,
+            # What the measured pass actually took. report.py compares this to
+            # the declaration; without it a run can claim 300 s and have lasted
+            # 12 s, which is exactly how the declared protocol went unperformed.
+            "measured_seconds": measured,
             "resources": resources,
             "dependencies": {
                 "redis": "redis:7-alpine",

@@ -1,5 +1,6 @@
 package com.frostloom.market.merchant;
 
+import java.util.List;
 import java.util.Optional;
 
 /** Persistence port for onboarding applications. */
@@ -8,6 +9,27 @@ public interface MerchantApplicationRepository {
     Optional<MerchantApplication> findPendingForSubject(String subjectId);
 
     Optional<MerchantApplication> findById(long id);
+
+    /** The operator's queue: everything still waiting, oldest first. */
+    List<MerchantApplication> findAllPending();
+
+    /**
+     * Approves the application and provisions what the approval promises.
+     *
+     * <p>One transaction, because the rows are one fact: an application marked
+     * APPROVED whose merchant, shop or owner membership did not commit would
+     * leave the applicant holding a shop id no product command recognises.
+     *
+     * <p>The transition is conditional on {@code expectedVersion} and on the
+     * current status. A stale reviewer, a redelivered request or a second click
+     * matches no row and writes nothing — a merchant and a shop are exactly the
+     * rows a double approval would duplicate. An empty answer is that refusal,
+     * not a missing application; {@link #findById} is how the caller tells them
+     * apart before calling.
+     *
+     * @return the minted merchant and shop, or empty when the row had moved
+     */
+    Optional<ApprovedMerchant> approve(long applicationId, long expectedVersion);
 
     /**
      * Inserts or updates the row and returns the stored form.

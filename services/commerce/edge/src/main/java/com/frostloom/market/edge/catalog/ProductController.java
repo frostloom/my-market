@@ -9,13 +9,16 @@ import com.frostloom.market.catalog.ReviewDecision;
 import com.frostloom.market.merchant.ForbiddenException;
 import com.frostloom.market.pricing.PriceBook;
 import com.frostloom.market.security.PrincipalContext;
+import java.util.List;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -63,10 +66,8 @@ public class ProductController {
         long productId = products.createDraft(principal.subjectId(), request.shopId(),
                 new ProductDraftCommand(request.name(), request.spec() == null ? "" : request.spec(),
                         request.aiProduct(), request.entitlementPlanRef(), kind));
-        long priceVersion = prices.publish(productId, new Money(request.priceCents()), 0L);
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(new ProductView(productId, request.shopId(), request.name(), request.priceCents(),
-                        "DRAFT", 1L, priceVersion));
+        prices.publish(productId, new Money(request.priceCents()), 0L);
+        return ResponseEntity.status(HttpStatus.CREATED).body(view(productId));
     }
 
     /** Moves a draft into the review queue. */
@@ -129,8 +130,38 @@ public class ProductController {
     /** Reads the stored product back; a guess would name a version that is not there. */
     private ProductView view(long productId) {
         var product = products.find(productId);
-        return new ProductView(product.id(), product.shopId(), product.name(), 0L,
-                product.status().name(), product.version(), 0L);
+        return view(product);
+    }
+
+    /**
+     * The product as the store holds it, with the price as the price book holds
+     * it.
+     *
+     * <p>The price is read, not taken from the command that may have produced
+     * this response: a submit does not carry a price at all, and a create's
+     * body is a request, not a fact. A product with no published price answers
+     * zero, which is what "not an offer yet" looks like.
+     */
+    private ProductView view(Product product) {
+        var price = prices.current(product.id()).orElse(PriceBook.PricePoint.UNPRICED);
+        return new ProductView(product.id(), product.shopId(), product.name(), price.cents(),
+                product.status().name(), product.version(), price.version());
+    }
+
+    /**
+     * The products a shop already has.
+     *
+     * <p>The merchant's console is the reader: it drafts, then reloads, and
+     * without this read the draft it just made is unreachable. Membership is
+     * checked by the service, which is also what drafting checks — one rule for
+     * "this shop is mine", not two.
+     */
+    @GetMapping
+    public ResponseEntity<List<ProductView>> list(PrincipalContext principal,
+            @RequestParam long shopId) {
+        return ResponseEntity.ok(products.myProducts(principal.subjectId(), shopId).stream()
+                .map(this::view)
+                .toList());
     }
 
     /** A draft command. {@code subjectId} is accepted and ignored. */

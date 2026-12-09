@@ -70,4 +70,34 @@ public class TradeSeckillConfiguration {
     public SeckillOrderConsumer seckillOrderConsumer(JdbcSeckillOrderStore store) {
         return new SeckillOrderConsumer(store);
     }
+
+    /**
+     * The operator's seckill reads.
+     *
+     * <p>Needs only Trade's own datasource: every row is in the trade schema.
+     */
+    @Bean
+    public com.frostloom.market.trade.seckill.JdbcSeckillOperations seckillOperations(
+            DataSource dataSource) {
+        return new com.frostloom.market.trade.seckill.JdbcSeckillOperations(dataSource);
+    }
+
+    /**
+     * The seckill view's service, and its one audited command.
+     *
+     * <p>Conditional on the ledger connection because a campaign close writes a
+     * {@code governance_audit} row: moving stock between ledgers must leave a
+     * record of who asked, and a service that could close without one would be
+     * an unexplained movement.
+     */
+    @Bean
+    @org.springframework.context.annotation.Conditional(
+            com.frostloom.market.trade.CouponLedgerConfigured.class)
+    public com.frostloom.market.trade.seckill.SeckillOperationsService seckillOperationsService(
+            com.frostloom.market.trade.seckill.JdbcSeckillOperations operations,
+            JdbcSeckillOrderStore allocations, SeckillOrderConsumer orders,
+            com.frostloom.market.governance.JdbcReportStore governanceAudit) {
+        return new com.frostloom.market.trade.seckill.SeckillOperationsService(operations,
+                allocations, orders, governanceAudit, java.time.Clock.systemUTC());
+    }
 }

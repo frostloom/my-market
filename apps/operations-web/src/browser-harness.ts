@@ -9,10 +9,17 @@
  */
 import { createApp, h, reactive } from 'vue'
 import MerchantConsole from './merchant/MerchantConsole.vue'
-import { ApiError, OperationsApi, type MerchantApplication, type Product } from './shared/api'
+import { ApiError, OperationsApi } from './shared/api'
 import { fetchMetric, METRICS, type MetricName, type MetricResult } from './analytics/analytics'
 
-/** OperationsApi with the bearer attached to every request. */
+/**
+ * `OperationsApi` with the bearer attached to every request.
+ *
+ * <p>Only the two transport methods are overridden. Every typed method on the
+ * parent (apply, approve, products, review) routes through one of them, so a
+ * page driven through this class exercises the app's own wire contract — it is
+ * not a second HTTP layer that could drift from the shipped one.
+ */
 class AuthorizedApi extends OperationsApi {
   private token = ''
   private originUrl = ''
@@ -29,39 +36,68 @@ class AuthorizedApi extends OperationsApi {
     return this.requestWithToken<T>(path, { method: 'GET' })
   }
 
-  override async applyAsMerchant(shopName: string, contactPhone: string): Promise<MerchantApplication> {
-    return this.requestWithToken<MerchantApplication>('/api/merchants/applications', {
+  override async post<T = void>(path: string, body?: unknown): Promise<T> {
+    const init: RequestInit = { method: 'POST' }
+    if (body !== undefined) {
+      init.body = JSON.stringify(body)
+    }
+    return this.requestWithToken<T>(path, init)
+  }
+
+  // The parent's typed methods call `request(baseUrl, ...)` directly, so they
+  // would bypass the bearer. Re-declared against the token-carrying transport
+  // with the same paths and bodies the app sends, so a page driven through
+  // this class exercises the app's own wire contract.
+  override async applyAsMerchant(shopName: string, contactPhone: string): Promise<number> {
+    return this.requestWithToken<number>('/api/merchants/applications', {
       method: 'POST',
       body: JSON.stringify({ shopName, contactPhone }),
     })
   }
 
-  override async approveApplication(applicationId: number, expectedVersion: number): Promise<{ merchantId: number; shopId: number }> {
-    return this.requestWithToken('/api/merchants/applications/' + encodeURIComponent(applicationId) + '/approve', {
-      method: 'POST',
-      body: JSON.stringify({ expectedVersion }),
+  override async listApplications() {
+    return this.requestWithToken<import('./shared/api').MerchantApplication[]>('/api/merchants/applications', {
+      method: 'GET',
     })
   }
 
-  override async createProductDraft(shopId: number, name: string, priceCents: number): Promise<Product> {
-    return this.requestWithToken<Product>('/api/products', {
+  override async approveApplication(applicationId: string, expectedVersion: number) {
+    return this.requestWithToken<import('./shared/api').ApprovedMerchant>(
+      `/api/merchants/applications/${encodeURIComponent(applicationId)}/approve`,
+      { method: 'POST', body: JSON.stringify({ expectedVersion }) },
+    )
+  }
+
+  override async listProducts(shopId: string) {
+    return this.requestWithToken<import('./shared/api').Product[]>(
+      `/api/products?shopId=${encodeURIComponent(shopId)}`,
+      { method: 'GET' },
+    )
+  }
+
+  override async createProductDraft(shopId: string, name: string, priceCents: number) {
+    return this.requestWithToken<import('./shared/api').Product>('/api/products', {
       method: 'POST',
       body: JSON.stringify({ shopId, name, priceCents }),
     })
   }
 
-  override async submitProduct(productId: number, expectedVersion: number): Promise<Product> {
-    return this.requestWithToken<Product>('/api/products/' + encodeURIComponent(productId) + '/submit', {
-      method: 'POST',
-      body: JSON.stringify({ expectedVersion }),
-    })
+  override async submitProduct(productId: string, expectedVersion: number) {
+    return this.requestWithToken<import('./shared/api').Product>(
+      `/api/products/${encodeURIComponent(productId)}/submit`,
+      { method: 'POST', body: JSON.stringify({ expectedVersion }) },
+    )
   }
 
-  override async publishProduct(productId: number, expectedVersion: number): Promise<Product> {
-    return this.requestWithToken<Product>('/api/products/' + encodeURIComponent(productId) + '/review', {
-      method: 'POST',
-      body: JSON.stringify({ decision: 'APPROVE', expectedVersion }),
-    })
+  override async reviewProduct(
+    productId: string,
+    decision: import('./shared/api').ReviewDecision,
+    expectedVersion: number,
+  ) {
+    return this.requestWithToken<import('./shared/api').Product>(
+      `/api/products/${encodeURIComponent(productId)}/review`,
+      { method: 'POST', body: JSON.stringify({ decision, expectedVersion }) },
+    )
   }
 
   private async requestWithToken<T>(path: string, init: RequestInit): Promise<T> {
@@ -94,6 +130,7 @@ class AuthorizedApi extends OperationsApi {
 const api = new AuthorizedApi()
 const state = reactive({
   token: '',
+  applied: false,
   output: '',
   error: '',
   metric: METRICS[0] as MetricName,
@@ -129,46 +166,56 @@ const harness = {
           },
         }),
       ]),
-      h('button', {
-        id: 'harness-apply-token',
-        onClick: () => {
-          api.setToken(state.token)
-          state.output = '已应用令牌'
+      h(
+        'button',
+        {
+          id: 'harness-apply-token',
+          onClick: () => {
+            api.setToken(state.token)
+            state.output = '已应用令牌'
+            // The console reads its queue on mount. Mounting it before the
+            // bearer is set makes that first read 401 and leaves the page in
+            // an error state no later click clears, so the console appears only
+            // after the token is applied — the same order a real page gets its
+            // session in.
+            state.applied = true
+          },
         },
-      }, '应用令牌'),
+        '应用令牌',
+      ),
       h('div', { style: 'margin:.5rem 0' }, [
         h('label', { style: 'display:block' }, [
           '指标 ',
-          h('select', {
-            id: 'harness-metric',
-            value: state.metric,
-            onChange: (event: Event) => {
-              state.metric = (event.target as HTMLSelectElement).value as MetricName
+          h(
+            'select',
+            {
+              id: 'harness-metric',
+              value: state.metric,
+              onChange: (event: Event) => {
+                state.metric = (event.target as HTMLSelectElement).value as MetricName
+              },
             },
-          }, METRICS.map((name) => h('option', { value: name }, name))),
+            METRICS.map((name) => h('option', { value: name }, name)),
+          ),
         ]),
-        h('button', {
-          id: 'harness-fetch-metric',
-          onClick: () =>
-            run('指标', async () => {
-              // The same-origin /v1/metrics route is not proxied in development.
-              // A 404 still surfaces as the analytics module's own error, which
-              // is the outcome the browser test asserts on.
-              try {
+        h(
+          'button',
+          {
+            id: 'harness-fetch-metric',
+            onClick: () =>
+              run('指标', async () => {
                 const to = new Date()
                 const from = new Date(to.getTime() - 24 * 3600 * 1000)
                 state.result = await fetchMetric(api, state.metric, from, to)
                 return state.result
-              } catch (failure) {
-                state.output = `指标: ${JSON.stringify({ metric: state.metric, from: '24h ago', outcome: 'unavailable in this deployment' })}`
-                throw failure
-              }
-            }),
-        }, '读取指标'),
+              }),
+          },
+          '读取指标',
+        ),
       ]),
       h('p', { id: 'harness-error', role: 'alert', style: 'color:#b00020' }, state.error),
       h('pre', { id: 'harness-output' }, state.output),
-      h(MerchantConsole, { api }),
+      state.applied ? h(MerchantConsole, { api }) : null,
     ])
   },
 }

@@ -139,6 +139,46 @@ running one.
    That is a pre-existing R4 defect, not introduced by Plan 4, and it is not
    being waved through: it is BLOCKING in the freeze manifest's known_limits.
 
+## Merging with PR #3 — what the merge changed
+
+This branch was built alongside `worktree-analytics-connect-fix` (PR #3, the
+three frontends and the route expansion) and both touched the merchant vertical
+and `packages/web`. The merge resolved them in PR #3's favour wherever it was
+newer and internally consistent, and re-applied this branch's orthogonal work:
+
+- **The merchant vertical is PR #3's.** Approval moved into
+  `MerchantApplicationRepository.approve` — one transaction over the status
+  flip, the merchant, the shop and the owner's membership — and the console
+  became a queue plus product review. This branch's competing row-returning
+  controller and service-side membership grant were dropped rather than
+  re-applied: PR #3 already covers both, transactionally.
+- **`packages/web` is PR #3's.** The shared HTTP layer, its tests and the
+  no-duplicate-client guard came from PR #3; this branch's `HttpClient` base
+  class was removed, since PR #3's apps subclass nothing and the guard pins that
+  neither app declares its own transport.
+- **The Hikari pool is this branch's.** PR #3's `MerchantConfiguration` had gone
+  back to `DriverManagerDataSource`; the merge keeps the pooled datasource (and
+  its comment) that `7863226d` introduced.
+- **The browser harness and its suite were rewritten against PR #3's UI.** The
+  console has no `<h1>`, its queue read is operators-only, and the customer
+  checkout component loads on mount — so both harnesses now mount the real
+  component only after "应用令牌" is clicked, and every typed method the page
+  drives is re-declared against the token-carrying transport (the parent's
+  methods call `request()` directly, so overriding only `get`/`post` left them
+  unauthenticated).
+- **The suite found one real console defect**, now fixed and pinned:
+  `loadQueue` marked the queue loaded even when the read was refused, so a 403
+  rendered "暂无待审核申请" beside the error — telling an operator without the
+  role that nothing was waiting. `merchant.spec.ts` now asserts the empty state
+  is absent on a refusal; it was watched failing first.
+
+Re-verified after the merge: Gradle `build` for commerce-core and edge; the four
+web suites (9 + 24 + 91 + 74); both typechecks; all three production builds
+(harness still excluded); 8 browser tests in real Chrome against the rebuilt
+live stack; `go build`/`go vet`; `make verify-platform-plans` (150 tests, 26
+docs). `tools/paired-live` fails identically on `origin/main`'s own tip and is
+pre-existing.
+
 ## Independent review — findings, fixes, rulings
 
 A fresh-context reviewer read the whole Plan-4 surface (not only the last
