@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import CheckoutFlow from './CheckoutFlow.vue'
 import { ApiClient, ApiError, type Cart, type Order } from '../shared/api'
 
 /**
- * The customer vertical: catalogue → cart → coupon-less checkout → order.
+ * The customer vertical: cart → coupon-less checkout → order.
  *
  * <p>Each test names the behaviour a regression would break. The API client is
  * a fake, but it is a fake of the wire contract — request paths, bodies and
@@ -53,6 +53,13 @@ class FakeApi extends ApiClient {
   }
 }
 
+/** A client whose cart read never answers. */
+class HangingApi extends FakeApi {
+  override async getCart(): Promise<Cart> {
+    return new Promise<Cart>(() => {})
+  }
+}
+
 function mountFlow(api: FakeApi) {
   return mount(CheckoutFlow, { props: { api, operationId: () => 'op-1' } })
 }
@@ -68,14 +75,14 @@ describe('checkout', () => {
   it('customerCompletesNoCouponCheckout', async () => {
     const api = new FakeApi()
     const wrapper = mountFlow(api)
+    await flushPromises()
 
-    await wrapper.get('[data-test="load-cart"]').trigger('click')
     expect(wrapper.text()).toContain('机械键盘')
     // The payable total is what the server said, never a client sum.
     expect(wrapper.get('[data-test="payable"]').text()).toContain('427.00')
 
     await wrapper.get('[data-test="checkout"]').trigger('click')
-    await wrapper.vm.$nextTick()
+    await flushPromises()
 
     expect(api.calls).toContainEqual({
       path: '/api/checkout',
@@ -90,13 +97,21 @@ describe('checkout', () => {
    * the idempotency key, so the client reuses it and the server returns the
    * original order.
    */
+  /**
+   * Fails if a retried checkout invents a second command key. The operation
+   * id is the idempotency key, so a retry after a failure reuses it and the
+   * server converges on one order instead of creating another.
+   */
   it('aRetriedCheckoutReusesTheOperationId', async () => {
     const api = new FakeApi()
+    api.failCheckout = new ApiError(503, '库存服务暂时不可用')
     const wrapper = mountFlow(api)
-    await wrapper.get('[data-test="load-cart"]').trigger('click')
+    await flushPromises()
 
     await wrapper.get('[data-test="checkout"]').trigger('click')
+    await flushPromises()
     await wrapper.get('[data-test="checkout"]').trigger('click')
+    await flushPromises()
 
     const checkouts = api.calls.filter((call) => call.path === '/api/checkout')
     expect(checkouts.map((call) => (call.body as { operationId: string }).operationId))
@@ -111,25 +126,36 @@ describe('checkout', () => {
     const api = new FakeApi()
     api.failCheckout = new ApiError(409, '库存不足')
     const wrapper = mountFlow(api)
-    await wrapper.get('[data-test="load-cart"]').trigger('click')
+    await flushPromises()
 
     await wrapper.get('[data-test="checkout"]').trigger('click')
-    await wrapper.vm.$nextTick()
+    await flushPromises()
 
     expect(wrapper.get('[data-test="error"]').text()).toContain('库存不足')
     expect(wrapper.find('[data-test="order"]').exists()).toBe(false)
   })
 
   /**
-   * Fails if the cart is rendered before the server answers. An empty cart
-   * message is only correct once the server has said the cart is empty.
+   * Fails if the cart is rendered before the server answers. The cart loads on
+   * arrival — a cart page that opened empty would tell the buyer their cart is
+   * empty — but "empty" is only correct once the server has said so.
    */
   it('theCartIsNotRenderedBeforeTheServerAnswers', async () => {
-    const api = new FakeApi()
-    const wrapper = mountFlow(api)
+    const wrapper = mountFlow(new HangingApi())
 
-    expect(wrapper.find('[data-test="cart"]').exists()).toBe(false)
-    await wrapper.get('[data-test="load-cart"]').trigger('click')
-    expect(wrapper.find('[data-test="cart"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="cart-empty"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="checkout"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('正在读取购物车')
+  })
+
+  it('an empty cart answers only after the read', async () => {
+    const api = new FakeApi()
+    api.cart = { cartId: 'cart-1', lines: [], shippingCents: 0, payableCents: 0 }
+    const wrapper = mountFlow(api)
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="cart-empty"]').exists()).toBe(true)
+    // Nothing to pay for: the button must not invite a checkout.
+    expect(wrapper.get('[data-test="checkout"]').attributes('disabled')).toBeDefined()
   })
 })

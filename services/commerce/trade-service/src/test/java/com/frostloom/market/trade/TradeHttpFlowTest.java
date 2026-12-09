@@ -217,16 +217,19 @@ class TradeHttpFlowTest {
                 .andExpect(jsonPath("$.status").value("PENDING_PAYMENT"))
                 .andExpect(jsonPath("$.quoteVersion").isNumber());
 
-        // The order is read back as its owner sees it.
+        // The order is read back as its owner sees it. The line names what was
+        // bought: "SKU 5001" is not something a buyer can read.
         long orderId = orderIdOfLastCheckout();
         mvc.perform(get("/api/orders/" + orderId).with(token()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.orderId").value(orderId))
-                .andExpect(jsonPath("$.lines[0].allocatedCents").value(4780));
+                .andExpect(jsonPath("$.lines[0].allocatedCents").value(4780))
+                .andExpect(jsonPath("$.lines[0].productName").value("端到端商品"));
 
         mvc.perform(get("/api/orders").with(token()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].orderId").value(orderId));
+                .andExpect(jsonPath("$[0].orderId").value(orderId))
+                .andExpect(jsonPath("$[0].lines[0].productName").value("端到端商品"));
     }
 
     /**

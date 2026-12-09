@@ -83,18 +83,26 @@ public final class JdbcOrderReader implements OrderReader, AutoCloseable {
     private Map<Long, List<OrderLineView>> linesOf(List<Long> checkoutIds) {
         Map<Long, List<OrderLineView>> byCheckout = new LinkedHashMap<>();
         String placeholders = String.join(",", checkoutIds.stream().map(id -> "?").toList());
+        // The product name is read live because the buyer's page has to say
+        // what was bought. It is a label, not a price: the snapshot above still
+        // carries what was agreed, and a renamed product does not change it.
+        // The catalog lives in the `commerce` schema, as it does in production;
+        // Trade holds a SELECT grant on `commerce.product` (READ_ONLY_GRANTS).
         jdbc.query("SELECT l.checkout_id, l.id, l.sku_id, l.product_id, l.shop_id, l.quantity,"
-                        + " l.unit_price_cents, l.allocated_cents, t.state"
+                        + " l.unit_price_cents, l.allocated_cents, t.state, p.name AS product_name"
                         + " FROM order_line l"
                         + " LEFT JOIN fulfillment_task t"
                         + "   ON t.order_id = l.checkout_id AND t.line_id = l.id"
+                        + " LEFT JOIN commerce.product p ON p.id = l.product_id"
                         + " WHERE l.checkout_id IN (" + placeholders + ") ORDER BY l.id",
                 rs -> {
+                    String name = rs.getString("product_name");
                     byCheckout.computeIfAbsent(rs.getLong("checkout_id"), k -> new ArrayList<>())
                             .add(new OrderLineView(rs.getLong("id"), rs.getLong("sku_id"),
                                     rs.getLong("product_id"), rs.getLong("shop_id"),
                                     rs.getLong("quantity"), rs.getLong("unit_price_cents"),
-                                    rs.getLong("allocated_cents"), rs.getString("state")));
+                                    rs.getLong("allocated_cents"), rs.getString("state"),
+                                    name == null ? "" : name));
                 },
                 checkoutIds.toArray());
         return byCheckout;

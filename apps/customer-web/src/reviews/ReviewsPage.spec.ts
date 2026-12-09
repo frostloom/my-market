@@ -80,7 +80,7 @@ describe('reviews page', () => {
     const { wrapper, api } = await mounted()
     await wrapper.find('[data-test="order-id"]').setValue('42')
     await wrapper.find('[data-test="line-id"]').setValue('7')
-    await wrapper.find('[data-test="rating"]').setValue('4')
+    await wrapper.find('[data-test="rate-4"]').trigger('click')
     await wrapper.find('[data-test="text"]').setValue('很好')
     await wrapper.find('[data-test="submit"]').trigger('click')
     await flushPromises()
@@ -154,7 +154,7 @@ describe('reviews page', () => {
     const { wrapper } = await mounted(api)
 
     expect(wrapper.find('[data-test="review-status"]').text()).toBe('审核中')
-    expect(wrapper.find('[data-test="verified"]').text()).toBe('已购买')
+    expect(wrapper.find('[data-test="verified"]').text()).toBe('已验证购买')
   })
 
   it('does not claim there are no reviews before the read answers', async () => {

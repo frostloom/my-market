@@ -39,6 +39,11 @@ export interface OrderLine {
   /** This line's share of the payable amount, after any discount was spread. */
   allocatedCents: number
   /**
+   * What was bought. Read live from the catalogue, because "SKU 11" is not an
+   * answer a buyer can read; empty when the product row is gone.
+   */
+  productName?: string
+  /**
    * The line's own fulfilment unit state, or null before one exists.
    *
    * <p>Per line, not per order: one order can hold an arrived parcel and a

@@ -71,7 +71,10 @@ describe('catalog page', () => {
     const { wrapper } = await mounted()
     await wrapper.find('[data-test="add-1"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-test="payable"]').text()).toBe('应付：¥329.00')
+    // The label is the row's own; the figure is the server's payable, shipping
+    // included — not the sum of the lines the page happens to be holding.
+    expect(wrapper.find('[data-test="payable"]').text()).toBe('¥329.00')
+    expect(wrapper.find('[data-test="cart"]').text()).toContain('应付')
   })
 
   it('shows an empty cart message rather than an empty list', async () => {

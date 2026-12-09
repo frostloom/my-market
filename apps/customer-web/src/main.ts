@@ -1,6 +1,7 @@
 import { createApp, h } from 'vue'
 import App from './App.vue'
 import { ApiClient } from './shared/api'
+import './shared/theme.css'
 
 /**
  * The customer entry point.
