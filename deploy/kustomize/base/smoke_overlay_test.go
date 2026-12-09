@@ -1,0 +1,187 @@
+// Kind 冒烟 overlay 的清单测试（Plan 4 Task 8 Step 6）。
+//
+// 冒烟 overlay 的存在意义是"让 base 的清单在真集群里跑起来"，所以它最容易
+// 犯的错恰恰是悄悄地不再验证 base：用 patch 改探针、删掉 NetworkPolicy、或者
+// 引入一个自己并不提供的依赖名。这些断言把这个 overlay 钉在"只加依赖"上。
+package base_test
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// Fails if the smoke overlay patches the workloads instead of adding the
+// dependencies they assume. A patch here would mean the smoke verifies a
+// manifest nobody deploys.
+func TestTheSmokeOverlayAddsDependenciesWithoutPatchingWorkloads(t *testing.T) {
+	kubectl, err := lookPath(t)
+	if err != nil {
+		t.Skip("kubectl not installed: the render check needs it")
+	}
+	rendered, err := render(t, kubectl, "../overlays/kind")
+	if err != nil {
+		t.Fatalf("the kind overlay does not render: %v", err)
+	}
+
+	// Every workload the base defines is still present, unchanged in kind.
+	for _, expected := range []string{
+		"name: commerce-core", "name: commerce-edge", "name: trade-service",
+		"name: commerce-migrate",
+	} {
+		if !strings.Contains(rendered, expected) {
+			t.Errorf("the kind overlay dropped %q; the smoke must verify the base's workloads", expected)
+		}
+	}
+	// The properties the smoke exists to observe must survive the overlay.
+	for _, property := range []string{
+		"kind: PodDisruptionBudget",
+		"kind: HorizontalPodAutoscaler",
+		"kind: NetworkPolicy",
+		"readOnlyRootFilesystem: true",
+		"readinessProbe:",
+		"livenessProbe:",
+	} {
+		if !strings.Contains(rendered, property) {
+			t.Errorf("the kind overlay renders no %q; the smoke would not observe it", property)
+		}
+	}
+}
+
+// Fails if a smoke dependency accepts connections from any pod in the cluster.
+//
+// Found while probing the live cluster: a pod labelled np-probe could open a TCP
+// connection to mysql:3306 and rocketmq-proxy:8081. The base's policies select
+// the three workloads, so an unlabelled pod cannot reach them — but a pod with
+// no policy at all accepts every connection, and the dependency pods had none.
+// "The services are isolated" was true; "the database is isolated" was not.
+func TestEverySmokeDependencyIsSelectedByADenyByDefaultPolicy(t *testing.T) {
+	kubectl, err := lookPath(t)
+	if err != nil {
+		t.Skip("kubectl not installed: the render check needs it")
+	}
+	rendered, err := render(t, kubectl, "../overlays/kind")
+	if err != nil {
+		t.Fatalf("the kind overlay does not render: %v", err)
+	}
+	// The dependency workloads the smoke runs, by pod label.
+	dependencies := []string{"mysql", "keycloak", "rocketmq-namesrv", "rocketmq-broker", "rocketmq-proxy"}
+	var policies []string
+	for _, document := range documents(t, rendered) {
+		if strings.Contains(document, "kind: NetworkPolicy") {
+			policies = append(policies, document)
+		}
+	}
+	for _, dependency := range dependencies {
+		selected := false
+		for _, policy := range policies {
+			// A policy selects it when its podSelector names this label and it
+			// declares an Ingress type — a policy with only Egress leaves
+			// inbound connections open.
+			if strings.Contains(policy, "app.kubernetes.io/name: "+dependency+"\n") &&
+				strings.Contains(policy, "- Ingress") {
+				selected = true
+				break
+			}
+		}
+		if !selected {
+			t.Errorf("%s has no deny-by-default ingress policy; any pod in the cluster can connect to it", dependency)
+		}
+	}
+}
+
+// Fails if an Ingress routes to a workload whose NetworkPolicy does not admit
+// the ingress controller.
+//
+// Found in the live canary run: the canary overlay adds two Ingresses pointing
+// at trade-service and trade-service-canary. The canary workload's own policy
+// admits ingress-nginx; the stable one did not — its base policy allows only
+// commerce-edge and mall-bff. The result was a correct-looking Ingress and a
+// 504 on every request, with the ingress controller logging "upstream timed
+// out" and no hint that a policy was the cause. An Ingress is a claim that the
+// controller can reach the backend; this test checks that claim.
+func TestEveryIngressBackendAdmitsTheIngressController(t *testing.T) {
+	kubectl, err := lookPath(t)
+	if err != nil {
+		t.Skip("kubectl not installed: the render check needs it")
+	}
+	for _, overlay := range []string{"../overlays/canary", "../overlays/kind"} {
+		rendered, err := render(t, kubectl, overlay)
+		if err != nil {
+			t.Fatalf("render %s: %v", overlay, err)
+		}
+		// Service name → the pod label its selector uses.
+		services := map[string]string{}
+		for _, document := range documents(t, rendered) {
+			if !strings.Contains(document, "kind: Service") {
+				continue
+			}
+			name := field(document, "name")
+			if selector := regexp.MustCompile(`(?s)selector:\s*\n\s*app\.kubernetes\.io/name:\s*(\S+)`).
+				FindStringSubmatch(document); selector != nil {
+				services[name] = selector[1]
+			}
+		}
+		// Pod label → whether some policy admits ingress-nginx to it.
+		admitsController := map[string]bool{}
+		for _, document := range documents(t, rendered) {
+			if !strings.Contains(document, "kind: NetworkPolicy") {
+				continue
+			}
+			selected := regexp.MustCompile(`(?m)^\s*app\.kubernetes\.io/name:\s*(\S+)\s*$`).FindStringSubmatch(document)
+			if selected == nil {
+				continue
+			}
+			if strings.Contains(document, "kubernetes.io/metadata.name: ingress-nginx") {
+				admitsController[selected[1]] = true
+			}
+		}
+
+		for _, document := range documents(t, rendered) {
+			if !strings.Contains(document, "kind: Ingress") {
+				continue
+			}
+			for _, backend := range regexp.MustCompile(`(?s)backend:\s*\n\s*service:\s*\n\s*name:\s*(\S+)`).
+				FindAllStringSubmatch(document, -1) {
+				label, known := services[backend[1]]
+				if !known {
+					continue
+				}
+				if !admitsController[label] {
+					t.Errorf("%s: Ingress %s routes to Service %s (pods labelled %s), but no policy admits the ingress controller to those pods; every request will time out",
+						overlay, field(document, "name"), backend[1], label)
+				}
+			}
+		}
+	}
+}
+
+// Fails if the smoke overlay's services are not the names the base ConfigMap
+// resolves. The base deliberately uses short names; this pins the other half of
+// that contract, so a rename on either side fails here rather than as
+// UnknownHostException inside a pod.
+func TestTheSmokeOverlayProvidesTheNamesTheBaseResolves(t *testing.T) {
+	kubectl, err := lookPath(t)
+	if err != nil {
+		t.Skip("kubectl not installed: the render check needs it")
+	}
+	rendered, err := render(t, kubectl, "../overlays/kind")
+	if err != nil {
+		t.Fatalf("the kind overlay does not render: %v", err)
+	}
+	// The dependency names the base names, and the DB host the overlay's Secret
+	// carries. Each must be a Service in this same render.
+	for _, service := range []string{"mysql", "keycloak", "rocketmq-proxy", "rocketmq-namesrv", "rocketmq-broker"} {
+		found := false
+		for _, document := range documents(t, rendered) {
+			if strings.Contains(document, "kind: Service") &&
+				strings.Contains(document, "name: "+service+"\n") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("the base resolves %q but the kind overlay renders no Service with that name", service)
+		}
+	}
+}

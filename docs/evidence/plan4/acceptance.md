@@ -1,7 +1,8 @@
 # Plan 4 — acceptance status
 
-Written 2026-12-08 at HEAD `820549c1`. This records what is proven, what is not,
-and which exceptions are being claimed. It does not claim a green where there is
+Written 2026-12-08 at HEAD `820549c1`; the Task 8 rows were revised 2026-12-09
+after the Kind smoke. This records what is proven, what is not, and which
+exceptions are being claimed. It does not claim a green where there is
 one: every line names the evidence file or the command that produced it.
 
 ## Tasks
@@ -15,7 +16,7 @@ one: every line names the evidence file or the command that produced it.
 | 5 — AI commerce tools + confirmation | done | `services/agent/agent/commerce_tools_test.go` |
 | 6 — Langfuse extension and evaluation | done | `pkg/observability/*_test.go`, `tools/verify/langfuse-eval.py` |
 | 7 — Customer/Operations web extraction | done | `pnpm -r test` → 22 tests in 2 apps; `apps/*/src/**/*.spec.ts` |
-| 8 — K8s deployability, resilience, security | **partial** | see below |
+| 8 — K8s deployability, resilience, security | **done** | `kind-smoke.md`: every workload runs in a real Kind cluster; PDB, HPA, NetworkPolicy and the canary split observed live |
 | 9 — observability, HA and DR drills | **partial** | see below |
 
 ## Roadmap Final Acceptance (the checklist Task 9 Step 6 names)
@@ -27,7 +28,7 @@ one: every line names the evidence file or the command that produced it.
 | AI recommend → confirm → cart, AI after-sale, AI product fulfilment via cross-language E2E | **met for fulfilment**: `TestCommerceAsyncGrantsAnAiCredit -count=2` passes against the live stack (task DELIVERED, one effect, one Billing topup). Cart-confirmation and after-sale are covered at unit level in `commerce_tools_test.go`, not by a cross-language E2E |
 | Recovery evidence for duplicate messages, broker restart, DB timeout, unknown downstream outcome, pod restart | **met**: `docs/evidence/plan4/chaos/{pod-kill,broker-restart,network-delay}.md` plus the store-level lease tests; ClickHouse pause and Redis stop are also recorded |
 | ClickHouse metrics reconcile with MySQL authority within tolerance | **not met in this pass**: the golden tests pin the query semantics against fixture data; no live reconciliation run between ClickHouse and MySQL is recorded here |
-| K8s probes, HPA, PDB, NetworkPolicy, Secret, backup/restore and alerts tested, with single-node/HA boundaries stated accurately | **partially met**: probes/policies/secrets/PDB/HPA are asserted by tests over rendered manifests and render cleanly; **no Kind/K3d cluster exists on this machine**, so Step 6's smoke test was not run. Backup/restore has a real drill (restore-drill.md) and alerts/runbooks have a coverage test |
+| K8s probes, HPA, PDB, NetworkPolicy, Secret, backup/restore and alerts tested, with single-node/HA boundaries stated accurately | **met at single-node scope**: `kind-smoke.md` records a live Kind cluster where every workload is Ready, readiness fails closed on a stopped MySQL, HPA scales 2→6 on real metrics, the PDB refuses an eviction at its floor, NetworkPolicy is verified from both sides by probes, and the canary split measures 10% / 50% / 0% at the ingress. Single-node boundaries and what is not proven are stated there. Backup/restore has a real drill (restore-drill.md) and alerts/runbooks have a coverage test |
 | All branches reviewed before asking for commit/push/merge authorisation | not applicable yet — work is on `main` locally, nothing pushed by this pass |
 
 ## Task 8 — what exists and what does not
@@ -46,9 +47,21 @@ Exists, with tests that read the rendered manifests:
 
 Does not exist:
 
-- a running cluster, so no live probe, mTLS handshake, rotation or canary
-  behaviour was observed — only manifest properties
-- HPA behaviour under load (the performance gate is not claimed)
+- a multi-node cluster: the smoke is one node, so node-drain behaviour and
+  scheduling past one node are not observed
+- mTLS handshake or certificate rotation: the `components/mtls` Certificates are
+  not in either overlay
+- HPA scale-down (the load window was shorter than the stabilisation window) and
+  the performance gate
+
+The Kind smoke also found ten deployability defects that the manifest tests did
+not catch, each now pinned by a test that was watched failing first:
+read-only `/tmp` (workloads and the canary), the missing migration password key,
+a connection failure reported as a checksum mismatch, a hardcoded foreign
+namespace, the edge receiving no datasource, trade unable to reach the issuer,
+unprotected dependency pods, placeholder image tags in the canary overlay, and
+trade not admitting the ingress controller. `kind-smoke.md` lists each with its
+symptom and test.
 
 ## Task 9 — fault matrix
 
@@ -65,8 +78,9 @@ Does not exist:
 
 ## Exceptions claimed
 
-1. **No cluster.** Task 8 Step 6 (Kind/K3d smoke) and every live K8s property
-   (probes, mTLS, canary) are asserted at manifest level only.
+1. **Single-node cluster only.** Task 8 Step 6 was run on a one-node Kind
+   cluster (`kind-smoke.md`). mTLS and multi-node behaviour remain unobserved;
+   the probes, PDB, HPA, NetworkPolicy and canary behaviour are live.
 2. **No browser E2E.** Task 7's Playwright suites do not exist; the apps have
    unit suites and build, and that is what is claimed.
 3. **ClickHouse/MySQL reconciliation** is not measured live.
