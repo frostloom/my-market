@@ -24,6 +24,10 @@ export default defineConfig({
         target: 'http://127.0.0.1:18092',
         changeOrigin: true,
       },
+      '/api/seckill': {
+        target: 'http://127.0.0.1:18092',
+        changeOrigin: true,
+      },
       '/api': {
         target: 'http://127.0.0.1:18091',
         changeOrigin: true,

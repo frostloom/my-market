@@ -53,6 +53,12 @@ describe('operations app navigation', () => {
     expect(wrapper.text()).toContain('履约队列')
   })
 
+  it('renders the seckill view at #/seckill', async () => {
+    const wrapper = await mountedAt('#/seckill')
+    expect(wrapper.find('[data-test="nav-seckill"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.text()).toContain('秒杀运营')
+  })
+
   it('writes the hash when a tab is clicked', async () => {
     const wrapper = await mountedAt('')
     await wrapper.find('[data-test="nav-analytics"]').trigger('click')

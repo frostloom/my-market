@@ -6,19 +6,21 @@ import AnalyticsPage from './analytics/AnalyticsPage.vue'
 import ModerationQueue from './reviews/ModerationQueue.vue'
 import ReportQueue from './reports/ReportQueue.vue'
 import FulfillmentQueue from './fulfillment/FulfillmentQueue.vue'
+import SeckillCampaigns from './seckill/SeckillCampaigns.vue'
 
 /**
  * The operations app's routes.
  *
- * <p>Four screens and a hash, for the same reason the customer app has no
- * router: the browser already routes, and a dependency that exists to switch
- * between four components is a dependency the bundle carries forever.
+ * <p>A hash and a component per screen, for the same reason the customer app
+ * has no router: the browser already routes, and a dependency that exists to
+ * switch between a handful of components is a dependency the bundle carries
+ * forever.
  */
 const props = defineProps<{ api?: OperationsApi }>()
 
 const api = props.api ?? new OperationsApi(import.meta.env.VITE_API_BASE_URL ?? '')
 
-type Route = 'merchant' | 'analytics' | 'moderation' | 'reports' | 'fulfillment'
+type Route = 'merchant' | 'analytics' | 'moderation' | 'reports' | 'fulfillment' | 'seckill'
 
 const ROUTES: { id: Route; label: string }[] = [
   { id: 'merchant', label: '商家与商品' },
@@ -26,6 +28,7 @@ const ROUTES: { id: Route; label: string }[] = [
   { id: 'moderation', label: '评价审核' },
   { id: 'reports', label: '举报治理' },
   { id: 'fulfillment', label: '履约队列' },
+  { id: 'seckill', label: '秒杀运营' },
 ]
 
 function routeFromHash(): Route {
@@ -65,7 +68,8 @@ const current = computed(() => route.value)
   <AnalyticsPage v-else-if="current === 'analytics'" :api="api" />
   <ModerationQueue v-else-if="current === 'moderation'" :api="api" />
   <ReportQueue v-else-if="current === 'reports'" :api="api" />
-  <FulfillmentQueue v-else :api="api" />
+  <FulfillmentQueue v-else-if="current === 'fulfillment'" :api="api" />
+  <SeckillCampaigns v-else :api="api" />
 </template>
 
 <style scoped>
