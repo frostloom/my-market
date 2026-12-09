@@ -76,6 +76,27 @@ symptom and test.
 | Langfuse offline | a blackholed receiver cannot block a turn; mutation shown to fail the test | `chaos/langfuse-offline.md` |
 | MySQL outage | found the fail-open readiness defect; after the fix readiness 503s in 1 s and recovers in 3 s | `chaos/mysql-outage.md` |
 
+### Alerts
+
+`ops/observability/alerts.yaml` binds every Critical alert to a runbook and
+every runbook states RPO/RTO. `tests/chaos/alert_metric_test.go` adds a check
+the coverage test could not make: every expression must read a series that
+exists — declared in this repository, published by a named exporter, or
+Prometheus's own `up`. Two did not:
+
+- `langfuse_exporter_dropped_spans_total` was renamed to
+  `agent_langfuse_dropped_total`, the series `pkg/observability` actually
+  registers;
+- `behavior_collector_dropped_total` was read but never emitted. The collector
+  reported drops in its HTTP response and nowhere else, so the alert could
+  never fire. The collector now increments the counter on overflow, pinned by
+  `TestDroppedEventsReachTheMetricTheAlertReads` (watched failing first; the
+  mutation that removes the increment fails it).
+
+The three Kafka/RocketMQ series (`kafka_consumergroup_lag_sum`,
+`rocketmq_consumer_backlog`, `rocketmq_dlq_messages_total`) are exporter-owned
+and are named in the test as such — they are not emitted by this repository.
+
 ## Exceptions claimed
 
 1. **Single-node cluster only.** Task 8 Step 6 was run on a one-node Kind

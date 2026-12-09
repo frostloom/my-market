@@ -28,7 +28,20 @@ import (
 
 	"github.com/frostloom/my-market/pkg/analytics"
 	"github.com/frostloom/my-market/pkg/kafka"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 )
+
+// droppedEvents counts events lost to a bounded-buffer overflow.
+//
+// It exists because an alert reads it: the Collector reports drops in its HTTP
+// response, but nothing scrapes a response body. Without a series the alert
+// "behavior collector is dropping events" would read a metric that does not
+// exist and never fire, and a silent drop would look like a healthy service.
+var droppedEvents = promauto.NewCounter(prometheus.CounterOpts{
+	Name: "behavior_collector_dropped_total",
+	Help: "行为事件因有界缓冲溢出被丢弃的总数",
+})
 
 // MaxEvents 是一个批次最多携带的事件数。
 const MaxEvents = 100
@@ -206,6 +219,7 @@ func (c *Collector) publish(ctx context.Context, records []kafka.Record, out Acc
 		keep := all
 		if len(keep) > c.buffer {
 			out.Dropped += len(keep) - c.buffer
+			droppedEvents.Add(float64(len(keep) - c.buffer))
 			keep = keep[len(keep)-c.buffer:]
 		}
 		c.pending = append([]kafka.Record(nil), keep...)

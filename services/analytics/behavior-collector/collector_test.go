@@ -25,6 +25,7 @@ import (
 
 	"github.com/frostloom/my-market/pkg/analytics"
 	"github.com/frostloom/my-market/pkg/kafka"
+	"github.com/prometheus/client_golang/prometheus"
 	behaviorcollector "github.com/frostloom/my-market/services/analytics/behavior-collector"
 )
 
@@ -600,4 +601,50 @@ func (v fixedVerifier) Verify(_ context.Context, token string) (behaviorcollecto
 		return behaviorcollector.Principal{}, errors.New("bad token")
 	}
 	return behaviorcollector.Principal{SubjectID: v.subject}, nil
+}
+
+// Fails if a dropped event is counted in the response but not on the series the
+// alert reads. The alert is "behavior collector is dropping events"; without
+// this counter it would read a metric that does not exist and never fire, and a
+// silent overflow would look like a healthy service.
+func TestDroppedEventsReachTheMetricTheAlertReads(t *testing.T) {
+	publisher := &recordingPublisher{}
+	publisher.fail(errors.New("broker unavailable"))
+	collector, err := behaviorcollector.New(behaviorcollector.Config{
+		Publisher: publisher,
+		ActorSalt: []byte("test-salt"),
+		Now:       func() time.Time { return pinnedNow },
+		Buffer:    1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	before := metricValue(t, "behavior_collector_dropped_total")
+
+	// Three events into a buffer of one: two overflow and are dropped.
+	for _, id := range []string{"pv-1", "pv-2", "pv-3"} {
+		if _, err := collector.Collect(context.Background(), "subject-1", []analytics.Envelope{pageView(id)}); err != nil {
+			t.Fatalf("overflow failed the caller: %v", err)
+		}
+	}
+
+	if got := metricValue(t, "behavior_collector_dropped_total") - before; got != 2 {
+		t.Fatalf("behavior_collector_dropped_total grew by %v, want 2", got)
+	}
+}
+
+// metricValue reads a counter off the default registry.
+func metricValue(t *testing.T, name string) float64 {
+	t.Helper()
+	families, err := prometheus.DefaultGatherer.Gather()
+	if err != nil {
+		t.Fatalf("gather: %v", err)
+	}
+	for _, family := range families {
+		if family.GetName() == name && len(family.GetMetric()) > 0 {
+			return family.GetMetric()[0].GetCounter().GetValue()
+		}
+	}
+	t.Fatalf("%s is not registered: the alert that reads it would never fire", name)
+	return 0
 }
