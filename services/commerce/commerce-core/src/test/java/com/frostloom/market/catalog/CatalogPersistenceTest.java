@@ -184,6 +184,25 @@ class CatalogPersistenceTest {
         assertEquals(0, catalog.countProductsFor(32L));
     }
 
+    /**
+     * Fails if the shop's listing crosses shops or drops a row. The merchant
+     * console shows this list; a missing product is one the merchant cannot
+     * reach again, and a leaked one is another shop's unannounced draft.
+     */
+    @Test
+    void theListingIsOneShopsRows() {
+        Product mine = catalog.save(new Product(0L, 41L, "我的", "", false, null,
+                EntitlementKind.NONE, ProductStatus.DRAFT, 1L));
+        Product theirs = catalog.save(new Product(0L, 42L, "别人的", "", false, null,
+                EntitlementKind.NONE, ProductStatus.DRAFT, 1L));
+
+        List<Product> listed = catalog.findByShop(41L);
+
+        assertTrue(listed.stream().anyMatch(p -> p.id() == mine.id()));
+        assertTrue(listed.stream().noneMatch(p -> p.id() == theirs.id()));
+        assertTrue(listed.stream().allMatch(p -> p.shopId() == 41L));
+    }
+
     // ---- helpers ----
 
     private static Connection open() throws SQLException {

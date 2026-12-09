@@ -36,6 +36,17 @@ const shopId = ref('')
 const productName = ref('')
 const priceYuan = ref('')
 const product = ref<Product | null>(null)
+/**
+ * The shop's products, as the server holds them.
+ *
+ * <p>Read back rather than remembered: the console drafts a product and then
+ * reloads, and a screen that only knew about the product it just made would
+ * lose every earlier one. The prices come from the store, so what is shown is
+ * what a buyer would be charged.
+ */
+const shopProducts = ref<Product[]>([])
+/** Whether the listing has answered. An empty list is not "no products" yet. */
+const productsLoaded = ref(false)
 const error = ref('')
 const notice = ref('')
 const busy = ref(false)
@@ -44,6 +55,10 @@ const canDraft = computed(() => shopId.value.trim() !== '')
 
 function message(failure: unknown, fallback: string): string {
   return failure instanceof ApiError ? failure.message : fallback
+}
+
+function yuan(cents: number): string {
+  return (cents / 100).toFixed(2)
 }
 
 async function apply() {
@@ -107,11 +122,43 @@ async function createProduct() {
     // The price is entered in yuan and crosses the wire as integer fen.
     const priceCents = Math.round(Number(priceYuan.value) * 100)
     product.value = await props.api.createProductDraft(shopId.value.trim(), productName.value, priceCents)
+    await loadProducts()
   } catch (failure) {
     error.value = message(failure, '商品草稿创建失败')
   } finally {
     busy.value = false
   }
+}
+
+/**
+ * The shop's products.
+ *
+ * <p>A 403 is shown, not treated as an empty shop: the two mean different
+ * things, and "no products" would tell a merchant without the shop that they
+ * have nothing.
+ */
+async function loadProducts() {
+  error.value = ''
+  const shop = shopId.value.trim()
+  if (shop === '') {
+    return
+  }
+  busy.value = true
+  try {
+    shopProducts.value = await props.api.listProducts(shop)
+    productsLoaded.value = true
+  } catch (failure) {
+    shopProducts.value = []
+    productsLoaded.value = false
+    error.value = message(failure, '商品列表加载失败')
+  } finally {
+    busy.value = false
+  }
+}
+
+/** Puts a listed product under the actions, with the version the list showed. */
+function selectListed(listed: Product) {
+  product.value = listed
 }
 
 async function submitProduct() {
@@ -123,6 +170,7 @@ async function submitProduct() {
   busy.value = true
   try {
     product.value = await props.api.submitProduct(product.value.productId, product.value.version)
+    await loadProducts()
   } catch (failure) {
     error.value = message(failure, '提交审核失败')
   } finally {
@@ -139,6 +187,7 @@ async function review(decision: ReviewDecision) {
   busy.value = true
   try {
     product.value = await props.api.reviewProduct(product.value.productId, decision, product.value.version)
+    await loadProducts()
   } catch (failure) {
     error.value = message(failure, decision === 'APPROVE' ? '审核通过失败' : '驳回失败')
   } finally {
@@ -210,6 +259,21 @@ onMounted(loadQueue)
       <button type="button" data-test="create-product" :disabled="busy" @click="createProduct">
         创建草稿
       </button>
+      <button type="button" data-test="refresh-products" :disabled="busy" @click="loadProducts">
+        刷新商品
+      </button>
+
+      <p v-if="productsLoaded && shopProducts.length === 0 && !busy" data-test="no-products">
+        该店铺还没有商品
+      </p>
+      <ul v-if="shopProducts.length > 0" data-test="product-list">
+        <li v-for="listed in shopProducts" :key="listed.productId" :data-test="`product-row-${listed.productId}`">
+          <span data-test="listed-name">{{ listed.name }}</span>
+          <span data-test="listed-price">¥{{ yuan(listed.priceCents) }}</span>
+          <span data-test="listed-status">{{ listed.status }}</span>
+          <button type="button" :disabled="busy" @click="selectListed(listed)">操作</button>
+        </li>
+      </ul>
 
       <div v-if="product" data-test="product">
         <p data-test="product-status">{{ product.productId }} — {{ product.name }} — {{ product.status }}</p>

@@ -43,7 +43,6 @@ export interface Product {
   status: ProductStatus
   version: number
 }
-
 /**
  * Joins a base URL and a path without doubling or dropping the separator.
  *
@@ -121,6 +120,20 @@ export class OperationsApi {
       this.baseUrl,
       `/api/merchants/applications/${encodeURIComponent(applicationId)}/approve`,
       { method: 'POST', body: JSON.stringify({ expectedVersion }) },
+    )
+  }
+
+  /**
+   * The products a shop already has.
+   *
+   * <p>The console drafts a product and then reloads; without this read the
+   * draft is unreachable. Membership is checked on the server — a 403 here
+   * means this token does not run that shop, not that the shop is empty.
+   */
+  async listProducts(shopId: string): Promise<Product[]> {
+    return request<Product[]>(
+      this.baseUrl,
+      `/api/products?shopId=${encodeURIComponent(shopId)}`,
     )
   }
 

@@ -1,6 +1,7 @@
 package com.frostloom.market.pricing;
 
 import com.frostloom.market.catalog.Money;
+import java.util.Optional;
 
 /**
  * Publishes SKU prices under optimistic concurrency.
@@ -23,5 +24,23 @@ public final class PriceBook {
             throw new IllegalArgumentException("skuId must be positive");
         }
         return prices.publish(skuId, money.cents(), expectedVersion);
+    }
+
+    /**
+     * The price as it stands, or empty when nothing has been published.
+     *
+     * <p>Read back rather than remembered: a screen that shows a price is
+     * showing what a buyer would be charged, and that is a fact about the
+     * store, not about the request that created it.
+     */
+    public Optional<PricePoint> current(long skuId) {
+        return prices.priceOf(skuId).map(cents -> new PricePoint(cents, prices.currentVersion(skuId)));
+    }
+
+    /** An amount and the version the next edit must name. */
+    public record PricePoint(long cents, long version) {
+
+        /** A SKU with no published price: not an offer yet. */
+        public static final PricePoint UNPRICED = new PricePoint(0L, 0L);
     }
 }

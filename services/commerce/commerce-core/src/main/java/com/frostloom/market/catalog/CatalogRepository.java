@@ -1,5 +1,6 @@
 package com.frostloom.market.catalog;
 
+import java.util.List;
 import java.util.Optional;
 
 /** Persistence port for products and the membership check that guards drafting. */
@@ -12,6 +13,14 @@ public interface CatalogRepository {
     Optional<Product> findById(long id);
 
     int countProductsFor(long shopId);
+
+    /**
+     * One shop's products, oldest first.
+     *
+     * <p>Scoped by shop because a draft is an unannounced offer: the merchant's
+     * own console is the only reader, and it never sees another shop's rows.
+     */
+    List<Product> findByShop(long shopId);
 
     /**
      * The immutable offer Trade may order from, or empty when the product is

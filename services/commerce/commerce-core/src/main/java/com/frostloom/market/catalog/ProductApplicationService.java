@@ -3,6 +3,7 @@ package com.frostloom.market.catalog;
 import com.frostloom.market.merchant.ForbiddenException;
 import com.frostloom.market.merchant.OptimisticLockException;
 import com.frostloom.market.pricing.PriceRepository;
+import java.util.List;
 
 /**
  * Product drafting, submission and review.
@@ -65,6 +66,20 @@ public final class ProductApplicationService {
      */
     public boolean isMember(String subjectId, long shopId) {
         return catalog.isMember(subjectId, shopId);
+    }
+
+    /**
+     * The products a shop already has, for the merchant who runs it.
+     *
+     * <p>Membership is checked here rather than at the controller because the
+     * shop id arrives in the query: a listing is a read of the merchant's own
+     * workspace, and the workspace is the shop, not the caller.
+     */
+    public List<Product> myProducts(String subjectId, long shopId) {
+        if (!catalog.isMember(subjectId, shopId)) {
+            throw new ForbiddenException(subjectId + " is not a member of shop " + shopId);
+        }
+        return catalog.findByShop(shopId);
     }
 
     /** Moves a draft into the review queue; only a draft may be submitted. */

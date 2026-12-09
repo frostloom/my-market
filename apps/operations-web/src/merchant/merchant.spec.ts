@@ -63,6 +63,17 @@ class FakeOps extends OperationsApi {
     return product
   }
 
+  listed: string[] = []
+  failList: ApiError | null = null
+
+  override async listProducts(shopId: string): Promise<Product[]> {
+    this.listed.push(shopId)
+    if (this.failList) {
+      throw this.failList
+    }
+    return Object.values(this.products).filter((p) => p.shopId === shopId)
+  }
+
   override async submitProduct(productId: string, expectedVersion: number): Promise<Product> {
     this.calls.push({ path: `/api/products/${productId}/submit`, body: { expectedVersion } })
     const next = { ...this.products[productId], status: 'PENDING_REVIEW' as const, version: expectedVersion + 1 }
@@ -212,5 +223,71 @@ describe('merchant console', () => {
     await flushPromises()
     expect(wrapper.find('[data-test="error"]').text()).toBe('只有平台运营可以审核商品')
     expect(wrapper.find('[data-test="product-status"]').text()).toContain('PENDING_REVIEW')
+  })
+
+  it('lists the shop’s products after a draft, so a reload does not lose it', async () => {
+    const api = new FakeOps()
+    api.products = {
+      '3': { productId: '3', shopId: '7', name: '机械键盘', priceCents: 29900, status: 'DRAFT', version: 1 },
+    }
+    const { wrapper } = await mounted(api)
+
+    await wrapper.find('[data-test="shop-id"]').setValue('7')
+    await wrapper.find('[data-test="refresh-products"]').trigger('click')
+    await flushPromises()
+
+    expect(api.listed).toEqual(['7'])
+    expect(wrapper.find('[data-test="product-row-3"]').text()).toContain('机械键盘')
+    expect(wrapper.find('[data-test="product-row-3"]').text()).toContain('299.00')
+  })
+
+  it('shows a refused listing as an error, not as an empty shop', async () => {
+    const api = new FakeOps()
+    api.failList = new ApiError(403, '不是该店铺成员')
+    const { wrapper } = await mounted(api)
+
+    await wrapper.find('[data-test="shop-id"]').setValue('7')
+    await wrapper.find('[data-test="refresh-products"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="error"]').text()).toBe('不是该店铺成员')
+    expect(wrapper.find('[data-test="no-products"]').exists()).toBe(false)
+  })
+
+  it('does not claim the shop has no products before the read answers', async () => {
+    const api = new FakeOps()
+    let release: (rows: Product[]) => void = () => {}
+    api.listProducts = () => new Promise((resolve) => { release = resolve })
+    const { wrapper } = await mounted(api)
+
+    await wrapper.find('[data-test="shop-id"]').setValue('7')
+    await wrapper.find('[data-test="refresh-products"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="no-products"]').exists()).toBe(false)
+
+    release([])
+    await flushPromises()
+    expect(wrapper.find('[data-test="no-products"]').exists()).toBe(true)
+  })
+
+  it('selects a listed product so its next command names the version the list showed', async () => {
+    const api = new FakeOps()
+    api.products = {
+      '3': { productId: '3', shopId: '7', name: '机械键盘', priceCents: 29900, status: 'DRAFT', version: 4 },
+    }
+    const { wrapper } = await mounted(api)
+
+    await wrapper.find('[data-test="shop-id"]').setValue('7')
+    await wrapper.find('[data-test="refresh-products"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="product-row-3"] button').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="submit-product"]').trigger('click')
+    await flushPromises()
+
+    expect(api.calls.find((c) => c.path === '/api/products/3/submit')?.body).toEqual({
+      expectedVersion: 4,
+    })
   })
 })
