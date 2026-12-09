@@ -16,7 +16,7 @@
     "key.converter": "org.apache.kafka.connect.storage.StringConverter",
     "value.converter": "org.apache.kafka.connect.json.JsonConverter",
     "value.converter.schemas.enable": "false",
-    "topic2TableMap": "commerce.trade.facts.v1=raw_fact,commerce.marketing.facts.v1=raw_fact,commerce.review.facts.v1=raw_fact,seckill.orders=raw_fact",
+    "topic2TableMap": "commerce.trade.facts.v1=raw_fact,commerce.marketing.facts.v1=raw_fact,commerce.review.facts.v1=raw_fact,seckill.orders=raw_seckill",
     "clickhouseSettings": "async_insert=1,wait_for_async_insert=1"
   }
 }

@@ -241,6 +241,9 @@ func emptyCart(t *testing.T, client *http.Client, base, token string) int {
 // It returns "" when the grant variables are not set, so the caller skips
 // rather than fails. The token is never logged: a failure names the status
 // and the endpoint, not the response body, because the body is a credential.
+// mintToken is shared by the commerce and agent e2e tests (both build under
+// different tags); it lives here because this is the file the build tag
+// e2e_commerce brings in.
 func mintToken(t *testing.T) string {
 	t.Helper()
 	tokenURL := os.Getenv("MARKET_E2E_TOKEN_URL")

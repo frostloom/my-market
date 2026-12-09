@@ -841,6 +841,7 @@ services:
       # 挂文件，顺序由文件名前缀决定。
       - ../../analytics/clickhouse/migrations/0001_raw_facts.sql:/docker-entrypoint-initdb.d/10-raw-facts.sql:ro
       - ../../analytics/clickhouse/migrations/0002_projections.sql:/docker-entrypoint-initdb.d/20-projections.sql:ro
+      - ../../analytics/clickhouse/migrations/0003_raw_seckill.sql:/docker-entrypoint-initdb.d/25-raw-seckill.sql:ro
       - ../../analytics/clickhouse/models/query_api.sql:/docker-entrypoint-initdb.d/30-query-api.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O- 'http://127.0.0.1:8123/ping' >/dev/null 2>&1 || exit 1"]

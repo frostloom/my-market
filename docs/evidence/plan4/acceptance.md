@@ -11,11 +11,11 @@ one: every line names the evidence file or the command that produced it.
 |---|---|---|
 | 1 — versioned envelope / Kafka outbox | done | `pkg/analytics/envelope_test.go`, `go test ./pkg/analytics/` |
 | 2 — behavior collector | done | `services/analytics/behavior-collector/collector_test.go` |
-| 3 — Kafka Connect → ClickHouse raw facts | done | `analytics/connectors/sink_integration_test.go`; chaos: ClickHouse pause |
+| 3 — Kafka Connect → ClickHouse raw facts | done | `analytics/connectors/sink_integration_test.go`; `sink_config_test.go` pins that only shared-envelope topics go to `raw_fact` and `seckill.orders` goes to `raw_seckill`; chaos: ClickHouse pause |
 | 4 — ClickHouse semantic models + query API | done | `services/analytics/query-api/golden_test.go` |
-| 5 — AI commerce tools + confirmation | done | `services/agent/agent/commerce_tools_test.go` |
+| 5 — AI commerce tools + confirmation | done | `services/agent/agent/commerce_tools_test.go`, `commerce_reader_http_test.go`, `commerce_after_sale_test.go`; cross-language `TestAgentCommerceToolsDriveTrade` |
 | 6 — Langfuse extension and evaluation | done | `pkg/observability/*_test.go`, `tools/verify/langfuse-eval.py` |
-| 7 — Customer/Operations web extraction | done | `pnpm -r test` → 22 tests in 2 apps; `apps/*/src/**/*.spec.ts` |
+| 7 — Customer/Operations web extraction | done | `pnpm -r test` → 22 unit tests in 2 apps; `apps/browser-e2e` → 7 browser tests in real Chrome |
 | 8 — K8s deployability, resilience, security | **done** | `kind-smoke.md`: every workload runs in a real Kind cluster; PDB, HPA, NetworkPolicy and the canary split observed live |
 | 9 — observability, HA and DR drills | **partial** | see below |
 
@@ -24,10 +24,10 @@ one: every line names the evidence file or the command that produced it.
 | Item | State |
 |---|---|
 | Responsibilities of Go AI, Go Seckill, Java Commerce, Keycloak, Kafka, RocketMQ, Redis, MySQL, ClickHouse, Langfuse match the design | **met for the online path**; the private verification compose still has no Keycloak wiring, so its Go containers are probed as binaries rather than booted (known limit 9 in the freeze manifest) |
-| Customer Web and Operations Web core E2E | **partially met**: unit-level suites pass (22 tests) and both apps build; no Playwright suite and no browser E2E exists, so this is *not* met in the sense the roadmap means |
-| AI recommend → confirm → cart, AI after-sale, AI product fulfilment via cross-language E2E | **met for fulfilment**: `TestCommerceAsyncGrantsAnAiCredit -count=2` passes against the live stack (task DELIVERED, one effect, one Billing topup). Cart-confirmation and after-sale are covered at unit level in `commerce_tools_test.go`, not by a cross-language E2E |
+| Customer Web and Operations Web core E2E | **met for the flows the server exposes**: a Playwright suite (`apps/browser-e2e`, 7 tests) drives both apps in real Chrome against the live stack — cart, add, preview on the customer side; application submission and analytics on the operations side. Unit suites (22 tests) and both builds still pass. The operations console's approve→draft→review steps have **no server endpoint** (`MerchantApplicationService.approve` is unmapped), so that flow is not claimed; `task9-step6-gaps.md` records it |
+| AI recommend → confirm → cart, AI after-sale, AI product fulfilment via cross-language E2E | **met for all three**: fulfilment via `TestCommerceAsyncGrantsAnAiCredit`; cart-confirmation and after-sale via `TestAgentCommerceToolsDriveTrade -tags e2e_agent_commerce`, which drives the real trade-service with a real Keycloak buyer token (Preview→Confirm adds the line, a token replay is refused, after-sale files a `REQUESTED` request, not a refund). The chat loop does not yet call these tools — `task9-step6-gaps.md` records that |
 | Recovery evidence for duplicate messages, broker restart, DB timeout, unknown downstream outcome, pod restart | **met**: `docs/evidence/plan4/chaos/{pod-kill,broker-restart,network-delay}.md` plus the store-level lease tests; ClickHouse pause and Redis stop are also recorded |
-| ClickHouse metrics reconcile with MySQL authority within tolerance | **not met in this pass**: the golden tests pin the query semantics against fixture data; no live reconciliation run between ClickHouse and MySQL is recorded here |
+| ClickHouse metrics reconcile with MySQL authority within tolerance | **met for `seckill.orders`**: `TestSeckillFactsReconcileWithMySQL -tags e2e_analytics` reserves a unit, waits for the fact through the real sink, and reconciles the cohort against `market.seckill_orders` (no phantom, no loss, price agrees), mutation-checked live. The commerce fact topics have no producer yet, so they cannot be reconciled — `task9-step6-gaps.md` records that |
 | K8s probes, HPA, PDB, NetworkPolicy, Secret, backup/restore and alerts tested, with single-node/HA boundaries stated accurately | **met at single-node scope**: `kind-smoke.md` records a live Kind cluster where every workload is Ready, readiness fails closed on a stopped MySQL, HPA scales 2→6 and back to 2 on real metrics, the PDB refuses an eviction at its floor, NetworkPolicy is verified from both sides by probes, and the canary split measures 10% / 50% / 0% at the ingress. Single-node boundaries and what is not proven are stated there. Backup/restore has a real drill (restore-drill.md) and alerts/runbooks have a coverage test |
 | All branches reviewed before asking for commit/push/merge authorisation | not applicable yet — work is on `main` locally, nothing pushed by this pass |
 
@@ -81,9 +81,13 @@ symptom and test.
 1. **Single-node cluster only.** Task 8 Step 6 was run on a one-node Kind
    cluster (`kind-smoke.md`). mTLS and multi-node behaviour remain unobserved;
    the probes, PDB, HPA, NetworkPolicy and canary behaviour are live.
-2. **No browser E2E.** Task 7's Playwright suites do not exist; the apps have
-   unit suites and build, and that is what is claimed.
-3. **ClickHouse/MySQL reconciliation** is not measured live.
+2. **Browser E2E is scoped to the flows the server exposes.** `apps/browser-e2e`
+   drives both apps in real Chrome (7 tests), but the operations console's
+   approve→draft→review steps have no backend endpoint, and neither app has a
+   login page, so those are not claimed.
+3. **ClickHouse/MySQL reconciliation is measured for `seckill.orders` only.**
+   The commerce fact topics are named in the bindings but no service writes
+   them, so there is nothing to reconcile.
 4. **The R4 seckill suite is red** with seven documented policy2/legacy tests at
    the frozen SHA (`docs/evidence/r4-freeze/RESULTS.md`, re-freeze 7863226d).
    That is a pre-existing R4 defect, not introduced by Plan 4, and it is not

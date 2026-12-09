@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { resolve } from 'node:path'
 
 // Same shape as customer-web: one config for the build and the tests, so the
 // components under test are the components that ship.
@@ -13,6 +14,16 @@ export default defineConfig({
       '/api': {
         target: 'http://127.0.0.1:18091',
         changeOrigin: true,
+      },
+    },
+  },
+  build: {
+    rollupOptions: {
+      // The browser-acceptance page is a second entry, so the harness ships in
+      // the build and mounts the same modules the app does.
+      input: {
+        main: resolve(__dirname, 'index.html'),
+        harness: resolve(__dirname, 'browser-harness.html'),
       },
     },
   },

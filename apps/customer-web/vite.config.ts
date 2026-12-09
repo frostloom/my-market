@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { resolve } from 'node:path'
 
 // Vitest and Vite share one config: the component tests mount the same
 // components the build ships, so a green test is evidence about the app and
@@ -14,6 +15,17 @@ export default defineConfig({
       '/api': {
         target: 'http://127.0.0.1:18092',
         changeOrigin: true,
+      },
+    },
+  },
+  build: {
+    rollupOptions: {
+      // The browser-acceptance page is a second entry: it mounts the same
+      // modules against a real API, so the harness ships in the build rather
+      // than existing only in a test directory.
+      input: {
+        main: resolve(__dirname, 'index.html'),
+        harness: resolve(__dirname, 'browser-harness.html'),
       },
     },
   },
