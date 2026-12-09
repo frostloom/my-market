@@ -31,7 +31,7 @@
 //	MARKET_E2E_MYSQL_AUTHORITY_DSN  同上的权威连接（默认复用上一条）
 //	CLICKHOUSE_URL / CLICKHOUSE_USER / CLICKHOUSE_PASSWORD
 //	MARKET_E2E_ACTIVITY_ID   已 warmup 的秒杀活动 id（buy 需要它）
-//	MARKET_E2E_RECONCILE_LOOKBACK  只对账最近 N 分钟的活动，默认 30
+//	MARKET_E2E_RECONCILE_LOOKBACK  只对账最近 N 分钟的活动，默认 1440（24 小时）
 package e2e
 
 import (
@@ -190,13 +190,28 @@ func TestSeckillFactsReconcileWithMySQL(t *testing.T) {
 
 	// The sink is asynchronous. Poll until the fact for this voucher appears,
 	// then reconcile the whole activity cohort, not just this one row: a single
-	// matching row would not show a phantom or a loss.
+	// matching row would not show a phantom or a loss. One window for both
+	// sides: the ClickHouse cohort is bounded by the sink's
+	// partition date, so the MySQL cohort is bounded by the same instant rather
+	// than by a calendar day. A `today()` bound would include yesterday's
+	// history on the fact side while the authority side was read as "all time"
+	// — two different cohorts, reconciled as if they were one.
+	lookback := 24 * time.Hour
+	if raw := os.Getenv("MARKET_E2E_RECONCILE_LOOKBACK"); raw != "" {
+		minutes, err := strconv.Atoi(raw)
+		if err != nil || minutes <= 0 {
+			t.Fatalf("MARKET_E2E_RECONCILE_LOOKBACK is not a positive number of minutes: %q", raw)
+		}
+		lookback = time.Duration(minutes) * time.Minute
+	}
+	since := time.Now().Add(-lookback).UTC()
+
 	deadline := time.Now().Add(90 * time.Second)
 	var clickhouseFacts []string
 	for time.Now().Before(deadline) {
 		clickhouseFacts = strings.Split(strings.TrimSpace(chQuery(t,
 			"SELECT voucher FROM analytics.raw_seckill FINAL WHERE activity_id = "+activityID+
-				" AND event_date >= today() - 1 ORDER BY voucher FORMAT TSV")), "\n")
+				" AND created_ms >= "+strconv.FormatInt(since.UnixMilli(), 10)+" ORDER BY voucher FORMAT TSV")), "\n")
 		if contains(clickhouseFacts, accepted.Voucher) {
 			break
 		}
@@ -206,7 +221,12 @@ func TestSeckillFactsReconcileWithMySQL(t *testing.T) {
 		t.Fatalf("the reserved voucher never reached ClickHouse: the sink is not delivering facts for activity %s", activityID)
 	}
 
-	rows, err := db.Query("SELECT voucher_no FROM market.seckill_orders WHERE activity_id = ?", activityID)
+	// The authority query must use the same cohort the fact query used: the
+	// same instant, not "all time", or every historical voucher of the
+	// activity reads as a loss.
+	rows, err := db.Query(
+		"SELECT voucher_no FROM market.seckill_orders WHERE activity_id = ? AND created_at >= ?",
+		activityID, since.UTC())
 	if err != nil {
 		t.Fatalf("mysql authority: %v", err)
 	}
