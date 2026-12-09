@@ -150,7 +150,7 @@ This is the first time the readiness fix from `chaos/mysql-outage.md` was
 observed in Kubernetes rather than in the compose stack. It is also how defect
 #5 surfaced: before the edge had a datasource, the same drill left it at 200.
 
-### HPA scales on real metrics
+### HPA scales up and back down on real metrics
 
 metrics-server v0.7.2 installed (the HPA reported `<unknown>` without it). Under
 CPU load inside the edge pods:
@@ -160,8 +160,19 @@ CPU load inside the edge pods:
 | before load | 2 |
 | under load (`cpu: 1003%/70%`) | 6 (maxReplicas) |
 
-No scale-down measurement is claimed: the load window was shorter than the
-stabilisation window.
+Scale-down was observed in a second window, after Docker Desktop restarted and
+every pod cold-started at once (JVM JIT made all three services hot). With the
+load gone the HPAs stepped back down over the default stabilisation window:
+
+| t | commerce-core | commerce-edge | trade-service |
+|---|---|---|---|
+| +240 s | 4 | 6 | 6 |
+| +270 s | 2 | 6 | 6 |
+| +300 s | 2 | 4 | 3 |
+| +330 s | 2 | 2 | 2 |
+
+All three settled at `minReplicas: 2`, and every readiness endpoint answered
+`UP` with `datasource: reachable` afterwards.
 
 ### PDB blocks an eviction at the floor
 
@@ -211,7 +222,8 @@ the weight is the only value the two Ingresses read.
 - **Dependencies are smoke-grade.** MySQL, Keycloak and RocketMQ run single
   replica with `emptyDir` storage. No failover, no persistence, no auth on
   RocketMQ. Their topology in production is not what this overlay shows.
-- **Scale-down not measured**, as noted above.
+- **The performance gate.** Scale-up and scale-down were both observed, but
+  no throughput or latency target is claimed.
 - **The canary overlay's own dependencies** were applied from the kind overlay's
   manifests re-namespaced by hand, not by Kustomize. That is a property of this
   smoke run, not of the overlay; the canary overlay declares only the

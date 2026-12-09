@@ -28,7 +28,7 @@ one: every line names the evidence file or the command that produced it.
 | AI recommend → confirm → cart, AI after-sale, AI product fulfilment via cross-language E2E | **met for fulfilment**: `TestCommerceAsyncGrantsAnAiCredit -count=2` passes against the live stack (task DELIVERED, one effect, one Billing topup). Cart-confirmation and after-sale are covered at unit level in `commerce_tools_test.go`, not by a cross-language E2E |
 | Recovery evidence for duplicate messages, broker restart, DB timeout, unknown downstream outcome, pod restart | **met**: `docs/evidence/plan4/chaos/{pod-kill,broker-restart,network-delay}.md` plus the store-level lease tests; ClickHouse pause and Redis stop are also recorded |
 | ClickHouse metrics reconcile with MySQL authority within tolerance | **not met in this pass**: the golden tests pin the query semantics against fixture data; no live reconciliation run between ClickHouse and MySQL is recorded here |
-| K8s probes, HPA, PDB, NetworkPolicy, Secret, backup/restore and alerts tested, with single-node/HA boundaries stated accurately | **met at single-node scope**: `kind-smoke.md` records a live Kind cluster where every workload is Ready, readiness fails closed on a stopped MySQL, HPA scales 2→6 on real metrics, the PDB refuses an eviction at its floor, NetworkPolicy is verified from both sides by probes, and the canary split measures 10% / 50% / 0% at the ingress. Single-node boundaries and what is not proven are stated there. Backup/restore has a real drill (restore-drill.md) and alerts/runbooks have a coverage test |
+| K8s probes, HPA, PDB, NetworkPolicy, Secret, backup/restore and alerts tested, with single-node/HA boundaries stated accurately | **met at single-node scope**: `kind-smoke.md` records a live Kind cluster where every workload is Ready, readiness fails closed on a stopped MySQL, HPA scales 2→6 and back to 2 on real metrics, the PDB refuses an eviction at its floor, NetworkPolicy is verified from both sides by probes, and the canary split measures 10% / 50% / 0% at the ingress. Single-node boundaries and what is not proven are stated there. Backup/restore has a real drill (restore-drill.md) and alerts/runbooks have a coverage test |
 | All branches reviewed before asking for commit/push/merge authorisation | not applicable yet — work is on `main` locally, nothing pushed by this pass |
 
 ## Task 8 — what exists and what does not
@@ -51,8 +51,8 @@ Does not exist:
   scheduling past one node are not observed
 - mTLS handshake or certificate rotation: the `components/mtls` Certificates are
   not in either overlay
-- HPA scale-down (the load window was shorter than the stabilisation window) and
-  the performance gate
+- the performance gate: the HPAs' scale-up (2→6) and scale-down (6→2) were both
+  observed, but no throughput or latency target is claimed
 
 The Kind smoke also found ten deployability defects that the manifest tests did
 not catch, each now pinned by a test that was watched failing first:
