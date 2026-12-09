@@ -4,6 +4,8 @@ import (
 	"context"
 	"sort"
 	"strings"
+
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // commerceAllowlist is the closed set of commerce tool attributes that may
@@ -116,4 +118,24 @@ func CommerceToolSpan(ctx context.Context, tool, confirmation string) (*Operatio
 			op.End(err)
 		}
 	}
+}
+
+// Commerce records one commerce tool call's redacted attributes on the span.
+//
+// <p>The pairs come from CommerceToolAttributes, so this is the only way a
+// commerce attribute reaches a trace: a caller cannot hand the span a raw
+// field map. Without this method the redaction contract above guarded a
+// helper nothing called, while the real tool spans recorded their whole input
+// map through Operation.Input — redacted by the general mask list, but not by
+// the closed allowlist this file exists to enforce.
+func (o *Operation) Commerce(tool, confirmation string, fields map[string]string) {
+	if o == nil {
+		return
+	}
+	values := make([]attribute.KeyValue, 0, len(fields)+2)
+	for _, pair := range CommerceToolAttributes(tool, confirmation, fields) {
+		key, value, _ := strings.Cut(pair, "=")
+		values = append(values, meta(key, value))
+	}
+	o.span.SetAttributes(values...)
 }
