@@ -97,6 +97,23 @@ The three Kafka/RocketMQ series (`kafka_consumergroup_lag_sum`,
 `rocketmq_consumer_backlog`, `rocketmq_dlq_messages_total`) are exporter-owned
 and are named in the test as such — they are not emitted by this repository.
 
+### Dashboards
+
+`ops/observability/dashboards/platform.json` is the operations dashboard the
+alert set sends an operator to: HTTP error rate and p99 (the two SLO alerts),
+in-flight requests, dependency reachability (`up`), Kafka/RocketMQ backlog and
+DLQ growth, the Langfuse exporter's drop rate and queue depth, the collector's
+drop rate, billing delivery outcomes, and JEV decision counts. It reads only
+series the alerts already name.
+
+`tests/chaos/dashboard_test.go` applies the same rule to every panel: each
+series must be declared in this repository, published by a named exporter, or
+`up`. Both the phantom-series check and the JSON-validity check were
+mutation-checked. It is not wired into a Grafana instance in this deployment —
+there is no Grafana in the compose stack or the Kustomize base — so this is a
+dashboard definition with a test that keeps it honest, not a screenshot of a
+running one.
+
 ## Exceptions claimed
 
 1. **Single-node cluster only.** Task 8 Step 6 was run on a one-node Kind
