@@ -16,6 +16,14 @@ CP='/opt/rocketmq/conf:/opt/rocketmq/lib/*'
 JAVA="$JAVA_HOME/bin/java"
 CLUSTER='mall-local-dev'
 role="${1:-}"
+# 服务名是部署形态的一部分：compose 里叫 rmq-namesrv / rmq-broker，K8s 里叫
+# rocketmq-namesrv / rocketmq-broker。写死前者会让后者的 broker 注册一个集群里
+# 解析不了的地址，proxy 起来时找不到 broker，只报 "create system broadcast
+# topic failed"——错误消息里没有地址，看不出是命名问题。因此由环境变量给，
+# 默认保持 compose 的名字。
+NAMESRV="${ROCKETMQ_NAMESRV:-rmq-namesrv:9876}"
+BROKER="${ROCKETMQ_BROKER:-rmq-broker:10911}"
+BROKER_IP="${ROCKETMQ_BROKER_IP:-rmq-broker}"
 
 admin() { "$JAVA" -Xms256m -Xmx512m -XX:ActiveProcessorCount=2 -cp "$CP" org.apache.rocketmq.tools.command.MQAdminStartup "$@"; }
 
@@ -28,10 +36,10 @@ case "$role" in
    "brokerClusterName=$CLUSTER" \
    'brokerName=rmq-broker' \
    'brokerId=0' \
-   'brokerIP1=rmq-broker' \
-   'brokerIP2=rmq-broker' \
+   "brokerIP1=$BROKER_IP" \
+   "brokerIP2=$BROKER_IP" \
    'listenPort=10911' \
-   'namesrvAddr=rmq-namesrv:9876' \
+   "namesrvAddr=$NAMESRV" \
    'autoCreateTopicEnable=false' \
    'autoCreateSubscriptionGroup=false' \
    'brokerRole=ASYNC_MASTER' \
@@ -43,14 +51,14 @@ case "$role" in
   exec "$JAVA" -Xms256m -Xmx512m -XX:MaxDirectMemorySize=256m -XX:ActiveProcessorCount=2 --add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED -cp "$CP" org.apache.rocketmq.broker.BrokerStartup -c /tmp/broker.conf
   ;;
  proxy)
-  printf '%s\n' "{\"rocketMQClusterName\":\"$CLUSTER\",\"heartbeatSyncerTopicClusterName\":\"$CLUSTER\",\"heartbeatSyncerTopicName\":\"mall_local_dev_heartbeat\",\"proxyClusterName\":\"$CLUSTER\",\"proxyName\":\"rmq-proxy\",\"grpcServerPort\":8081,\"remotingListenPort\":8080,\"namesrvAddr\":\"rmq-namesrv:9876\",\"grpcThreadPoolNums\":8,\"enableBatchAck\":false,\"useEndpointPortFromRequest\":true}" > /tmp/proxy.json
-  exec "$JAVA" -Xms256m -Xmx512m -XX:MaxDirectMemorySize=256m -XX:ActiveProcessorCount=2 -cp "$CP" org.apache.rocketmq.proxy.ProxyStartup -n rmq-namesrv:9876 -pc /tmp/proxy.json
+  printf '%s\n' "{\"rocketMQClusterName\":\"$CLUSTER\",\"heartbeatSyncerTopicClusterName\":\"$CLUSTER\",\"heartbeatSyncerTopicName\":\"mall_local_dev_heartbeat\",\"proxyClusterName\":\"$CLUSTER\",\"proxyName\":\"rmq-proxy\",\"grpcServerPort\":8081,\"remotingListenPort\":8080,\"namesrvAddr\":\"$NAMESRV\",\"grpcThreadPoolNums\":8,\"enableBatchAck\":false,\"useEndpointPortFromRequest\":true}" > /tmp/proxy.json
+  exec "$JAVA" -Xms256m -Xmx512m -XX:MaxDirectMemorySize=256m -XX:ActiveProcessorCount=2 -cp "$CP" org.apache.rocketmq.proxy.ProxyStartup -n "$NAMESRV" -pc /tmp/proxy.json
   ;;
  init)
   # Trade's own task topic and its worker group. Both are this repository's
   # names; neither is a frozen R4 name.
-  admin updateTopic -n rmq-namesrv:9876 -b rmq-broker:10911 -t commerce_trade_tasks_v1 -r 1 -w 1 -a +message.type=NORMAL
-  admin updateSubGroup -n rmq-namesrv:9876 -b rmq-broker:10911 -g trade_fulfillment_worker_v1
+  admin updateTopic -n "$NAMESRV" -b "$BROKER" -t commerce_trade_tasks_v1 -r 1 -w 1 -a +message.type=NORMAL
+  admin updateSubGroup -n "$NAMESRV" -b "$BROKER" -g trade_fulfillment_worker_v1
   printf '%s\n' 'RMQ_LOCAL_INIT_EXIT=0'
   ;;
  *)

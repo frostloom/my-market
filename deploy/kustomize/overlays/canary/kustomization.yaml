@@ -22,9 +22,35 @@ resources:
 
 # 稳定版本与 canary 版本都用 dev tag；生产 overlay 必须换成 digest，并把
 # canary 的 tag 指向待验证版本——灰度的是版本，不是同一份代码的两份副本。
+#
+# 每个镜像都要显式给 tag：漏掉一个，那个工作负载就带着 base 的占位 tag 被
+# 部署，每个副本 ImagePullBackOff，而清单评审看不出来。迁移 Job 用的是
+# commerce-edge 的镜像，所以同一行也覆盖它。
 images:
+  - name: my-market/commerce-core
+    newTag: dev
+  - name: my-market/commerce-edge
+    newTag: dev
   - name: my-market/trade-service
     newTag: dev
+
+# base 的 Deployment 与迁移 Job 引用这两个 Secret；canary overlay 必须自己生成，
+# 否则它渲染出的 Pod 停在 CreateContainerConfigError。这里与 dev 一样只有占位值：
+# 真实口令由部署者注入，再 patch 掉本对象。
+secretGenerator:
+  - name: commerce-db
+    literals:
+      - url=jdbc:mysql://mysql:3306/commerce
+      - username=commerce
+      - password=CHANGEME-dev-only
+      - migration-password=CHANGEME-dev-only
+    options:
+      disableNameSuffixHash: true
+  - name: commerce-callback
+    literals:
+      - pay-callback-secret=CHANGEME-dev-only
+    options:
+      disableNameSuffixHash: true
 
 # 灰度权重的唯一来源：0 表示回退完成（所有流量在稳定版本），100 表示晋级完成。
 # 这两个端点都不是"灰度中"：只有中间值才是有流量的灰度。

@@ -1,0 +1,152 @@
+# 冒烟依赖的网络策略：拒绝一切入站，再只放行真正需要连它的工作负载。
+#
+# 为什么这些策略属于冒烟 overlay 而不是 base：base 描述的是"一个 Java 服务长
+# 什么样"，MySQL/Keycloak/RocketMQ 是第三方拓扑，生产里由各自的 chart 负责。
+# 但这个 overlay 自己起了它们，所以隔离也归它管。
+#
+# 这一组策略来自一次实探：集群里一个没有策略的 Pod 能直接连上 mysql:3306 和
+# rocketmq-proxy:8081。base 的策略只选中了三个工作负载——"服务之间被隔离"是
+# 真的，"数据库被隔离"不是。没有策略的 Pod 接受任意连接，这正是 deny-by-default
+# 要消除的默认。
+#
+# 出站不限制：这些依赖要互相解析、互相连接（broker↔namesrv、proxy↔broker），
+# 它们的出站行为由镜像自身决定，冒烟不额外约束。
+---
+# MySQL：只接受本命名空间里三个工作负载与迁移 Job 的连接。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mysql
+  labels:
+    app.kubernetes.io/name: mysql
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mysql
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: commerce-core
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: commerce-edge
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: trade-service
+        # 迁移 Job 的 Pod 带这个标签；它同样用数据库，但用的是迁移账号。
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: commerce-migrate
+      ports:
+        - port: 3306
+          protocol: TCP
+---
+# Keycloak：三个服务都要在启动时取发现文档与 JWKS。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak
+  labels:
+    app.kubernetes.io/name: keycloak
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: commerce-core
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: commerce-edge
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: trade-service
+      ports:
+        - port: 8080
+          protocol: TCP
+---
+# NameServer：只有 broker 与 proxy 需要它。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rocketmq-namesrv
+  labels:
+    app.kubernetes.io/name: rocketmq-namesrv
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: rocketmq-namesrv
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rocketmq-broker
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rocketmq-proxy
+        # 一次性初始化 Job 用它建 topic/group。
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rocketmq-init
+      ports:
+        - port: 9876
+          protocol: TCP
+---
+# Broker：proxy 转发生产/消费，初始化 Job 用 admin 工具直连。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rocketmq-broker
+  labels:
+    app.kubernetes.io/name: rocketmq-broker
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: rocketmq-broker
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rocketmq-proxy
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rocketmq-init
+      ports:
+        - port: 10911
+          protocol: TCP
+---
+# Proxy：唯一对应用开放的 RocketMQ 端点，只接受三个工作负载的 8081。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rocketmq-proxy
+  labels:
+    app.kubernetes.io/name: rocketmq-proxy
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: rocketmq-proxy
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: commerce-core
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: trade-service
+      ports:
+        - port: 8081
+          protocol: TCP

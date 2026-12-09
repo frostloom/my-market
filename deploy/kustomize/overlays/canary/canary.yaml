@@ -86,6 +86,15 @@ spec:
               memory: 256Mi
             limits:
               memory: 512Mi
+          # 与 base 的三个 Deployment 同理：readOnlyRootFilesystem 加上没有可写卷，
+          # Tomcat 建临时目录时以 FileSystemException 退出。Kind 冒烟里灰度 Pod
+          # 全是这个失败，而 base 的检查看不到这份清单——它是 overlay 自己的。
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

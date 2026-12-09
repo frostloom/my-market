@@ -80,9 +80,20 @@ spec:
               port: http
             initialDelaySeconds: 10
             periodSeconds: 5
+          # 只读根文件系统下 JVM 仍需要可写的临时目录：Tomcat 启动时会建
+          # tomcat.<port>.<random>，JVM 自己也会写 hsperfdata。没有这个卷时
+          # 容器启动后立刻以 FileSystemException 退出——Kind 冒烟里每个 Pod
+          # 都是这样 CrashLoopBackOff 的。emptyDir 只活到 Pod 结束，不放任何
+          # 持久数据，所以它不削弱只读根文件系统的意义。
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           resources:
             requests:
               cpu: 100m
               memory: 256Mi
             limits:
               memory: 512Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}

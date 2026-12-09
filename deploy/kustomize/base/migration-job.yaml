@@ -32,6 +32,9 @@ spec:
         app.kubernetes.io/name: commerce-migrate
     spec:
       restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
       containers:
         - name: migrate
           # The same image the edge Deployment runs: the migration entry point
@@ -65,9 +68,15 @@ spec:
                 secretKeyRef:
                   name: commerce-db
                   key: migration-password
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           resources:
             requests:
               cpu: 100m
               memory: 256Mi
             limits:
               memory: 512Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}

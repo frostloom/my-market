@@ -43,10 +43,11 @@ spec:
         - port: 53
           protocol: TCP
     # MySQL、Keycloak 与 trade-service。
+    # 依赖与使用者在同一命名空间，所以不写 namespaceSelector：空选择器
+    # （既无 namespaceSelector 也无 podSelector）只匹配本命名空间的全部 Pod，
+    # 而写死一个命名空间名会在 overlay 换命名空间后静默匹配不到任何对象。
     - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: my-market
+        - podSelector: {}
       ports:
         - port: 3306
           protocol: TCP
@@ -87,10 +88,11 @@ spec:
           protocol: UDP
         - port: 53
           protocol: TCP
+    # 依赖与使用者在同一命名空间，所以不写 namespaceSelector：空选择器
+    # （既无 namespaceSelector 也无 podSelector）只匹配本命名空间的全部 Pod，
+    # 而写死一个命名空间名会在 overlay 换命名空间后静默匹配不到任何对象。
     - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: my-market
+        - podSelector: {}
       ports:
         - port: 3306
           protocol: TCP
@@ -111,8 +113,7 @@ spec:
     - Ingress
     - Egress
   ingress:
-    # 只有 edge 与 Go BFF 调用普通商城 API；秒杀命令从 RocketMQ 进来，
-    # 不经过 HTTP 入口。
+    # edge 与 Go BFF 调用普通商城 API；秒杀命令从 RocketMQ 进来，不经过 HTTP。
     - from:
         - podSelector:
             matchLabels:
@@ -120,6 +121,16 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: mall-bff
+      ports:
+        - port: 8080
+          protocol: TCP
+    # 灰度 overlay 的 Ingress 直接把流量送进 trade-service。策略里没有这一条时，
+    # Ingress 看起来完全正常，每个请求 504，controller 只记 "upstream timed
+    # out"——没有任何地方提示是策略拦的。Ingress 存在就意味着 controller 要能连。
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
       ports:
         - port: 8080
           protocol: TCP
@@ -136,14 +147,19 @@ spec:
           protocol: UDP
         - port: 53
           protocol: TCP
+    # 依赖与使用者在同一命名空间，所以不写 namespaceSelector：空选择器
+    # （既无 namespaceSelector 也无 podSelector）只匹配本命名空间的全部 Pod，
+    # 而写死一个命名空间名会在 overlay 换命名空间后静默匹配不到任何对象。
     - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: my-market
+        - podSelector: {}
       ports:
         - port: 3306
           protocol: TCP
         - port: 8081
           protocol: TCP
         - port: 9101
+          protocol: TCP
+        # OIDC issuer 的发现端点。trade 在启动时就要取 JWKS，不是运行时才用，
+        # 所以缺这条不是"少一个功能"，而是 Pod 起不来。
+        - port: 8080
           protocol: TCP

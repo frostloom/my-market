@@ -48,14 +48,16 @@ spec:
           protocol: UDP
         - port: 53
           protocol: TCP
+    # 与 base 同样的理由：依赖在同命名空间，不写死命名空间名。
     - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: my-market
+        - podSelector: {}
       ports:
         - port: 3306
           protocol: TCP
         - port: 8081
           protocol: TCP
         - port: 9101
+          protocol: TCP
+        # OIDC issuer 的发现端点，与 base 的 trade-service 策略同理。
+        - port: 8080
           protocol: TCP
