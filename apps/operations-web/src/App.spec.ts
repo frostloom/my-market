@@ -47,6 +47,12 @@ describe('operations app navigation', () => {
     expect(wrapper.find('[data-test="nav-merchant"]').attributes('aria-current')).toBe('page')
   })
 
+  it('renders the fulfilment queue at #/fulfillment', async () => {
+    const wrapper = await mountedAt('#/fulfillment')
+    expect(wrapper.find('[data-test="nav-fulfillment"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.text()).toContain('履约队列')
+  })
+
   it('writes the hash when a tab is clicked', async () => {
     const wrapper = await mountedAt('')
     await wrapper.find('[data-test="nav-analytics"]').trigger('click')

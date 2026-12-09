@@ -84,6 +84,30 @@ public class ReviewConfiguration {
     }
 
     /**
+     * The operator's fulfilment queue.
+     *
+     * <p>Its reads are Trade's own tables, so it needs nothing but the
+     * datasource; its one write is audited, which is why it is conditional on
+     * the ledger connection too. A queue that could revive a unit without
+     * recording who asked would be a second attempt at moving money with no
+     * trace of the decision.
+     */
+    @Bean
+    public com.frostloom.market.trade.fulfillment.JdbcFulfillmentQueue fulfillmentQueue(
+            DataSource dataSource) {
+        return new com.frostloom.market.trade.fulfillment.JdbcFulfillmentQueue(dataSource);
+    }
+
+    @Bean
+    @org.springframework.context.annotation.Conditional(CouponLedgerConfigured.class)
+    public com.frostloom.market.trade.fulfillment.FulfillmentQueueService fulfillmentQueueService(
+            com.frostloom.market.trade.fulfillment.JdbcFulfillmentQueue queue,
+            JdbcReportStore governanceAudit) {
+        return new com.frostloom.market.trade.fulfillment.FulfillmentQueueService(queue,
+                governanceAudit, java.time.Clock.systemUTC());
+    }
+
+    /**
      * Review entitlement: the purchase fact, membership and audit.
      *
      * <p>Membership is the trade account's read of {@code shop_membership},
