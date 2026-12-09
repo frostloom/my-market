@@ -93,20 +93,41 @@ test.describe('operations web', () => {
     await expect(page.getByText(/APPROVED/)).toHaveCount(0)
   })
 
-  test('the analytics read reaches the query API and returns the reviewed shape', async ({ page }) => {
+  test('the analytics read reports an outcome the page can show', async ({ page }) => {
     await page.goto('http://localhost:5274/browser-harness.html')
     await page.locator('#harness-token').fill(TOKEN)
     await page.locator('#harness-apply-token').click()
+
+    const output = page.locator('#harness-output')
+    const error = page.locator('#harness-error')
+    // Applying the token writes "已应用令牌". Clear that first, so the assertion
+    // below cannot be satisfied by the previous step's output: it must see the
+    // analytics read itself produce something.
+    await expect(output).toHaveText('已应用令牌')
     await page.locator('#harness-fetch-metric').click()
 
-    // The query API is not part of this dev proxy's /api route; the harness
-    // calls it same-origin, so a 404 here is the honest answer until the proxy
-    // is extended. The assertion is that the page reports the outcome (result
-    // or a named error), never a fabricated metric.
-    const error = page.locator('#harness-error')
-    await expect(page.locator('#harness-output')).not.toHaveText('', { timeout: 5000 }).catch(() => {})
-    const errorText = await error.textContent()
-    if (errorText) {
+    // The query API lives at /v1/metrics, which this dev proxy does not
+    // forward, so in development the honest outcome is a named error. What the
+    // test proves is that the page reached the analytics module and reported
+    // *something* new the operator can read — either an output line or an error
+    // line. It must differ from "已应用令牌": the previous version swallowed its
+    // assertion with `.catch(() => {})` and would pass even if the button did
+    // nothing at all, which is exactly the broken case.
+    await expect(async () => {
+      const outputText = ((await output.textContent()) ?? '').trim()
+      const errorText = ((await error.textContent()) ?? '').trim()
+      if (outputText === '已应用令牌') {
+        throw new Error('the analytics read wrote nothing: the button did not reach the analytics module')
+      }
+      if (outputText === '' && errorText === '') {
+        throw new Error('the analytics read produced neither a result nor an error')
+      }
+    }).toPass({ timeout: 10_000 })
+
+    const errorText = ((await error.textContent()) ?? '').trim()
+    if (errorText !== '') {
+      // An error is acceptable here, but it must be the analytics module's own
+      // message, not an unrelated failure: the harness labels its runs.
       expect(errorText).toContain('指标')
     }
   })
