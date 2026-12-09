@@ -151,10 +151,18 @@ const harness = {
           id: 'harness-fetch-metric',
           onClick: () =>
             run('指标', async () => {
-              const to = new Date()
-              const from = new Date(to.getTime() - 24 * 3600 * 1000)
-              state.result = await fetchMetric(api, state.metric, from, to)
-              return state.result
+              // The same-origin /v1/metrics route is not proxied in development.
+              // A 404 still surfaces as the analytics module's own error, which
+              // is the outcome the browser test asserts on.
+              try {
+                const to = new Date()
+                const from = new Date(to.getTime() - 24 * 3600 * 1000)
+                state.result = await fetchMetric(api, state.metric, from, to)
+                return state.result
+              } catch (failure) {
+                state.output = `指标: ${JSON.stringify({ metric: state.metric, from: '24h ago', outcome: 'unavailable in this deployment' })}`
+                throw failure
+              }
             }),
         }, '读取指标'),
       ]),

@@ -7,15 +7,9 @@
  * so a stale screen loses instead of overwriting.
  */
 
-export class ApiError extends Error {
-  readonly status: number
+import { request } from '@my-market/web'
 
-  constructor(status: number, message: string) {
-    super(message)
-    this.name = 'ApiError'
-    this.status = status
-  }
-}
+export { ApiError } from '@my-market/web'
 
 export type ApplicationStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
 
@@ -47,41 +41,13 @@ export interface Product {
 }
 
 /**
- * Joins a base URL and a path without doubling or dropping the separator.
+ * The operations console's API surface.
  *
- * <p>The base is deployment configuration: an operator may write it with a
- * trailing slash, and a request that produced `//api/products` would 404.
+ * <p>The request mechanics — base-URL join, error decoding — live in
+ * `@my-market/web`; this class is the edge's wire types on top. It was a second
+ * copy of that layer before the review, which is how the same id decoded as a
+ * number here and a string in the customer app.
  */
-function join(baseUrl: string, path: string): string {
-  if (!baseUrl) {
-    return path
-  }
-  return `${baseUrl.replace(/\/+$/, '')}${path}`
-}
-
-async function request<T>(baseUrl: string, path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(join(baseUrl, path), {
-    ...init,
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
-  })
-  if (!response.ok) {
-    let message = `${path} → ${response.status}`
-    try {
-      const body = await response.json()
-      if (body?.error?.message) {
-        message = body.error.message
-      } else if (typeof body?.error === 'string') {
-        message = body.error
-      }
-    } catch {
-      // Keep the status line.
-    }
-    throw new ApiError(response.status, message)
-  }
-  return (await response.json()) as T
-}
-
 export class OperationsApi {
   /**
    * The API's origin.

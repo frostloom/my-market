@@ -6,15 +6,9 @@
  * requests; the app never constructs a second HTTP layer.
  */
 
-export class ApiError extends Error {
-  readonly status: number
+import { request } from '@my-market/web'
 
-  constructor(status: number, message: string) {
-    super(message)
-    this.name = 'ApiError'
-    this.status = status
-  }
-}
+export { ApiError } from '@my-market/web'
 
 export interface CartLine {
   lineId: string
@@ -55,45 +49,6 @@ export function yuan(cents: number): string {
   return `${sign}${Math.floor(absolute / 100)}.${String(absolute % 100).padStart(2, '0')}`
 }
 
-/**
- * Joins a base URL and a path without doubling or dropping the separator.
- *
- * <p>The base is deployment configuration: an operator may write it with a
- * trailing slash, and a request that produced `//api/cart` would 404.
- */
-function join(baseUrl: string, path: string): string {
-  if (!baseUrl) {
-    return path
-  }
-  return `${baseUrl.replace(/\/+$/, '')}${path}`
-}
-
-async function request<T>(baseUrl: string, path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(join(baseUrl, path), {
-    ...init,
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
-  })
-  if (!response.ok) {
-    let message = `${path} → ${response.status}`
-    try {
-      const body = await response.json()
-      if (body?.error?.message) {
-        message = body.error.message
-      } else if (typeof body?.error === 'string') {
-        message = body.error
-      }
-    } catch {
-      // A non-JSON error body keeps the status line as the message.
-    }
-    throw new ApiError(response.status, message)
-  }
-  // A 204 has no body; parsing it would throw on a successful write.
-  if (response.status === 204) {
-    return undefined as T
-  }
-  return (await response.json()) as T
-}
 
 /**
  * The customer's API surface.
@@ -101,6 +56,9 @@ async function request<T>(baseUrl: string, path: string, init: RequestInit = {})
  * <p>Every mutating call carries the operation id the caller chose: it is the
  * server's idempotency key, so a retried click converges instead of creating a
  * second order.
+ *
+ * <p>The request mechanics — base-URL join, error decoding, the 204 case — live
+ * in `@my-market/web`; this class is the customer's own wire types on top.
  */
 export class ApiClient {
   /**

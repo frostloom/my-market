@@ -4,6 +4,7 @@
 # 验收套件。依赖版本在各自的 package.json 里精确钉住（禁止 latest），lockfile
 # 入库，CI 用 frozen lockfile。
 packages:
+  - "packages/web"
   - "apps/customer-web"
   - "apps/operations-web"
   - "apps/browser-e2e"

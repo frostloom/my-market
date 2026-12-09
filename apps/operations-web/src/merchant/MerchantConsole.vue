@@ -16,14 +16,16 @@ const props = defineProps<{ api: OperationsApi }>()
 const shopName = ref('')
 const contactPhone = ref('')
 const application = ref<MerchantApplication | null>(null)
-const shopId = ref('')
+// 0 means "no shop yet": the approval answer's shop id is a JSON number, and
+// a string ref here made the draft send a string the server refuses.
+const shopId = ref(0)
 const productName = ref('')
 const priceYuan = ref('')
 const product = ref<Product | null>(null)
 const error = ref('')
 const busy = ref(false)
 
-const canDraft = computed(() => application.value?.status === 'APPROVED' && !!shopId.value)
+const canDraft = computed(() => application.value?.status === 'APPROVED' && shopId.value > 0)
 
 function message(failure: unknown, fallback: string): string {
   return failure instanceof ApiError ? failure.message : fallback

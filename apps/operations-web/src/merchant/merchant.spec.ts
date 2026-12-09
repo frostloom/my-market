@@ -13,7 +13,7 @@ import { ApiError, OperationsApi, type MerchantApplication, type Product } from 
  */
 class FakeOps extends OperationsApi {
   application: MerchantApplication | null = null
-  approved: string[] = []
+  approved: number[] = []
   products: Record<string, Product> = {}
   calls: { path: string; body: unknown }[] = []
   private nextProduct = 1
@@ -139,7 +139,7 @@ describe('merchant console', () => {
     await wrapper.vm.$nextTick()
 
     // Another operator approved it first, at the version the application had.
-    await api.approveApplication('app-1', 3)
+    await api.approveApplication(1, 3)
     await wrapper.get('[data-test="approve"]').trigger('click')
     await wrapper.vm.$nextTick()
 
