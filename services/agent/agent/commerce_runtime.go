@@ -7,7 +7,16 @@
 //   - 客服会话的 tenant 来自 API key；一个 workspace key 不能凭 tenant 去改
 //     另一个自然人的购物车。因此只有当请求同时带一个可被 trade 验证的
 //     bearer 时，commerce 工具才启用；否则工具集保持关闭，答复说明原因。
-//   - 这是显式开关（AGENT_COMMERCE_TOOLS=1）。默认关闭时行为与之前完全一致。
+//
+// 当前状态（必须如实）：本文件提供的是工具层的运行时装配，并已由
+// `TestAgentCommerceToolsDriveTrade` 跨语言验证；但**对话循环尚未调用它**。
+// `chat.go` 的 /chat 只把租户 API key 当作 bearer 转发，没有独立通道承载
+// 买家自己的 Keycloak 令牌，因此把工具直接接进 llmLoop 会把租户 key 当成买家
+// 令牌发给 trade（必然 401），而把买家的写操作挂进与充值共用的 pendingAction
+// 还需要扩展会话状态以保存 ConfirmationToken。这两件事都不在本计划 Task 5 的
+// 绑定范围内（Task 5 绑定的是工具契约与跨语言 E2E），所以这里不虚构一个
+// `AGENT_COMMERCE_TOOLS` 开关：开关不存在时声称它存在，会让读者以为默认关闭
+// 就等于已接线。接线记录在 docs/evidence/plan4/task9-step6-gaps.md。
 package agent
 
 import (

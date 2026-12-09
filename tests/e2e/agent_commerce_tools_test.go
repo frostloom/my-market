@@ -22,6 +22,7 @@
 //	MARKET_E2E_TRADE_URL       trade-service，例如 http://127.0.0.1:18092
 //	MARKET_E2E_BUYER_TOKEN     买家 bearer（必填；由浏览器流程取得）
 //	MARKET_E2E_AFTERSALE_LINE_ID  一条属于该买家、可申请售后的订单行 id
+//	MARKET_E2E_ORDER_ID           该买家的一条已支付订单 id（读取工具用；可选）
 package e2e
 
 import (
@@ -127,6 +128,31 @@ func TestAgentCommerceToolsDriveTrade(t *testing.T) {
 	// Replaying the same token must be refused: one preview, one execution.
 	if _, err := tools.ConfirmCartChange(ctx, principal, preview.Token, cmd); err == nil {
 		t.Fatal("the cart token was redeemed twice")
+	}
+
+	// The read tools against the same real order: GetOrder decodes trade's
+	// numeric orderId (a Java long), and GetAfterSale delegates to it. A reader
+	// that typed the id as a string failed every real order while its unit
+	// tests stayed green — this is the live proof that it now reads one.
+	if orderID := os.Getenv("MARKET_E2E_ORDER_ID"); orderID != "" {
+		order, err := tools.GetOrder(ctx, principal, orderID)
+		if err != nil {
+			t.Fatalf("GetOrder(%s): %v", orderID, err)
+		}
+		if order.ID != orderID {
+			t.Fatalf("GetOrder read id %q, want %q", order.ID, orderID)
+		}
+		if order.Status == "" {
+			t.Fatalf("GetOrder read no status: %+v", order)
+		}
+		afterSaleState, err := tools.GetAfterSale(ctx, principal, orderID)
+		if err != nil {
+			t.Fatalf("GetAfterSale(%s): %v", orderID, err)
+		}
+		if afterSaleState.OrderID != orderID {
+			t.Fatalf("GetAfterSale read %+v, want order %s", afterSaleState, orderID)
+		}
+		t.Logf("read order %s (status %s) and its after-sale state %s", order.ID, order.Status, afterSaleState.Status)
 	}
 
 	// After-sale: preview → confirm → trade created a REQUESTED request.

@@ -139,3 +139,36 @@ func TestHTTPReaderOnlyRequestsAfterSale(t *testing.T) {
 	}
 	_ = seen
 }
+
+// Fails if the adapter decodes an order id as a string.
+//
+// Trade's OrderView serialises orderId as a JSON number (Java long). A reader
+// that decodes it into a Go string fails json.Unmarshal on every real order,
+// so GetOrder and GetAfterSale — which delegates to it — both die. This test
+// speaks the server's actual shape, not the shape the type wished for.
+func TestHTTPReaderReadsTheOrderTheServerSends(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/orders/42" {
+			t.Errorf("path = %q, want /api/orders/42", r.URL.Path)
+		}
+		_, _ = io.WriteString(w, `{"orderId":42,"subjectId":"subject-1","payableCents":6770,"quoteVersion":2,"status":"PAID","createdAt":"2026-12-09T08:03:04Z","lines":[],"merchantOrderIds":[291]}`)
+	}))
+	defer server.Close()
+	reader := NewHTTPCommerceReader(server.URL, func(context.Context) (string, error) { return "buyer-token", nil })
+
+	order, err := reader.Order(context.Background(), "subject-1", "42")
+	if err != nil {
+		t.Fatalf("Order: %v", err)
+	}
+	if order.ID != "42" || order.Status != "PAID" {
+		t.Fatalf("read %+v, want id 42 and PAID", order)
+	}
+
+	afterSale, err := reader.AfterSales(context.Background(), "subject-1", "42")
+	if err != nil {
+		t.Fatalf("AfterSales: %v", err)
+	}
+	if afterSale.OrderID != "42" || afterSale.Status != "PAID" {
+		t.Fatalf("after-sale read %+v, want the order's own id and status", afterSale)
+	}
+}

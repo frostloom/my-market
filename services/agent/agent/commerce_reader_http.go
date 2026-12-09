@@ -238,15 +238,21 @@ func (r *HTTPCommerceReader) shopOfProduct(ctx context.Context, productID int64)
 }
 
 // Order reads one of the buyer's orders.
+//
+// Trade's OrderView serialises orderId as a JSON number (a Java long). The
+// decoder reads it as a number and formats it, because decoding it into a Go
+// string fails json.Unmarshal on every real order — and AfterSales delegates
+// here, so both read tools would be dead while their unit tests, which never
+// call Order, stayed green.
 func (r *HTTPCommerceReader) Order(ctx context.Context, _ string, orderID string) (CommerceOrder, error) {
 	var view struct {
-		OrderID string `json:"orderId"`
+		OrderID int64  `json:"orderId"`
 		Status  string `json:"status"`
 	}
 	if err := r.do(ctx, http.MethodGet, "/api/orders/"+url.PathEscape(orderID), nil, &view); err != nil {
 		return CommerceOrder{}, err
 	}
-	return CommerceOrder{ID: view.OrderID, Status: view.Status}, nil
+	return CommerceOrder{ID: strconv.FormatInt(view.OrderID, 10), Status: view.Status}, nil
 }
 
 // Coupons is not served by trade-service in this release; the coupon tables are

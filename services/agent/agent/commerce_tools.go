@@ -196,7 +196,7 @@ func (t *CommerceTools) PreviewCartChange(ctx context.Context, principal authcon
 	return ConfirmationToken{
 		Token:         token,
 		SubjectID:     principal.SubjectID,
-		Preview:       fmt.Sprintf("将把商品 %d 的数量设为 %d（购物车版本 %d）。", cmd.ProductID, cmd.Quantity, cmd.CartVersion),
+		Preview:       fmt.Sprintf("将把商品 %d 的数量增加 %d（购物车版本 %d）。", cmd.ProductID, cmd.Quantity, cmd.CartVersion),
 		ExpiresAt:     expires,
 		ObjectVersion: fmt.Sprintf("%d", cmd.CartVersion),
 	}, nil
@@ -206,12 +206,24 @@ func (t *CommerceTools) PreviewCartChange(ctx context.Context, principal authcon
 //
 // The natural-language argument is accepted only so the signature shows it is
 // not used: every check below is on the token and the command.
+//
+// The cart version is re-read here, not just at preview: the token binds the
+// command, but the cart is the object the command changes, and another tab may
+// have moved it since the preview. Applying to a cart the user never saw is the
+// silent overwrite the version exists to prevent.
 func (t *CommerceTools) ConfirmCartChange(ctx context.Context, principal authcontext.Principal, token string, cmd CartChangeCommand) (string, error) {
 	if token == "" {
 		return "", ErrConfirmationTokenRequired
 	}
 	if err := t.redeem(principal.SubjectID, "cart_change", cmd, token); err != nil {
 		return "", err
+	}
+	current, err := t.reader.CartVersion(ctx, principal.SubjectID)
+	if err != nil {
+		return "", fmt.Errorf("commerce: read cart version: %w", err)
+	}
+	if current != cmd.CartVersion {
+		return "", fmt.Errorf("%w: confirmed=%d current=%d", ErrCartVersionChanged, cmd.CartVersion, current)
 	}
 	return t.reader.ApplyCartChange(ctx, principal.SubjectID, cmd)
 }
