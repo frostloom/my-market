@@ -7,6 +7,7 @@ import ModerationQueue from './reviews/ModerationQueue.vue'
 import ReportQueue from './reports/ReportQueue.vue'
 import FulfillmentQueue from './fulfillment/FulfillmentQueue.vue'
 import SeckillCampaigns from './seckill/SeckillCampaigns.vue'
+import DisputeQueue from './disputes/DisputeQueue.vue'
 
 /**
  * The operations console.
@@ -24,7 +25,14 @@ const props = defineProps<{ api?: OperationsApi }>()
 
 const api = props.api ?? new OperationsApi(import.meta.env.VITE_API_BASE_URL ?? '')
 
-type Route = 'merchant' | 'analytics' | 'moderation' | 'reports' | 'fulfillment' | 'seckill'
+type Route =
+  | 'merchant'
+  | 'analytics'
+  | 'moderation'
+  | 'reports'
+  | 'fulfillment'
+  | 'seckill'
+  | 'disputes'
 
 const GROUPS: { label: string; items: { id: Route; label: string }[] }[] = [
   {
@@ -40,6 +48,7 @@ const GROUPS: { label: string; items: { id: Route; label: string }[] }[] = [
     items: [
       { id: 'reports', label: '举报治理' },
       { id: 'moderation', label: '评价审核' },
+      { id: 'disputes', label: '售后仲裁' },
       { id: 'fulfillment', label: '履约队列' },
     ],
   },
@@ -114,6 +123,7 @@ const group = computed(
         <SeckillCampaigns v-else-if="current === 'seckill'" :api="api" />
         <ReportQueue v-else-if="current === 'reports'" :api="api" />
         <ModerationQueue v-else-if="current === 'moderation'" :api="api" />
+        <DisputeQueue v-else-if="current === 'disputes'" :api="api" />
         <FulfillmentQueue v-else :api="api" />
       </div>
     </main>

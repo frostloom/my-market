@@ -1,6 +1,7 @@
 package com.frostloom.market.trade;
 
 import com.frostloom.market.trade.aftersale.AfterSaleService;
+import com.frostloom.market.trade.aftersale.JdbcAfterSaleQueue;
 import com.frostloom.market.trade.aftersale.JdbcAfterSaleStore;
 import com.frostloom.market.trade.aftersale.RefundChannel;
 import com.frostloom.market.trade.fulfillment.BillingControlPlaneConfigured;
@@ -29,6 +30,12 @@ public class AfterSaleConfiguration {
     @Bean
     public JdbcAfterSaleStore afterSaleStore(javax.sql.DataSource dataSource) {
         return new JdbcAfterSaleStore(dataSource);
+    }
+
+    /** The platform's read of the requests that are still work. */
+    @Bean
+    public JdbcAfterSaleQueue afterSaleQueue(javax.sql.DataSource dataSource) {
+        return new JdbcAfterSaleQueue(dataSource);
     }
 
     /**
