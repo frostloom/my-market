@@ -25,8 +25,8 @@ import (
 
 	"github.com/frostloom/my-market/pkg/analytics"
 	"github.com/frostloom/my-market/pkg/kafka"
-	"github.com/prometheus/client_golang/prometheus"
 	behaviorcollector "github.com/frostloom/my-market/services/analytics/behavior-collector"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // recordingPublisher is an in-memory Publisher. It records exactly what would
@@ -647,4 +647,86 @@ func metricValue(t *testing.T, name string) float64 {
 	}
 	t.Fatalf("%s is not registered: the alert that reads it would never fire", name)
 	return 0
+}
+
+// blockingPublisher holds the first write until the test releases it, so a test
+// can observe what a second request does while a broker write is in flight.
+type blockingPublisher struct {
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+
+	mu      sync.Mutex
+	records []kafka.Record
+	err     error
+}
+
+func (p *blockingPublisher) PublishMany(ctx context.Context, records []kafka.Record) error {
+	p.once.Do(func() { close(p.entered) })
+	<-p.release
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.err != nil {
+		return p.err
+	}
+	p.records = append(p.records, records...)
+	return nil
+}
+
+func (p *blockingPublisher) published() []kafka.Record {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]kafka.Record(nil), p.records...)
+}
+
+// Fails if a request waits on another request's broker write.
+//
+// The collector's contract is that a Kafka outage never blocks the browser.
+// kafka-go's writer retries for up to tens of seconds; if the collector holds
+// its lock across that call, every concurrent request queues behind it and
+// each one waits out the HTTP write timeout instead of buffering and returning
+// at once. This test holds one write open and requires the next request to
+// return promptly with its batch buffered.
+func TestCollectorDoesNotMakeOneRequestWaitOnAnothersKafkaWrite(t *testing.T) {
+	publisher := &blockingPublisher{entered: make(chan struct{}), release: make(chan struct{})}
+	collector, err := behaviorcollector.New(behaviorcollector.Config{
+		Publisher: publisher,
+		ActorSalt: []byte("test-salt"),
+		Now:       func() time.Time { return pinnedNow },
+		Buffer:    4,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	first := make(chan error, 1)
+	go func() {
+		_, err := collector.Collect(context.Background(), "subject-1", []analytics.Envelope{pageView("pv-1")})
+		first <- err
+	}()
+	<-publisher.entered
+
+	done := make(chan struct{})
+	var second behaviorcollector.Accepted
+	var secondErr error
+	go func() {
+		second, secondErr = collector.Collect(context.Background(), "subject-1", []analytics.Envelope{pageView("pv-2")})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a second request blocked behind another request's Kafka write")
+	}
+	if secondErr != nil {
+		t.Fatalf("the second request failed: %v", secondErr)
+	}
+	if second.Buffered != 1 {
+		t.Fatalf("second request counts = %+v, want its batch buffered behind the write", second)
+	}
+
+	close(publisher.release)
+	if err := <-first; err != nil {
+		t.Fatalf("the first request failed: %v", err)
+	}
 }

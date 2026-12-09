@@ -104,6 +104,12 @@ type Collector struct {
 
 	mu      sync.Mutex
 	pending []kafka.Record
+	// publishing is true while one broker write is in flight. A second request
+	// must not wait behind it: kafka-go retries for tens of seconds, so waiting
+	// would hold every caller past the HTTP write timeout instead of buffering
+	// and returning at once. Only one write runs at a time, which keeps the
+	// buffer's order.
+	publishing bool
 }
 
 // New builds a collector. It fails closed on a config that cannot be safe.
@@ -207,27 +213,56 @@ func (c *Collector) Collect(ctx context.Context, subjectID string, batch []analy
 // accepted earlier must not appear after one accepted later, or the funnel
 // ordering the analysis relies on is wrong for exactly the window of the outage.
 func (c *Collector) publish(ctx context.Context, records []kafka.Record, out Accepted) (Accepted, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	all := append(c.pending, records...)
-	c.pending = nil
-	if err := c.publisher.PublishMany(ctx, all); err != nil {
-		// Keep as much of the batch as the bound allows, newest last. Overflow
-		// is dropped and counted: the browser is told nothing, and memory stays
-		// bounded through an arbitrarily long outage.
-		keep := all
-		if len(keep) > c.buffer {
-			out.Dropped += len(keep) - c.buffer
-			droppedEvents.Add(float64(len(keep) - c.buffer))
-			keep = keep[len(keep)-c.buffer:]
+	for {
+		c.mu.Lock()
+		if c.publishing {
+			// A write is in flight. Buffer behind it and return: a request must
+			// never wait on another request's broker call. The batch is kept
+			// newest-last and bounded; the in-flight write's caller drains it.
+			c.bufferLocked(append(c.pending, records...), &out)
+			c.mu.Unlock()
+			return out, nil
 		}
-		c.pending = append([]kafka.Record(nil), keep...)
-		out.Buffered = len(keep)
-		return out, nil
+		c.publishing = true
+		all := append(c.pending, records...)
+		c.pending = nil
+		c.mu.Unlock()
+
+		err := c.publisher.PublishMany(ctx, all)
+
+		c.mu.Lock()
+		c.publishing = false
+		if err != nil {
+			c.bufferLocked(all, &out)
+			c.mu.Unlock()
+			return out, nil
+		}
+		out.Accepted += len(records)
+		// Another request may have buffered while this write was in flight.
+		// Flush it now, in order, rather than leaving it for a later call that
+		// may never come.
+		waiting := len(c.pending)
+		c.mu.Unlock()
+		if waiting == 0 {
+			return out, nil
+		}
+		records, out.Buffered = nil, 0
 	}
-	out.Accepted += len(records)
-	return out, nil
+}
+
+// bufferLocked keeps as much of all as the bound allows, newest last, and
+// counts what it drops. Overflow is dropped rather than rejected: the browser
+// is told nothing, and memory stays bounded through an arbitrarily long outage.
+// The caller holds c.mu.
+func (c *Collector) bufferLocked(all []kafka.Record, out *Accepted) {
+	keep := all
+	if len(keep) > c.buffer {
+		out.Dropped += len(keep) - c.buffer
+		droppedEvents.Add(float64(len(keep) - c.buffer))
+		keep = keep[len(keep)-c.buffer:]
+	}
+	c.pending = append([]kafka.Record(nil), keep...)
+	out.Buffered = len(keep)
 }
 
 // stamp returns the wire bytes for one event: verified subject, derived actor
