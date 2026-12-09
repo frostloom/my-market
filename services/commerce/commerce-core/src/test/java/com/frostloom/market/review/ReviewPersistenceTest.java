@@ -79,7 +79,7 @@ class ReviewPersistenceTest {
 
         PurchasedLinePort purchases = (orderId, lineId) ->
                 orderId == ORDER
-                        ? Optional.of(new PurchasedLine(ORDER, lineId, BUYER, SHOP, 1, 0, "FULFILLED"))
+                        ? Optional.of(new PurchasedLine(ORDER, lineId, BUYER, SHOP, 1, 0, true))
                         : Optional.empty();
         ShopMembershipRepository memberships = new ShopMembershipRepository() {
             @Override

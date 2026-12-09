@@ -38,6 +38,15 @@ export interface OrderLine {
   unitPriceCents: number
   /** This line's share of the payable amount, after any discount was spread. */
   allocatedCents: number
+  /**
+   * The line's own fulfilment unit state, or null before one exists.
+   *
+   * <p>Per line, not per order: one order can hold an arrived parcel and a
+   * subscription still being activated. The page draws "confirm receipt" from
+   * `SHIPPED` and "write a review" from `DELIVERED`; both are refused by the
+   * server in any other state, so the page does not guess.
+   */
+  fulfilmentState?: string | null
 }
 
 export interface Order {
@@ -145,6 +154,21 @@ export class ApiClient {
     return request<T>(this.baseUrl, path, init)
   }
 
+  /**
+   * A typed DELETE for a domain module.
+   *
+   * <p>The body carries the version the caller read, so a withdrawal cannot
+   * overwrite a decision made since. A 204 answers `undefined`, which the
+   * shared transport already handles — the caller does not parse an empty body.
+   */
+  async del<T = void>(path: string, body?: unknown): Promise<T> {
+    const init: RequestInit = { method: 'DELETE' }
+    if (body !== undefined) {
+      init.body = JSON.stringify(body)
+    }
+    return request<T>(this.baseUrl, path, init)
+  }
+
   async getCart(): Promise<Cart> {
     return request<Cart>(this.baseUrl, '/api/cart')
   }
@@ -245,6 +269,25 @@ export class ApiClient {
       this.baseUrl,
       `/api/orders/lines/${encodeURIComponent(lineId)}/after-sales`,
       { method: 'POST', body: JSON.stringify({ quantity, reason, operationId }) },
+    )
+  }
+
+  /**
+   * Confirms the buyer received one line's parcel.
+   *
+   * <p>Trade's delivery confirm, which is what makes the line reviewable. The
+   * operation id is the command key: a retried confirmation returns the
+   * delivery it already recorded rather than recording a second.
+   */
+  async confirmDelivery(
+    orderId: string,
+    lineId: string,
+    operationId: string,
+  ): Promise<{ deliveryId: number; orderId: number; lineId: number; status: string }> {
+    return request(
+      this.baseUrl,
+      `/api/orders/${encodeURIComponent(orderId)}/lines/${encodeURIComponent(lineId)}/delivery`,
+      { method: 'POST', body: JSON.stringify({ operationId }) },
     )
   }
 }

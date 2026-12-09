@@ -57,6 +57,33 @@ public class TradeExceptionHandler {
         return error(HttpStatus.FORBIDDEN, "FORBIDDEN", refusal.getMessage());
     }
 
+    /**
+     * A core-domain refusal, raised by the review and merchant services.
+     *
+     * <p>The same status as the trade-local one and the same body: the two
+     * types exist because the domains live in different modules, not because
+     * the wire should tell them apart. Without this handler a merchant who is
+     * not a member of the review's shop would get a 500 — the page would show
+     * "something went wrong" for a decision the server made deliberately.
+     */
+    @ExceptionHandler(com.frostloom.market.merchant.ForbiddenException.class)
+    public ResponseEntity<ErrorBody> coreForbidden(
+            com.frostloom.market.merchant.ForbiddenException refusal) {
+        return error(HttpStatus.FORBIDDEN, "FORBIDDEN", refusal.getMessage());
+    }
+
+    /**
+     * A core-domain stale write: the review moved since the caller read it.
+     *
+     * <p>409, like the trade-local {@code OptimisticLockException}: the caller's
+     * view is out of date and the recovery is to re-read, not to retry blindly.
+     */
+    @ExceptionHandler(com.frostloom.market.merchant.OptimisticLockException.class)
+    public ResponseEntity<ErrorBody> coreStale(
+            com.frostloom.market.merchant.OptimisticLockException refusal) {
+        return error(HttpStatus.CONFLICT, "CONFLICT", refusal.getMessage());
+    }
+
     /** A payment opened for a checkout the caller does not own. */
     @ExceptionHandler(ForbiddenCheckoutException.class)
     public ResponseEntity<ErrorBody> forbiddenCheckout(ForbiddenCheckoutException refusal) {

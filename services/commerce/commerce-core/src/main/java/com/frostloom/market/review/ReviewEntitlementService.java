@@ -81,6 +81,58 @@ public final class ReviewEntitlementService {
         return reviews.insert(review);
     }
 
+    /** One review, as its author or a platform operator may read it. */
+    public Optional<Review> find(long reviewId) {
+        return reviews.find(reviewId);
+    }
+
+    /** The buyer's own reviews, newest first. */
+    public java.util.List<Review> byAuthor(String subjectId) {
+        requireSubject(subjectId);
+        return reviews.findBySubject(subjectId);
+    }
+
+    /**
+     * A shop's reviews as a buyer reads them: published only.
+     *
+     * <p>Pending, hidden and rejected rows are not shown. A hidden review is
+     * hidden from the public listing, not deleted — the author and the platform
+     * can still read it, which is why this filter lives here and not in the
+     * store's query.
+     */
+    public java.util.List<Review> publishedForShop(long shopId) {
+        return reviews.findPublishedForShop(shopId);
+    }
+
+    /**
+     * A shop's reviews as its merchant reads them: every status.
+     *
+     * <p>Gated on membership of that shop, read per request. A merchant sees
+     * pending and hidden rows because the queue is what they moderate against;
+     * they still cannot hide, reject or remove any of them.
+     */
+    public java.util.List<Review> forShopMerchant(String subjectId, long shopId) {
+        if (!memberships.authorize(subjectId, shopId,
+                com.frostloom.market.merchant.ShopPermission.VIEW_ORDERS).allowed()) {
+            throw new ForbiddenException(subjectId + " is not a member of shop " + shopId);
+        }
+        return reviews.findAllForShop(shopId);
+    }
+
+    /**
+     * The platform's moderation queue: every shop's pending reviews.
+     *
+     * <p>Operators only. A merchant's queue is per shop and needs membership;
+     * this is the read that lets the platform find work without being handed an
+     * id. It returns pending rows only — a published review is not awaiting a
+     * decision, and listing it here would let an operator re-publish a hidden
+     * one by accident.
+     */
+    public java.util.List<Review> pendingModeration(Actor actor) {
+        requirePlatformOperator(actor);
+        return reviews.findPendingModeration();
+    }
+
     /** Publishes a pending review. Platform moderation only. */
     public void publish(long reviewId, Actor actor, long expectedVersion) {
         requirePlatformOperator(actor);

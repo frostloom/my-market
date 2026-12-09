@@ -75,6 +75,22 @@ export class OperationsApi {
     return request<T>(this.baseUrl, path)
   }
 
+  /**
+   * A typed write for a domain module.
+   *
+   * <p>Review moderation reuses this rather than growing its own transport:
+   * one place resolves the base URL, attaches credentials and turns a non-2xx
+   * into an ApiError. The version in each body is the caller's, not the
+   * client's — the client never invents one.
+   */
+  async post<T>(path: string, body?: unknown): Promise<T> {
+    const init: RequestInit = { method: 'POST' }
+    if (body !== undefined) {
+      init.body = JSON.stringify(body)
+    }
+    return request<T>(this.baseUrl, path, init)
+  }
+
   async applyAsMerchant(shopName: string, contactPhone: string): Promise<number> {
     return request<number>(this.baseUrl, '/api/merchants/applications', {
       method: 'POST',

@@ -79,7 +79,7 @@ class ReviewEntitlementTest {
 
     /** A delivered line bought by {@link #BUYER} with {@code quantity} units. */
     private static PurchasedLine delivered(int quantity) {
-        return new PurchasedLine(ORDER, LINE, BUYER, SHOP, quantity, 0, "FULFILLED");
+        return new PurchasedLine(ORDER, LINE, BUYER, SHOP, quantity, 0, true);
     }
     private final ReviewEntitlementService service = new ReviewEntitlementService(
             reviews, purchases, new ShopMembershipService(memberships), audit);
@@ -129,7 +129,7 @@ class ReviewEntitlementTest {
      */
     @Test
     void anUndeliveredLineCannotBeReviewed() {
-        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 0, "PAID"));
+        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 0, false));
 
         assertThrows(IllegalStateException.class,
                 () -> service.submit(BUYER, ORDER, LINE, "cmd-1", new ReviewContent(5, "很好")));
@@ -141,7 +141,7 @@ class ReviewEntitlementTest {
      */
     @Test
     void aReviewerCannotReviewAnotherBuyersLine() {
-        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 0, "FULFILLED"));
+        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 0, true));
 
         assertThrows(ForbiddenException.class,
                 () -> service.submit(STRANGER, ORDER, LINE, "cmd-1", new ReviewContent(5, "很好")));
@@ -154,7 +154,7 @@ class ReviewEntitlementTest {
      */
     @Test
     void aDeliveredLineGetsTheVerifiedBadgeFromTheFact() {
-        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 0, "FULFILLED"));
+        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 0, true));
 
         long reviewId = service.submit(BUYER, ORDER, LINE, "cmd-1", new ReviewContent(5, "很好"));
 
@@ -170,7 +170,7 @@ class ReviewEntitlementTest {
      */
     @Test
     void aDuplicateReviewIsRefused() {
-        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 0, "FULFILLED"));
+        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 0, true));
 
         long first = service.submit(BUYER, ORDER, LINE, "cmd-1", new ReviewContent(5, "很好"));
         long replay = service.submit(BUYER, ORDER, LINE, "cmd-1", new ReviewContent(5, "很好"));
@@ -187,7 +187,7 @@ class ReviewEntitlementTest {
      */
     @Test
     void aLineFullyRefundedBeforeSubmissionGetsNoBadge() {
-        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 1, "FULFILLED"));
+        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 1, 1, true));
 
         long reviewId = service.submit(BUYER, ORDER, LINE, "cmd-1", new ReviewContent(2, "一般"));
 
@@ -202,7 +202,7 @@ class ReviewEntitlementTest {
      */
     @Test
     void aFullyRefundedLineLosesTheVerifiedBadge() {
-        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 2, 0, "FULFILLED"));
+        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 2, 0, true));
         long reviewId = service.submit(BUYER, ORDER, LINE, "cmd-1", new ReviewContent(2, "一般"));
 
         service.applyRefundFact(ORDER, LINE, 2);
@@ -218,7 +218,7 @@ class ReviewEntitlementTest {
      */
     @Test
     void aPartialRefundKeepsTheVerifiedBadge() {
-        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 2, 0, "FULFILLED"));
+        purchases.put(new PurchasedLine(ORDER, LINE, BUYER, SHOP, 2, 0, true));
         long reviewId = service.submit(BUYER, ORDER, LINE, "cmd-1", new ReviewContent(2, "一般"));
 
         service.applyRefundFact(ORDER, LINE, 1);
@@ -844,6 +844,38 @@ class ReviewEntitlementTest {
             }
             rows.put(reviewId, current.withReply(reply, expectedVersion + 1));
             return true;
+        }
+
+        @Override
+        public List<Review> findBySubject(String subjectId) {
+            return rows.values().stream()
+                    .filter(r -> r.subjectId().equals(subjectId))
+                    .sorted(Comparator.comparingLong(Review::id).reversed())
+                    .toList();
+        }
+
+        @Override
+        public List<Review> findPublishedForShop(long shopId) {
+            return rows.values().stream()
+                    .filter(r -> r.shopId() == shopId && "PUBLISHED".equals(r.status()))
+                    .sorted(Comparator.comparingLong(Review::id).reversed())
+                    .toList();
+        }
+
+        @Override
+        public List<Review> findAllForShop(long shopId) {
+            return rows.values().stream()
+                    .filter(r -> r.shopId() == shopId)
+                    .sorted(Comparator.comparingLong(Review::id).reversed())
+                    .toList();
+        }
+
+        @Override
+        public List<Review> findPendingModeration() {
+            return rows.values().stream()
+                    .filter(r -> Review.PENDING_MODERATION.equals(r.status()))
+                    .sorted(Comparator.comparingLong(Review::id).reversed())
+                    .toList();
         }
 
         int count() {

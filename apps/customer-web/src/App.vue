@@ -5,6 +5,7 @@ import CatalogPage from './catalog/CatalogPage.vue'
 import CheckoutFlow from './checkout/CheckoutFlow.vue'
 import OrdersPage from './orders/OrdersPage.vue'
 import WelfarePage from './welfare/WelfarePage.vue'
+import ReviewsPage from './reviews/ReviewsPage.vue'
 
 /**
  * The customer app's routes.
@@ -24,13 +25,14 @@ const props = defineProps<{ api?: ApiClient }>()
 const api = props.api ?? new ApiClient(import.meta.env.VITE_API_BASE_URL ?? '')
 const operationId = crypto.randomUUID()
 
-type Route = 'catalog' | 'checkout' | 'orders' | 'welfare'
+type Route = 'catalog' | 'checkout' | 'orders' | 'welfare' | 'reviews'
 
 const ROUTES: { id: Route; label: string }[] = [
   { id: 'catalog', label: '商品' },
   { id: 'checkout', label: '结算' },
   { id: 'orders', label: '订单' },
   { id: 'welfare', label: '优惠券' },
+  { id: 'reviews', label: '评价' },
 ]
 
 function routeFromHash(): Route {
@@ -69,7 +71,8 @@ const current = computed(() => route.value)
   <CatalogPage v-if="current === 'catalog'" :api="api" />
   <CheckoutFlow v-else-if="current === 'checkout'" :api="api" :operation-id="() => operationId" />
   <OrdersPage v-else-if="current === 'orders'" :api="api" :operation-id="() => operationId" />
-  <WelfarePage v-else :api="api" />
+  <WelfarePage v-else-if="current === 'welfare'" :api="api" />
+  <ReviewsPage v-else :api="api" />
 </template>
 
 <style scoped>

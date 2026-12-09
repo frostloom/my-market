@@ -46,6 +46,7 @@ class TradeMigrationsTest {
         "db/migration/V10__checkout_reservation.sql",
         "db/migration/V11__fulfillment_lease.sql",
         "db/migration/V12__checkout_coupon.sql",
+        "db/migration/V13__delivery.sql",
     };
 
     @BeforeAll
@@ -74,8 +75,22 @@ class TradeMigrationsTest {
                             "after_sale_request", "after_sale_budget", "after_sale_refund",
                             "seckill_reservation", "inventory_movement",
                             "cart", "cart_line", "cart_line_command", "checkout_id_seq",
-                            "checkout_reservation", "checkout_coupon")),
+                            "checkout_reservation", "checkout_coupon", "delivery")),
                     "missing tables: " + tables);
+        }
+    }
+
+    /**
+     * Fails if V13's deduplicating keys are absent. The line key stops a second
+     * delivery for one parcel; the command key makes a redelivered confirm a
+     * replay rather than a second row. Without either, a retried confirmation
+     * either fails on the wrong constraint or writes twice.
+     */
+    @Test
+    void theDeliveryCarriesItsTwoUniqueKeys() throws Exception {
+        try (Connection connection = open(); Statement statement = connection.createStatement()) {
+            assertEquals(1, countIndex(statement, "delivery", "uk_delivery_line"));
+            assertEquals(1, countIndex(statement, "delivery", "uk_delivery_command"));
         }
     }
 
@@ -161,6 +176,16 @@ class TradeMigrationsTest {
                 "SELECT COUNT(*) FROM information_schema.columns"
                         + " WHERE table_schema = DATABASE() AND table_name = '" + table + "'"
                         + " AND column_name = '" + column + "'")) {
+            rows.next();
+            return rows.getInt(1);
+        }
+    }
+
+    private static int countIndex(Statement statement, String table, String index) throws SQLException {
+        try (ResultSet rows = statement.executeQuery(
+                "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics"
+                        + " WHERE table_schema = DATABASE() AND table_name = '" + table + "'"
+                        + " AND index_name = '" + index + "'")) {
             rows.next();
             return rows.getInt(1);
         }

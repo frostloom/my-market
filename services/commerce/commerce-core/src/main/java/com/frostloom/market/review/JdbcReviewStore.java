@@ -113,6 +113,42 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
     }
 
     @Override
+    public List<Review> findBySubject(String subjectId) {
+        return jdbc.query(
+                "SELECT id, subject_id, order_id, line_id, shop_id, rating, text,"
+                        + " verified_purchase, status, merchant_reply, version, command_key"
+                        + " FROM review WHERE subject_id = ? ORDER BY id DESC",
+                (rs, rowNum) -> map(rs), subjectId);
+    }
+
+    @Override
+    public List<Review> findPublishedForShop(long shopId) {
+        return jdbc.query(
+                "SELECT id, subject_id, order_id, line_id, shop_id, rating, text,"
+                        + " verified_purchase, status, merchant_reply, version, command_key"
+                        + " FROM review WHERE shop_id = ? AND status = 'PUBLISHED' ORDER BY id DESC",
+                (rs, rowNum) -> map(rs), shopId);
+    }
+
+    @Override
+    public List<Review> findAllForShop(long shopId) {
+        return jdbc.query(
+                "SELECT id, subject_id, order_id, line_id, shop_id, rating, text,"
+                        + " verified_purchase, status, merchant_reply, version, command_key"
+                        + " FROM review WHERE shop_id = ? ORDER BY id DESC",
+                (rs, rowNum) -> map(rs), shopId);
+    }
+
+    @Override
+    public List<Review> findPendingModeration() {
+        return jdbc.query(
+                "SELECT id, subject_id, order_id, line_id, shop_id, rating, text,"
+                        + " verified_purchase, status, merchant_reply, version, command_key"
+                        + " FROM review WHERE status = 'PENDING_MODERATION' ORDER BY id DESC",
+                (rs, rowNum) -> map(rs));
+    }
+
+    @Override
     public boolean moveStatus(long reviewId, String from, String to, long expectedVersion) {
         return jdbc.update(
                 "UPDATE review SET status = ?, version = version + 1"
