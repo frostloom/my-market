@@ -1,10 +1,18 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { resolve } from 'node:path'
+import { rollupInput } from './build-entries'
 
-// Same shape as customer-web: one config for the build and the tests, so the
-// components under test are the components that ship.
+// The shared HTTP layer is consumed as source: the workspace package ships
+// TypeScript, and Vite compiles it with the app so a change to it is part of
+// the app's build and its tests, not a pre-built artifact.
+const sharedWeb = resolve(__dirname, '../../packages/web/src/index.ts')
+
 export default defineConfig({
   plugins: [vue()],
+  resolve: {
+    alias: { '@my-market/web': sharedWeb },
+  },
   server: {
     // The page and the API are one origin in production. In development they
     // are three processes, so the dev server forwards /api to the Java edge
@@ -44,9 +52,16 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    rollupOptions: {
+      // The production entry, plus the browser-acceptance page only when the
+      // build asks for it (see harnessEnabled).
+      input: rollupInput(__dirname, process.env),
+    },
+  },
   test: {
     environment: 'jsdom',
-    include: ['src/**/*.spec.ts'],
+    include: ['src/**/*.spec.ts', 'test/**/*.spec.ts'],
     // The tests assert on rendered text and request payloads; there is no
     // browser and no real network, so a failure is always a behaviour change.
     restoreMocks: true,

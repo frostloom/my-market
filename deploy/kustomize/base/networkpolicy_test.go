@@ -2,7 +2,8 @@
 //
 // 这些测试读取真实的 Kustomize 清单，断言部署可用的性质，而不是断言 YAML
 // 文本长得像什么：
-//   - 每个服务都有 Service/Deployment/ServiceAccount，且探针与资源声明齐全；
+//   - 每个服务都有 Service/Deployment，探针与资源声明齐全；ServiceAccount 由
+//     deployability_test.go 断言（每个 Java 工作负载一个，且 Deployment 引用它）；
 //   - 默认拒绝入站与出站，再按需要放行；
 //   - Secret 只被引用，不内联；
 //   - 迁移 Job 幂等，且只在兼容阶段自动回退。
@@ -35,6 +36,26 @@ func manifests(t *testing.T, dir string) map[string]string {
 			t.Fatalf("read %s: %v", entry.Name(), err)
 		}
 		out[entry.Name()] = string(raw)
+	}
+	return out
+}
+
+// deploymentDocuments returns the documents whose own kind is Deployment.
+//
+// Not "files that contain the word": an HPA names its target with
+// `kind: Deployment` inside scaleTargetRef, so a substring check would read the
+// autoscaler as a workload and demand a securityContext from it.
+func deploymentDocuments(body string) []string {
+	var out []string
+	for _, document := range strings.Split(body, "\n---\n") {
+		// Top-level only: `kind: Deployment` inside scaleTargetRef is indented
+		// and describes the autoscaler's target, not a workload document.
+		for _, line := range strings.Split(document, "\n") {
+			if line == "kind: Deployment" {
+				out = append(out, document)
+				break
+			}
+		}
 	}
 	return out
 }
@@ -142,12 +163,11 @@ func TestMigrationJobDoesNotRetryForever(t *testing.T) {
 // requests is evicted first under pressure.
 func TestEveryDeploymentHasProbesAndRequests(t *testing.T) {
 	for name, body := range manifests(t, ".") {
-		if !strings.Contains(body, "kind: Deployment") {
-			continue
-		}
-		for _, required := range []string{"readinessProbe:", "livenessProbe:", "resources:", "requests:"} {
-			if !strings.Contains(body, required) {
-				t.Errorf("%s is missing %s", name, required)
+		for _, document := range deploymentDocuments(body) {
+			for _, required := range []string{"readinessProbe:", "livenessProbe:", "resources:", "requests:"} {
+				if !strings.Contains(document, required) {
+					t.Errorf("%s: a Deployment is missing %s", name, required)
+				}
 			}
 		}
 	}
@@ -158,14 +178,13 @@ func TestEveryDeploymentHasProbesAndRequests(t *testing.T) {
 // process and a compromised node.
 func TestEveryDeploymentRunsUnprivileged(t *testing.T) {
 	for name, body := range manifests(t, ".") {
-		if !strings.Contains(body, "kind: Deployment") {
-			continue
-		}
-		if !strings.Contains(body, "runAsNonRoot: true") {
-			t.Errorf("%s runs as root", name)
-		}
-		if !strings.Contains(body, "allowPrivilegeEscalation: false") {
-			t.Errorf("%s allows privilege escalation", name)
+		for _, document := range deploymentDocuments(body) {
+			if !strings.Contains(document, "runAsNonRoot: true") {
+				t.Errorf("%s: a Deployment runs as root", name)
+			}
+			if !strings.Contains(document, "allowPrivilegeEscalation: false") {
+				t.Errorf("%s: a Deployment allows privilege escalation", name)
+			}
 		}
 	}
 }

@@ -9,7 +9,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 /**
  * Wires the onboarding application services into the Edge context.
@@ -33,14 +32,36 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 @ConditionalOnProperty(prefix = "spring.datasource", name = "url")
 public class MerchantConfiguration {
 
+    /**
+     * A pooled datasource, built lazily.
+     *
+     * <p>It was a {@code DriverManagerDataSource}, which opens a connection per
+     * {@code getConnection()} and closes it again. The edge reads the catalog on
+     * every page and the membership table on every request, so each of those
+     * paid a TCP connect, a handshake and an auth round trip; the trade service
+     * measured five connections for one cart read, and at 200 ms of link latency
+     * that turned a 15 ms read into 6 s.
+     *
+     * <p>Hikari does not dial at construction, which is what keeps the edge
+     * bootable with MySQL down: it reports itself not-ready instead of
+     * crash-looping.
+     */
     @Bean
     public DataSource dataSource(
             @org.springframework.beans.factory.annotation.Value("${spring.datasource.url}") String url,
             @org.springframework.beans.factory.annotation.Value("${spring.datasource.username:}") String username,
             @org.springframework.beans.factory.annotation.Value("${spring.datasource.password:}") String password) {
-        DriverManagerDataSource source = new DriverManagerDataSource(url, username, password);
-        source.setDriverClassName("com.mysql.cj.jdbc.Driver");
-        return source;
+        com.zaxxer.hikari.HikariConfig config = new com.zaxxer.hikari.HikariConfig();
+        config.setJdbcUrl(url);
+        config.setUsername(username);
+        config.setPassword(password);
+        config.setDriverClassName("com.mysql.cj.jdbc.Driver");
+        config.setMaximumPoolSize(10);
+        config.setMinimumIdle(1);
+        config.setConnectionTimeout(2_000);
+        config.setInitializationFailTimeout(-1);
+        config.setPoolName("commerce-edge");
+        return new com.zaxxer.hikari.HikariDataSource(config);
     }
 
     @Bean

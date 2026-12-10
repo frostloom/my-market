@@ -82,6 +82,10 @@ func TestCommerceApi(t *testing.T) {
 	// of two units". Emptying it through the API is also the honest setup: the
 	// test's subject is the buyer's path, and that path includes removing lines.
 	emptyCart(t, client, base, token)
+	// Command keys must differ per run: a fixed one is the buyer's retry key, so
+	// the second run would replay the first run's add and checkout instead of
+	// performing them. That is the idempotency working, not a cart bug.
+	run := strconv.FormatInt(time.Now().UnixNano(), 10)
 
 	sku, shop := seedSellableProduct(t)
 
@@ -97,7 +101,7 @@ func TestCommerceApi(t *testing.T) {
 		} `json:"lines"`
 	}
 	callJSON(t, client, http.MethodPost, base+"/api/cart/lines", token, map[string]any{
-		"skuId": sku, "productId": sku, "shopId": shop, "quantity": 2, "operationId": "e2e-add-1",
+		"skuId": sku, "productId": sku, "shopId": shop, "quantity": 2, "operationId": "e2e-add-" + run,
 	}, &cart)
 	if len(cart.Lines) != 1 || cart.Lines[0].Quantity != 2 {
 		t.Fatalf("cart has %+v, want one line of two units", cart.Lines)
@@ -118,7 +122,7 @@ func TestCommerceApi(t *testing.T) {
 		MerchantOrderIDs []int64 `json:"merchantOrderIds"`
 	}
 	callJSON(t, client, http.MethodPost, base+"/api/checkout", token, map[string]any{
-		"cartId": "cart-1", "operationId": "e2e-confirm-1",
+		"cartId": "cart-1", "operationId": "e2e-confirm-" + run,
 	}, &order)
 	if order.OrderID == 0 || order.Status != "PENDING_PAYMENT" {
 		t.Fatalf("checkout returned %+v, want a pending order", order)
@@ -130,7 +134,7 @@ func TestCommerceApi(t *testing.T) {
 		OrderID int64 `json:"orderId"`
 	}
 	callJSON(t, client, http.MethodPost, base+"/api/checkout", token, map[string]any{
-		"cartId": "cart-1", "operationId": "e2e-confirm-1",
+		"cartId": "cart-1", "operationId": "e2e-confirm-" + run,
 	}, &replay)
 	if replay.OrderID != order.OrderID {
 		t.Fatalf("a retried confirm made order %d, want %d", replay.OrderID, order.OrderID)
@@ -144,7 +148,7 @@ func TestCommerceApi(t *testing.T) {
 	callJSON(t, client, http.MethodPost,
 		fmt.Sprintf("%s/api/payments/checkouts/%d/begin", base, order.OrderID), token,
 		map[string]any{"amountCents": order.PayableCents, "quoteVersion": order.QuoteVersion,
-			"operationId": "e2e-pay-1"},
+			"operationId": "e2e-pay-" + run},
 		&payment)
 	if payment.TradeID == 0 {
 		t.Fatalf("begin payment returned %+v", payment)
@@ -203,7 +207,7 @@ func TestCommerceApi(t *testing.T) {
 	}
 	callJSON(t, client, http.MethodPost,
 		fmt.Sprintf("%s/api/orders/lines/%d/after-sales", base, paid.Lines[0].LineID), token,
-		map[string]any{"quantity": 1, "reason": "e2e", "operationId": "e2e-aftersale-1"},
+		map[string]any{"quantity": 1, "reason": "e2e", "operationId": "e2e-aftersale-" + run},
 		&afterSale)
 	if afterSale.RequestID == 0 || afterSale.Status != "REQUESTED" {
 		t.Fatalf("after-sale returned %+v", afterSale)
@@ -237,6 +241,9 @@ func emptyCart(t *testing.T, client *http.Client, base, token string) int {
 // It returns "" when the grant variables are not set, so the caller skips
 // rather than fails. The token is never logged: a failure names the status
 // and the endpoint, not the response body, because the body is a credential.
+// mintToken is shared by the commerce and agent e2e tests (both build under
+// different tags); it lives here because this is the file the build tag
+// e2e_commerce brings in.
 func mintToken(t *testing.T) string {
 	t.Helper()
 	tokenURL := os.Getenv("MARKET_E2E_TOKEN_URL")

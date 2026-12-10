@@ -24,6 +24,15 @@ var (
 	ErrUnknownMetric    = errors.New("query api: the metric is not in the approved catalogue")
 	ErrUnknownDimension = errors.New("query api: the dimension is not declared for this metric")
 	ErrInvalidRange     = errors.New("query api: the window must be a non-empty range")
+	// ErrDimensionsNotSupported is returned for a dimensioned query this release
+	// cannot group.
+	//
+	// Dimensions are validated against the catalogue, but each metric's SQL
+	// projects its own columns, so grouping needs a per-metric projection that
+	// does not exist yet. Answering with one ungrouped scalar labelled with the
+	// dimension names would be a lie the console renders as a one-bar chart; a
+	// named refusal is the honest answer until grouping is implemented.
+	ErrDimensionsNotSupported = errors.New("query api: dimensioned queries are not implemented in this release")
 )
 
 // Runner executes one SQL statement and returns rows of strings.
@@ -423,9 +432,20 @@ func (a *API) Query(ctx context.Context, request Request) (Result, error) {
 			return Result{}, fmt.Errorf("%w: %q", ErrUnknownDimension, dimension)
 		}
 	}
+	// A declared dimension is not the same as a groupable one: no metric's SQL
+	// projects its dimensions yet, so a dimensioned request would return one
+	// ungrouped scalar wearing the dimension's name. Refuse it by name.
+	if len(request.Dimensions) > 0 {
+		return Result{}, ErrDimensionsNotSupported
+	}
 
+	// occurred_at is the RFC3339Nano text Go marshals time.Time to. Comparing
+	// it as a string only works when both sides carry the same precision: a
+	// boundary formatted with RFC3339 (whole seconds) sorts after "…:00.5Z"
+	// because '.' < 'Z', so events in the boundary's own first second would be
+	// excluded. Formatting with RFC3339Nano keeps the comparison exact.
 	window := fmt.Sprintf("occurred_at >= '%s' AND occurred_at < '%s'",
-		request.From.UTC().Format(time.RFC3339), request.To.UTC().Format(time.RFC3339))
+		request.From.UTC().Format(time.RFC3339Nano), request.To.UTC().Format(time.RFC3339Nano))
 	rows, err := a.runner.Query(ctx, def.Query(window))
 	if err != nil {
 		return Result{}, fmt.Errorf("query api: %w", err)
@@ -436,9 +456,6 @@ func (a *API) Query(ctx context.Context, request Request) (Result, error) {
 		Kind:   def.Kind,
 		From:   request.From.UTC().Format(time.RFC3339),
 		To:     request.To.UTC().Format(time.RFC3339),
-	}
-	if len(request.Dimensions) > 0 {
-		result.Dimensions = append([]string(nil), request.Dimensions...)
 	}
 	if value, ok := firstValue(rows); ok {
 		result.Value = &value

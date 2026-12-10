@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -47,6 +48,13 @@ type CommerceReader interface {
 	Coupons(ctx context.Context, subjectID string) ([]CommerceCoupon, error)
 	AfterSales(ctx context.Context, subjectID, orderID string) (CommerceAfterSale, error)
 	ApplyCartChange(ctx context.Context, subjectID string, cmd CartChangeCommand) (string, error)
+}
+
+// AfterSaleWriter is the one after-sale write the buyer may perform: filing a
+// request against one of their lines. Deciding the request and moving money are
+// other identities' actions and are deliberately not on this interface.
+type AfterSaleWriter interface {
+	RequestAfterSale(ctx context.Context, subjectID string, cmd AfterSaleCommand) (string, error)
 }
 
 // CommerceOrder is the read projection of one order.
@@ -79,6 +87,17 @@ type CartChangeCommand struct {
 	ProductID   int64  `json:"productId"`
 	Quantity    int64  `json:"quantity"`
 	CartVersion int64  `json:"cartVersion"`
+	SubjectID   string `json:"-"`
+}
+
+// AfterSaleCommand is the buyer's request to file an after-sale against one of
+// their paid lines. OperationID is the buyer's command key: trade uses it so a
+// retried request converges instead of filing a second claim.
+type AfterSaleCommand struct {
+	LineID      int64  `json:"lineId"`
+	Quantity    int64  `json:"quantity"`
+	Reason      string `json:"reason"`
+	OperationID string `json:"operationId"`
 	SubjectID   string `json:"-"`
 }
 
@@ -177,7 +196,7 @@ func (t *CommerceTools) PreviewCartChange(ctx context.Context, principal authcon
 	return ConfirmationToken{
 		Token:         token,
 		SubjectID:     principal.SubjectID,
-		Preview:       fmt.Sprintf("将把商品 %d 的数量设为 %d（购物车版本 %d）。", cmd.ProductID, cmd.Quantity, cmd.CartVersion),
+		Preview:       fmt.Sprintf("将把商品 %d 的数量增加 %d（购物车版本 %d）。", cmd.ProductID, cmd.Quantity, cmd.CartVersion),
 		ExpiresAt:     expires,
 		ObjectVersion: fmt.Sprintf("%d", cmd.CartVersion),
 	}, nil
@@ -187,6 +206,11 @@ func (t *CommerceTools) PreviewCartChange(ctx context.Context, principal authcon
 //
 // The natural-language argument is accepted only so the signature shows it is
 // not used: every check below is on the token and the command.
+//
+// The cart version is re-read here, not just at preview: the token binds the
+// command, but the cart is the object the command changes, and another tab may
+// have moved it since the preview. Applying to a cart the user never saw is the
+// silent overwrite the version exists to prevent.
 func (t *CommerceTools) ConfirmCartChange(ctx context.Context, principal authcontext.Principal, token string, cmd CartChangeCommand) (string, error) {
 	if token == "" {
 		return "", ErrConfirmationTokenRequired
@@ -194,19 +218,91 @@ func (t *CommerceTools) ConfirmCartChange(ctx context.Context, principal authcon
 	if err := t.redeem(principal.SubjectID, "cart_change", cmd, token); err != nil {
 		return "", err
 	}
+	current, err := t.reader.CartVersion(ctx, principal.SubjectID)
+	if err != nil {
+		return "", fmt.Errorf("commerce: read cart version: %w", err)
+	}
+	if current != cmd.CartVersion {
+		return "", fmt.Errorf("%w: confirmed=%d current=%d", ErrCartVersionChanged, cmd.CartVersion, current)
+	}
 	return t.reader.ApplyCartChange(ctx, principal.SubjectID, cmd)
+}
+
+// PreviewAfterSaleRequest previews filing an after-sale request.
+//
+// There is no object version to read first: trade's after-sale request is the
+// command key itself, and the service refuses a line that is not the buyer's or
+// is not in a refundable state. The preview therefore binds the exact command
+// (line, quantity, reason, operation id) so a confirm cannot file a different
+// claim than the one the user saw.
+func (t *CommerceTools) PreviewAfterSaleRequest(_ context.Context, principal authcontext.Principal, cmd AfterSaleCommand) (ConfirmationToken, error) {
+	if cmd.LineID <= 0 || cmd.Quantity <= 0 {
+		return ConfirmationToken{}, errors.New("commerce: line and quantity must be positive")
+	}
+	if strings.TrimSpace(cmd.Reason) == "" {
+		return ConfirmationToken{}, errors.New("commerce: an after-sale needs a reason")
+	}
+	if strings.TrimSpace(cmd.OperationID) == "" {
+		return ConfirmationToken{}, errors.New("commerce: an after-sale needs an operation id")
+	}
+	expires := t.now().Add(ConfirmationTTL)
+	token := t.issueAny(principal.SubjectID, "after_sale_request", cmd, 0, expires)
+	return ConfirmationToken{
+		Token:     token,
+		SubjectID: principal.SubjectID,
+		Preview: fmt.Sprintf("将为订单行 %d 的数量 %d 提交售后申请，原因：%s。这只创建申请，不会直接退款。",
+			cmd.LineID, cmd.Quantity, cmd.Reason),
+		ExpiresAt: expires,
+	}, nil
+}
+
+// ConfirmAfterSaleRequest consumes the token and files the request.
+//
+// The writer is optional: a reader that cannot write after-sales (the trade
+// service in an older deployment) fails here rather than silently succeeding.
+func (t *CommerceTools) ConfirmAfterSaleRequest(ctx context.Context, principal authcontext.Principal, token string, cmd AfterSaleCommand) (string, error) {
+	if token == "" {
+		return "", ErrConfirmationTokenRequired
+	}
+	if err := t.redeemAny(principal.SubjectID, "after_sale_request", cmd, token); err != nil {
+		return "", err
+	}
+	writer, ok := t.reader.(AfterSaleWriter)
+	if !ok {
+		return "", errors.New("commerce: this deployment cannot file after-sale requests")
+	}
+	return writer.RequestAfterSale(ctx, principal.SubjectID, cmd)
 }
 
 // issue builds a token: subject + tool + command hash + version + expiry +
 // nonce, signed with the process secret.
 func (t *CommerceTools) issue(subject, tool string, cmd CartChangeCommand, version int64, expires time.Time) string {
-	command := cmd
-	command.SubjectID = "" // never part of the hash: the subject is bound separately
-	raw, _ := json.Marshal(command)
+	return t.issueAny(subject, tool, cmd, version, expires)
+}
+
+// issueAny is issue for any command shape. The command is marshalled with its
+// subject cleared: the subject is bound in the token's first field, not in the
+// command hash, so a model-supplied subject can never widen the binding.
+func (t *CommerceTools) issueAny(subject, tool string, cmd any, version int64, expires time.Time) string {
+	raw, _ := json.Marshal(clearSubject(cmd))
 	body := fmt.Sprintf("%s|%s|%s|%d|%d|%s", subject, tool, hashOf(raw), version, expires.Unix(), t.nonces())
 	mac := hmac.New(sha256.New, t.secret)
 	mac.Write([]byte(body))
 	return body + "|" + hex.EncodeToString(mac.Sum(nil))
+}
+
+// clearSubject returns a copy of a command with its SubjectID field zeroed.
+func clearSubject(cmd any) any {
+	switch typed := cmd.(type) {
+	case CartChangeCommand:
+		typed.SubjectID = ""
+		return typed
+	case AfterSaleCommand:
+		typed.SubjectID = ""
+		return typed
+	default:
+		return cmd
+	}
 }
 
 // redeem verifies every binding, then marks the token used.
@@ -215,6 +311,11 @@ func (t *CommerceTools) issue(subject, tool string, cmd CartChangeCommand, versi
 // from another subject is foreign before it is "used", and a used token is
 // reported as used rather than as a mismatch.
 func (t *CommerceTools) redeem(subject, tool string, cmd CartChangeCommand, token string) error {
+	return t.redeemAny(subject, tool, cmd, token)
+}
+
+// redeemAny is redeem for any command shape.
+func (t *CommerceTools) redeemAny(subject, tool string, cmd any, token string) error {
 	parts := splitToken(token)
 	if parts == nil {
 		return ErrConfirmationTokenMismatch
@@ -225,9 +326,7 @@ func (t *CommerceTools) redeem(subject, tool string, cmd CartChangeCommand, toke
 	if parts.tool != tool {
 		return ErrConfirmationTokenMismatch
 	}
-	command := cmd
-	command.SubjectID = ""
-	raw, _ := json.Marshal(command)
+	raw, _ := json.Marshal(clearSubject(cmd))
 	if parts.commandHash != hashOf(raw) {
 		return ErrConfirmationTokenMismatch
 	}

@@ -10,7 +10,7 @@ metadata:
     app.kubernetes.io/name: commerce-edge
     app.kubernetes.io/component: edge
 spec:
-  replicas: 1
+  replicas: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: commerce-edge
@@ -20,6 +20,7 @@ spec:
         app.kubernetes.io/name: commerce-edge
         app.kubernetes.io/component: edge
     spec:
+      serviceAccountName: commerce-edge
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -37,6 +38,27 @@ spec:
           envFrom:
             - configMapRef:
                 name: commerce-config
+          env:
+            # Edge 的目录与入驻接口都建立在数据库之上，且以
+            # spring.datasource.url 为条件装配——没有这个键，这些接口不是
+            # "报错"，而是根本不存在，readiness 也无从发现数据库已停。
+            # Kind 冒烟里正是这个形状：Pod Ready，商品接口 404，MySQL 停了
+            # readiness 仍然 200。
+            - name: SPRING_DATASOURCE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-db
+                  key: url
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-db
+                  key: username
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-db
+                  key: password
           # startup 允许冷启动：JVM 起来之前 liveness 不应判死。
           startupProbe:
             httpGet:
@@ -56,9 +78,20 @@ spec:
               port: http
             initialDelaySeconds: 10
             periodSeconds: 5
+          # 只读根文件系统下 JVM 仍需要可写的临时目录：Tomcat 启动时会建
+          # tomcat.<port>.<random>，JVM 自己也会写 hsperfdata。没有这个卷时
+          # 容器启动后立刻以 FileSystemException 退出——Kind 冒烟里每个 Pod
+          # 都是这样 CrashLoopBackOff 的。emptyDir 只活到 Pod 结束，不放任何
+          # 持久数据，所以它不削弱只读根文件系统的意义。
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           resources:
             requests:
               cpu: 100m
               memory: 256Mi
             limits:
               memory: 512Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}

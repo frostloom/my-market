@@ -32,8 +32,20 @@ func TestDevOverlayRendersEveryObject(t *testing.T) {
 		}
 	}
 	// Every deployment must resolve its ConfigMap: a ConfigMap name typo
-	// renders fine and fails only at pod start.
-	if strings.Count(rendered, "configMapRef:") != strings.Count(rendered, "kind: Deployment") {
-		t.Errorf("a deployment does not reference the shared ConfigMap")
+	// renders fine and fails only at pod start. Counting `kind: Deployment`
+	// occurrences would also count the autoscalers' scaleTargetRef, so count
+	// the documents whose own kind is Deployment.
+	workloads := 0
+	for _, document := range strings.Split(rendered, "\n---\n") {
+		for _, line := range strings.Split(document, "\n") {
+			if line == "kind: Deployment" {
+				workloads++
+				break
+			}
+		}
+	}
+	if strings.Count(rendered, "configMapRef:") != workloads {
+		t.Errorf("a deployment does not reference the shared ConfigMap (%d workloads, %d references)",
+			workloads, strings.Count(rendered, "configMapRef:"))
 	}
 }

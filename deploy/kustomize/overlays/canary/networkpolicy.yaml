@@ -1,0 +1,63 @@
+# 灰度版本的网络策略。
+#
+# base 的策略按 app.kubernetes.io/name 选择，而灰度 Pod 刻意用不同的 name，
+# 这样主 Service 不会选中它——代价是没有任何 base 策略选中它。没有策略的 Pod
+# 接受集群里任意 Pod 的连接，所以灰度版本必须自带一份同样严格的策略。
+#
+# 规则与 trade-service 相同：入口只接受 edge/BFF 与 ingress controller，
+# 出口只放行 DNS、MySQL、RocketMQ Proxy 与 Billing 控制面。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: trade-service-canary
+  labels:
+    app.kubernetes.io/name: trade-service-canary
+    app.kubernetes.io/track: canary
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: trade-service-canary
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: commerce-edge
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mall-bff
+        # 灰度流量由 ingress controller 按权重分进来，所以它也必须能连。
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - port: 8080
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    # 与 base 同样的理由：依赖在同命名空间，不写死命名空间名。
+    - to:
+        - podSelector: {}
+      ports:
+        - port: 3306
+          protocol: TCP
+        - port: 8081
+          protocol: TCP
+        - port: 9101
+          protocol: TCP
+        # OIDC issuer 的发现端点，与 base 的 trade-service 策略同理。
+        - port: 8080
+          protocol: TCP

@@ -278,3 +278,60 @@ func TestHandlerReportsTheWindow(t *testing.T) {
 func day() time.Time {
 	return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 }
+
+// Fails if a dimensioned query returns one ungrouped scalar tagged with the
+// dimension names.
+//
+// The API validates dimensions against the catalogue, then used to echo them
+// back over a single ungrouped number: a caller asking for a shop_id breakdown
+// got one value labelled "dimensions":["shop_id"], which the console renders as
+// a chart of one bar. Grouping needs a per-metric dimension projection, which
+// this release does not have, so the honest answer is a named refusal — not a
+// number that pretends to be a breakdown.
+func TestADimensionedQueryIsRefusedUntilGroupingExists(t *testing.T) {
+	runner := &recordingRunner{rows: [][]string{{"0.5"}}}
+	api := newAPI(t, runner)
+
+	_, err := api.Query(context.Background(), queryapi.Request{
+		Metric: "product_exposure_click_rate", From: day(), To: day().Add(24 * time.Hour),
+		Dimensions: []string{"shop_id"},
+	})
+	if !errors.Is(err, queryapi.ErrDimensionsNotSupported) {
+		t.Fatalf("a dimensioned query was answered with an ungrouped scalar: %v", err)
+	}
+	if len(runner.statements()) != 0 {
+		t.Fatalf("a refused dimensioned query still reached ClickHouse: %v", runner.statements())
+	}
+}
+
+// Fails if an undeclared dimension is silently accepted. The check exists; this
+// pins that a dimensioned query still runs it before grouping.
+func TestAnUndeclaredDimensionIsRefused(t *testing.T) {
+	api := newAPI(t, &recordingRunner{})
+	if _, err := api.Query(context.Background(), queryapi.Request{
+		Metric: "product_exposure_click_rate", From: day(), To: day().Add(24 * time.Hour),
+		Dimensions: []string{"not_a_dimension"},
+	}); !errors.Is(err, queryapi.ErrUnknownDimension) {
+		t.Fatalf("an undeclared dimension was accepted: %v", err)
+	}
+}
+
+// Fails if the window is built with RFC3339 (whole seconds). occurred_at is
+// stored as the RFC3339Nano text Go marshals time.Time to, where "…:00.5Z"
+// sorts before "…:00Z" because '.' < 'Z'. A boundary built without fractional
+// precision therefore excludes the events in its own first second.
+func TestTheWindowKeepsFractionalPrecision(t *testing.T) {
+	runner := &recordingRunner{rows: [][]string{{"1"}}}
+	api := newAPI(t, runner)
+	from := time.Date(2026, 12, 1, 0, 0, 0, 500_000_000, time.UTC)
+
+	if _, err := api.Query(context.Background(), queryapi.Request{
+		Metric: "ai_tokens", From: from, To: from.Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("Query: %v", err)
+	}
+	sql := runner.statements()[0]
+	if !strings.Contains(sql, "2026-12-01T00:00:00.5Z") {
+		t.Fatalf("the window dropped fractional seconds:\n%s", sql)
+	}
+}

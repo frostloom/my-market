@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>商家运营 — 浏览器验收页</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <!--
+      The browser-acceptance entry point for the operations app. It mounts the
+      app's real MerchantConsole and OperationsApi against the real edge/query
+      APIs. The production index.html assumes a reverse proxy that injects
+      credentials; this page carries the merchant's bearer so a real browser can
+      drive the same code.
+    -->
+    <script type="module" src="/src/browser-harness.ts"></script>
+  </body>
+</html>

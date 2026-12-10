@@ -101,7 +101,7 @@ spec:
     - name: exporters
       rules:
         - alert: LangfuseExporterDropping
-          expr: rate(langfuse_exporter_dropped_spans_total[5m]) > 0
+          expr: rate(agent_langfuse_dropped_total[5m]) > 0
           for: 10m
           labels:
             severity: critical

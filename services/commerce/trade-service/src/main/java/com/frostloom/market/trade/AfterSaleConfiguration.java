@@ -77,6 +77,9 @@ public class AfterSaleConfiguration {
             javax.sql.DataSource dataSource) {
         org.springframework.jdbc.core.JdbcTemplate jdbc =
                 new org.springframework.jdbc.core.JdbcTemplate(dataSource);
+        // Trade reads memberships; it never grants them. The port's default
+        // grant refuses loudly, so a call that should have gone to the edge
+        // fails here instead of appearing to succeed.
         return new com.frostloom.market.merchant.ShopMembershipService((subjectId, shopId) -> jdbc
                 .query("SELECT subject_id, shop_id, role FROM commerce.shop_membership"
                                 + " WHERE subject_id = ? AND shop_id = ?",

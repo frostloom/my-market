@@ -169,6 +169,10 @@ describe('merchant console', () => {
     api.failQueue = new ApiError(403, '只有平台运营可以查看申请')
     const { wrapper } = await mounted(api)
     expect(wrapper.find('[data-test="error"]').text()).toBe('只有平台运营可以查看申请')
+    // A refused read is not "nothing is waiting": the empty state would tell an
+    // operator without the role that the queue is clear. The browser suite
+    // caught this — the 403 and 暂无待审核申请 rendered side by side.
+    expect(wrapper.find('[data-test="no-applications"]').exists()).toBe(false)
   })
 
   it('converts a yuan price to integer fen on the wire', async () => {

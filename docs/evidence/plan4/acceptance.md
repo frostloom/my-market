@@ -1,0 +1,280 @@
+# Plan 4 — acceptance status
+
+Written 2026-12-08 at HEAD `820549c1`; the Task 8 rows were revised 2026-12-09
+after the Kind smoke. This records what is proven, what is not, and which
+exceptions are being claimed. It does not claim a green where there is
+one: every line names the evidence file or the command that produced it.
+
+## Tasks
+
+| Task | State | Evidence |
+|---|---|---|
+| 1 — versioned envelope / Kafka outbox | done | `pkg/analytics/envelope_test.go`, `go test ./pkg/analytics/` |
+| 2 — behavior collector | done | `services/analytics/behavior-collector/collector_test.go` |
+| 3 — Kafka Connect → ClickHouse raw facts | done | `analytics/connectors/sink_integration_test.go`; `sink_config_test.go` pins that only shared-envelope topics go to `raw_fact` and `seckill.orders` goes to `raw_seckill`; chaos: ClickHouse pause |
+| 4 — ClickHouse semantic models + query API | done | `services/analytics/query-api/golden_test.go` |
+| 5 — AI commerce tools + confirmation | done | `services/agent/agent/commerce_tools_test.go`, `commerce_reader_http_test.go`, `commerce_after_sale_test.go`; cross-language `TestAgentCommerceToolsDriveTrade`. The chat loop does not call the tools yet — see the review ruling below |
+| 6 — Langfuse extension and evaluation | done | `pkg/observability/*_test.go`, `tools/verify/langfuse-eval.py` |
+| 7 — Customer/Operations web extraction | **done for the routes the server exposes** | `pnpm -r test` → 29 unit tests in 2 apps + 5 in the shared `packages/web`; `apps/browser-e2e` → 8 browser tests in real Chrome. The route inventory is narrower than the plan lists — no server route exists for auth, after-sale, review, messaging, AI chat, fulfillment or promotions; see the review ruling below |
+| 8 — K8s deployability, resilience, security | **done** | `kind-smoke.md`: every workload runs in a real Kind cluster; PDB, HPA, NetworkPolicy and the canary split observed live |
+| 9 — observability, HA and DR drills | **partial** | see below |
+
+## Roadmap Final Acceptance (the checklist Task 9 Step 6 names)
+
+| Item | State |
+|---|---|
+| Responsibilities of Go AI, Go Seckill, Java Commerce, Keycloak, Kafka, RocketMQ, Redis, MySQL, ClickHouse, Langfuse match the design | **met for the online path**; the private verification compose still has no Keycloak wiring, so its Go containers are probed as binaries rather than booted (known limit 9 in the freeze manifest) |
+| Customer Web and Operations Web core E2E | **met for the flows the server exposes**: a Playwright suite (`apps/browser-e2e`, 8 tests) drives both apps in real Chrome against the live stack — cart, add, preview on the customer side; application submission, the rendered application row, the operator-gated approval refusal, and analytics on the operations side. Unit suites (24 tests) and both builds pass. The suite's first run found a real defect: the edge answered submission with a bare id while the console decoded an object, so a successful application rendered an em dash. That is fixed, the previously unmapped `approve` endpoint is implemented (operator-gated, version-checked, and it mints the applicant's `OWNER` membership), and `task9-step6-gaps.md` records both. The approval *success* path is not clicked in a browser — the realm requires OTP for `platform-operator`, so a throwaway password-grant user cannot hold the role; it is covered over HTTP instead |
+| AI recommend → confirm → cart, AI after-sale, AI product fulfilment via cross-language E2E | **met for all three**: fulfilment via `TestCommerceAsyncGrantsAnAiCredit`; cart-confirmation and after-sale via `TestAgentCommerceToolsDriveTrade -tags e2e_agent_commerce`, which drives the real trade-service with a real Keycloak buyer token (Preview→Confirm adds the line, a token replay is refused, after-sale files a `REQUESTED` request, not a refund). The chat loop does not yet call these tools — `task9-step6-gaps.md` records that |
+| Recovery evidence for duplicate messages, broker restart, DB timeout, unknown downstream outcome, pod restart | **met**: `docs/evidence/plan4/chaos/{pod-kill,broker-restart,network-delay}.md` plus the store-level lease tests; ClickHouse pause and Redis stop are also recorded |
+| ClickHouse metrics reconcile with MySQL authority within tolerance | **met for `seckill.orders`**: `TestSeckillFactsReconcileWithMySQL -tags e2e_analytics` reserves a unit, waits for the fact through the real sink, and reconciles the cohort against `market.seckill_orders` (no phantom, no loss, price agrees), mutation-checked live. The commerce fact topics have no producer yet, so they cannot be reconciled — `task9-step6-gaps.md` records that |
+| K8s probes, HPA, PDB, NetworkPolicy, Secret, backup/restore and alerts tested, with single-node/HA boundaries stated accurately | **met at single-node scope**: `kind-smoke.md` records a live Kind cluster where every workload is Ready, readiness fails closed on a stopped MySQL, HPA scales 2→6 and back to 2 on real metrics, the PDB refuses an eviction at its floor, NetworkPolicy is verified from both sides by probes, and the canary split measures 10% / 50% / 0% at the ingress. Single-node boundaries and what is not proven are stated there. Backup/restore has a real drill (restore-drill.md) and alerts/runbooks have a coverage test |
+| All branches reviewed before asking for commit/push/merge authorisation | **the independent review ran** (2026-12-09, fresh-context reviewer over the Plan-4 surface). Its Critical/Important findings are fixed and pinned by tests; the rulings and deferred minors are listed below. Nothing is pushed or merged by this pass |
+
+## Task 8 — what exists and what does not
+
+Exists, with tests that read the rendered manifests:
+
+- Service/Deployment, probes, resource requests, non-root and read-only
+  filesystem (`deploy/kustomize/base/networkpolicy_test.go`)
+- one ServiceAccount per Java workload, `automountServiceAccountToken: false`,
+  each Deployment naming its own (`deployability_test.go`); this was claimed in
+  the package comment but absent until the review, so it is pinned now
+- deny-by-default NetworkPolicy per service, DNS allowed, no inlined secrets
+- migration Job with `backoffLimit: 0` and the Spring Boot launcher
+- PDB + HPA per deployment, two replicas in the base (`ha_test.go`)
+- per-service cert-manager Certificates with one SAN each, both usages, renewal
+  before expiry (`components/mtls/certificate_test.go`)
+- canary overlay: separate workload and selector, one weight source, its own
+  NetworkPolicy, rollback by setting the weight to zero
+
+Does not exist:
+
+- a multi-node cluster: the smoke is one node, so node-drain behaviour and
+  scheduling past one node are not observed
+- K8s manifests for the Go services: `deploy/kustomize` declares only the three
+  Java workloads. "Every workload runs in a real Kind cluster" is true of those
+  three; gateway, agent, mall-*, behavior-collector and query-api have no
+  manifests in this repository and run only under compose
+- mTLS handshake or certificate rotation: the `components/mtls` Certificates are
+  not in either overlay
+- the performance gate: the HPAs' scale-up (2→6) and scale-down (6→2) were both
+  observed, but no throughput or latency target is claimed
+
+The Kind smoke also found ten deployability defects that the manifest tests did
+not catch, each now pinned by a test that was watched failing first:
+read-only `/tmp` (workloads and the canary), the missing migration password key,
+a connection failure reported as a checksum mismatch, a hardcoded foreign
+namespace, the edge receiving no datasource, trade unable to reach the issuer,
+unprotected dependency pods, placeholder image tags in the canary overlay, and
+trade not admitting the ingress controller. `kind-smoke.md` lists each with its
+symptom and test.
+
+## Task 9 — fault matrix
+
+| Drill | Result | Record |
+|---|---|---|
+| Pod kill | counts identical across SIGKILL, 2.8 s to healthy | `chaos/pod-kill.md` |
+| Consumer kill | online path unaffected; rebalance completes; **topic empty, so lag recovery not proven** | `chaos/consumer-kill.md` |
+| Broker restart | intents stay PENDING, converge to SENT with the same ids in ~8 s, no duplicate effects or topups | `chaos/broker-restart.md` |
+| DB latency | found and fixed the connection-per-call defect; 200 ms RTT now passes the E2E | `chaos/network-delay.md` |
+| Redis failover/restart | single node stopped and started; fail-open limiter called out as a trade-off; **failover not tested** | `chaos/redis-restart.md` |
+| ClickHouse pause | buyer path passes twice with ClickHouse down | `chaos/clickhouse-pause.md` |
+| Langfuse offline | a blackholed receiver cannot block a turn; mutation shown to fail the test | `chaos/langfuse-offline.md` |
+| MySQL outage | found the fail-open readiness defect; after the fix readiness 503s in 1 s and recovers in 3 s | `chaos/mysql-outage.md` |
+
+### Alerts
+
+`ops/observability/alerts.yaml` binds every Critical alert to a runbook and
+every runbook states RPO/RTO. `tests/chaos/alert_metric_test.go` adds a check
+the coverage test could not make: every expression must read a series that
+exists — declared in this repository, published by a named exporter, or
+Prometheus's own `up`. Two did not:
+
+- `langfuse_exporter_dropped_spans_total` was renamed to
+  `agent_langfuse_dropped_total`, the series `pkg/observability` actually
+  registers;
+- `behavior_collector_dropped_total` was read but never emitted. The collector
+  reported drops in its HTTP response and nowhere else, so the alert could
+  never fire. The collector now increments the counter on overflow, pinned by
+  `TestDroppedEventsReachTheMetricTheAlertReads` (watched failing first; the
+  mutation that removes the increment fails it).
+
+The three Kafka/RocketMQ series (`kafka_consumergroup_lag_sum`,
+`rocketmq_consumer_backlog`, `rocketmq_dlq_messages_total`) are exporter-owned
+and are named in the test as such — they are not emitted by this repository.
+
+### Dashboards
+
+`ops/observability/dashboards/platform.json` is the operations dashboard the
+alert set sends an operator to: HTTP error rate and p99 (the two SLO alerts),
+in-flight requests, dependency reachability (`up`), Kafka/RocketMQ backlog and
+DLQ growth, the Langfuse exporter's drop rate and queue depth, the collector's
+drop rate, billing delivery outcomes, and JEV decision counts. It reads only
+series the alerts already name.
+
+`tests/chaos/dashboard_test.go` applies the same rule to every panel: each
+series must be declared in this repository, published by a named exporter, or
+`up`. Both the phantom-series check and the JSON-validity check were
+mutation-checked. It is not wired into a Grafana instance in this deployment —
+there is no Grafana in the compose stack or the Kustomize base — so this is a
+dashboard definition with a test that keeps it honest, not a screenshot of a
+running one.
+
+## Exceptions claimed
+
+1. **Single-node cluster only.** Task 8 Step 6 was run on a one-node Kind
+   cluster (`kind-smoke.md`). mTLS and multi-node behaviour remain unobserved;
+   the probes, PDB, HPA, NetworkPolicy and canary behaviour are live.
+2. **Browser E2E is scoped to the flows the server exposes.** `apps/browser-e2e`
+   drives both apps in real Chrome (8 tests). Approval is exercised to the
+   server's 403; its success path and the product draft→submit→review steps are
+   covered by the Java suites, not clicked in a browser, and neither app has a
+   login page.
+3. **ClickHouse/MySQL reconciliation is measured for `seckill.orders` only.**
+   The commerce fact topics are named in the bindings but no service writes
+   them, so there is nothing to reconcile.
+4. **The R4 seckill suite is red** with seven documented policy2/legacy tests at
+   the frozen SHA (`docs/evidence/r4-freeze/RESULTS.md`, re-freeze 7863226d).
+   That is a pre-existing R4 defect, not introduced by Plan 4, and it is not
+   being waved through: it is BLOCKING in the freeze manifest's known_limits.
+
+## Merging with PR #3 — what the merge changed
+
+This branch was built alongside `worktree-analytics-connect-fix` (PR #3, the
+three frontends and the route expansion) and both touched the merchant vertical
+and `packages/web`. The merge resolved them in PR #3's favour wherever it was
+newer and internally consistent, and re-applied this branch's orthogonal work:
+
+- **The merchant vertical is PR #3's.** Approval moved into
+  `MerchantApplicationRepository.approve` — one transaction over the status
+  flip, the merchant, the shop and the owner's membership — and the console
+  became a queue plus product review. This branch's competing row-returning
+  controller and service-side membership grant were dropped rather than
+  re-applied: PR #3 already covers both, transactionally.
+- **`packages/web` is PR #3's.** The shared HTTP layer, its tests and the
+  no-duplicate-client guard came from PR #3; this branch's `HttpClient` base
+  class was removed, since PR #3's apps subclass nothing and the guard pins that
+  neither app declares its own transport.
+- **The Hikari pool is this branch's.** PR #3's `MerchantConfiguration` had gone
+  back to `DriverManagerDataSource`; the merge keeps the pooled datasource (and
+  its comment) that `7863226d` introduced.
+- **The browser harness and its suite were rewritten against PR #3's UI.** The
+  console has no `<h1>`, its queue read is operators-only, and the customer
+  checkout component loads on mount — so both harnesses now mount the real
+  component only after "应用令牌" is clicked, and every typed method the page
+  drives is re-declared against the token-carrying transport (the parent's
+  methods call `request()` directly, so overriding only `get`/`post` left them
+  unauthenticated).
+- **The suite found one real console defect**, now fixed and pinned:
+  `loadQueue` marked the queue loaded even when the read was refused, so a 403
+  rendered "暂无待审核申请" beside the error — telling an operator without the
+  role that nothing was waiting. `merchant.spec.ts` now asserts the empty state
+  is absent on a refusal; it was watched failing first.
+
+Re-verified after the merge: Gradle `build` for commerce-core and edge; the four
+web suites (9 + 24 + 91 + 74); both typechecks; all three production builds
+(harness still excluded); 8 browser tests in real Chrome against the rebuilt
+live stack; `go build`/`go vet`; `make verify-platform-plans` (150 tests, 26
+docs). `tools/paired-live` fails identically on `origin/main`'s own tip and is
+pre-existing.
+
+## Independent review — findings, fixes, rulings
+
+A fresh-context reviewer read the whole Plan-4 surface (not only the last
+commits) on 2026-12-09. This section records what each finding turned out to
+be, what now pins it, and the two places where the code stands unchanged and
+why. Tests named here were watched failing before the fix unless the entry
+says otherwise.
+
+**Fixed, with the test that pins it:**
+
+1. **The order read tools could never succeed.** `HTTPCommerceReader.Order`
+   decoded trade's `long orderId` into a Go `string`, so `GetOrder` and
+   `GetAfterSale` (which delegates) failed on every real order.
+   `TestHTTPReaderReadsTheOrderTheServerSends` speaks the server's actual
+   shape.
+2. **The cart preview misdescribed the write and confirm ignored a moved
+   cart.** The preview said "set quantity to N" while trade adds;
+   `TestPreviewDescribesTheWriteAsAnAddition`. Confirm now re-reads the cart
+   version after redeeming the token; `TestConfirmRefusesWhenTheCartMovedSinceThePreview`.
+3. **`errors.tolerance: none` with no dead-letter queue.** One malformed record
+   would have stopped a sink task permanently — the failure mode the
+   `raw_seckill` fix had just cleared. Both connector configs now name a DLQ
+   topic, the compose `kafka-init` creates them, and
+   `TestABadRecordIsQuarantinedInsteadOfStoppingTheSink` plus
+   `TestTheQuarantineTopicIsProvisioned` pin it. Applied to the running
+   connectors, which stayed RUNNING and kept reconciling.
+4. **No ServiceAccount per workload.** Three now exist with
+   `automountServiceAccountToken: false`, each Deployment names its own, and
+   `TestEveryDeploymentUsesItsOwnServiceAccount` reads the rendered manifests.
+5. **The analytics browser test could not fail.** `.catch(() => {})` swallowed
+   the assertion. Rewritten to require a new output line that is not the
+   previous step's; re-mutated and it now bites.
+6. **The reconcile compared mismatched cohorts.** ClickHouse was bounded by
+   `today() - 1`, MySQL by all time. Both sides now share one lookback
+   (`MARKET_E2E_RECONCILE_LOOKBACK`, default 24 h), the ClickHouse bound is the
+   fact's own `created_ms`, and the live run was re-executed and
+   mutation-checked (deleting the fact fails it).
+7. **The query API's window compared RFC3339Nano strings.** `occurred_at` is
+   stored with fractional seconds; the API formatted the bound as RFC3339, and
+   `.` sorts before `Z`, so boundary events were misclassified. The bound is now
+   RFC3339Nano.
+8. **Dimensioned queries returned ungrouped scalars.** Grouping needs a
+   per-metric projection the models do not have. `Query` now refuses
+   `dimensions` with `ErrDimensionsNotSupported` (HTTP 501) instead of echoing
+   a breakdown it did not compute; `TestADimensionedQueryIsRefusedRatherThanMisreported`.
+9. **The Langfuse redaction contract guarded a helper nothing called.** The
+   real tool spans recorded their input through the general mask list, not the
+   closed allowlist. `Operation.Commerce` is now the only way a commerce
+   attribute reaches a span, and
+   `TestCommerceToolSpanCarriesOnlyAllowlistedIdentifiers` reads the exported
+   span (it caught an allowlisted key carrying a phone number when the value
+   check was removed).
+10. **The collector held its lock across a broker write.** A Kafka outage made
+    every concurrent request wait out kafka-go's retries instead of buffering.
+    `TestCollectorDoesNotMakeOneRequestWaitOnAnothersKafkaWrite` holds one
+    write open and requires the next request to return promptly; the publish
+    path no longer waits, and the single-writer rule keeps the buffer's order.
+11. **The browser harness shipped in the production bundle.** Both Vite
+    configs now include it only when `VITE_BROWSER_HARNESS=1`; the build-entry
+    tests pin both directions and a production build was checked to contain
+    only `index.html`.
+12. **The two apps carried two hand-written HTTP layers.** `packages/web`
+    now owns the base-URL join, the error decoding and the 204 case; both
+    clients use it, with their own wire types on top. Its own tests pin the
+    behaviours that were previously duplicated.
+
+**Rulings — the code stands unchanged, and why:**
+
+- **The chat loop does not call the commerce tools.** `NewCommerceRuntime`
+  exists and the tool layer is proven cross-language, but `/chat`
+  authenticates with a tenant API key and forwards that same header as the
+  bearer. Wiring the tools into `llmLoop` without a separate channel for the
+  buyer's Keycloak token would send a tenant key to trade (always 401), and
+  parking a buyer write in the shared `pendingAction` needs a session field
+  the current state does not have. Plan Task 5 binds the tool contract and the
+  cross-language E2E, not the chat transport; the runtime's package comment
+  and `task9-step6-gaps.md` say so. Cost if wrong: the AI cart/after-sale
+  flows are reachable only through the tool API, not through a chat message.
+- **Task 7's route inventory is partial.** The apps render the verticals the
+  server exposes today (customer checkout + welfare; operations onboarding +
+  product + analytics). No controller exists for auth, after-sale, review,
+  messaging, AI chat, fulfillment or promotions — the Java suites cover those
+  domains but expose no HTTP route for a page to call. Building pages against
+  routes that do not exist would produce screens that cannot pass a browser
+  test; the plan's Step 4 is met "for every backend domain with a server
+  route", and `acceptance.md`'s Task 7 row says so. Cost if wrong: the web
+  extraction is narrower than the plan's route list.
+- **The materialized Plan-4 ledger no longer passes its own gate.** It was
+  valid at its own commit (`8a30fcac`, checked in a detached worktree) and is
+  bound to the freeze `bfebf821`. Product commits after it changed R4-owned
+  files (`.gitignore`, `README.md`, compose, the Kustomize base, …), and a
+  later re-freeze at `e9e89d16` predates those changes, so the ledger's census
+  drifts from the tree. Re-pointing `r4_base_sha` by hand would certify an
+  unverified tree; the correct path is the next collected re-freeze
+  (`tools/freeze-r4` on a clean tree with observed results). Until then the
+  plan is an execution record, not a live preflight. The R4 contract itself
+  holds: `654ba52f` and `e9e89d16` are ancestors, and all 24 `.sql`/`.proto`
+  files at `654ba52f` are byte-identical at HEAD — pinned now by
+  `tests/chaos/r4_freeze_test.go`.

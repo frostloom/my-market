@@ -26,6 +26,7 @@ import (
 	"github.com/frostloom/my-market/pkg/analytics"
 	"github.com/frostloom/my-market/pkg/kafka"
 	behaviorcollector "github.com/frostloom/my-market/services/analytics/behavior-collector"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // recordingPublisher is an in-memory Publisher. It records exactly what would
@@ -58,6 +59,15 @@ func (p *recordingPublisher) fail(err error) {
 	p.err = err
 }
 
+// pinnedNow is the collector's clock in these tests.
+//
+// The helper below stamps events relative to it rather than to time.Now(): a
+// suite that mixed the two passed only while the wall clock happened to be
+// within the 24-hour skew window of the pinned instant, and then failed on a
+// date with no code change at all. That is how it failed the first time it ran
+// after 2026-12-08.
+var pinnedNow = time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+
 func (p *recordingPublisher) recover() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -82,7 +92,7 @@ func pageView(id string) analytics.Envelope {
 		Kind:             analytics.KindBehavior,
 		Type:             "PageViewed",
 		Version:          "v1",
-		OccurredAt:       time.Now().UTC().Add(-time.Minute),
+		OccurredAt:       pinnedNow.Add(-time.Minute),
 		Producer:         "behavior-collector",
 		AggregateID:      id,
 		AggregateVersion: "1",
@@ -95,7 +105,7 @@ func newCollector(t *testing.T, publisher *recordingPublisher) *behaviorcollecto
 	c, err := behaviorcollector.New(behaviorcollector.Config{
 		Publisher: publisher,
 		ActorSalt: []byte("test-salt"),
-		Now:       func() time.Time { return time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC) },
+		Now:       func() time.Time { return pinnedNow },
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -359,7 +369,7 @@ func TestCollectorBuffersWhileKafkaIsDownAndDropsBeyondTheBound(t *testing.T) {
 	collector, err := behaviorcollector.New(behaviorcollector.Config{
 		Publisher: publisher,
 		ActorSalt: []byte("test-salt"),
-		Now:       func() time.Time { return time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC) },
+		Now:       func() time.Time { return pinnedNow },
 		Buffer:    2,
 	})
 	if err != nil {
@@ -499,7 +509,7 @@ func TestHandlerStampsTheServerReceivedTime(t *testing.T) {
 	collector := newCollector(t, publisher)
 	handler := behaviorcollector.HTTPHandler(collector, behaviorcollector.HTTPConfig{
 		Verifier: fixedVerifier{subject: "subject-1"},
-		Now:      func() time.Time { return time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC) },
+		Now:      func() time.Time { return pinnedNow },
 	})
 
 	body, _ := json.Marshal(map[string]any{
@@ -591,4 +601,132 @@ func (v fixedVerifier) Verify(_ context.Context, token string) (behaviorcollecto
 		return behaviorcollector.Principal{}, errors.New("bad token")
 	}
 	return behaviorcollector.Principal{SubjectID: v.subject}, nil
+}
+
+// Fails if a dropped event is counted in the response but not on the series the
+// alert reads. The alert is "behavior collector is dropping events"; without
+// this counter it would read a metric that does not exist and never fire, and a
+// silent overflow would look like a healthy service.
+func TestDroppedEventsReachTheMetricTheAlertReads(t *testing.T) {
+	publisher := &recordingPublisher{}
+	publisher.fail(errors.New("broker unavailable"))
+	collector, err := behaviorcollector.New(behaviorcollector.Config{
+		Publisher: publisher,
+		ActorSalt: []byte("test-salt"),
+		Now:       func() time.Time { return pinnedNow },
+		Buffer:    1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	before := metricValue(t, "behavior_collector_dropped_total")
+
+	// Three events into a buffer of one: two overflow and are dropped.
+	for _, id := range []string{"pv-1", "pv-2", "pv-3"} {
+		if _, err := collector.Collect(context.Background(), "subject-1", []analytics.Envelope{pageView(id)}); err != nil {
+			t.Fatalf("overflow failed the caller: %v", err)
+		}
+	}
+
+	if got := metricValue(t, "behavior_collector_dropped_total") - before; got != 2 {
+		t.Fatalf("behavior_collector_dropped_total grew by %v, want 2", got)
+	}
+}
+
+// metricValue reads a counter off the default registry.
+func metricValue(t *testing.T, name string) float64 {
+	t.Helper()
+	families, err := prometheus.DefaultGatherer.Gather()
+	if err != nil {
+		t.Fatalf("gather: %v", err)
+	}
+	for _, family := range families {
+		if family.GetName() == name && len(family.GetMetric()) > 0 {
+			return family.GetMetric()[0].GetCounter().GetValue()
+		}
+	}
+	t.Fatalf("%s is not registered: the alert that reads it would never fire", name)
+	return 0
+}
+
+// blockingPublisher holds the first write until the test releases it, so a test
+// can observe what a second request does while a broker write is in flight.
+type blockingPublisher struct {
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+
+	mu      sync.Mutex
+	records []kafka.Record
+	err     error
+}
+
+func (p *blockingPublisher) PublishMany(ctx context.Context, records []kafka.Record) error {
+	p.once.Do(func() { close(p.entered) })
+	<-p.release
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.err != nil {
+		return p.err
+	}
+	p.records = append(p.records, records...)
+	return nil
+}
+
+func (p *blockingPublisher) published() []kafka.Record {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]kafka.Record(nil), p.records...)
+}
+
+// Fails if a request waits on another request's broker write.
+//
+// The collector's contract is that a Kafka outage never blocks the browser.
+// kafka-go's writer retries for up to tens of seconds; if the collector holds
+// its lock across that call, every concurrent request queues behind it and
+// each one waits out the HTTP write timeout instead of buffering and returning
+// at once. This test holds one write open and requires the next request to
+// return promptly with its batch buffered.
+func TestCollectorDoesNotMakeOneRequestWaitOnAnothersKafkaWrite(t *testing.T) {
+	publisher := &blockingPublisher{entered: make(chan struct{}), release: make(chan struct{})}
+	collector, err := behaviorcollector.New(behaviorcollector.Config{
+		Publisher: publisher,
+		ActorSalt: []byte("test-salt"),
+		Now:       func() time.Time { return pinnedNow },
+		Buffer:    4,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	first := make(chan error, 1)
+	go func() {
+		_, err := collector.Collect(context.Background(), "subject-1", []analytics.Envelope{pageView("pv-1")})
+		first <- err
+	}()
+	<-publisher.entered
+
+	done := make(chan struct{})
+	var second behaviorcollector.Accepted
+	var secondErr error
+	go func() {
+		second, secondErr = collector.Collect(context.Background(), "subject-1", []analytics.Envelope{pageView("pv-2")})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a second request blocked behind another request's Kafka write")
+	}
+	if secondErr != nil {
+		t.Fatalf("the second request failed: %v", secondErr)
+	}
+	if second.Buffered != 1 {
+		t.Fatalf("second request counts = %+v, want its batch buffered behind the write", second)
+	}
+
+	close(publisher.release)
+	if err := <-first; err != nil {
+		t.Fatalf("the first request failed: %v", err)
+	}
 }

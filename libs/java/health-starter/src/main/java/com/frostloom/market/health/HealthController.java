@@ -3,6 +3,7 @@ package com.frostloom.market.health;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import org.springframework.boot.actuate.health.Health;
 import org.springframework.boot.actuate.health.Status;
@@ -19,9 +20,14 @@ import org.springframework.web.bind.annotation.RestController;
  * the database restarts every pod during a database outage, turning one
  * incident into two.
  *
- * <p>Readiness answers "may this process take traffic?" and is built from
- * {@link RequiredConfigHealthIndicator}: DOWN, with HTTP 503, while a required
- * configuration key is missing.
+ * <p>Readiness answers "may this process take traffic?" and asks two questions:
+ * is the required configuration present ({@link RequiredConfigHealthIndicator}),
+ * and does the configured database answer ({@link ConnectivityHealthIndicator}).
+ * The first is fatal and cheap; the second is the one that catches a stopped
+ * database. Either being unhealthy makes the probe answer 503.
+ *
+ * <p>The connectivity check is optional: a service with no datasource bean has
+ * nothing to dial and must not acquire a probe that dials one.
  *
  * <p>This controller is registered by {@link HealthAutoConfiguration}, not by
  * component scanning, because the three services live in three different base
@@ -31,9 +37,16 @@ import org.springframework.web.bind.annotation.RestController;
 public final class HealthController {
 
     private final RequiredConfigHealthIndicator readiness;
+    private final ConnectivityHealthIndicator connectivity;
 
     public HealthController(List<String> requiredConfigKeys, Function<String, String> config) {
+        this(requiredConfigKeys, config, Optional.empty());
+    }
+
+    public HealthController(List<String> requiredConfigKeys, Function<String, String> config,
+            Optional<ConnectivityHealthIndicator> connectivity) {
         this.readiness = new RequiredConfigHealthIndicator(requiredConfigKeys, config);
+        this.connectivity = connectivity.orElse(null);
     }
 
     @GetMapping("/health/liveness")
@@ -43,7 +56,10 @@ public final class HealthController {
 
     @GetMapping("/health/readiness")
     public ResponseEntity<Map<String, Object>> readiness() {
-        Health health = readiness.health();
+        Health health = this.readiness.health();
+        if (Status.UP.equals(health.getStatus()) && connectivity != null) {
+            health = connectivity.health();
+        }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("status", health.getStatus().getCode());
         body.putAll(health.getDetails());

@@ -1,7 +1,8 @@
 # 三个 Java 部署单元的共享清单：Deployment、Service、ConfigMap、Migration Job。
 #
-# 只声明"一个 Java 服务长什么样"，不声明副本数、镜像 tag 或环境值——
-# 那些属于 overlay。HA（多副本、PDB、HPA）不在本阶段。
+# 只声明"一个 Java 服务长什么样"，不声明镜像 tag 或环境值——那些属于 overlay。
+# HA（副本数下限、PDB、HPA）是服务的性质而不是环境的差异，因此在 base 声明；
+# overlay 只能调整数值。
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -11,10 +12,14 @@ resources:
   - deployment-core.yaml
   - deployment-trade.yaml
   - service-edge.yaml
+  - serviceaccount-commerce-edge.yaml
+  - serviceaccount-commerce-core.yaml
+  - serviceaccount-trade-service.yaml
   - service-core.yaml
   - service-trade.yaml
   - migration-job.yaml
   - networkpolicy.yaml
+  - ha.yaml
 
 # 公共标签：让 kubectl get 能按组件过滤。
 labels:

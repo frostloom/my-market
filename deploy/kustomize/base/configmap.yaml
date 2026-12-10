@@ -15,11 +15,17 @@ metadata:
 data:
   # edge：本地验签的 issuer 与 audience。audience 必须与 Go 侧一致（my-market-api），
   # 只配 issuer 会接受 realm 签发的任意 client token。
-  MARKET_OIDC_ISSUER: "http://keycloak.my-market.svc:8080/realms/my-market"
+  #
+  # 依赖只写短服务名，不写 <svc>.<namespace>.svc 的完整域名：命名空间属于
+  # overlay，base 不知道它，写死一个命名空间就等于写死"依赖在别处"。Kind 冒烟
+  # 里正是这样：清单写着 keycloak.my-market.svc，而 overlay 部署在 my-market-dev，
+  # 集群里没有任何对象叫 my-market，于是每个 Pod 都以 UnknownHostException 退出。
+  # 短名由 Pod 自己的 DNS 搜索域补全，依赖与使用者同命名空间时总是正确。
+  MARKET_OIDC_ISSUER: "http://keycloak:8080/realms/my-market"
   MARKET_OIDC_AUDIENCE: "my-market-api"
-  SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: "http://keycloak.my-market.svc:8080/realms/my-market"
+  SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: "http://keycloak:8080/realms/my-market"
   # core / trade：Broker Proxy endpoint。没有它，两个服务的 readiness 保持 DOWN。
-  ROCKETMQ_ENDPOINTS: "rocketmq-proxy.my-market.svc:8081"
+  ROCKETMQ_ENDPOINTS: "rocketmq-proxy:8081"
   ROCKETMQ_TASK_TOPIC: "commerce_trade_tasks_v1"
   ROCKETMQ_SECKILL_TOPIC: "mall_seckill_orders_v2"
   ROCKETMQ_SECKILL_GROUP: "trade_seckill_order_v1"

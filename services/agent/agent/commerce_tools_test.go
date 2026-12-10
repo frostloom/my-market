@@ -269,3 +269,63 @@ func TestTamperedTokenIsRejected(t *testing.T) {
 		t.Fatalf("a token with a forged signature was accepted: %v", err)
 	}
 }
+
+// mutableCartReader is a cart whose version moves after the preview, the way
+// another tab's change does.
+type mutableCartReader struct {
+	fakeCommerceReader
+	version int64
+}
+
+func (m *mutableCartReader) CartVersion(context.Context, string) (int64, error) {
+	return m.version, nil
+}
+
+// Fails if a confirm applies after the cart moved since the preview.
+//
+// The preview showed the user a cart at version N. If another tab changes the
+// cart to N+1 before they confirm, applying the command would act on a cart
+// they never saw. The token binds the command, but the cart is the object the
+// command changes, so its version must be re-read at confirm time — the plan's
+// Task 5 requires a changed cart to force a new confirmation.
+func TestConfirmRefusesWhenTheCartMovedSinceThePreview(t *testing.T) {
+	reader := &mutableCartReader{version: 3}
+	tools, err := NewCommerceTools(CommerceConfig{Reader: reader, Nonces: func() string { return "nonce-1" }})
+	if err != nil {
+		t.Fatalf("NewCommerceTools: %v", err)
+	}
+	ctx := context.Background()
+	p := principal("subject-1")
+	cmd := CartChangeCommand{ProductID: 9, Quantity: 1, CartVersion: 3}
+
+	preview, err := tools.PreviewCartChange(ctx, p, cmd)
+	if err != nil {
+		t.Fatalf("PreviewCartChange: %v", err)
+	}
+	reader.version = 4 // another tab changed the cart
+
+	if _, err := tools.ConfirmCartChange(ctx, p, preview.Token, cmd); !errors.Is(err, ErrCartVersionChanged) {
+		t.Fatalf("a confirm applied against a cart that moved: %v", err)
+	}
+}
+
+// Fails if the preview describes the write as "set to N".
+//
+// Trade's add is incremental: a second add of the same product sums the
+// quantities. A preview that says "set the quantity to 1" makes a buyer who
+// already has 2 approve a cart of 3 while expecting 1. The preview must say
+// what the write does — add N — so the confirmation is about the real effect.
+func TestPreviewDescribesTheWriteAsAnAddition(t *testing.T) {
+	tools := newCommerceTools(t)
+	preview, err := tools.PreviewCartChange(context.Background(), principal("subject-1"),
+		CartChangeCommand{ProductID: 9, Quantity: 1, CartVersion: 3})
+	if err != nil {
+		t.Fatalf("PreviewCartChange: %v", err)
+	}
+	if strings.Contains(preview.Preview, "设为") {
+		t.Fatalf("the preview describes an incremental add as a set: %q", preview.Preview)
+	}
+	if !strings.Contains(preview.Preview, "增加") {
+		t.Fatalf("the preview does not say the write adds to the cart: %q", preview.Preview)
+	}
+}

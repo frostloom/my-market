@@ -1,0 +1,416 @@
+# 冒烟用依赖：让 dev overlay 在一个真实的 Kind 集群里真的能起来。
+#
+# 这不是生产清单，也不是要替代 Plan 4 之外的第三方拓扑（MySQL 主从、Keycloak
+# 集群、RocketMQ 多副本都不在这里）。它的唯一目的是让 Task 8 Step 6 的冒烟
+# 有东西可连：没有它，edge/trade 的 Pod 以 UnknownHostException 退出，迁移 Job
+# 连不上库，探针、PDB、HPA、NetworkPolicy 都无从观察。
+#
+# 三个依赖都放在与工作负载相同的命名空间，因此 base 的短服务名（keycloak、
+# rocketmq-proxy、mysql）由 Pod 的 DNS 搜索域解析，不依赖任何跨命名空间假设。
+#
+# 单副本、无持久卷（emptyDir 除外）：数据随 Pod 消失。这是冒烟，不是环境；
+# 任何需要保留状态的验证都不得建立在这个 overlay 上。
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+  labels:
+    app.kubernetes.io/name: mysql
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  ports:
+    - name: mysql
+      port: 3306
+      targetPort: mysql
+  selector:
+    app.kubernetes.io/name: mysql
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mysql
+  labels:
+    app.kubernetes.io/name: mysql
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mysql
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mysql
+    spec:
+      containers:
+        - name: mysql
+          image: mysql:8.0.40
+          env:
+            # 与 dev overlay 的 commerce-db Secret 一致：冒烟要验证的是清单能否
+            # 启动，不是凭据轮换。真实口令永远不写进清单。
+            - name: MYSQL_ROOT_PASSWORD
+              value: CHANGEME-dev-only
+            - name: MYSQL_DATABASE
+              value: commerce
+            - name: MYSQL_USER
+              value: commerce
+            - name: MYSQL_PASSWORD
+              value: CHANGEME-dev-only
+          ports:
+            - name: mysql
+              containerPort: 3306
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - mysqladmin ping -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD" --silent
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - mysqladmin ping -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD" --silent
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/mysql
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+# Keycloak：只提供 issuer 的发现端点与 JWKS，冒烟不签发 token。
+# 用与本地栈相同的镜像与 realm 导入，所以 issuer 路径、realm 名、签名算法
+# 与真实环境一致；不导入一个假的 OIDC 响应，否则验签路径本身就没被测到。
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  labels:
+    app.kubernetes.io/name: keycloak
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+  selector:
+    app.kubernetes.io/name: keycloak
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  labels:
+    app.kubernetes.io/name: keycloak
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: keycloak
+    spec:
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.4.2
+          args:
+            - start-dev
+            - --import-realm
+            - --http-port=8080
+            - --hostname-strict=false
+          env:
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              value: admin
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              value: CHANGEME-dev-only
+            # issuer 必须与 base ConfigMap 的 MARKET_OIDC_ISSUER 逐字相同，
+            # 否则 token 的 iss 与验签方期望的 issuer 不一致，所有请求 401。
+            - name: KC_HOSTNAME
+              value: http://keycloak:8080
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /realms/my-market/.well-known/openid-configuration
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: realm
+              mountPath: /opt/keycloak/data/import
+              readOnly: true
+      volumes:
+        - name: realm
+          configMap:
+            name: keycloak-realm
+---
+# RocketMQ 5.5.1：namesrv + broker + proxy，与本地 compose 的 rocketmq profile
+# 同镜像、同集群名、同初始化脚本。proxy 是 Java SDK 连的 8081 gRPC 端点，
+# 不是 9876 的 NameServer——把两者混为一谈正是配置名与实际传输端点不符的来源。
+apiVersion: v1
+kind: Service
+metadata:
+  name: rocketmq-namesrv
+  labels:
+    app.kubernetes.io/name: rocketmq-namesrv
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  ports:
+    - name: namesrv
+      port: 9876
+      targetPort: namesrv
+  selector:
+    app.kubernetes.io/name: rocketmq-namesrv
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rocketmq-namesrv
+  labels:
+    app.kubernetes.io/name: rocketmq-namesrv
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rocketmq-namesrv
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rocketmq-namesrv
+    spec:
+      containers:
+        - name: namesrv
+          image: my-market/rocketmq:5.5.1-local
+          command: ["/bin/sh", "/r4/rocketmq-local-init.sh"]
+          args: ["namesrv"]
+          ports:
+            - name: namesrv
+              containerPort: 9876
+          readinessProbe:
+            tcpSocket:
+              port: namesrv
+            initialDelaySeconds: 5
+            periodSeconds: 3
+            failureThreshold: 40
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: init
+              mountPath: /r4
+              readOnly: true
+      volumes:
+        - name: init
+          configMap:
+            name: rocketmq-local-init
+            defaultMode: 0555
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rocketmq-broker
+  labels:
+    app.kubernetes.io/name: rocketmq-broker
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  ports:
+    - name: broker
+      port: 10911
+      targetPort: broker
+  selector:
+    app.kubernetes.io/name: rocketmq-broker
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rocketmq-broker
+  labels:
+    app.kubernetes.io/name: rocketmq-broker
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rocketmq-broker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rocketmq-broker
+    spec:
+      containers:
+        - name: broker
+          image: my-market/rocketmq:5.5.1-local
+          command: ["/bin/sh", "/r4/rocketmq-local-init.sh"]
+          args: ["broker"]
+          env:
+            # 脚本默认用 compose 的服务名；集群里的 Service 叫另一个名字。
+            - name: ROCKETMQ_NAMESRV
+              value: rocketmq-namesrv:9876
+            - name: ROCKETMQ_BROKER
+              value: rocketmq-broker:10911
+            - name: ROCKETMQ_BROKER_IP
+              value: rocketmq-broker
+          ports:
+            - name: broker
+              containerPort: 10911
+          readinessProbe:
+            tcpSocket:
+              port: broker
+            initialDelaySeconds: 5
+            periodSeconds: 3
+            failureThreshold: 60
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: init
+              mountPath: /r4
+              readOnly: true
+            - name: store
+              mountPath: /data
+      volumes:
+        - name: init
+          configMap:
+            name: rocketmq-local-init
+            defaultMode: 0555
+        - name: store
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rocketmq-proxy
+  labels:
+    app.kubernetes.io/name: rocketmq-proxy
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  ports:
+    - name: grpc
+      port: 8081
+      targetPort: grpc
+  selector:
+    app.kubernetes.io/name: rocketmq-proxy
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rocketmq-proxy
+  labels:
+    app.kubernetes.io/name: rocketmq-proxy
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rocketmq-proxy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rocketmq-proxy
+    spec:
+      containers:
+        - name: proxy
+          image: my-market/rocketmq:5.5.1-local
+          command: ["/bin/sh", "/r4/rocketmq-local-init.sh"]
+          args: ["proxy"]
+          env:
+            - name: ROCKETMQ_NAMESRV
+              value: rocketmq-namesrv:9876
+          ports:
+            - name: grpc
+              containerPort: 8081
+          readinessProbe:
+            tcpSocket:
+              port: grpc
+            initialDelaySeconds: 5
+            periodSeconds: 3
+            failureThreshold: 60
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: init
+              mountPath: /r4
+              readOnly: true
+      volumes:
+        - name: init
+          configMap:
+            name: rocketmq-local-init
+            defaultMode: 0555
+---
+# 一次性的 topic/group 初始化。与本地 compose 的 rmq-init 同一个脚本：只创建
+# commerce_trade_tasks_v1 与 trade_fulfillment_worker_v1，从不 purge、不 reset。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rocketmq-init
+  labels:
+    app.kubernetes.io/name: rocketmq-init
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rocketmq-init
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: init
+          image: my-market/rocketmq:5.5.1-local
+          command: ["/bin/sh", "/r4/rocketmq-local-init.sh"]
+          args: ["init"]
+          env:
+            - name: ROCKETMQ_NAMESRV
+              value: rocketmq-namesrv:9876
+            - name: ROCKETMQ_BROKER
+              value: rocketmq-broker:10911
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 768Mi
+          volumeMounts:
+            - name: init
+              mountPath: /r4
+              readOnly: true
+      volumes:
+        - name: init
+          configMap:
+            name: rocketmq-local-init
+            defaultMode: 0555

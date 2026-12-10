@@ -14,11 +14,14 @@ market:
   oidc:
     audience: ${MARKET_OIDC_AUDIENCE:my-market-api}
 
-# readiness 的 fail-closed 检查：没有身份提供方就不能验签，也就不能接流量。
+# readiness 的 fail-closed 检查：没有身份提供方就不能验签，也就不能接流量；
+# 没有数据库，目录与入驻接口根本不会被装配——服务能接流量却少了核心能力，
+# 所以这同样是"不能服务"。
 commerce:
   health:
     required-config-keys:
       - spring.security.oauth2.resourceserver.jwt.issuer-uri
+      - spring.datasource.url
 
 management:
   endpoints:

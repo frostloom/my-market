@@ -107,11 +107,14 @@ async function loadQueue() {
   error.value = ''
   try {
     queue.value = await props.api.listApplications()
+    // Only a successful read answers "is anything waiting?". A refusal is not
+    // an empty queue — marking it loaded would render 暂无待审核申请 beside the
+    // 403 and tell an operator without the role the queue is clear.
+    queueLoaded.value = true
   } catch (failure) {
     queue.value = []
+    queueLoaded.value = false
     error.value = message(failure, '审核队列加载失败')
-  } finally {
-    queueLoaded.value = true
   }
 }
 

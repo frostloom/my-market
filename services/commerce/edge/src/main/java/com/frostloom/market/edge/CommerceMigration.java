@@ -31,7 +31,18 @@ public final class CommerceMigration {
         /** Every applied migration matches its file. */
         VALID,
         /** A migration was edited after it ran, or the history is unreadable. */
-        CHECKSUM_MISMATCH
+        CHECKSUM_MISMATCH,
+        /**
+         * The database could not be reached, so nothing was decided.
+         *
+         * <p>Separate from {@link #CHECKSUM_MISMATCH} because the two send an
+         * operator to different places: a mismatch means "do not touch this
+         * schema", an unreachable database means "try again when it is back".
+         * The Kind smoke found them collapsed: a Service pointing at a database
+         * that did not exist produced "a migration changed after it was
+         * applied", which is a false accusation against files that were fine.
+         */
+        UNAVAILABLE
     }
 
     /** One module's migrations and its history table. */
@@ -81,10 +92,41 @@ public final class CommerceMigration {
                     return Outcome.CHECKSUM_MISMATCH;
                 }
             } catch (FlywayException mismatch) {
+                // Flyway wraps both a checksum mismatch and a failed connection
+                // in FlywayException. Telling them apart is the point: a
+                // database that is not there says nothing about the files, and
+                // reporting it as a mismatch would accuse the wrong thing.
+                if (isConnectionFailure(mismatch)) {
+                    return Outcome.UNAVAILABLE;
+                }
                 return Outcome.CHECKSUM_MISMATCH;
             }
         }
         return Outcome.VALID;
+    }
+
+    /**
+     * Whether the failure chain reached the database at all.
+     *
+     * <p>Checked by walking the causes for the driver's connection exceptions
+     * rather than by message text: messages are localised and versioned, the
+     * exception types are not.
+     */
+    private static boolean isConnectionFailure(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.sql.SQLException) {
+                return true;
+            }
+            if (cause instanceof java.net.ConnectException
+                    || cause instanceof java.net.UnknownHostException
+                    || cause instanceof java.net.SocketTimeoutException) {
+                return true;
+            }
+            if (cause.getCause() == cause) {
+                break;
+            }
+        }
+        return false;
     }
 
     private Flyway flyway(Module module) {
@@ -132,9 +174,17 @@ public final class CommerceMigration {
         CommerceMigration migration = new CommerceMigration(
                 require("MIGRATION_DB_URL"), require("MIGRATION_DB_USER"),
                 System.getenv("MIGRATION_DB_PASSWORD"));
-        if (migration.validate() == Outcome.CHECKSUM_MISMATCH) {
+        Outcome outcome = migration.validate();
+        if (outcome == Outcome.CHECKSUM_MISMATCH) {
             throw new IllegalStateException(
                     "a migration changed after it was applied; refusing to change the schema");
+        }
+        if (outcome == Outcome.UNAVAILABLE) {
+            // A distinct message and a distinct exit path: this one is retried
+            // by re-running the Job once the database is up, and nothing about
+            // the schema was changed.
+            throw new IllegalStateException(
+                    "the migration database is unreachable; nothing was applied");
         }
         int applied = migration.migrate();
         System.out.println("commerce-migrate: " + applied + " migration(s) applied");

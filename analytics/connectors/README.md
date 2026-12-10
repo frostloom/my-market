@@ -31,9 +31,19 @@ Confluent Platform 7.7.1 的 Connect worker 上（Connect API 3.x，JDK 17），
 
 ## 未知 Schema / 坏记录
 
-`errors.tolerance` 是 `none`：一条坏记录不会让 Sink 静默跳过并继续提交 offset。
-需要隔离时用 Connect 的 DLQ（`errors.deadletterqueue.topic.name`）单独配置，
-隔离记录只保留身份与原因，不保留原文——原文常常正是它被拒的原因。
+`errors.tolerance` 是 `none`，**并且配了死信队列**：一条坏记录不会让 Sink
+静默跳过，也不会让任务永久 FAILED 把整条流停住——它被写进隔离 topic，任务继续。
+这就是线上那次 offset 冻结的修复：只设 `none` 而没有 DLQ 时，第一条坏记录会让
+任务 FAIL，它后面所有 topic 的记录一起停摆。
+
+- facts sink 隔离到 `analytics.facts.dlq`，behavior sink 隔离到
+  `analytics.behavior.dlq`；
+- `errors.deadletterqueue.context.headers.enable=true`，隔离记录带拒绝原因的
+  header，运维不需要猜；
+- 两个 topic 由 compose 的 `kafka-init` 创建——连接器写一个不存在的 topic 会
+  变成它本想避免的那种永久失败。
+
+`sink_config_test.go` 钉住这三件事，配置退回"none 且无 DLQ"会让测试失败。
 
 ## 注册
 

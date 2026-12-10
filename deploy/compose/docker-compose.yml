@@ -106,7 +106,7 @@ services:
       kafka:
         condition: service_healthy
     entrypoint: ["/bin/bash", "-c"]
-    command: ["set -e; for t in billing.events billing.events.dlq seckill.orders commerce.behavior.v1 commerce.messaging.behavior.v1 commerce.trade.facts.v1 commerce.marketing.facts.v1 commerce.review.facts.v1; do /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $t --partitions 3 --replication-factor 1 --config min.insync.replicas=1; done"]
+    command: ["set -e; for t in billing.events billing.events.dlq seckill.orders commerce.behavior.v1 commerce.messaging.behavior.v1 commerce.trade.facts.v1 commerce.marketing.facts.v1 commerce.review.facts.v1 analytics.facts.dlq analytics.behavior.dlq; do /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $t --partitions 3 --replication-factor 1 --config min.insync.replicas=1; done"]
 
   # ================= identity =================
   # 本地 Keycloak：mall 的 gRPC 服务从 Task 4 起要求每个业务调用带一个本 realm
@@ -848,6 +848,7 @@ services:
       # 挂文件，顺序由文件名前缀决定。
       - ../../analytics/clickhouse/migrations/0001_raw_facts.sql:/docker-entrypoint-initdb.d/10-raw-facts.sql:ro
       - ../../analytics/clickhouse/migrations/0002_projections.sql:/docker-entrypoint-initdb.d/20-projections.sql:ro
+      - ../../analytics/clickhouse/migrations/0003_raw_seckill.sql:/docker-entrypoint-initdb.d/25-raw-seckill.sql:ro
       - ../../analytics/clickhouse/models/query_api.sql:/docker-entrypoint-initdb.d/30-query-api.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O- 'http://127.0.0.1:8123/ping' >/dev/null 2>&1 || exit 1"]

@@ -1,0 +1,227 @@
+{
+  "uid": "my-market-platform",
+  "title": "my-market — 平台运行观测",
+  "description": "只做运行观测：服务是否健康。业务经营与 AI 使用分析在 Operations Web / ClickHouse，不在这里。每个 panel 读取的 series 都由本仓库或已命名的 exporter 提供（见 tests/chaos/alert_metric_test.go）。",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "timezone": "browser",
+  "tags": ["my-market", "operations"],
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "label": "服务",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(gateway_http_requests_total, service)",
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "5xx 比例（按服务）",
+      "description": "SLO：5xx / 全部请求。告警 HTTPErrorRateHigh 的门槛是 5% 持续 10 分钟。",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (service) (rate(gateway_http_requests_total{service=~\"$service\",status=~\"5..\"}[5m])) / sum by (service) (rate(gateway_http_requests_total{service=~\"$service\"}[5m]))",
+          "legendFormat": "{{service}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 0.05 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "p99 延迟（按服务）",
+      "description": "告警 HTTPLatencyHigh 的门槛是 p99 > 2s 持续 10 分钟。",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.99, sum by (le, service) (rate(gateway_http_request_duration_seconds_bucket{service=~\"$service\"}[5m])))",
+          "legendFormat": "{{service}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 2 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "在途请求",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (service) (gateway_http_in_flight_requests{service=~\"$service\"})",
+          "legendFormat": "{{service}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "依赖可达性",
+      "description": "up==0 表示抓取目标不可达。MySQL / Redis / ClickHouse 的告警都读这个。",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 8, "x": 8, "y": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=~\"mysql|redis|clickhouse\"}",
+          "legendFormat": "{{job}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": 1 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "异步积压",
+      "description": "Kafka 消费组落后与 RocketMQ 积压。告警门槛都是 1 万条持续 15 分钟。",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "kafka_consumergroup_lag_sum",
+          "legendFormat": "kafka {{consumergroup}}"
+        },
+        {
+          "refId": "B",
+          "expr": "rocketmq_consumer_backlog",
+          "legendFormat": "rocketmq {{topic}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 10000 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "死信（15 分钟增量）",
+      "description": "一条死信是一条无法按原路径完成的任务。告警 RocketMqDlqGrowth 在增量大于 0 时触发。",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 14 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "increase(rocketmq_dlq_messages_total[15m])",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Langfuse exporter 丢弃",
+      "description": "追踪为 best-effort；丢弃不阻断业务，但它是无法回放的审计缺口。",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 14 },
+      "targets": [
+        { "refId": "A", "expr": "rate(agent_langfuse_dropped_total[5m])", "legendFormat": "dropped/s" },
+        { "refId": "B", "expr": "agent_langfuse_queue_depth", "legendFormat": "queue depth" }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "行为采集丢弃",
+      "description": "有界缓冲溢出时丢的是低价值行为；持续丢弃意味着 Kafka 或 Collector 容量不足。",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 14 },
+      "targets": [
+        { "refId": "A", "expr": "rate(behavior_collector_dropped_total[5m])", "legendFormat": "dropped/s" }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "计费事件投递结果",
+      "description": "ok=主 topic 成功 / dlq=超限改投死信 / error=失败待重试。",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 14 },
+      "targets": [
+        { "refId": "A", "expr": "sum by (result) (rate(billing_events_produced_total[5m]))", "legendFormat": "{{result}}" }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "JEV 安全决策",
+      "description": "AI 守门与预判的决策计数（kind=intent|legit|risk）。只观测，不做业务分析。",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 20 },
+      "targets": [
+        { "refId": "A", "expr": "sum by (kind, decision) (rate(agent_jev_decisions_total[5m]))", "legendFormat": "{{kind}}/{{decision}}" }
+      ]
+    }
+  ]
+}

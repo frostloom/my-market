@@ -1,0 +1,35 @@
+# Kind 冒烟 overlay（Plan 4 Task 8 Step 6）。
+#
+# dev overlay 描述的是"一个 Java 服务长什么样"；这个 overlay 补上它假定存在的
+# 东西，让清单能在一个真实的单节点 Kind 集群里真的跑起来：
+#   - MySQL、Keycloak、RocketMQ 的集群内实例（smoke-dependencies.yaml）；
+#   - 数据卷用 emptyDir：这是冒烟，不是环境。
+#
+# 它不改变工作负载的任何性质：base 的探针、PDB、HPA、NetworkPolicy、Secret
+# 引用全部原样继承。冒烟要验证的正是这些性质在真集群里的行为，而不是另一套
+# 清单的性质。因此这里只加依赖，不加 patch。
+#
+# 两个 ConfigMap 不在这里生成：realm 与 RocketMQ 初始化脚本住在 overlay 目录
+# 之外，而 Kustomize 拒绝加载 overlay 目录之外的文件（这是它的安全边界，不是
+# 可以绕开的限制）。冒烟脚本用 `kubectl create configmap --from-file` 从同一份
+# 文件创建它们——冒烟验证的仍然是这些文件在集群里能用。
+#
+# 与 dev 的差别只有一处：镜像 tag 换成 :local——这些是冒烟时本机构建并
+# `kind load` 进节点的镜像，仓库里没有 :dev 这个 tag 对应的构建产物。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: my-market-smoke
+
+resources:
+  - ../dev
+  - smoke-dependencies.yaml
+  - dependency-networkpolicy.yaml
+
+images:
+  - name: my-market/commerce-core
+    newTag: local
+  - name: my-market/commerce-edge
+    newTag: local
+  - name: my-market/trade-service
+    newTag: local

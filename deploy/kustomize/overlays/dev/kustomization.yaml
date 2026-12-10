@@ -28,9 +28,12 @@ images:
 secretGenerator:
   - name: commerce-db
     literals:
-      - url=jdbc:mysql://mysql.my-market-dev.svc:3306/commerce
+      - url=jdbc:mysql://mysql:3306/commerce
       - username=commerce
       - password=CHANGEME-dev-only
+      # 迁移账号与运行账号不同：DDL 是部署动作，服务账号没有 DDL 授权。
+      # 迁移 Job 读这个键；没有它 Pod 停在 CreateContainerConfigError。
+      - migration-password=CHANGEME-dev-only
     options:
       disableNameSuffixHash: true
   # 渠道回调验签密钥。这里同样只是占位：真实值必须与 Go BFF 的
