@@ -564,11 +564,95 @@ class PartialRefundTest {
         }
     }
 
+    /**
+     * Fails if a subscription line's refund never reaches Billing. The market
+     * gives the buyer their money back, so the renewal must stop in the same
+     * breath: an order that was refunded but keeps auto-renewing charges the
+     * buyer for something the market has already returned.
+     */
+    @Test
+    void aSubscriptionLineCancelsTheRenewalBeforeSucceeding() {
+        lines.add(LINE, BUYER, 9L, 1L, 9900L, "PAID", "SUBSCRIPTION", 42L);
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "changed my mind", "cmd-28");
+        service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 0L);
+
+        service.executeRefund(requestId, 1L);
+
+        assertEquals(1, billing.cancelCalls, "the renewal is cancelled once");
+        assertEquals("mall-refund:" + requestId, billing.lastCancelRef,
+                "the cancellation uses the request's own stable reference");
+        assertEquals("SUCCEEDED", requests.status(requestId));
+    }
+
+    /**
+     * Fails if a subscription refund reverses credit it never granted.
+     *
+     * <p>Billing's rule is "refund equals cancellation": the period already
+     * paid for is kept to its end and no cash moves from the balance. A
+     * reversal here would debit a tenant for money the channel is refunding
+     * separately, so the buyer would be paid twice out of one balance.
+     */
+    @Test
+    void aSubscriptionRefundDoesNotReverseTheBalance() {
+        lines.add(LINE, BUYER, 9L, 1L, 9900L, "PAID", "SUBSCRIPTION", 42L);
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "changed my mind", "cmd-29");
+        service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 0L);
+        billing.balance = 50000L;
+
+        service.executeRefund(requestId, 1L);
+
+        assertEquals(0, billing.reverseCalls,
+                "a cancellation moves no money, so nothing is reversed");
+        assertEquals(0L, requests.reversedCents(requestId),
+                "the refund records no reversal for a subscription line");
+        assertEquals(50000L, billing.balance, "the tenant's balance is untouched");
+    }
+
+    /**
+     * Fails if a Billing refusal on the cancellation is swallowed. The refusal
+     * is an answer: the renewal is still live, so the channel must not hand
+     * cash back for a subscription that will keep charging.
+     */
+    @Test
+    void aCancellationRefusalStopsBeforeTheChannel() {
+        lines.add(LINE, BUYER, 9L, 1L, 9900L, "PAID", "SUBSCRIPTION", 42L);
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "changed my mind", "cmd-30");
+        service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 0L);
+        billing.refuseCancel = true;
+
+        assertThrows(BillingRefusalException.class, () -> service.executeRefund(requestId, 1L));
+        assertEquals(0, channel.calls, "no cash moves when the renewal cannot be cancelled");
+    }
+
+    /**
+     * Fails if a replay of an already-converged cancellation is treated as an
+     * error. Billing answers cancelled=false for a subscription it had already
+     * cancelled; that is the state the caller wanted, so the refund proceeds.
+     */
+    @Test
+    void anAlreadyCancelledSubscriptionStillCompletesTheRefund() {
+        lines.add(LINE, BUYER, 9L, 1L, 9900L, "PAID", "SUBSCRIPTION", 42L);
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "changed my mind", "cmd-31");
+        service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 0L);
+        billing.cancelled = false;
+
+        service.executeRefund(requestId, 1L);
+
+        assertEquals("SUCCEEDED", requests.status(requestId),
+                "an already-cancelled subscription converges rather than failing");
+    }
+
     static final class FakeBilling implements BillingPort {
         long balance;
         boolean refuseNext;
         int reverseCalls;
         String lastRefundRef;
+        /** What Billing answers for a cancellation; false models "already cancelled". */
+        boolean cancelled = true;
+        /** Whether the next cancellation is refused instead of converging. */
+        boolean refuseCancel;
+        int cancelCalls;
+        String lastCancelRef;
 
         @Override
         public CreditOutcome credit(long tenantId, long amountCents, com.frostloom.market.trade.fulfillment.FulfillmentRef ref) {
@@ -592,6 +676,17 @@ class PartialRefundTest {
             long refunded = Math.min(amountCents, balance);
             balance -= refunded;
             return new RefundOutcome(refunded);
+        }
+
+        @Override
+        public CancellationOutcome cancelSubscription(long tenantId, String cancelRef) {
+            cancelCalls++;
+            lastCancelRef = cancelRef;
+            if (refuseCancel) {
+                refuseCancel = false;
+                throw new BillingRefusalException("the subscription is not cancellable", null);
+            }
+            return new CancellationOutcome(cancelled);
         }
     }
 }

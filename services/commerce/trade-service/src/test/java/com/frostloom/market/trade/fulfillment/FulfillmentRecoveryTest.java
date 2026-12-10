@@ -500,6 +500,11 @@ class FulfillmentRecoveryTest {
             return new RefundOutcome(refunded);
         }
 
+        @Override
+        public CancellationOutcome cancelSubscription(long tenantId, String cancelRef) {
+            return new CancellationOutcome(true);
+        }
+
         int countCredits(String ref) {
             return credits.getOrDefault(ref, 0);
         }

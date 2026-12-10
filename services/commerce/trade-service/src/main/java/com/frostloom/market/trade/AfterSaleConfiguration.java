@@ -132,6 +132,11 @@ public class AfterSaleConfiguration {
             throw refusal();
         }
 
+        @Override
+        public CancellationOutcome cancelSubscription(long tenantId, String cancelRef) {
+            throw refusal();
+        }
+
         private static com.frostloom.market.trade.fulfillment.BillingRefusalException refusal() {
             return new com.frostloom.market.trade.fulfillment.BillingRefusalException(
                     "no Billing target is configured; the call was not made", null);

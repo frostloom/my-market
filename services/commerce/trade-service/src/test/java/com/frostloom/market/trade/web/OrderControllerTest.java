@@ -223,6 +223,11 @@ class OrderControllerTest {
         public RefundOutcome refund(long tenantId, long amountCents, String refundRef) {
             throw new UnsupportedOperationException("a physical line never reaches Billing");
         }
+
+        @Override
+        public CancellationOutcome cancelSubscription(long tenantId, String cancelRef) {
+            throw new UnsupportedOperationException("a physical line never reaches Billing");
+        }
     }
 
     /** A paid line the buyer owns. */

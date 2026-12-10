@@ -176,6 +176,20 @@ public final class AfterSaleService {
             BillingPort.RefundOutcome outcome = billing.refund(line.tenantId(), request.refundCents(),
                     request.refundRef());
             requests.recordReversed(refundId, outcome.refundedCents());
+        } else if ("SUBSCRIPTION".equals(line.kind())) {
+            // A subscription refund is a cancellation, not a reversal: Billing
+            // keeps the period the buyer already paid for and stops the
+            // renewal, so no cash moves and nothing is recorded as reversed.
+            // The cancellation still has to happen before the channel refund,
+            // for the same reason the credit reversal does — a renewal that
+            // survived a refunded order would keep charging a tenant for an
+            // order the market has given back.
+            //
+            // The reference is the request's own stable one, so a retry of this
+            // request is the same audit anchor. Billing converges on the
+            // subscription's state, so a replay of an already-cancelled
+            // subscription answers cancelled=false and this stays a no-op.
+            billing.cancelSubscription(line.tenantId(), request.refundRef());
         }
 
         // Re-read after the reversal so the terminal write carries the amount

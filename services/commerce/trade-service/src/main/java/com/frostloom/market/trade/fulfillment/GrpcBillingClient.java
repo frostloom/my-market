@@ -1,5 +1,7 @@
 package com.frostloom.market.trade.fulfillment;
 
+import billing.v1.Billing.CancelSubscriptionReply;
+import billing.v1.Billing.CancelSubscriptionRequest;
 import billing.v1.Billing.CreditReply;
 import billing.v1.Billing.CreditRequest;
 import billing.v1.Billing.RefundReply;
@@ -8,6 +10,7 @@ import billing.v1.BillingServiceGrpc;
 import billing.v1.Billing.ActivateSubscriptionReply;
 import billing.v1.Billing.ActivateSubscriptionRequest;
 import io.grpc.ManagedChannel;
+import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import java.util.concurrent.TimeUnit;
 
@@ -98,6 +101,30 @@ public final class GrpcBillingClient implements BillingPort, AutoCloseable {
     }
 
     @Override
+    public CancellationOutcome cancelSubscription(long tenantId, String cancelRef) {
+        CancelSubscriptionRequest request = CancelSubscriptionRequest.newBuilder()
+                .setTenantId(tenantId)
+                .setRef(cancelRef)
+                .build();
+        CancelSubscriptionReply reply;
+        try {
+            reply = stub.withDeadlineAfter(timeoutSeconds, TimeUnit.SECONDS).cancelSubscription(request);
+        } catch (StatusRuntimeException failure) {
+            // A cancellation of an already-cancelled subscription converges,
+            // so NOT_FOUND is the one definite answer that means "there is
+            // nothing to cancel" rather than a refusal to act. Everything else
+            // keeps the refund/reversal rule: an ambiguous outcome must not be
+            // reported as a no-op, because the cash has not moved yet and the
+            // caller has to know whether it may.
+            if (failure.getStatus().getCode() == Status.Code.NOT_FOUND) {
+                return new CancellationOutcome(false);
+            }
+            throw translateCancellation(cancelRef, failure);
+        }
+        return new CancellationOutcome(reply.getCancelled());
+    }
+
+    @Override
     public void close() {
         channel.shutdownNow();
     }
@@ -128,6 +155,22 @@ public final class GrpcBillingClient implements BillingPort, AutoCloseable {
                     new BillingRefusalException("billing " + operation + " refused " + ref.encode()
                             + ": " + failure.getStatus().getDescription(), failure);
             default -> new ExternalOutcomeUnknownException("billing " + operation + " for " + ref.encode()
+                    + " has an unknown outcome: " + failure.getStatus().getCode());
+        };
+    }
+
+    /**
+     * The same split for a cancellation, which has no {@link FulfillmentRef}.
+     *
+     * <p>{@code NOT_FOUND} is handled by the caller as "nothing to cancel";
+     * the remaining definite statuses are refusals and the rest are unknown.
+     */
+    private static RuntimeException translateCancellation(String cancelRef, StatusRuntimeException failure) {
+        return switch (failure.getStatus().getCode()) {
+            case INVALID_ARGUMENT, FAILED_PRECONDITION, PERMISSION_DENIED ->
+                    new BillingRefusalException("billing cancel refused " + cancelRef
+                            + ": " + failure.getStatus().getDescription(), failure);
+            default -> new ExternalOutcomeUnknownException("billing cancel " + cancelRef
                     + " has an unknown outcome: " + failure.getStatus().getCode());
         };
     }
