@@ -26,9 +26,12 @@ import java.util.List;
  * retried with the same refund reference so the channel's own key makes the
  * second attempt a no-op.
  *
- * <p>An AI line has two ledgers to settle. Billing must reverse the grant and
- * the channel must return the cash; they cannot commit atomically, so Billing
- * goes first and a refusal stops the channel before any cash moves.
+ * <p>An AI line has two ledgers to settle. Billing must settle the grant —
+ * reversed for a credit line, cancelled for a subscription, where the market's
+ * "a refund is a cancellation" rule leaves the paid period with the buyer and
+ * only stops the renewal — and the channel must return the cash. The two
+ * cannot commit atomically, so Billing goes first and a refusal stops the
+ * channel before any cash moves.
  */
 public final class AfterSaleService {
 
