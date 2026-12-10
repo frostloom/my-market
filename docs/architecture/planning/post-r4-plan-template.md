@@ -14,7 +14,7 @@
   "first_read": "Freeze Manifest",
   "base_sha": "manifest.git_sha",
   "manifest_checksum": "raw-byte SHA-256",
-  "r4_owned_hashes": "path + raw-byte SHA-256; full census",
+  "r4_owned_digest": "full census digest recomputed from the frozen tree",
   "bindings": ["real files", "signatures", "field numbers", "versions", "test class/method", "Run", "fixtures", "prerequisites", "cleanup"],
   "reject": ["non-ancestor r4_base_sha", "R4-owned hash drift", "placeholders", "RED/GREEN without Run", "Review Focus without owner"],
   "authorization": "no implementation before materialization PASS"
@@ -29,7 +29,7 @@
 |---|---|
 | manifest_path / manifest_sha256 | 本 checkout 内真实 Manifest 文件及原始字节 SHA-256，禁止凭文件名推断已冻结 |
 | r4_base_sha | Manifest.git_sha 的最终 40 位合并 SHA；确认对象存在且是当前 HEAD 祖先 |
-| r4_owned_hashes | R4 基线 SHA 全部 tracked 文件的路径→原始字节 SHA-256 清单；完整 census，含生成物/go.sum/配置/脚本，不用只列两三个文件规避漂移 |
+| r4_owned_digest | 物化器对 R4 基线 SHA 全部 tracked 文件（含生成物/go.sum/配置/脚本）重算的 census 摘要：每行 blob id + 两个空格 + 相对路径 + LF，按 UTF-8 路径字节序排序后取 SHA-256；摘要绑定整份 census，计划里不内嵌路径→hash 映射，避免同一份 census 在每个计划里重复两遍；核对时以冻结 commit 的 blob id 重算，工作区漂移由对冻结 commit 的一次 diff 判定，不用只列两三个文件规避 |
 | schema_files / proto_files | 非空、无重复的冻结相对路径集合；同门禁算法按 UTF-8 路径字节序排序，每行 hex_sha256 + 两个空格 + 相对路径 + LF，重算集合摘要与 Manifest 对比；单文件 go.sum 直接原始字节 SHA-256 |
 | versions | 物化后 exact pinned 的工具/框架/镜像清单；Java 21 固定，Spring Boot/MyBatis/Flyway/RocketMQ 精确版本此时才选定；所有实际生成器含 Buf/protoc/Go/Java/OpenAPI/TS 必须登记，不能 latest 或范围 |
 
@@ -52,7 +52,7 @@ Manifest 的 topic/group/image、test_commands/test_results、known_limits、rol
   "manifest_path": "真实 Manifest 相对路径",
   "manifest_sha256": "64 位小写 hex：Manifest 原始字节 SHA-256",
   "r4_base_sha": "40 位小写 hex：Manifest.git_sha",
-  "r4_owned_hashes": {"真实相对路径": "64 位小写 hex：该文件原始字节 SHA-256"},
+  "r4_owned_digest": "64 位小写 hex：从冻结树重算的完整 census 摘要",
   "schema_files": ["真实冻结 Schema 相对路径"],
   "proto_files": ["真实冻结 Proto 相对路径"],
   "versions": {"Spring Boot": "三段精确版本", "MyBatis": "三段精确版本", "Flyway": "三段精确版本", "RocketMQ": "三段精确版本"},
@@ -90,7 +90,7 @@ Manifest 的 topic/group/image、test_commands/test_results、known_limits、rol
   "manifest_path": "由物化器从 ledger 复制",
   "manifest_sha256": "由物化器从 ledger 复制",
   "r4_base_sha": "由物化器从 ledger 复制",
-  "r4_owned_hashes": {"由物化器从 ledger 复制": "hex"}
+  "r4_owned_digest": "由物化器从 ledger 复制"
 }
 ```
 

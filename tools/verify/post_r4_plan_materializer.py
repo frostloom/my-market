@@ -30,7 +30,7 @@ except ModuleNotFoundError:  # Direct script invocation from any working directo
 
 FORMAT = "post-r4-plan/v1"
 OWNERSHIP_COLUMNS = ("focus_case", "task", "exact_test_path", "exact_test_name", "command")
-PROVENANCE_KEYS = ("manifest_path", "manifest_sha256", "r4_base_sha", "r4_owned_hashes")
+PROVENANCE_KEYS = ("manifest_path", "manifest_sha256", "r4_base_sha", "r4_owned_digest")
 STATUS = re.compile(r"^[ \t]*>?[ \t]*(?:\*\*)?(?:PLAN STATUS|STATUS|状态)[ \t]*[:：][ \t]*(.+?)[ \t]*$", re.I | re.M)
 
 
@@ -390,9 +390,9 @@ def bound_markdown_errors(path, text):
             errors.append(f"{path}: provenance requires raw manifest SHA-256")
         if not isinstance(provenance.get("r4_base_sha"), str) or not re.fullmatch(r"[0-9a-f]{40}", provenance["r4_base_sha"]):
             errors.append(f"{path}: provenance requires exact R4 base SHA")
-        hashes = provenance.get("r4_owned_hashes")
-        if not isinstance(hashes, dict) or not hashes or any(not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{64}", v) for v in hashes.values()):
-            errors.append(f"{path}: provenance requires file hashes")
+        hashes = provenance.get("r4_owned_digest")
+        if not isinstance(hashes, str) or not re.fullmatch(r"[0-9a-f]{64}", hashes):
+            errors.append(f"{path}: provenance requires the full R4 census digest")
         if _table(rows) not in text:
             errors.append(f"{path}: Review Focus Ownership table must match exact owner/test/command ledger rows")
         errors.extend(_review_prose_errors(path, text, plan))
@@ -423,13 +423,19 @@ def materialize(manifest_path, template_paths, output_dir) -> list[Path]:
             _git(repo, "merge-base", "--is-ancestor", sha, "HEAD")
         except ValueError as exc:
             raise ValueError("non-ancestor/invalid r4_base_sha (Manifest.git_sha)") from exc
-        names = _git(repo, "ls-tree", "-r", "--name-only", "-z", sha).decode("utf-8").rstrip("\0").split("\0")
+        names = _git(repo, "ls-tree", "-r", "-z", sha).decode("utf-8").rstrip("\0").split("\0")
         # The manifest cannot be in the census it defines: re-freezing changes
         # its bytes, so including it would make the next freeze fail against
         # its own previous hash. Exclude the manifest's own path.
         manifest_rel = manifest_path.relative_to(repo).as_posix()
-        hashes = {name: checksum(_git(repo, "show", f"{sha}:{name}"))
-                  for name in names if name != manifest_rel}
+        census = []
+        for entry in names:
+            if not entry:
+                continue
+            meta, name = entry.split("\t", 1)
+            if name != manifest_rel:
+                census.append((name, meta.split()[2]))
+        census_digest = checksum(gate._census_listing(census).encode("utf-8"))
         if not template_paths:
             raise ValueError("nonempty template_paths required")
         templates = [_regular_path(p, "template") for p in template_paths]
@@ -455,7 +461,7 @@ def materialize(manifest_path, template_paths, output_dir) -> list[Path]:
             bound = copy.deepcopy(plan)
             bound.update(manifest_path=manifest_path.relative_to(repo).as_posix(),
                          manifest_sha256=checksum(raw_manifest), r4_base_sha=sha,
-                         r4_owned_hashes=hashes, status="POST-R4 MATERIALIZED")
+                         r4_owned_digest=census_digest, status="POST-R4 MATERIALIZED")
             _fail(gate.validate_materialized_plan(bound, repo))
             _fail(_review_prose_errors(template, text, bound))
             for task in bound["tasks"]:

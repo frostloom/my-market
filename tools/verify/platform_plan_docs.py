@@ -2274,7 +2274,7 @@ ENGINEERING_POLICIES = {
     },
     "post-r4-plan-template.md": {
         "first_read": "Freeze Manifest", "base_sha": "manifest.git_sha",
-        "manifest_checksum": "raw-byte SHA-256", "r4_owned_hashes": "path + raw-byte SHA-256; full census",
+        "manifest_checksum": "raw-byte SHA-256", "r4_owned_digest": "full census digest recomputed from the frozen tree",
         "bindings": ["real files", "signatures", "field numbers", "versions", "test class/method", "Run", "fixtures", "prerequisites", "cleanup"],
         "reject": ["non-ancestor r4_base_sha", "R4-owned hash drift", "placeholders", "RED/GREEN without Run", "Review Focus without owner"],
         "authorization": "no implementation before materialization PASS",
@@ -2710,6 +2710,19 @@ def _go_run_selector(command):
     return selectors[0] if len(selectors) == 1 else None
 
 
+def _census_listing(census):
+    """The frozen tree as the digest binds it: one `blob-id  path` line per file.
+
+    The blob id comes from the frozen commit itself, so the digest is a
+    property of that tree and not of this checkout. The working tree is
+    compared to it separately, which is what makes drift visible. Paths sort by
+    UTF-8 bytes, matching the schema/proto collection, so the digest does not
+    depend on locale or on git's ordering.
+    """
+    return "".join(f"{blob}  {name}\n" for name, blob in
+                   sorted(census, key=lambda row: row[0].encode("utf-8")))
+
+
 def validate_materialized_plan(plan, repo):
     """Read-only local preflight; never runs plan commands or approves evidence.
 
@@ -2843,29 +2856,45 @@ def validate_materialized_plan(plan, repo):
         error("non-ancestor/invalid r4_base_sha")
     if manifest is None or manifest.get("git_sha") != sha:
         error("r4_base_sha must equal Manifest.git_sha")
-    hashes = plan.get("r4_owned_hashes")
-    census_raw = git("ls-tree", "-r", "--name-only", "-z", sha) if valid_sha else None
+    census_raw = git("ls-tree", "-r", "-z", sha) if valid_sha else None
+    census = []
     try:
-        census = set(census_raw.decode("utf-8").rstrip("\0").split("\0")) if census_raw else set()
-    except UnicodeError:
-        census = set(); error("R4-owned paths must be UTF-8")
+        for entry in (census_raw.decode("utf-8").rstrip("\0").split("\0") if census_raw else []):
+            meta, name = entry.split("\t", 1)
+            census.append((name, meta.split()[2]))
+    except (UnicodeError, ValueError, IndexError):
+        census = []; error("R4-owned paths must be UTF-8")
     # A manifest cannot be part of the census it defines. Once committed,
     # re-freezing changes its bytes, so the next manifest would record the
     # PREVIOUS manifest's hash and then fail against itself — making the freeze
     # impossible to repeat. Exclude the manifest's own path on both sides.
     manifest_path = plan.get("manifest_path")
     if isinstance(manifest_path, str) and manifest_path:
-        census.discard(manifest_path)
-        if isinstance(hashes, dict):
-            hashes = {k: v for k, v in hashes.items() if k != manifest_path}
-    if not isinstance(hashes, dict) or not hashes or set(hashes) != census:
-        error("R4-owned hashes require full census of tracked baseline files")
-    if isinstance(hashes, dict):
-        for name, expected in hashes.items():
-            raw_file = read_file(name)
-            frozen = git("show", f"{sha}:{name}") if valid_sha and nonblank(name) else None
-            if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected) or frozen is None or checksum(frozen) != expected or raw_file is None or checksum(raw_file) != expected:
-                error(f"R4-owned hash drift: {name}")
+        census = [(name, blob) for name, blob in census if name != manifest_path]
+    # The census is not carried in the plan: the git object at r4_base_sha is
+    # the authority, and every tracked file there must be unchanged in the
+    # working tree. The digest binds the exact set, so a plan cannot quietly
+    # narrow the check to a few files.
+    owned = dict(census)
+    if plan.get("r4_owned_hashes") is not None:
+        error("r4_owned_hashes must be the census digest, not an embedded map")
+    expected_digest = plan.get("r4_owned_digest")
+    if not isinstance(expected_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_digest):
+        error("r4_owned_digest requires the full census digest")
+    elif checksum(_census_listing(census).encode("utf-8")) != expected_digest:
+        error("R4-owned census drift: digest does not cover the frozen tree")
+    # One diff against the frozen commit, not 17k file reads: it reports a
+    # changed, deleted, added or mode-swapped file (a symlink is a mode change
+    # git tracks), and it is the same comparison the freeze itself makes.
+    changed = git("diff", "--name-only", "-z", sha, "--") if valid_sha else None
+    try:
+        changed_names = set(changed.decode("utf-8").rstrip("\0").split("\0")) if changed else set()
+    except UnicodeError:
+        changed_names = set(); error("R4-owned paths must be UTF-8")
+    changed_names.discard(manifest_path)
+    for name, _ in census:
+        if name in changed_names:
+            error(f"R4-owned hash drift: {name}")
     for field, manifest_field in (("schema_files", "schema_sha256"), ("proto_files", "proto_sha256")):
         files = plan.get(field)
         if not strings(files) or len(set(files)) != len(files):
@@ -2873,7 +2902,7 @@ def validate_materialized_plan(plan, repo):
         listing = []
         for name in sorted(files, key=lambda name: name.encode("utf-8")):
             content = read_file(name)
-            if not isinstance(hashes, dict) or name not in hashes:
+            if name not in owned:
                 error(f"{field} path not R4-owned: {name}")
             if content is not None:
                 listing.append(checksum(content) + "  " + name + "\n")

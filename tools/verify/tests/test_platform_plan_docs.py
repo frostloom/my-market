@@ -2034,7 +2034,7 @@ ENGINEERING_DOCS = {
     }),
     "post-r4-plan-template.md": ("planning", {
         "first_read": "Freeze Manifest", "base_sha": "manifest.git_sha",
-        "manifest_checksum": "raw-byte SHA-256", "r4_owned_hashes": "path + raw-byte SHA-256; full census",
+        "manifest_checksum": "raw-byte SHA-256", "r4_owned_digest": "full census digest recomputed from the frozen tree",
         "bindings": ["real files", "signatures", "field numbers", "versions", "test class/method", "Run", "fixtures", "prerequisites", "cleanup"],
         "reject": ["non-ancestor r4_base_sha", "R4-owned hash drift", "placeholders", "RED/GREEN without Run", "Review Focus without owner"],
         "authorization": "no implementation before materialization PASS",
@@ -2510,9 +2510,15 @@ class PlatformEngineeringStandardsTest(unittest.TestCase):
             "test_commands": ["fixture-test"], "test_results": [{"command": "fixture-test", "exit_code": 0, "status": "PASS", "evidence_paths": ["fixture-log.txt"], "unverified": ["offline fixture only; runtime not asserted"]}],
             "known_limits": ["fixture only"], "rollback_entrypoints": ["fixture rollback"]}
         (root / "freeze.json").write_text(json.dumps(manifest), encoding="utf-8")
+        from tools.verify.platform_plan_docs import _census_listing
+        # The census binds git's object ids, which is what the verifier
+        # recomputes from the frozen commit without reading this checkout.
+        blob = lambda name: subprocess.check_output(
+            ["git", "hash-object", "--", name], cwd=root, text=True).strip()
+        census = [(name, blob(name)) for name in ("source.txt", "go.sum", "schema.sql", "contract.proto")]
         plan = {
             "r4_base_sha": sha, "manifest_path": "freeze.json", "manifest_sha256": digest("freeze.json"),
-            "r4_owned_hashes": {name: digest(name) for name in ("source.txt", "go.sum", "schema.sql", "contract.proto")},
+            "r4_owned_digest": hashlib.sha256(_census_listing(census).encode("utf-8")).hexdigest(),
             "schema_files": ["schema.sql"], "proto_files": ["contract.proto"],
             "versions": {"buf": "1.36.0", "Spring Boot": "3.5.0", "MyBatis": "3.0.4", "Flyway": "11.1.0", "RocketMQ": "5.1.0"},
             "tasks": [{"id": "T1", "files": [{"path": "source.txt", "action": "edit"}, {"path": "SourceTest.java", "action": "create"}],
@@ -2531,13 +2537,16 @@ class PlatformEngineeringStandardsTest(unittest.TestCase):
         for field, value in (("r4_base_sha", "f" * 40), ("manifest_sha256", "0" * 64)):
             changed = json.loads(json.dumps(plan)); changed[field] = value
             self.assertIn(field, "\n".join(validate_materialized_plan(changed, root)))
-        for name in plan["r4_owned_hashes"]:
+        for name in ("source.txt", "go.sum", "schema.sql", "contract.proto"):
             original = (root / name).read_bytes()
             (root / name).write_bytes(original + b"drift")
             self.assertIn("R4-owned", "\n".join(validate_materialized_plan(plan, root)))
             (root / name).write_bytes(original)
-        changed = json.loads(json.dumps(plan)); changed["r4_owned_hashes"].pop("source.txt")
-        self.assertIn("full census", "\n".join(validate_materialized_plan(changed, root)))
+        changed = json.loads(json.dumps(plan)); changed["r4_owned_digest"] = "0" * 64
+        self.assertIn("census drift", "\n".join(validate_materialized_plan(changed, root)))
+        # An embedded map is the old shape; it must not silently pass as the digest.
+        changed = json.loads(json.dumps(plan)); changed["r4_owned_hashes"] = {"source.txt": "0" * 64}
+        self.assertIn("r4_owned_hashes", "\n".join(validate_materialized_plan(changed, root)))
 
     def test_existing_test_binding_requires_class_and_method_source(self):
         from tools.verify.platform_plan_docs import validate_materialized_plan
@@ -2621,7 +2630,10 @@ class PlatformEngineeringStandardsTest(unittest.TestCase):
         root, plan = self.filled_plan()
         changed = copy.deepcopy(plan)
         (root / "source.txt").write_text("changed source")
-        changed["r4_owned_hashes"]["source.txt"] = hashlib.sha256((root / "source.txt").read_bytes()).hexdigest()
+        # Re-hashing the working tree does not help: the digest is the frozen
+        # tree's, and the frozen object at r4_base_sha still disagrees.
+        changed["r4_owned_digest"] = hashlib.sha256(
+            (root / "source.txt").read_bytes()).hexdigest()
         self.assertIn("R4-owned", "\n".join(validate_materialized_plan(changed, root)))
         (root / "source.txt").unlink()
         (root / "source.txt").symlink_to(root / "go.sum")
@@ -2745,12 +2757,14 @@ class PostR4OwnershipGateTest(unittest.TestCase):
 
     def test_versioned_json_ledger_requires_review_commands_without_weakening_legacy(self):
         from tools.verify.tests.test_post_r4_plan_materializer import synthetic_fixture
-        from tools.verify.platform_plan_docs import validate_materialized_plan
+        from tools.verify.platform_plan_docs import validate_materialized_plan, _census_listing
         import hashlib
         manifest_path, manifest, plan = synthetic_fixture(self.root)
         plan.update(manifest_path="freeze.json", manifest_sha256=hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
-                    r4_base_sha=manifest["git_sha"], r4_owned_hashes={name: hashlib.sha256((self.root / name).read_bytes()).hexdigest()
-                        for name in ("source.txt", "schema.sql", "contract.proto", "go.sum")})
+                    r4_base_sha=manifest["git_sha"], r4_owned_digest=hashlib.sha256(_census_listing(
+                        [(name, subprocess.check_output(["git", "hash-object", "--", name],
+                                                        cwd=self.root, text=True).strip())
+                         for name in ("source.txt", "schema.sql", "contract.proto", "go.sum")]).encode("utf-8")).hexdigest())
         self.assertEqual(validate_materialized_plan(plan, self.root), [])
         plan["review_focus"][0].pop("command")
         self.assertIn("Review Focus", "\n".join(validate_materialized_plan(plan, self.root)))

@@ -106,8 +106,16 @@ class PostR4MaterializerTest(unittest.TestCase):
         self.assertIn("| duplicate | T1 | SourceTest.java | SourceTest.rejectsDuplicate |", text)
         self.assertIn(digest(self.manifest_path.read_bytes()), text)
         self.assertIn(self.manifest["git_sha"], text)
-        for name in ("source.txt", "go.sum", "schema.sql", "contract.proto"):
-            self.assertIn(digest((self.root / name).read_bytes()), text)
+        # The census is bound as one digest, not as 17k embedded hashes: the
+        # frozen tree is recomputed by the verifier, so the plan only records
+        # the fingerprint that pins the exact set.
+        # The census binds git's own object ids: that is what the verifier can
+        # recompute from the frozen commit without trusting this checkout.
+        census = [(name, git(self.root, "hash-object", "--", name, text=True).strip())
+                  for name in ("source.txt", "go.sum", "schema.sql", "contract.proto")]
+        from tools.verify.platform_plan_docs import _census_listing
+        self.assertIn(digest(_census_listing(census).encode("utf-8")), text)
+        self.assertNotIn("r4_owned_hashes", text)
         self.assertEqual(validate_documents(paths), [])
         for path, raw in before.items():
             self.assertEqual((self.root / path).read_bytes(), raw)
@@ -452,7 +460,8 @@ class PostR4MaterializerTest(unittest.TestCase):
         paths = self.run_materialize()
         bound = read_block(paths[0], paths[0].read_text(), "post-r4-plan")
         self.assertIn(self.manifest_path.name, git(self.root, "ls-tree", "-r", "--name-only", second, text=True))
-        self.assertNotIn(self.manifest_path.name, bound["r4_owned_hashes"])
+        self.assertIn("r4_owned_digest", bound)
+        self.assertNotIn("r4_owned_hashes", bound)
         self.assertEqual(validate_documents(paths), [])
 
     def test_consistent_unresolved_test_identifiers_fail_materialization_and_offline(self):
@@ -712,7 +721,7 @@ class PostR4MaterializerTest(unittest.TestCase):
         self.assertEqual(set(skeleton["review_focus"][0]), {"case", "owner", "test", "command"})
         self.assertIn("```post-r4-provenance", text)
         provenance = read_block(path, text, "post-r4-provenance")
-        for key in ("manifest_path", "manifest_sha256", "r4_base_sha", "r4_owned_hashes"):
+        for key in ("manifest_path", "manifest_sha256", "r4_base_sha", "r4_owned_digest"):
             self.assertIn(key, provenance)
         # The skeleton is inert: the template stays a non-executable document.
         self.assertEqual(validate_documents([path]), [])
@@ -774,7 +783,7 @@ class PostR4MaterializerTest(unittest.TestCase):
         def read_only_git(args, *rest, **kwargs):
             observed.append(args)
             self.assertEqual(args[0], "git")
-            self.assertIn(args[3], ("rev-parse", "merge-base", "ls-tree", "show"))
+            self.assertIn(args[3], ("rev-parse", "merge-base", "ls-tree", "diff"))
             return actual(args, *rest, **kwargs)
         with patch("subprocess.run", side_effect=read_only_git):
             self.run_materialize()
