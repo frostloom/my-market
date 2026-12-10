@@ -39,6 +39,10 @@ images:
     newTag: dev
   - name: my-market/merchant-web
     newTag: dev
+  - name: my-market/gateway
+    newTag: dev
+  - name: my-market/query-api
+    newTag: dev
 
 # base 的 Deployment 与迁移 Job 引用这两个 Secret；canary overlay 必须自己生成，
 # 否则它渲染出的 Pod 停在 CreateContainerConfigError。这里与 dev 一样只有占位值：
@@ -55,6 +59,23 @@ secretGenerator:
   - name: commerce-callback
     literals:
       - pay-callback-secret=CHANGEME-dev-only
+    options:
+      disableNameSuffixHash: true
+  # AI gateway 的机器凭据。占位值；真实值由部署者注入后 patch 掉本对象。
+  # 全部 optional：缺 token 时 gateway 自己 fail-closed（管理接口关闭），
+  # 而不是让整个 Pod 起不来。
+  - name: gateway-tokens
+    literals:
+      - control-plane-token=CHANGEME-dev-only
+      - admin-token=CHANGEME-dev-only
+      - agent-internal-token=CHANGEME-dev-only
+    options:
+      disableNameSuffixHash: true
+  # query-api 的 ClickHouse 账号。同样只有占位值。
+  - name: clickhouse-credentials
+    literals:
+      - username=analytics
+      - password=CHANGEME-dev-only
     options:
       disableNameSuffixHash: true
 

@@ -24,6 +24,10 @@ images:
     newTag: dev
   - name: my-market/merchant-web
     newTag: dev
+  - name: my-market/gateway
+    newTag: dev
+  - name: my-market/query-api
+    newTag: dev
 
 # 数据库 Secret 的 dev 形状。
 #
@@ -48,5 +52,22 @@ secretGenerator:
   - name: commerce-callback
     literals:
       - pay-callback-secret=CHANGEME-dev-only
+    options:
+      disableNameSuffixHash: true
+  # AI gateway 的机器凭据。占位值；真实值由部署者注入后 patch 掉本对象。
+  # 全部 optional：缺 token 时 gateway 自己 fail-closed（管理接口关闭），
+  # 而不是让整个 Pod 起不来。
+  - name: gateway-tokens
+    literals:
+      - control-plane-token=CHANGEME-dev-only
+      - admin-token=CHANGEME-dev-only
+      - agent-internal-token=CHANGEME-dev-only
+    options:
+      disableNameSuffixHash: true
+  # query-api 的 ClickHouse 账号。同样只有占位值。
+  - name: clickhouse-credentials
+    literals:
+      - username=analytics
+      - password=CHANGEME-dev-only
     options:
       disableNameSuffixHash: true

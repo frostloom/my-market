@@ -236,19 +236,29 @@ func TestEveryDatabaseBackedWorkloadGetsTheDatasource(t *testing.T) {
 
 // ownsDatabaseEndpoints reports whether a Deployment serves the API itself.
 //
-// The three frontends are the only workloads that do not: their container is
-// nginx, and every database-backed endpoint they expose is a proxy to a service
-// that does hold the datasource. Reading that from the image name is exact — a
-// `my-market/<app>-web` image is the static site by construction — whereas
-// reading it from the absence of an env key would quietly exempt any workload
-// whose datasource was accidentally dropped, which is the defect this file's
-// test exists to catch.
+// Two kinds of workload do not:
+//   - the three frontends: their container is nginx, and every database-backed
+//     endpoint they expose is a proxy to a service that holds the datasource;
+//   - the AI gateway and query-api: the gateway keeps no state at all (balance,
+//     keys and bills are billing's), and query-api reads ClickHouse, whose
+//     credentials are a different Secret with different keys.
+//
+// Reading that from the image name is exact — a `my-market/<app>-web` image is
+// the static site by construction, and the other two are Go services with no
+// Spring datasource — whereas reading it from the absence of an env key would
+// quietly exempt any workload whose datasource was accidentally dropped, which
+// is the defect this file's test exists to catch.
 func ownsDatabaseEndpoints(document string) bool {
-	image := webImage.FindStringSubmatch(document)
-	return image == nil
+	if webImage.MatchString(document) {
+		return false
+	}
+	return !statelessImage.MatchString(document)
 }
 
 var webImage = regexp.MustCompile(`(?m)^\s+image:\s*my-market/[a-z]+-web:`)
+
+// statelessImage matches the two services that hold no relational datasource.
+var statelessImage = regexp.MustCompile(`(?m)^\s+image:\s*my-market/(gateway|query-api):`)
 
 // Fails if a rendered workload still carries the base's placeholder tag.
 //

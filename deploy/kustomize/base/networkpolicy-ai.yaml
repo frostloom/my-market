@@ -1,0 +1,98 @@
+# AI gateway 与 query-api 的网络策略。
+#
+# 两者都不对公网开放：入口是前端的同源 nginx。所以入站只放行同一命名空间的
+# Pod（前端），而不是整个 ingress-nginx 命名空间——把内部服务暴露给 ingress
+# 会绕开前端那层同源边界，等于多开一个入口。
+#
+# 出站按各自真实的依赖：
+#   gateway   → billing / router / agent / reconciler / Redis
+#   query-api → ClickHouse
+# 端口与 compose 里的 *_ADDR 一致；改了一边忘了另一边，症状是超时而不是
+# 一个可读的配置错误。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway
+  labels:
+    app.kubernetes.io/name: gateway
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gateway
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # 前端与内部服务（agent 回调 gateway 的计费接口）。
+    - from:
+        - podSelector: {}
+      ports:
+        - port: 18080
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - podSelector: {}
+      ports:
+        # billing gRPC / admin、router、agent、reconciler、Redis。
+        - port: 9101
+          protocol: TCP
+        - port: 9102
+          protocol: TCP
+        - port: 9103
+          protocol: TCP
+        - port: 9105
+          protocol: TCP
+        - port: 9106
+          protocol: TCP
+        - port: 6379
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: query-api
+  labels:
+    app.kubernetes.io/name: query-api
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: query-api
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - port: 18120
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - podSelector: {}
+      ports:
+        - port: 8123
+          protocol: TCP

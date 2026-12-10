@@ -8,10 +8,12 @@ kind: Kustomization
 
 resources:
   - configmap.yaml
+  - deployment-ai.yaml
   - deployment-edge.yaml
   - deployment-web.yaml
   - deployment-core.yaml
   - deployment-trade.yaml
+  - service-ai.yaml
   - service-edge.yaml
   - service-web.yaml
   - serviceaccount-commerce-edge.yaml
@@ -21,6 +23,7 @@ resources:
   - service-core.yaml
   - service-trade.yaml
   - migration-job.yaml
+  - networkpolicy-ai.yaml
   - networkpolicy.yaml
   - networkpolicy-web.yaml
   - ha.yaml

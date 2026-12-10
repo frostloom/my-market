@@ -290,3 +290,40 @@ and back. The dev server serves `apps/<app>/public/config.js`, which is the
 empty-object placeholder, so the build-time `VITE_OIDC_*` values (or the
 defaults in `bootSession`) apply; only the image's entrypoint writes real values
 into it.
+
+---
+
+## 4. The K8s side of the same entry
+
+The frontends proxy `/api` and `/v1` to four Services. Two of them — `query-api`
+and the AI `gateway` — had no manifests at all: the web Deployment named them,
+nothing created them, and every `/v1` request would have been a 502 while the
+pod stayed healthy (nginx answers `/healthz` itself).
+
+`deploy/kustomize/base/deployment-ai.yaml` and `service-ai.yaml` now declare
+both, with:
+
+- `gateway` on `18080` — probes hit `/`, because the gateway has no `/healthz`
+  route (the same judgement compose's healthcheck makes);
+- `query-api` on `18120` — probes hit `/healthz`, which it serves;
+- credentials from `gateway-tokens` (control-plane, admin, agent-internal) and
+  `clickhouse-credentials`, all `optional: true`, so a deployment that has not
+  injected them starts and fails closed on the feature that needs them rather
+  than never becoming Ready;
+- no datasource: the gateway keeps no state (billing holds balance, keys and
+  bills) and query-api reads ClickHouse. `ownsDatabaseEndpoints` reads that from
+  the image name, not from a missing env key.
+
+`deploy/kustomize/base/upstream_test.go` holds the set together: every
+`*_UPSTREAM` a web Deployment sets must name a Service in the same render. It
+failed on exactly those two names before the manifests existed, and it is
+mutation-checked by deleting a Service.
+
+All eight workloads now declare a startup, readiness and liveness probe —
+`TestEveryDeploymentHasAStartupProbe` enforces the kustomize standard's
+minimum, which until now only the three Java services met.
+
+**Still not covered:** ClickHouse, Redis, RocketMQ, Kafka and Keycloak are
+third-party and have no manifests here. A cluster with no ClickHouse reaches
+`query-api` and gets its 503, which is the designed behaviour; a cluster with no
+Redis leaves the gateway's rate limiter without a backend.
