@@ -40,8 +40,10 @@ var ErrInvalidToken = errors.New("authcontext: invalid token")
 
 // platformRoles is the closed set of realm roles. Anything else in the token's
 // realm_access is dropped: offline_access and uma_authorization are Keycloak
-// bookkeeping, and shop roles (OWNER, STAFF, ...) are domain data that must be
-// resolved per request, never trusted from a token.
+// bookkeeping, shop roles (OWNER, STAFF, ...) are domain data that must be
+// resolved per request, never trusted from a token, and mfa-required is a
+// marker the browser flow's role condition reads — it authorizes nothing, so
+// it must not reach an authorization check.
 var platformRoles = map[string]struct{}{
 	"customer":          {},
 	"merchant-user":     {},

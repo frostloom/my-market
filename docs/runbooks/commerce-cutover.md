@@ -203,6 +203,51 @@ environment variable to set. Whatever it points at must be reachable from the
 Keycloak pod; `deploy/compose/mail_test.go` only checks the local stacks, which
 is where the checked-in realm is used.
 
+### Operations-console accounts
+
+The operations console has no sign-up page. An operator account is created by
+someone who already holds an administrator credential, and the account must
+carry `platform-operator` (or `admin`) before any of its queues answer — the
+edge and trade-service controllers check the realm role on every request.
+
+```bash
+KC_BOOTSTRAP_ADMIN_PASSWORD=... bash scripts/dev/provision-operator.sh <username> [email]
+```
+
+The script creates the user with a random temporary password (written to a
+`umask 077` temp file, never to argv, deleted on exit), grants
+`platform-operator`, and sets `requiredActions=[UPDATE_PASSWORD,
+CONFIGURE_TOTP]`. The operator signs in once with the temporary password,
+replaces it, and then enrols TOTP before reaching the console.
+
+**Why MFA is a composite role.** The browser flow's `conditional-user-role`
+authenticator reads `condUserRole` as **one role name** — measured on 26.4.2,
+the bytecode passes the whole string to `KeycloakModelUtils.getRoleFromString`
+and never splits it — and Keycloak ANDs the conditions inside a sub-flow. There
+is therefore no "either role" syntax: two conditions would mean "holds both".
+The realm declares `mfa-required` as a marker with no permissions behind it,
+and `platform-operator` and `admin` are composites of it. The condition names
+`mfa-required`; granting a privileged role grants the marker with it.
+
+> **Fixed 2026-12-10:** the realm shipped `"condUserRole":
+> "platform-operator,admin"`. Keycloak looked that string up whole, found no
+> such role, and logged `Invalid role name submitted` on **every** sign-in
+> (`ConditionalRoleAuthenticator`). The condition returned false, the
+> CONDITIONAL sub-flow was disabled, and MFA was skipped for everyone — the
+> operators included. Sign-in itself still worked, which is why nothing caught
+> it: the browser completed the flow and only the second factor was missing.
+> The old assertion checked `contains("platform-operator") && contains("admin")`
+> on the raw string, which the broken value satisfies. Verified after the fix
+> against a freshly imported realm: a customer gets a code straight from the
+> login form, and an operator is sent to `CONFIGURE_TOTP`.
+
+> **Fixed the same day:** the required actions were ordered `CONFIGURE_TOTP`
+> (priority 10) before `UPDATE_PASSWORD` (20), and Keycloak runs the lower
+> priority first — measured by swapping them and watching which page rendered
+> first. An operator therefore bound the authenticator while the administrator's
+> temporary password was still valid. `UPDATE_PASSWORD` is now 10 and
+> `CONFIGURE_TOTP` is 20; `RealmExportTest` fails if the order is inverted.
+
 ### Self-registration
 
 The gate offers a "注册新账号" button beside the login, and Keycloak creates the

@@ -149,14 +149,15 @@ func TestVerifyMapsOnlyPlatformRoles(t *testing.T) {
 
 	claims := claimsFor("customer-1", now)
 	claims["realm_access"] = map[string]any{
-		"roles": []string{"customer", "merchant-user", "offline_access", "uma_authorization", "OWNER"},
+		"roles": []string{"customer", "merchant-user", "offline_access", "uma_authorization", "OWNER", "mfa-required"},
 	}
 	principal, err := v.Verify(context.Background(), key.sign(t, claims))
 	if err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
 	// Only the four realm roles survive; a shop role smuggled into the token
-	// must not become a platform role.
+	// must not become a platform role, and mfa-required is the browser flow's
+	// marker — it authorizes nothing.
 	want := []string{"customer", "merchant-user"}
 	if strings.Join(principal.PlatformRoles, ",") != strings.Join(want, ",") {
 		t.Fatalf("PlatformRoles = %v, want %v", principal.PlatformRoles, want)

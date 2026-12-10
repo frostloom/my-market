@@ -35,12 +35,24 @@
         "description": "Belongs to at least one shop; shop roles are resolved per request, never carried in the token"
       },
       {
+        "name": "mfa-required",
+        "description": "Marker role: any account that must present a second factor. Privileged roles are composites of it, because the browser flow's role condition can name only one role."
+      },
+      {
         "name": "platform-operator",
-        "description": "Operations staff; MFA enforced by the browser flow"
+        "description": "Operations staff; MFA enforced by the browser flow",
+        "composite": true,
+        "composites": {
+          "realm": ["mfa-required"]
+        }
       },
       {
         "name": "admin",
-        "description": "Platform administrator; MFA enforced by the browser flow"
+        "description": "Platform administrator; MFA enforced by the browser flow",
+        "composite": true,
+        "composites": {
+          "realm": ["mfa-required"]
+        }
       }
     ]
   },
@@ -79,7 +91,7 @@
     },
     {
       "alias": "conditional-mfa",
-      "description": "OTP required for platform-operator and admin",
+      "description": "OTP for any role that composites mfa-required (platform-operator, admin)",
       "providerId": "basic-flow",
       "topLevel": false,
       "builtIn": false,
@@ -206,17 +218,17 @@
   "otpPolicyCodeReusable": false,
   "requiredActions": [
     {
-      "alias": "CONFIGURE_TOTP",
-      "name": "Configure OTP",
-      "providerId": "CONFIGURE_TOTP",
+      "alias": "UPDATE_PASSWORD",
+      "name": "Update Password",
+      "providerId": "UPDATE_PASSWORD",
       "enabled": true,
       "defaultAction": false,
       "priority": 10
     },
     {
-      "alias": "UPDATE_PASSWORD",
-      "name": "Update Password",
-      "providerId": "UPDATE_PASSWORD",
+      "alias": "CONFIGURE_TOTP",
+      "name": "Configure OTP",
+      "providerId": "CONFIGURE_TOTP",
       "enabled": true,
       "defaultAction": false,
       "priority": 20
@@ -226,7 +238,7 @@
     {
       "alias": "mfa-role-condition",
       "config": {
-        "condUserRole": "platform-operator,admin"
+        "condUserRole": "mfa-required"
       }
     }
   ]

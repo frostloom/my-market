@@ -50,15 +50,17 @@ class PrincipalContextTest {
 
     /**
      * Only the four platform roles survive. offline_access and
-     * uma_authorization are Keycloak bookkeeping, and a shop role in the token
-     * must not become a platform role.
+     * uma_authorization are Keycloak bookkeeping, a shop role in the token
+     * must not become a platform role, and mfa-required is the browser flow's
+     * marker — it authorizes nothing, so it must not reach a role check.
      */
     @Test
     void keepsOnlyPlatformRoles() {
         Jwt token = jwt(Map.of(
                 "sub", "customer-1",
                 "realm_access", Map.of("roles",
-                        List.of("customer", "offline_access", "uma_authorization", "OWNER", "admin"))));
+                        List.of("customer", "offline_access", "uma_authorization", "OWNER",
+                                "admin", "mfa-required"))));
 
         assertEquals(List.of("customer", "admin"), PrincipalContext.fromJwt(token).platformRoles());
     }

@@ -49,12 +49,16 @@ class RealmExportTest {
                 "realm export must not carry an environment placeholder that Keycloak would use as a literal: " + REALM);
     }
 
-    /** The realm holds exactly the platform roles and nothing shop-specific. */
+    /** The realm holds the platform roles and the MFA marker, nothing shop-specific. */
     @Test
-    void realmCarriesOnlyTheFourPlatformRoles() throws IOException {
+    void realmCarriesOnlyThePlatformRoles() throws IOException {
         Set<String> roles = realmRoleNames(realmText());
-        assertEquals(Set.of("customer", "merchant-user", "platform-operator", "admin"), roles,
-                "realm roles are the platform roles only; shop roles belong to the domain");
+        // mfa-required is a marker with no permission behind it: it exists so
+        // the browser flow's single-role condition can cover more than one
+        // role, and nothing authorizes on it.
+        assertEquals(Set.of("customer", "merchant-user", "mfa-required", "platform-operator", "admin"),
+                roles,
+                "realm roles are the platform roles and the MFA marker only; shop roles belong to the domain");
         for (String shopRole : List.of("OWNER", "STAFF", "SHOP_OWNER", "MERCHANT_OWNER")) {
             assertFalse(roles.contains(shopRole),
                     shopRole + " must not be a realm role: removing a member would wait for token expiry");
@@ -102,19 +106,17 @@ class RealmExportTest {
         assertTrue(text.contains("\"auth-otp-form\""),
                 "the browser flow must include an OTP step");
 
-        // The role condition is the whole point: it must name the privileged
-        // roles and must not name customer.
+        // The role condition is the whole point. It names exactly one role —
+        // see mfaRoleConditionIsASingleNameTheRealmDeclares() for why — and
+        // that role must not be the one every buyer gets.
         int config = text.indexOf("\"condUserRole\"");
-        assertTrue(config >= 0, "the conditional-user-role authenticator needs a role list");
+        assertTrue(config >= 0, "the conditional-user-role authenticator needs a role");
         int valueStart = text.indexOf('"', text.indexOf(':', config));
         int valueEnd = text.indexOf('"', valueStart + 1);
-        String roles = text.substring(valueStart + 1, valueEnd);
-        assertTrue(roles.contains("platform-operator"),
-                "MFA must cover platform-operator, role list was: " + roles);
-        assertTrue(roles.contains("admin"),
-                "MFA must cover admin, role list was: " + roles);
-        assertFalse(roles.contains("customer"),
-                "customers must not be forced through OTP, role list was: " + roles);
+        String role = text.substring(valueStart + 1, valueEnd);
+        assertFalse(role.isBlank(), "the role condition must name a role");
+        assertFalse(role.equals("customer"),
+                "customers must not be forced through OTP, role was: " + role);
 
         // And the OTP step must be REQUIRED, not OPTIONAL/ALTERNATIVE: a
         // conditional sub-flow that may be skipped enforces nothing.
@@ -218,7 +220,8 @@ class RealmExportTest {
         assertFalse(conditionAlias == null || conditionAlias.isEmpty(),
                 "the sub-flow must contain the role condition and name its authenticatorConfig");
 
-        // And the condition itself must list the privileged roles and only them.
+        // And the condition must name a role the realm declares, and one that
+        // every privileged role carries.
         JsonNode roleCondition = null;
         for (JsonNode config : root.path("authenticatorConfig")) {
             if (conditionAlias.equals(config.path("alias").asText())) {
@@ -227,11 +230,83 @@ class RealmExportTest {
         }
         assertTrue(roleCondition != null,
                 "authenticatorConfig \"" + conditionAlias + "\" must be declared");
-        String roles = roleCondition.path("config").path("condUserRole").asText();
-        assertTrue(roles.contains("platform-operator") && roles.contains("admin"),
-                "MFA must cover platform-operator and admin, was: " + roles);
-        assertFalse(roles.contains("customer"),
-                "customers must not be forced through OTP, was: " + roles);
+        String role = roleCondition.path("config").path("condUserRole").asText();
+        assertFalse(role.isBlank(), "the role condition must name a role");
+        assertFalse(role.equals("customer"),
+                "customers must not be forced through OTP, role was: " + role);
+    }
+
+    /**
+     * The role condition names exactly one role, and it is a role the realm
+     * declares.
+     *
+     * <p>Measured against a live Keycloak 26.4.2: {@code condUserRole} is read
+     * as a single role name — {@code KeycloakModelUtils.getRoleFromString} on
+     * the whole string — and is never split on commas. The file shipped with
+     * {@code "platform-operator,admin"}, which is not a role that exists, so
+     * {@code ConditionalRoleAuthenticator.matchCondition} logged
+     * "Invalid role name submitted" on every sign-in and returned false. The
+     * CONDITIONAL sub-flow was therefore always disabled and <em>no one</em>
+     * was ever asked for a second factor, including the operators the MFA
+     * branch exists for. The text-level assertion that used to guard this
+     * checked {@code contains("platform-operator") && contains("admin")} on the
+     * raw string, which the broken comma-joined value satisfies — the test
+     * passed while the control was off.
+     *
+     * <p>Keycloak ANDs the conditions in a sub-flow, so two role conditions
+     * would mean "holds both roles", not "holds either". The way to cover two
+     * roles is one condition on a composite role that both carry, which is what
+     * this asserts: the condition names a declared role, and every privileged
+     * role is a composite of it.
+     */
+    @Test
+    void mfaRoleConditionIsASingleNameTheRealmDeclares() throws IOException {
+        JsonNode root = new ObjectMapper().readTree(realmText());
+
+        String conditionRole = null;
+        for (JsonNode config : root.path("authenticatorConfig")) {
+            if ("mfa-role-condition".equals(config.path("alias").asText())) {
+                conditionRole = config.path("config").path("condUserRole").asText();
+            }
+        }
+        assertFalse(conditionRole == null || conditionRole.isBlank(),
+                "the browser flow's role condition must name a role");
+        assertFalse(conditionRole.contains(",") || conditionRole.contains(" "),
+                "condUserRole is a single role name; Keycloak never splits it, so \"" + conditionRole
+                        + "\" is looked up whole, not found, and the MFA branch is silently disabled"
+                        + " for every user");
+
+        JsonNode declared = null;
+        for (JsonNode role : root.path("roles").path("realm")) {
+            if (conditionRole.equals(role.path("name").asText())) {
+                declared = role;
+            }
+        }
+        assertTrue(declared != null,
+                "condUserRole \"" + conditionRole + "\" must be a realm role; an unknown name"
+                        + " logs 'Invalid role name submitted' and turns MFA off for everyone");
+
+        // Every privileged role must carry the condition role as a composite,
+        // or an operator who holds only platform-operator never matches.
+        for (String privileged : List.of("platform-operator", "admin")) {
+            JsonNode role = null;
+            for (JsonNode candidate : root.path("roles").path("realm")) {
+                if (privileged.equals(candidate.path("name").asText())) {
+                    role = candidate;
+                }
+            }
+            assertTrue(role != null, "the realm must declare the " + privileged + " role");
+            boolean carries = false;
+            for (JsonNode child : role.path("composites").path("realm")) {
+                if (conditionRole.equals(child.asText())) {
+                    carries = true;
+                }
+            }
+            assertTrue(carries,
+                    privileged + " must be a composite of \"" + conditionRole + "\"; otherwise"
+                            + " that role alone does not match the condition and the operator"
+                            + " signs in without a second factor");
+        }
     }
 
     /**
@@ -386,6 +461,46 @@ class RealmExportTest {
                 "these top-level fields start with '_', which Keycloak rejects with"
                         + " 'Unrecognized field' and refuses the whole import: " + offenders
                         + "; put the rationale in the runbook or a test comment instead");
+    }
+
+    /**
+     * The realm asks for the new password before it binds the authenticator.
+     *
+     * <p>Measured against a live 26.4.2: with {@code CONFIGURE_TOTP} at priority
+     * 10 and {@code UPDATE_PASSWORD} at 20, an account carrying both actions
+     * lands on "Mobile Authenticator Setup" first, binds the authenticator, and
+     * only then is asked to replace the password the administrator chose.
+     * Swapping the priorities moves the password change to the front, so the
+     * priority is the order, not the array position.
+     *
+     * <p>The order matters because the account was provisioned with a temporary
+     * password that was handed over out of band. Between the operator's first
+     * sign-in and their password change that credential is still valid, and
+     * whoever else saw it can use it — the second factor does not help when the
+     * first one is shared.
+     */
+    @Test
+    void theTemporaryPasswordIsReplacedBeforeTheAuthenticatorIsBound() throws IOException {
+        JsonNode root = new ObjectMapper().readTree(realmText());
+
+        int password = -1;
+        int totp = -1;
+        for (JsonNode action : root.path("requiredActions")) {
+            String alias = action.path("alias").asText();
+            if ("UPDATE_PASSWORD".equals(alias)) {
+                password = action.path("priority").asInt(-1);
+            }
+            if ("CONFIGURE_TOTP".equals(alias)) {
+                totp = action.path("priority").asInt(-1);
+            }
+        }
+        assertTrue(password >= 0, "the realm must register UPDATE_PASSWORD");
+        assertTrue(totp >= 0, "the realm must register CONFIGURE_TOTP");
+        assertTrue(password < totp,
+                "UPDATE_PASSWORD must run before CONFIGURE_TOTP, but its priority is " + password
+                        + " and TOTP's is " + totp + "; Keycloak runs the lower priority first, so"
+                        + " the operator would bind the authenticator while the administrator-chosen"
+                        + " password is still valid");
     }
 
     /**
