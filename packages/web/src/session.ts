@@ -66,9 +66,11 @@ export class Session {
   /**
    * Sends the browser to the provider's registration page.
    *
-   * <p>The return trip is the login callback: Keycloak redeems registration
-   * through the same authorize endpoint, so the page comes back with a code
-   * and {@link resume} signs the new account in.
+   * <p>The return trip is the login callback: Keycloak's registrations endpoint
+   * takes the same PKCE and state as an authorize call, so the page comes back
+   * with a code and {@link resume} signs the new account in. The endpoint is
+   * not the authorize call with a flag — see `registrationUrl` in `oidc.ts` for
+   * why that form does not work on 26.4.2.
    */
   async beginRegistration(navigate: Navigate = defaultNavigate): Promise<void> {
     navigate(await beginRegistration(this.config, this.store))

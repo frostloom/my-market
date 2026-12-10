@@ -87,9 +87,9 @@ describe('Session', () => {
     const target = new URL(visited)
     expect(target.pathname).toMatch(/\/protocol\/openid-connect\/registrations$/)
 
-    // Keycloak redeems registration through the authorize endpoint, so the
-    // browser returns to the same callback with a code — and the session must
-    // sign the new account in without a second path.
+    // Keycloak's registrations endpoint takes the same handshake as an
+    // authorize call, so the browser returns to the same callback with a code —
+    // and the session signs the new account in without a second path.
     const state = target.searchParams.get('state')!
     await session.resume(`http://127.0.0.1:5173/callback?code=c&state=${state}`)
     expect(session.isSignedIn()).toBe(true)

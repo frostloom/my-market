@@ -265,6 +265,31 @@ class RealmExportTest {
     }
 
     /**
+     * The policy must not include a rule Keycloak's sign-up form cannot report.
+     *
+     * <p>Measured against a live Keycloak 26.4.2 importing this file: with
+     * {@code notEmail} in the policy, registering with a password equal to the
+     * email address returns a 302 carrying a code — the page signs the buyer in
+     * — but the user is stored with {@code requiredActions=[UPDATE_PASSWORD]}
+     * and no credentials at all. Every later sign-in then answers "Invalid
+     * username or password" and there is nothing the buyer can do about it.
+     * The same registration without {@code notEmail} stores the password
+     * normally; {@code length} and {@code notUsername} both render their
+     * refusals on the form.
+     *
+     * <p>So the rule is not "the realm should be strict" — it is that a rule
+     * which silently drops the credential is worse than no rule: the account
+     * exists, the login page accepts the address, and nothing explains it.
+     */
+    @Test
+    void thePasswordPolicyAvoidsTheRuleRegistrationCannotReport() throws IOException {
+        String policy = new ObjectMapper().readTree(realmText()).path("passwordPolicy").asText("");
+        assertFalse(policy.contains("notEmail"),
+                "notEmail makes a sign-up whose password equals the email store no credential"
+                        + " and still return a code; the buyer can never sign in again. Policy was: " + policy);
+    }
+
+    /**
      * Reads role names out of the {@code roles.realm} array without a JSON
      * library: the build has none on the test classpath, and adding one just
      * for this would be a dependency the production code does not need.

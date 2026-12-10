@@ -184,7 +184,17 @@ that refuses to register.
 > Until then every account came from the admin console, so the realm carried no
 > policy and nothing constrained a password. Once anyone can register, the
 > policy is what keeps `1` from being a credential:
-> `length(10) and notUsername(undefined) and notEmail(undefined)`.
+> `length(10) and notUsername(undefined)`.
+>
+> **Corrected the same day:** the policy first included `notEmail(undefined)`,
+> and that rule does not belong on a self-registration form. Measured against a
+> live 26.4.2 importing this file: registering with a password equal to the
+> email address answers `302` with a code — the page signs the buyer in — but
+> the stored user has `requiredActions=[UPDATE_PASSWORD]` and **no credentials
+> at all**, so every later sign-in says "Invalid username or password" and the
+> buyer has no way out. The identical registration with `notEmail` removed
+> stores the password normally, and `length`/`notUsername` both render their
+> refusals on the form. `RealmExportTest` now fails if `notEmail` comes back.
 
 > **Corrected 2026-12-10:** the client first built the registration URL as
 > `.../protocol/openid-connect/auth?kc_action=register`. Keycloak 26.4.2

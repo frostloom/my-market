@@ -65,25 +65,33 @@ func TestEveryFrontendPassesTheRegistrationSwitch(t *testing.T) {
 	}
 }
 
-// Fails if the compose default and the realm disagree about registration.
+// Fails if any frontend's default and the realm disagree about registration.
 //
 // This is the pair that must move together. The default is what a developer
 // gets with no .env, so it is the value the checked-in realm has to match.
+//
+// Every frontend is checked, not just one: the three services each write their
+// own line, so flipping one of them to `off` while the realm stays open hides
+// sign-up on that app alone — the merchant console losing a way to register
+// while the storefront keeps it.
 func TestTheComposeRegistrationDefaultMatchesTheRealm(t *testing.T) {
 	pattern := regexp.MustCompile(`VITE_OIDC_REGISTRATION:\s*\$\{WEB_OIDC_REGISTRATION:-(\w+)\}`)
-	match := pattern.FindStringSubmatch(section(t, compose(t), "customer-web"))
-	if match == nil {
-		t.Fatal("customer-web sets no registration switch; see TestEveryFrontendPassesTheRegistrationSwitch")
-	}
-	composeOpen := match[1] == "on"
 	realmOpen := realmRegistrationAllowed(t)
 
-	if composeOpen != realmOpen {
-		t.Errorf("compose defaults registration to %q while the realm has registrationAllowed=%t; "+
-			"the gate would %s the link against a realm that %s it",
-			match[1], realmOpen,
-			map[bool]string{true: "offer", false: "hide"}[composeOpen],
-			map[bool]string{true: "accepts", false: "refuses"}[realmOpen])
+	for name, block := range webServices(t) {
+		match := pattern.FindStringSubmatch(block)
+		if match == nil {
+			t.Errorf("%s sets no registration switch; see TestEveryFrontendPassesTheRegistrationSwitch", name)
+			continue
+		}
+		composeOpen := match[1] == "on"
+		if composeOpen != realmOpen {
+			t.Errorf("%s defaults registration to %q while the realm has registrationAllowed=%t; "+
+				"the gate would %s the link against a realm that %s it",
+				name, match[1], realmOpen,
+				map[bool]string{true: "offer", false: "hide"}[composeOpen],
+				map[bool]string{true: "accepts", false: "refuses"}[realmOpen])
+		}
 	}
 }
 

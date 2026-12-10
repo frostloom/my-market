@@ -14,7 +14,6 @@ package compose_test
 import (
 	"os"
 	"regexp"
-	"sort"
 	"strings"
 	"testing"
 )
@@ -87,11 +86,5 @@ func TestTheEntrypointAndThePageAgreeOnConfigKeys(t *testing.T) {
 	// empty; make the vacuous case explicit.
 	if len(read) == 0 {
 		t.Fatal("the page reads no configuration key at all")
-	}
-	sortedWritten, sortedRead := append([]string(nil), written...), append([]string(nil), read...)
-	sort.Strings(sortedWritten)
-	sort.Strings(sortedRead)
-	if strings.Join(sortedWritten, ",") != strings.Join(sortedRead, ",") {
-		t.Logf("entrypoint: %v\npage:       %v", sortedWritten, sortedRead)
 	}
 }
