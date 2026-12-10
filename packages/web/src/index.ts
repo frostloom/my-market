@@ -2,11 +2,13 @@ export { ApiError, join, request } from './http'
 export {
   authorizationUrl,
   beginLogin,
+  beginRegistration,
   completeLogin,
   isExpired,
   logoutUrl,
   pkcePair,
   refreshTokens,
+  registrationUrl,
   webStorage,
   STATE_KEY,
   VERIFIER_KEY,

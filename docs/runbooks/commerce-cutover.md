@@ -159,6 +159,45 @@ what lets one image run in every environment without a rebuild.
 | `VITE_OIDC_ISSUER` | the realm URL **the browser** can reach; must be the same string the services verify |
 | `VITE_OIDC_CLIENT_ID` | `commerce-edge` |
 | `VITE_OIDC_REDIRECT_URI` | must be registered on the client; defaults to the page origin |
+| `VITE_OIDC_REGISTRATION` | `on` shows the gate's "register" button; must match the realm's `registrationAllowed` |
+
+### Self-registration
+
+The gate offers a "注册新账号" button beside the login, and Keycloak creates the
+account: the buyer returns to the same callback with a code, so
+`completeLogin` signs them in without a second path. `defaultRole` is `customer`,
+so a new account can buy and nothing more.
+
+Two facts decide whether it works, and they are in two different files:
+
+- the realm's `registrationAllowed` (in `deploy/keycloak/realm/my-market-realm.json`);
+- the frontends' `VITE_OIDC_REGISTRATION` (compose's `WEB_OIDC_REGISTRATION`,
+  the cluster ConfigMap's `WEB_OIDC_REGISTRATION`).
+
+`deploy/compose/registration_test.go` fails if the compose default and the realm
+disagree, and `deploy/kustomize/base/registration_test.go` fails if a web
+Deployment does not pass the switch through at all. Turning registration off is
+a one-line change in each: the button disappears rather than leading to a form
+that refuses to register.
+
+> **Fixed 2026-12-10:** the realm was opened with `passwordPolicy` alongside it.
+> Until then every account came from the admin console, so the realm carried no
+> policy and nothing constrained a password. Once anyone can register, the
+> policy is what keeps `1` from being a credential:
+> `length(10) and notUsername(undefined) and notEmail(undefined)`.
+
+> **Corrected 2026-12-10:** the client first built the registration URL as
+> `.../protocol/openid-connect/auth?kc_action=register`. Keycloak 26.4.2
+> **accepts and ignores** that parameter — it answers with the ordinary login
+> form, so a buyer who pressed "register" was shown a sign-in they could not
+> complete, with no error anywhere. The sign-up form is served at
+> `.../protocol/openid-connect/registrations`, which takes the same PKCE and
+> `state` parameters and returns a code the same callback redeems. Verified
+> against a live 26.4.2: the registrations endpoint renders `kc-register-form`,
+> a password under the policy is refused with "Invalid password: minimum length
+> 10", a valid one redirects to `127.0.0.1:18093/?code=…&state=…`, and the
+> exchange returns a token whose roles are exactly
+> `[offline_access, uma_authorization, customer]` with audience `my-market-api`.
 
 ### One issuer, two resolutions
 

@@ -27,8 +27,10 @@ const props = defineProps<{
   /** The booted session; the gate only reads it. */
   app: {
     configured: boolean
+    registrationOpen: boolean
     session: GateSession
     signIn(): Promise<void>
+    register(): Promise<void>
     signOut(): void
   }
   /** A callback failure the entry point caught, shown above the login. */
@@ -45,6 +47,15 @@ async function signIn() {
   } finally {
     // The navigation to the provider usually unloads the page first; the reset
     // is for a provider that refused before navigating.
+    busy.value = false
+  }
+}
+
+async function register() {
+  busy.value = true
+  try {
+    await props.app.register()
+  } finally {
     busy.value = false
   }
 }
@@ -69,6 +80,16 @@ async function signIn() {
         </p>
         <button type="button" class="gate__button" data-test="login" :disabled="busy" @click="signIn">
           使用统一账号登录
+        </button>
+        <button
+          v-if="app.registrationOpen"
+          type="button"
+          class="gate__button gate__button--secondary"
+          data-test="register"
+          :disabled="busy"
+          @click="register"
+        >
+          注册新账号
         </button>
       </template>
     </div>
@@ -150,6 +171,15 @@ async function signIn() {
 .gate__button:disabled {
   opacity: 0.6;
   cursor: progress;
+}
+
+/* Beside the login, not equal to it: most visitors already have an account,
+   and the new buyer is the one who has to read the second button. */
+.gate__button--secondary {
+  margin-top: 0.6rem;
+  background: transparent;
+  color: var(--brand, #e8552d);
+  border: 1px solid var(--brand-line, #f0d6c8);
 }
 
 .gate__signout {

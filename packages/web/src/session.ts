@@ -1,5 +1,6 @@
 import {
   beginLogin,
+  beginRegistration,
   completeLogin,
   isExpired,
   logoutUrl,
@@ -60,6 +61,17 @@ export class Session {
    */
   async beginLogin(navigate: Navigate = defaultNavigate): Promise<void> {
     navigate(await beginLogin(this.config, this.store))
+  }
+
+  /**
+   * Sends the browser to the provider's registration page.
+   *
+   * <p>The return trip is the login callback: Keycloak redeems registration
+   * through the same authorize endpoint, so the page comes back with a code
+   * and {@link resume} signs the new account in.
+   */
+  async beginRegistration(navigate: Navigate = defaultNavigate): Promise<void> {
+    navigate(await beginRegistration(this.config, this.store))
   }
 
   /**

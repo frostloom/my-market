@@ -38,6 +38,10 @@ data:
   # 这是 dev 的占位值；真实环境由 overlay 覆盖成自己的域名。
   WEB_OIDC_ISSUER: "http://keycloak:8080/realms/my-market"
   WEB_OIDC_CLIENT_ID: "commerce-edge"
+  # 自助注册：必须与 realm 的 registrationAllowed 一致（compose 的
+  # registration_test.go 检查的是 compose 那份，这里是集群那份）。
+  # 关掉时页面不显示注册入口，而不是把买家送到一个不认注册的表单上。
+  WEB_OIDC_REGISTRATION: "on"
   # AI gateway 与 query-api：地址类配置，不是凭据。
   # gateway 用 REDIS_ADDR 做限流与幂等；query-api 只读 ClickHouse。
   REDIS_ADDR: "redis:6379"

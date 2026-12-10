@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 import {
   authorizationUrl,
   beginLogin,
+  beginRegistration,
   completeLogin,
   isExpired,
   logoutUrl,
   pkcePair,
   refreshTokens,
+  registrationUrl,
   type KeyValueStore,
   type OidcConfig,
 } from './oidc'
@@ -102,6 +104,43 @@ describe('beginLogin', () => {
       await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)),
     )
     expect(url.searchParams.get('code_challenge')).toBe(b64url(digest))
+  })
+})
+
+describe('registration', () => {
+  it('is the registrations endpoint, which is the one that serves the sign-up form', () => {
+    // `kc_action=register` on the authorize endpoint is accepted and ignored by
+    // Keycloak 26.4.2: it answers with the ordinary login form, so a buyer who
+    // pressed "register" is shown a sign-in they cannot complete. Verified
+    // against a live 26.4.2 before this test was written.
+    const url = new URL(registrationUrl(CONFIG, 'st-1', 'ch-1'))
+    expect(url.pathname).toBe('/realms/my-market/protocol/openid-connect/registrations')
+    expect(url.searchParams.has('kc_action')).toBe(false)
+    // Everything else must match a login, or the code Keycloak returns is
+    // redeemable by no one.
+    expect(url.searchParams.get('response_type')).toBe('code')
+    expect(url.searchParams.get('code_challenge')).toBe('ch-1')
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256')
+    expect(url.searchParams.get('state')).toBe('st-1')
+    expect(url.searchParams.get('redirect_uri')).toBe(CONFIG.redirectUri)
+  })
+
+  it('keeps a handshake the same callback can redeem, so a new account is signed in on return', async () => {
+    const store = memoryStore()
+    const url = new URL(await beginRegistration(CONFIG, store))
+    const state = url.searchParams.get('state')!
+    const verifier = store.dump()['my-market.oidc.verifier']
+    const { impl, forms } = tokenEndpoint({ access_token: 'at', expires_in: 300 })
+
+    const tokens = await completeLogin(
+      CONFIG,
+      `http://127.0.0.1:5173/callback?code=c&state=${state}`,
+      store,
+      impl,
+    )
+
+    expect(tokens.accessToken).toBe('at')
+    expect(forms[0].get('code_verifier')).toBe(verifier)
   })
 })
 

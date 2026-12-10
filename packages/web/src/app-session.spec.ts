@@ -75,4 +75,19 @@ describe('bootSession', () => {
     expect(message).toBe('Code not valid')
     expect(app.session.isSignedIn()).toBe(false)
   })
+
+  it('offers registration only when the deployment says the realm accepts it', () => {
+    // Both builds have an issuer; only one talks to a realm with
+    // registrationAllowed. The flag is the deployment's, so it cannot be
+    // inferred from the build.
+    const open = bootSession({ VITE_OIDC_ISSUER: ISSUER, VITE_OIDC_REGISTRATION: 'on' }, memoryStore(), answer({}))
+    const closed = bootSession({ VITE_OIDC_ISSUER: ISSUER }, memoryStore(), answer({}))
+    expect(open.registrationOpen).toBe(true)
+    expect(closed.registrationOpen).toBe(false)
+  })
+
+  it('never offers registration from a build with no provider, whatever the flag says', () => {
+    const app = bootSession({ VITE_OIDC_REGISTRATION: 'on' }, memoryStore(), answer({}))
+    expect(app.registrationOpen).toBe(false)
+  })
 })

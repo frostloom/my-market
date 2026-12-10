@@ -73,6 +73,28 @@ describe('Session', () => {
     expect(session.accessToken()).toBeNull()
   })
 
+  it('starts a registration that comes back to the same callback as a login', async () => {
+    const store = memoryStore()
+    const session = new Session(CONFIG, store, tokenEndpoint({
+      access_token: 'new-at',
+      expires_in: 300,
+    }))
+
+    let visited = ''
+    await session.beginRegistration((url) => {
+      visited = url
+    })
+    const target = new URL(visited)
+    expect(target.pathname).toMatch(/\/protocol\/openid-connect\/registrations$/)
+
+    // Keycloak redeems registration through the authorize endpoint, so the
+    // browser returns to the same callback with a code — and the session must
+    // sign the new account in without a second path.
+    const state = target.searchParams.get('state')!
+    await session.resume(`http://127.0.0.1:5173/callback?code=c&state=${state}`)
+    expect(session.isSignedIn()).toBe(true)
+  })
+
   it('refreshes a bearer that is about to expire instead of sending it', async () => {
     const store = memoryStore()
     const session = new Session(CONFIG, store, tokenEndpoint({

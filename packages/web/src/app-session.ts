@@ -26,12 +26,23 @@ export interface SessionEnv {
   VITE_OIDC_CLIENT_ID?: string
   VITE_OIDC_REDIRECT_URI?: string
   VITE_OIDC_SCOPE?: string
+  /**
+   * Whether the provider accepts self-registration.
+   *
+   * <p>A deployment fact, not a build fact: the same image runs against a realm
+   * with registration open and one with it closed. Offering the link against a
+   * closed realm lands the buyer on the ordinary login page with no
+   * explanation, so the gate only shows it when the deployment says so.
+   */
+  VITE_OIDC_REGISTRATION?: string
 }
 
 export interface AppSession {
   session: Session
   /** Whether this build can sign anyone in at all. */
   configured: boolean
+  /** Whether the provider lets a new buyer create an account. */
+  registrationOpen: boolean
   /**
    * Redeems a provider callback; resolves to an error message, or null.
    *
@@ -40,6 +51,8 @@ export interface AppSession {
   resume(callbackUrl?: string): Promise<string | null>
   /** Sends the browser to the provider. No-op when unconfigured. */
   signIn(): Promise<void>
+  /** Sends the browser to the provider's registration page. */
+  register(): Promise<void>
   /** Ends the provider session and this one. */
   signOut(): void
   /** Seeds tokens. Test-only. */
@@ -75,6 +88,7 @@ export function bootSession(
   return {
     session,
     configured: config.issuer !== '',
+    registrationOpen: config.issuer !== '' && env.VITE_OIDC_REGISTRATION === 'on',
     async resume(callbackUrl: string = currentUrl()) {
       if (config.issuer === '' || callbackUrl === '') {
         return null
@@ -93,6 +107,12 @@ export function bootSession(
         return
       }
       await session.beginLogin()
+    },
+    async register() {
+      if (config.issuer === '') {
+        return
+      }
+      await session.beginRegistration()
     },
     signOut() {
       session.signOut()

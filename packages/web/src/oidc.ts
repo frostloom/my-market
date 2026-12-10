@@ -94,7 +94,39 @@ export async function pkcePair(): Promise<{ verifier: string; challenge: string 
 
 /** The provider's authorize endpoint, with this login's challenge and state. */
 export function authorizationUrl(config: OidcConfig, state: string, challenge: string): string {
-  const url = new URL(`${config.issuer.replace(/\/+$/, '')}/protocol/openid-connect/auth`)
+  return authorizeUrl(config, state, challenge)
+}
+
+/**
+ * The provider's registration page, carrying the same handshake as a login.
+ *
+ * <p>Keycloak serves registration at its own endpoint, not by decorating the
+ * authorize call. The `kc_action=register` parameter that older versions
+ * accepted is accepted and ignored by 26.4.2: it answers with the ordinary
+ * login form, so a buyer who pressed "register" is shown a sign-in they cannot
+ * complete. The `registrations` endpoint is the one that renders the sign-up
+ * form — verified against 26.4.2 by driving the flow and checking the page.
+ *
+ * <p>The browser still comes back with a code, and the page redeems it exactly
+ * as it would after a login. So a registered buyer is signed in on return, and
+ * there is no second callback to serve.
+ *
+ * <p>It is only reachable when the realm allows registration
+ * (`registrationAllowed`). With it off Keycloak answers the ordinary login
+ * page, which is a dead end rather than an error — so the gate only offers the
+ * link when a deployment says registration is open.
+ */
+export function registrationUrl(config: OidcConfig, state: string, challenge: string): string {
+  return authorizeUrl(config, state, challenge, 'registrations')
+}
+
+function authorizeUrl(
+  config: OidcConfig,
+  state: string,
+  challenge: string,
+  endpoint = 'auth',
+): string {
+  const url = new URL(`${config.issuer.replace(/\/+$/, '')}/protocol/openid-connect/${endpoint}`)
   url.searchParams.set('response_type', 'code')
   url.searchParams.set('client_id', config.clientId)
   url.searchParams.set('redirect_uri', config.redirectUri)
@@ -112,11 +144,37 @@ export function authorizationUrl(config: OidcConfig, state: string, challenge: s
  * the code is a fresh document — nothing in memory survives it.
  */
 export async function beginLogin(config: OidcConfig, store: KeyValueStore): Promise<string> {
-  const { verifier, challenge } = await pkcePair()
-  const state = randomToken(16)
+  const { verifier, state, url } = await startHandshake(config, authorizationUrl)
   store.set(VERIFIER_KEY, verifier)
   store.set(STATE_KEY, state)
-  return authorizationUrl(config, state, challenge)
+  return url
+}
+
+/**
+ * Starts a registration, with the same handshake a login keeps.
+ *
+ * <p>Registration ends at the same callback as a login: Keycloak returns a
+ * code, and the page redeems it. Sharing the handshake is what makes that work
+ * — a separate state or verifier would be a second callback path to build and
+ * get wrong.
+ */
+export async function beginRegistration(
+  config: OidcConfig,
+  store: KeyValueStore,
+): Promise<string> {
+  const { verifier, state, url } = await startHandshake(config, registrationUrl)
+  store.set(VERIFIER_KEY, verifier)
+  store.set(STATE_KEY, state)
+  return url
+}
+
+async function startHandshake(
+  config: OidcConfig,
+  build: (config: OidcConfig, state: string, challenge: string) => string,
+): Promise<{ verifier: string; state: string; url: string }> {
+  const { verifier, challenge } = await pkcePair()
+  const state = randomToken(16)
+  return { verifier, state, url: build(config, state, challenge) }
 }
 
 function clearHandshake(store: KeyValueStore): void {

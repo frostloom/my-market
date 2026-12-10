@@ -18,6 +18,8 @@ interface ImportMetaEnv {
   readonly VITE_OIDC_REDIRECT_URI?: string
   /** Requested scopes; `openid` is required. */
   readonly VITE_OIDC_SCOPE?: string
+  /** `on` when the realm accepts self-registration; anything else hides the link. */
+  readonly VITE_OIDC_REGISTRATION?: string
 }
 
 interface ImportMeta {

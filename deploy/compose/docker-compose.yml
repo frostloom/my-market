@@ -1024,6 +1024,9 @@ services:
       VITE_OIDC_ISSUER: ${WEB_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
       VITE_OIDC_CLIENT_ID: ${WEB_OIDC_CLIENT_ID:-commerce-edge}
       VITE_OIDC_REDIRECT_URI: ${CUSTOMER_WEB_REDIRECT_URI:-http://127.0.0.1:18093/}
+      # 自助注册开关：realm 的 registrationAllowed 必须与这里一致（见
+      # registration_test.go）。关着时页面不显示注册入口。
+      VITE_OIDC_REGISTRATION: ${WEB_OIDC_REGISTRATION:-on}
       EDGE_UPSTREAM: commerce-edge:8080
       TRADE_UPSTREAM: trade-service:8080
       QUERY_UPSTREAM: query-api:18120
@@ -1055,6 +1058,9 @@ services:
       VITE_OIDC_ISSUER: ${WEB_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
       VITE_OIDC_CLIENT_ID: ${WEB_OIDC_CLIENT_ID:-commerce-edge}
       VITE_OIDC_REDIRECT_URI: ${OPERATIONS_WEB_REDIRECT_URI:-http://127.0.0.1:18094/}
+      # 自助注册开关：realm 的 registrationAllowed 必须与这里一致（见
+      # registration_test.go）。关着时页面不显示注册入口。
+      VITE_OIDC_REGISTRATION: ${WEB_OIDC_REGISTRATION:-on}
       EDGE_UPSTREAM: commerce-edge:8080
       TRADE_UPSTREAM: trade-service:8080
       QUERY_UPSTREAM: query-api:18120
@@ -1086,6 +1092,9 @@ services:
       VITE_OIDC_ISSUER: ${WEB_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
       VITE_OIDC_CLIENT_ID: ${WEB_OIDC_CLIENT_ID:-commerce-edge}
       VITE_OIDC_REDIRECT_URI: ${MERCHANT_WEB_REDIRECT_URI:-http://127.0.0.1:18095/}
+      # 自助注册开关：realm 的 registrationAllowed 必须与这里一致（见
+      # registration_test.go）。关着时页面不显示注册入口。
+      VITE_OIDC_REGISTRATION: ${WEB_OIDC_REGISTRATION:-on}
       EDGE_UPSTREAM: commerce-edge:8080
       TRADE_UPSTREAM: trade-service:8080
       QUERY_UPSTREAM: query-api:18120

@@ -235,6 +235,36 @@ class RealmExportTest {
     }
 
     /**
+     * Self-registration is open, and the accounts it creates are not
+     * unpoliced.
+     *
+     * <p>Until registration was enabled, every account came from the admin
+     * console, so the realm could carry no password policy without anyone
+     * noticing. Turning registration on changes who chooses the password: a
+     * buyer, on a form, with no administrator between them and the account.
+     * The policy is what keeps "1" from being a valid credential, and it is
+     * asserted here because the realm file is what actually starts the
+     * provider.
+     *
+     * <p>The default role is checked by {@link #customerIsTheDefaultRole()};
+     * together they say a new buyer gets a customer token and nothing more.
+     */
+    @Test
+    void registrationIsOpenAndPoliciesItsPasswords() throws IOException {
+        JsonNode root = new ObjectMapper().readTree(realmText());
+
+        assertTrue(root.path("registrationAllowed").asBoolean(false),
+                "registration must be allowed: without it the only way an account exists"
+                        + " is an administrator creating it in the console");
+
+        String policy = root.path("passwordPolicy").asText("");
+        assertTrue(policy.contains("length("),
+                "an open registration form needs a password length rule, policy was: " + policy);
+        assertFalse(policy.contains("length(1)"),
+                "a length rule of 1 is the absence of a length rule: " + policy);
+    }
+
+    /**
      * Reads role names out of the {@code roles.realm} array without a JSON
      * library: the build has none on the test classpath, and adding one just
      * for this would be a dependency the production code does not need.
