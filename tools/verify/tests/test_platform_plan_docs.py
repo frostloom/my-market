@@ -2548,6 +2548,18 @@ class PlatformEngineeringStandardsTest(unittest.TestCase):
         changed = json.loads(json.dumps(plan)); changed["r4_owned_hashes"] = {"source.txt": "0" * 64}
         self.assertIn("r4_owned_hashes", "\n".join(validate_materialized_plan(changed, root)))
 
+    def test_staged_rename_is_drift_not_a_quiet_path_swap(self):
+        from tools.verify.platform_plan_docs import validate_materialized_plan
+        root, plan = self.filled_plan()
+        # Stage the manifest so git sees the rename as a pure rename: with
+        # rename detection on, `git diff` then reports only the new path, and a
+        # census file nothing else reads would leave the check silently.
+        subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+        (root / "go.sum").rename(root / "go.sum.bak")
+        subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+        self.assertIn("R4-owned hash drift: go.sum",
+                      "\n".join(validate_materialized_plan(plan, root)))
+
     def test_existing_test_binding_requires_class_and_method_source(self):
         from tools.verify.platform_plan_docs import validate_materialized_plan
         import copy

@@ -2886,7 +2886,10 @@ def validate_materialized_plan(plan, repo):
     # One diff against the frozen commit, not 17k file reads: it reports a
     # changed, deleted, added or mode-swapped file (a symlink is a mode change
     # git tracks), and it is the same comparison the freeze itself makes.
-    changed = git("diff", "--name-only", "-z", sha, "--") if valid_sha else None
+    # `--no-renames` is load-bearing: with rename detection on, a staged rename
+    # is reported as its new path alone, so the frozen path would drop out of
+    # the listing below and its drift would go unreported.
+    changed = git("diff", "--name-only", "--no-renames", "-z", sha, "--") if valid_sha else None
     try:
         changed_names = set(changed.decode("utf-8").rstrip("\0").split("\0")) if changed else set()
     except UnicodeError:
