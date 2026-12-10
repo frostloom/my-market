@@ -162,12 +162,15 @@ public final class GrpcBillingClient implements BillingPort, AutoCloseable {
     /**
      * The same split for a cancellation, which has no {@link FulfillmentRef}.
      *
-     * <p>{@code NOT_FOUND} is handled by the caller as "nothing to cancel";
-     * the remaining definite statuses are refusals and the rest are unknown.
+     * <p>{@code NOT_FOUND} is handled by the caller as "nothing to cancel".
+     * {@code ABORTED} is Billing's explicit "the subscription moved under you,
+     * try again": a definite answer, not an unknown outcome, and treating it
+     * as unknown would tell the caller that cash might have moved when a
+     * cancellation never moves cash. The rest keep the refund rule.
      */
-    private static RuntimeException translateCancellation(String cancelRef, StatusRuntimeException failure) {
+    static RuntimeException translateCancellation(String cancelRef, StatusRuntimeException failure) {
         return switch (failure.getStatus().getCode()) {
-            case INVALID_ARGUMENT, FAILED_PRECONDITION, PERMISSION_DENIED ->
+            case INVALID_ARGUMENT, FAILED_PRECONDITION, PERMISSION_DENIED, ABORTED ->
                     new BillingRefusalException("billing cancel refused " + cancelRef
                             + ": " + failure.getStatus().getDescription(), failure);
             default -> new ExternalOutcomeUnknownException("billing cancel " + cancelRef
