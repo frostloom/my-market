@@ -573,7 +573,7 @@ class PartialRefundTest {
     @Test
     void aSubscriptionLineCancelsTheRenewalBeforeSucceeding() {
         lines.add(LINE, BUYER, 9L, 1L, 9900L, "PAID", "SUBSCRIPTION", 42L);
-        long requestId = service.requestAfterSale(BUYER, LINE, 1, "changed my mind", "cmd-28");
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "changed my mind", "cmd-33");
         service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 0L);
 
         service.executeRefund(requestId, 1L);
@@ -595,7 +595,7 @@ class PartialRefundTest {
     @Test
     void aSubscriptionRefundDoesNotReverseTheBalance() {
         lines.add(LINE, BUYER, 9L, 1L, 9900L, "PAID", "SUBSCRIPTION", 42L);
-        long requestId = service.requestAfterSale(BUYER, LINE, 1, "changed my mind", "cmd-29");
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "changed my mind", "cmd-34");
         service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 0L);
         billing.balance = 50000L;
 
@@ -603,6 +603,8 @@ class PartialRefundTest {
 
         assertEquals(0, billing.reverseCalls,
                 "a cancellation moves no money, so nothing is reversed");
+        assertEquals(1, billing.cancelCalls,
+                "the renewal is still cancelled; not reversing is not the same as not calling");
         assertEquals(0L, requests.reversedCents(requestId),
                 "the refund records no reversal for a subscription line");
         assertEquals(50000L, billing.balance, "the tenant's balance is untouched");
@@ -616,7 +618,7 @@ class PartialRefundTest {
     @Test
     void aCancellationRefusalStopsBeforeTheChannel() {
         lines.add(LINE, BUYER, 9L, 1L, 9900L, "PAID", "SUBSCRIPTION", 42L);
-        long requestId = service.requestAfterSale(BUYER, LINE, 1, "changed my mind", "cmd-30");
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "changed my mind", "cmd-35");
         service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 0L);
         billing.refuseCancel = true;
 
@@ -632,12 +634,14 @@ class PartialRefundTest {
     @Test
     void anAlreadyCancelledSubscriptionStillCompletesTheRefund() {
         lines.add(LINE, BUYER, 9L, 1L, 9900L, "PAID", "SUBSCRIPTION", 42L);
-        long requestId = service.requestAfterSale(BUYER, LINE, 1, "changed my mind", "cmd-31");
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "changed my mind", "cmd-36");
         service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 0L);
         billing.cancelled = false;
 
         service.executeRefund(requestId, 1L);
 
+        assertEquals(1, billing.cancelCalls,
+                "the cancellation is attempted even though it had already converged");
         assertEquals("SUCCEEDED", requests.status(requestId),
                 "an already-cancelled subscription converges rather than failing");
     }
@@ -653,7 +657,7 @@ class PartialRefundTest {
     @Test
     void anAiLineWithoutAWorkspaceFailsBeforeBilling() {
         lines.add(LINE, BUYER, 9L, 1L, 9900L, "PAID", "SUBSCRIPTION", 0L);
-        long requestId = service.requestAfterSale(BUYER, LINE, 1, "changed my mind", "cmd-32");
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "changed my mind", "cmd-37");
         service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 0L);
 
         IllegalStateException failure = assertThrows(IllegalStateException.class,
