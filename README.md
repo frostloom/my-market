@@ -2,13 +2,13 @@
 
 **一个正在从 Go 算力商城演进为「实体电商 + AI 算力商品 + 安全 AI 客服」的多语言平台。**
 
-保留 Go 的模型网关、路由、计费、Agent 和高并发秒杀，用 Java 建设规则密集的商城与交易核心，用两个 Vue 应用分别承载顾客端和商家／平台运营端。
+保留 Go 的模型网关、路由、计费、Agent 和高并发秒杀，用 Java 建设规则密集的商城与交易核心，用三个 Vue 应用分别承载顾客端、商家后台和平台／AI 运营端。
 
 - [最终成品架构与请求流转图集](docs/architecture/my-market-final-atlas.html)：一个可离线打开的 HTML，内含 12 张交互图。
 - [已批准的整体设计](docs/superpowers/specs/2026-12-01-AI商城平台演进与多语言微服务-design.md)
 - [实施路线图](docs/superpowers/plans/2026-12-01-AI商城平台演进-roadmap.md)
 
-> **当前定位：已有 Go AI／旧商城资产，并已建设 Java 领域实现、持久化适配器、部分入口与双前端薄页面；尚不是完整上线的最终商城。** 本文的当前状态按源码基线 `7b9676f2` 核对。架构图展示最终目标，不等于全部能力已经部署或通过端到端验收。
+> **当前定位：已有 Go AI／旧商城资产，并已建设 Java 领域实现、持久化适配器、HTTP 入口与三个前端应用；尚不是完整上线的最终商城。** 本文的当前状态按源码基线 `7b9676f2` 核对。架构图展示最终目标，不等于全部能力已经部署或通过端到端验收。
 
 ## 1. 项目要做什么
 
@@ -70,15 +70,15 @@
 | 模块 | 已有源码能力 | 尚未完成的接线／验收 |
 | --- | --- | --- |
 | 工程与身份 | Java 21／Gradle 根工程、三个应用入口、Security／Health／Telemetry starter、OIDC 主体映射、ShopMember 授权与架构边界测试 | Keycloak 资源服务器接缝不等于所有浏览器登录、内部服务委托和部署场景都完成。 |
-| 账户／商家／店铺 | 身份与 Workspace 模型、入驻申请和店铺成员规则、Edge JDBC 适配器及申请 REST 入口 | 商家审批等完整 HTTP 表面和前端契约仍需补齐。 |
-| Catalog／Pricing | 商品草稿、审核／发布状态、价格与可售报价快照、领域测试和 SQL 迁移 | Catalog 持久化端口及对外商品接口还未完整实现／注册。 |
+| 账户／商家／店铺 | 身份与 Workspace 模型、入驻申请和店铺成员规则、Edge JDBC 适配器，以及申请、审批（`/{id}/approve`）、我的店铺 REST 入口 | 浏览器端的完整登录与商家后台交互仍需真实 Keycloak 会话验证。 |
+| Catalog／Pricing | 商品草稿、审核／发布状态、价格与可售报价快照、领域测试和 SQL 迁移；`ProductController`／`CatalogController` 已提供 HTTP 入口 | 商品搜索与多品类运营视图未实现。 |
 | Inventory | SQL 库存账本、预留、活动分配、释放／归还、movement 记录和对账测试 | 普通结算与秒杀切换仍需完整生产入口、事务编排与跨服务验收。 |
-| Cart／Checkout／MerchantOrder | 无券报价／确认、购物车和报价版本检查、跨商家拆单、实体／AI 分履约组、整数分摊、权益类型与受益 Workspace 快照 | Cart／Checkout 持久化与 HTTP 入口不完整；不能把领域测试当成浏览器下单已通。 |
-| Payment／Outbox／Deadline | JDBC 支付记录、幂等回调、支付状态和履约任务同事务、Outbox／Inbox 抽象、SQL 截止扫尾、持久化测试 | `TradeConfiguration` 未注册真实 Broker Sender／Outbox Relay；支付渠道和消息消费的整条运行链未接齐。 |
-| Fulfillment | 实体与 AI 履约任务、重试／未知结果处理、稳定履约 ref、Go Billing gRPC 客户端、恢复和持久化测试 | Billing 客户端存在不代表执行 Worker 已在当前应用中完成运行注册。真实渠道与物流不能由 Mock 推导。 |
-| AfterSale | 订单项级部分售后、数量／金额预算、进行中退款占额、命令幂等、权益退款端口与 SQL 适配 | 尚缺完整公开接口、渠道退款和端到端恢复闭环。 |
-| Marketing | 券模板／领券、持久化券账本、Reserve／Commit／Release、到期与退款补券规则及测试 | `CheckoutService.previewWithCoupons` 仍明确拒绝调用，结算用券尚未接通；不代表 Redis 高并发抢券已完成。 |
-| Review／Messaging／Governance | 已购评价资格、店铺回复授权、SQL 评价与消息存储、动态店铺参与者授权、读游标、举报与审计；Edge 有 WebSocket 接缝 | 评价资格的 Trade 事实适配和完整 REST 界面待接；WebSocket 接口存在不等于完整私聊产品已可用。 |
+| Cart／Checkout／MerchantOrder | 无券报价／确认、购物车和报价版本检查、跨商家拆单、实体／AI 分履约组、整数分摊、权益类型与受益 Workspace 快照；`CartController`／`CheckoutController`／`OrderController` 已提供 HTTP 入口 | 真实消息与渠道接线未完成前，不能把领域测试当成浏览器全链路下单已通。 |
+| Payment／Outbox／Deadline | JDBC 支付记录、幂等回调、支付状态和履约任务同事务、Outbox／Inbox 抽象、SQL 截止扫尾、持久化测试 | 支付渠道为 mock；真实渠道与跨服务消息消费的整条运行链未接齐。 |
+| Fulfillment | 实体与 AI 履约任务、重试／未知结果处理、稳定履约 ref、Go Billing gRPC 客户端、恢复和持久化测试 | `BILLING_TARGET`／控制令牌缺一即不装配 AI 履约（PHYSICAL 不受影响）；真实物流不能由 Mock 推导。 |
+| AfterSale | 订单项级部分售后、数量／金额预算、进行中退款占额、命令幂等、权益退款端口与 SQL 适配；`AfterSaleController`／`AfterSaleQueueController` 已提供 HTTP 入口 | 真实渠道退款未接；退款闭环只在 mock 上验证。 |
+| Marketing | 券模板／领券、持久化券账本、Reserve／Commit／Release、到期与退款补券规则及测试；结算用券已实现 | 不代表 Redis 高并发抢券压测已完成。 |
+| Review／Messaging／Governance | 已购评价资格、店铺回复授权、SQL 评价与消息存储、动态店铺参与者授权、读游标、举报与审计；Edge 有 WebSocket 接缝 | WebSocket 接口存在不等于完整私聊产品已可用。 |
 | Java 秒杀订单边界 | Java 侧最终秒杀订单的持久化／幂等实现与 parity 测试 | Go 消费者仍使用旧 `mall.v1.OrderService`；当前 Compose `ORDER_ADDR` 仍是 `mall-order:9112`，尚未切到 Java。 |
 
 主要源码在 [Commerce Core](services/commerce/commerce-core)、[Trade Service](services/commerce/trade-service) 和 [Commerce Edge](services/commerce/edge)。测试与源码放在同一 Gradle 模块的 `src/test` 中。
@@ -87,25 +87,27 @@
 
 | 部分 | 当前已有 | 不能据此宣称 |
 | --- | --- | --- |
-| Customer Web | Vue 购物车展示、无券结算／订单展示薄页面、HTTP 客户端、组件测试、Vite 构建配置 | 完整商城首页／商品浏览／登录／支付／售后都已交付；测试使用替代客户端，不验证真实网络。 |
-| Operations Web | 入驻申请／审核、商品草稿／提交／发布薄页面、客户端和组件测试 | 商家与平台权限视图已完善；前后端响应结构及对应接口尚未全部对齐。 |
-| 既有 AI Web | `services/gateway/web` 的 Portal／Dashboard 及相关校验资产继续存在 | 已经全部迁入两个新应用。 |
-| 经营分析 | 事件目录、异步 envelope、14 项 v1 指标、维度、归因和质量规则 | Behavior Collector、Kafka Connect→ClickHouse、指标 Query API 与运营看板的可运行闭环已完成。 |
-| 本地部署 | Go Compose、Keycloak 配置、Java Edge／Trade 的 `commerce` profile、SQL 迁移脚本与镜像构建文件 | 三个 Java 单元都已独立部署：当前 Compose 没有单独启动 Commerce Core，它作为模块被 Edge 引用。 |
-| K8s | 三个 Java 单元的 Deployment／Service、ConfigMap、dev overlay 和迁移 Job 骨架 | 全平台 K8s 交付、多副本 HA、HPA／PDB／mTLS／NetworkPolicy、备份恢复或生产 SLO 已验证。 |
+| Customer Web | Vue 商品目录、购物车、结算、订单、售后、评价、消息与福利页，HTTP 客户端、组件测试、Vite 构建配置 | 完整商城首页／登录／真实支付都已交付；测试使用替代客户端，不验证真实网络。 |
+| Merchant Web | 独立的商家后台应用：店铺、商品、订单、评价四个页面与客户端 | 平台侧能力已包含在商家后台内（平台能力在 Operations Web）。 |
+| Operations Web | 入驻申请／审核、商品草稿／提交／发布、纠纷队列、履约队列、举报队列、评价审核、秒杀活动与经营分析页 | 商家与平台权限视图已完善；前后端响应结构及对应接口尚未全部对齐。 |
+| 既有 AI Web | `services/gateway/web` 的 Portal／Dashboard 及相关校验资产继续存在 | 已经全部迁入三个新应用。 |
+| 经营分析 | 事件目录、异步 envelope、14 项 v1 指标、维度、归因和质量规则，以及 `AnalyticsPage` 前端 | Behavior Collector、Kafka Connect→ClickHouse、指标 Query API 与运营看板的可运行闭环已完成。 |
+| 本地部署 | Go Compose、Keycloak 配置、Java Edge／Trade 的 `commerce` profile、RocketMQ `rocketmq` profile、SQL 迁移与授权脚本 | 三个 Java 单元都已独立部署：Compose 不单独启动 Commerce Core，它作为模块被 Edge 引用。 |
+| K8s | 三个 Java 单元的 Deployment／Service、ConfigMap、dev overlay、迁移 Job 骨架与独立 ServiceAccount | 全平台 K8s 交付、多副本 HA、HPA／PDB／mTLS／NetworkPolicy、备份恢复或生产 SLO 已验证。 |
 
 ### 2.4 当前最准确的进度结论
 
-项目已不再只是早期的「纯 Go 算力商城」，也不是只有设计文档：Java 交易与商城领域已有实际实现和多类测试。但目前仍处于**领域实现向完整运行链路收敛、旧入口向新权威切换之前**的阶段。
+项目已不再只是早期的「纯 Go 算力商城」，也不是只有设计文档：Java 交易与商城领域已有实际实现、HTTP 入口和跨模块测试，三个前端应用已覆盖后端实际提供的端点。
 
 以下内容仍属于后续建设／验收，不应标记为已完成：
 
-- Java 商品、购物车、结算、支付、售后、营销和评价的完整 API，与双前端登录及业务契约对齐。
-- Checkout 的券协议和端到端事务编排，支付／履约／退款的真实消息与渠道接线。
-- Go 秒杀到 Java Trade 的运行切换、单一订单写权威、旧通道 drain 与回滚证明。
-- 商城 AI 工具的统一 Preview／Confirm 协议及服务端一次性确认令牌。
-- 经营事件摄取、ClickHouse 语义读模型、指标 Query API 和运营界面。
-- 全平台 K8s、安全／弹性／观测、故障演练与恢复验收。
+- Go 秒杀到 Java Trade 的运行切换、单一订单写权威、旧通道 drain 与回滚证明（Java 侧秒杀消费者默认 `ROCKETMQ_SECKILL_CONSUMER_ENABLED=false`，Go 消费者仍走旧 `mall-order:9112`）。
+- 支付／履约／退款到真实渠道的接线：`BILLING_TARGET` 未配置时 AI 履约不装配；渠道是 mock。
+- 经营事件摄取、ClickHouse 语义读模型、指标 Query API 与运营看板的完整运行闭环。
+- 全平台 K8s 生产化：多副本 HA、HPA／PDB／mTLS／NetworkPolicy、备份恢复与 SLO 尚未验收。
+- 浏览器端真实登录与支付：前端测试使用替代客户端，不验证真实网络。
+
+已具备但曾在此列为「未完成」的项，按当前源码已补齐：Java 购物车／结算／下单／售后／营销的 HTTP 控制器（Trade 14 个、Edge 6 个）、商家审批与店铺成员的 REST 入口、结算用券（`previewWithCoupons` 已实现，缺券连接时拒收而非静默全价）、商城 AI 客服的两阶段 Preview／Confirm 一次性确认令牌。
 
 `docs/superpowers/plans` 中的模板、unchecked checklist、`Expected: PASS` 或 materialized 绑定不是执行结果。历史 [R4 冻结结果](docs/evidence/r4-freeze/RESULTS.md) 也明确记录了失败和 carry-over；本文没有把它们改写成当前全绿。本次 README 更新未启动业务栈或重跑业务测试。
 
@@ -120,7 +122,7 @@
 | Trade Service（Java） | Cart／Inventory／Checkout／MerchantOrder／Payment／Fulfillment／AfterSale／Reconciliation／Outbox。API 与 Worker 复用领域规则。 |
 | Gateway／Router／Agent／Billing（Go） | AI 请求数据面、路由决策、受控助手、AI 计费与权益权威，保留而不重写。 |
 | Seckill（Go） | 活动分配库存和高并发预留；最终订单、支付与退款属于 Java Trade。 |
-| Customer／Operations Web | 恰好两个最终前端；Operations 包含商家、平台、AI 运营和经营分析。 |
+| Customer／Merchant／Operations Web | 恰好三个最终前端：顾客端、商家后台、平台／AI 运营（含经营分析）。 |
 
 ### 不变的设计原则
 
@@ -140,8 +142,9 @@
 
 ```text
 apps/
-  customer-web/                   顾客端薄页面
-  operations-web/                 商家／平台端薄页面
+  customer-web/                   顾客端：目录、购物车、结算、订单、售后、评价、消息
+  merchant-web/                   商家后台：店铺、商品、订单、评价
+  operations-web/                 平台／AI 运营：审核、纠纷、履约、举报、评价审核、秒杀、经营分析
 services/
   gateway/ router/ agent/ billing/ 保留的 Go AI 服务
   mock-provider/                  测试上游，不是真实支付或生产模型渠道
@@ -150,6 +153,7 @@ services/
   commerce/
     edge/ commerce-core/ trade-service/  Java 模块
 libs/go/ libs/java/                身份、内部调用、观测等公共接缝
+packages/web/                     三个前端共享的 HTTP 层
 contracts/ gen/go/                跨语言契约与生成物
 pkg/proto/                       既有 Billing 契约
 analytics/                       事件与经营指标规格
@@ -193,7 +197,7 @@ CGO_ENABLED=0 go build ./...
 ./gradlew projects
 ./gradlew test --console=plain
 
-# 双前端的组件测试、类型检查和构建
+# 三个前端的组件测试、类型检查和构建
 pnpm install --frozen-lockfile
 pnpm test
 pnpm -r --if-present typecheck
@@ -211,10 +215,11 @@ make verify-platform-plans
 
 ```bash
 pnpm --filter @my-market/customer-web dev
+pnpm --filter @my-market/merchant-web dev
 pnpm --filter @my-market/operations-web dev
 ```
 
-新前端目前不是开箱即用的完整商城：客户端使用同源 `/api/*`，Vite 未配置完整后端代理／登录接线，对应 Java API 尚不齐全。页面可用于开发和组件验证，不应据启动 Vite 成功宣称下单／支付已通。
+新前端使用同源 `/api/*`。Customer Web 已覆盖目录、购物车、结算、订单、售后、评价、消息与福利页；Merchant Web 覆盖店铺、商品、订单、评价；Operations Web 覆盖审核、纠纷、履约、举报、评价审核、秒杀与经营分析。组件测试使用替代 HTTP 客户端，因此**启动 Vite 成功不等于真实登录／下单／支付已通**。
 
 ### Compose 是本地开发栈，不是成品验收按钮
 
@@ -233,9 +238,9 @@ docker compose -f deploy/compose/docker-compose.yml \
 
 需要知道：
 
-- `mall` 仍启用旧 Go 商品／订单／BFF；`commerce` 启动迁移任务、Edge 和 Trade，未部署独立 Core。
-- Java SQL 迁移当前由 `commerce-migrate.sh` 记录版本并执行，不是已经完成 Flyway 运行集成。
-- 主 Compose 未提供完整 RocketMQ 栈，配置一个 Nameserver 地址不代表 Broker 可用，更不代表 Java Outbox 已投递。
+- `mall` 仍启用旧 Go 商品／订单／BFF；`commerce` 启动 Flyway 迁移任务（`commerce-migrate`）、表权限授权（`commerce-grant`）、Edge 和 Trade，未部署独立 Core。
+- Java SQL 迁移由 `commerce-migrate` 用 Flyway 执行（每模块一张 history 表，二次运行即 no-op），随后由 `commerce-grant.sh` 按迁移推导表归属并授予账号权限。
+- `rocketmq` profile 提供本地 5.5.1 Broker／Namesrv／Proxy；它独立于冻结的 R4 验证 Broker，不共用镜像 tag、集群名或数据卷。启动 Broker 不等于 Java Outbox 已投递，`ROCKETMQ_SECKILL_CONSUMER_ENABLED` 默认仍为 `false`。
 - liveness 仅说明进程存活；readiness、授权、业务调用、持久化与故障恢复需分别验证。
 - 旧 Kafka 通道仍有默认配置；最终 RocketMQ 路径必须经过显式切换、drain、验证和回滚，不能只改环境变量就宣布完成。
 - 不使用 `down -v`、清空 Redis 或删除历史订单／消息来制造“验收通过”。
@@ -251,7 +256,7 @@ docker compose -f deploy/compose/docker-compose.yml \
 | `tests/e2e` | 存在旧充值／秒杀兼容测试，未设置 `MARKET_E2E_BASE_URL` 时跳过；跳过不是端到端通过。 |
 | CI `mall` | 测试所列 Go 普通商城与公共包，不是所有秒杀／全平台测试的统称。 |
 | CI `ai-gateway` | 失败名基线棘轮和脚本测试；基线内失败仍是失败，不能把“没有新增失败”写成零失败。 |
-| CI `web` | 校验既有 `services/gateway/web`，不自动代表两个新前端的全部回归。 |
+| CI `web` | 校验既有 `services/gateway/web`，不自动代表三个新前端的全部回归。 |
 | CI `polyglot-build` | 构建规则、Gradle 工程解析、Java 测试与计划文档门禁；不是完整商城验收。 |
 | 冻结／性能／故障记录 | 必须同时看版本、环境、命令、实际结果、跳过项和缺失项，不把历史或占位记录当成当前运行结果。 |
 
