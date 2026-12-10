@@ -233,5 +233,7 @@ pnpm --filter @my-market/customer-web dev --port 5173
 ```
 
 Open `http://127.0.0.1:5173/` — the gate shows 使用统一账号登录, which redirects
-to Keycloak and back. The dev server has no `/config.js`, so the build-time
-`VITE_OIDC_*` values (or the defaults in `bootSession`) apply.
+to Keycloak and back. The dev server serves `apps/<app>/public/config.js`, which
+is the empty-object placeholder, so the build-time `VITE_OIDC_*` values (or the
+defaults in `bootSession`) apply; only the image's entrypoint writes real values
+into it.
