@@ -108,7 +108,7 @@ A probe pod with an unlabelled selector opened TCP connections to `mysql:3306`
 and `rocketmq-proxy:8081`. The base's policies select the three workloads, so
 those were isolated; the dependency pods had no policy at all, and a pod with no
 policy accepts everything. Fixed with deny-by-default ingress policies for
-mysql, keycloak, namesrv, broker and proxy in the smoke overlay. Test:
+mysql, keycloak, mailpit, namesrv, broker and proxy in the smoke overlay. Test:
 `TestEverySmokeDependencyIsSelectedByADenyByDefaultPolicy`. Re-probed after the
 fix: `mysql:3306 refused`.
 

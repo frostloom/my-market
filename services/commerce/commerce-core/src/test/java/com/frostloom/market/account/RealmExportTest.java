@@ -265,6 +265,76 @@ class RealmExportTest {
     }
 
     /**
+     * Password recovery needs the action Keycloak runs when a reset link opens.
+     *
+     * <p>Measured against a live Keycloak 26.4.2 importing this file: the realm
+     * declared {@code requiredActions} with one entry ({@code CONFIGURE_TOTP}),
+     * and an import treats that array as the complete set. {@code UPDATE_PASSWORD}
+     * — the action the reset email's link runs — was therefore not registered,
+     * so opening a valid, unexpired reset link consumed the token, found no
+     * action to perform, and rendered "Your account has been updated" while the
+     * password stayed exactly as it was. A buyer who forgot their password is
+     * told it worked and still cannot sign in.
+     *
+     * <p>That is worse than having no recovery at all, so the requirement is
+     * asserted here: with {@code resetPasswordAllowed} on, the realm must also
+     * enable {@code UPDATE_PASSWORD}. {@code CONFIGURE_TOTP} is checked because
+     * the MFA flow in this realm depends on it.
+     */
+    @Test
+    void passwordRecoveryHasTheActionItDependsOn() throws IOException {
+        JsonNode root = new ObjectMapper().readTree(realmText());
+
+        assertTrue(root.path("resetPasswordAllowed").asBoolean(false),
+                "the gate offers a password reset, so the realm must allow one");
+
+        Set<String> enabled = new LinkedHashSet<>();
+        for (JsonNode action : root.path("requiredActions")) {
+            if (action.path("enabled").asBoolean(true)) {
+                enabled.add(action.path("alias").asText());
+            }
+        }
+
+        assertTrue(enabled.contains("UPDATE_PASSWORD"),
+                "an import treats requiredActions as the complete list, so leaving UPDATE_PASSWORD"
+                        + " out silently disables the reset link: it consumes the token and says"
+                        + " the account was updated while the password is unchanged. Enabled: " + enabled);
+        assertTrue(enabled.contains("CONFIGURE_TOTP"),
+                "the browser flow's MFA branch runs CONFIGURE_TOTP; without it a privileged"
+                        + " operator cannot enrol an authenticator. Enabled: " + enabled);
+    }
+
+    /**
+     * The realm can actually send the reset email.
+     *
+     * <p>{@link #passwordRecoveryHasTheActionItDependsOn()} makes the reset link
+     * work; this makes the link arrive. Without an SMTP server Keycloak accepts
+     * the reset request, renders "You should receive an email shortly" to the
+     * buyer, and throws on the send with nothing in the browser to say so —
+     * measured against 26.4.2 with no {@code smtpServer} configured.
+     *
+     * <p>Keycloak's SMTP settings are a realm attribute, not a CLI or
+     * environment option (setting {@code KC_SPI_EMAIL_SMTP_*} has no effect),
+     * so the only place a deployment can get one is this file or the admin API.
+     * The dev realm points at the local mail sink the compose stacks run; a
+     * shared environment overrides it in the console, which the runbook covers.
+     */
+    @Test
+    void theRealmHasAnSmtpServerToSendRecoveryMailThrough() throws IOException {
+        JsonNode smtp = new ObjectMapper().readTree(realmText()).path("smtpServer");
+
+        assertTrue(smtp.isObject() && smtp.size() > 0,
+                "resetPasswordAllowed is on, so the realm needs an smtpServer;"
+                        + " without one the buyer is told to check an inbox nothing was sent to");
+        assertFalse(smtp.path("host").asText("").isBlank(),
+                "smtpServer needs a host");
+        assertFalse(smtp.path("port").asText("").isBlank(),
+                "smtpServer needs a port");
+        assertTrue(smtp.path("from").asText("").contains("@"),
+                "smtpServer needs a From address the receiving side will accept");
+    }
+
+    /**
      * The policy must not include a rule Keycloak's sign-up form cannot report.
      *
      * <p>Measured against a live Keycloak 26.4.2 importing this file: with

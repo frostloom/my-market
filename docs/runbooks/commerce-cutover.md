@@ -161,6 +161,48 @@ what lets one image run in every environment without a rebuild.
 | `VITE_OIDC_REDIRECT_URI` | must be registered on the client; defaults to the page origin |
 | `VITE_OIDC_REGISTRATION` | `on` shows the gate's "register" button; must match the realm's `registrationAllowed` |
 
+### Password recovery
+
+A buyer who forgets their password uses "忘记密码" on the login form. That flow
+needs three things, and each one fails silently on its own:
+
+| Piece | Where | Fails how |
+|---|---|---|
+| `resetPasswordAllowed` | realm | the link disappears — the honest failure |
+| `UPDATE_PASSWORD` in `requiredActions` | realm | link opens, says "account updated", password unchanged |
+| `smtpServer` + a running mail host | realm + compose | page says "check your inbox", nothing is sent |
+
+> **Fixed 2026-12-10:** all three were broken in the checked-in realm.
+>
+> 1. `requiredActions` declared only `CONFIGURE_TOTP`. An import treats that
+>    array as the complete set, so `UPDATE_PASSWORD` was never registered. A
+>    valid, unexpired reset link consumed its token, found no action to run, and
+>    rendered "Your account has been updated" — with the password untouched.
+>    Verified in a real browser before the fix.
+> 2. The realm had no `smtpServer`. Keycloak's SMTP settings are a **realm
+>    attribute**, not CLI or environment configuration — setting
+>    `KC_SPI_EMAIL_SMTP_*` on the container has no effect (measured on 26.4.2).
+>    Without one, the reset request is accepted, the page says to check an
+>    inbox, and the send throws server-side.
+>
+> The realm now carries both, and `RealmExportTest` asserts each: the action is
+> enabled, and the SMTP block has a host, a port and a From address.
+> `deploy/compose/mail_test.go` asserts the realm's mail host and port are a
+> service the stack actually defines.
+
+Locally the mail host is **Mailpit** (`mailpit:1025` inside the network,
+`127.0.0.1:18026` for the inbox). Both compose files start it and Keycloak waits
+for it to be healthy. The full path was driven in a real browser against a
+freshly imported realm: request → mail arrives in Mailpit → link opens
+`kc-passwd-update-form` → new password stored → the old one is refused and the
+new one signs in.
+
+A shared environment replaces the realm's `smtpServer` in the Keycloak console
+(Realm settings → Email) — it is not deployable configuration, so there is no
+environment variable to set. Whatever it points at must be reachable from the
+Keycloak pod; `deploy/compose/mail_test.go` only checks the local stacks, which
+is where the checked-in realm is used.
+
 ### Self-registration
 
 The gate offers a "注册新账号" button beside the login, and Keycloak creates the
@@ -339,6 +381,11 @@ and back. The dev server serves `apps/<app>/public/config.js`, which is the
 empty-object placeholder, so the build-time `VITE_OIDC_*` values (or the
 defaults in `bootSession`) apply; only the image's entrypoint writes real values
 into it.
+
+Password recovery mail lands in **Mailpit** at `http://127.0.0.1:18026` — open
+that inbox after pressing 忘记密码. Both compose files start Mailpit and Keycloak
+waits for it, so no extra step is needed; if the inbox is empty, the realm's
+`smtpServer` was overridden to something unreachable (see "Password recovery").
 
 ---
 

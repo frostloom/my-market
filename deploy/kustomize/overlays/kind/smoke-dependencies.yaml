@@ -89,6 +89,71 @@ spec:
         - name: data
           emptyDir: {}
 ---
+# 邮件接收器：realm 的 smtpServer 指向 mailpit:1025，密码找回的邮件落在这里。
+#
+# 冒烟不点"忘记密码"，但 realm 导入时会读 smtpServer；没有这个 Service，
+# Keycloak 的发送只会在需要时才失败——而那时页面对买家说的是"请查收邮件"。
+# 让依赖与 realm 文件一致，比让它在第一次真用时才发现便宜得多。
+apiVersion: v1
+kind: Service
+metadata:
+  name: mailpit
+  labels:
+    app.kubernetes.io/name: mailpit
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  ports:
+    - name: smtp
+      port: 1025
+      targetPort: smtp
+    - name: http
+      port: 8025
+      targetPort: http
+  selector:
+    app.kubernetes.io/name: mailpit
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailpit
+  labels:
+    app.kubernetes.io/name: mailpit
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mailpit
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mailpit
+    spec:
+      containers:
+        - name: mailpit
+          image: axllent/mailpit:v1.21
+          env:
+            - name: MP_MAX_MESSAGES
+              value: "500"
+          ports:
+            - name: smtp
+              containerPort: 1025
+            - name: http
+              containerPort: 8025
+          readinessProbe:
+            httpGet:
+              path: /api/v1/messages
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+
+---
 # Keycloak：只提供 issuer 的发现端点与 JWKS，冒烟不签发 token。
 # 用与本地栈相同的镜像与 realm 导入，所以 issuer 路径、realm 名、签名算法
 # 与真实环境一致；不导入一个假的 OIDC 响应，否则验签路径本身就没被测到。

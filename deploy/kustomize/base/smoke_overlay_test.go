@@ -65,7 +65,7 @@ func TestEverySmokeDependencyIsSelectedByADenyByDefaultPolicy(t *testing.T) {
 		t.Fatalf("the kind overlay does not render: %v", err)
 	}
 	// The dependency workloads the smoke runs, by pod label.
-	dependencies := []string{"mysql", "keycloak", "rocketmq-namesrv", "rocketmq-broker", "rocketmq-proxy"}
+	dependencies := []string{"mysql", "keycloak", "mailpit", "rocketmq-namesrv", "rocketmq-broker", "rocketmq-proxy"}
 	var policies []string
 	for _, document := range documents(t, rendered) {
 		if strings.Contains(document, "kind: NetworkPolicy") {

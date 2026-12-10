@@ -1,4 +1,22 @@
 services:
+  # 邮件接收器：realm 的 smtpServer 指向它，密码找回的邮件落在这里，
+  # http://127.0.0.1:18026 可看收件箱。没有它时重置请求照样回"请查收邮件"，
+  # 服务端发送失败、买家永远等不到——界面在骗人且没有报错。
+  #
+  # 只绑回环：它接收任意邮件、不鉴权。
+  mailpit:
+    image: axllent/mailpit:v1.21
+    environment:
+      MP_MAX_MESSAGES: "500"
+    ports:
+      - "127.0.0.1:18026:8025"
+      - "127.0.0.1:18025:1025"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8025/api/v1/messages || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   keycloak:
     image: quay.io/keycloak/keycloak:26.4.2
     # start-dev 只用于本地开发：它用 H2 内存库、关闭缓存集群。
@@ -25,3 +43,8 @@ services:
       timeout: 3s
       retries: 30
       start_period: 30s
+    depends_on:
+      # realm 的 smtpServer 指向 mailpit；没有它，重置邮件发不出去而界面照常
+      # 说"请查收"。
+      mailpit:
+        condition: service_healthy

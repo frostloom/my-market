@@ -129,6 +129,31 @@ services:
   # 与 deploy/keycloak/compose.yml 同镜像、同 realm 导入目录，但独立一份服务定义：
   # 那份 compose 是给宿主调试/脚本用的（端口绑 127.0.0.1），这份是给栈内服务互访用的。
   # 真正的共享环境用 start --optimized + 外部库，不在这里。
+  # 本地邮件接收器：realm 的 smtpServer 指向它，密码找回的邮件就落在这里，
+  # 由 http://127.0.0.1:18026 的收件箱看到。
+  #
+  # 为什么必须有一个：Keycloak 的 SMTP 是 realm 属性而不是环境变量
+  # （KC_SPI_EMAIL_SMTP_* 设了也不生效，实测过），所以 realm 导入文件里写死了
+  # 一个主机名。没有这个服务时，重置请求照样返回"请查收邮件"，服务端发送抛异常，
+  # 买家永远等不到那封信——界面在骗人，而且没有任何报错。
+  #
+  # 它接收任意邮件、不鉴权，所以只绑回环，且只进 identity profile：
+  # 它属于身份提供方，不属于业务栈。
+  mailpit:
+    profiles: [identity, mall]
+    image: axllent/mailpit:v1.21
+    restart: unless-stopped
+    environment:
+      MP_MAX_MESSAGES: "500"
+    ports:
+      - "127.0.0.1:18026:8025" # Web 收件箱
+      - "127.0.0.1:18025:1025" # SMTP，给宿主脚本用；栈内走服务名
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8025/api/v1/messages || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   keycloak:
     profiles: [identity, mall]
     image: quay.io/keycloak/keycloak:26.4.2
@@ -151,6 +176,11 @@ services:
       timeout: 3s
       retries: 30
       start_period: 30s
+    depends_on:
+      # realm 的 smtpServer 指向 mailpit；它不在时 Keycloak 照样启动，但重置邮件
+      # 发不出去——启动顺序在这里是"功能可用"的前提，不是形式。
+      mailpit:
+        condition: service_healthy
 
   # ================= ai =================
   # billing 先于 gateway（gateway gRPC 拨号虽是惰性，但保持启动次序清晰）。

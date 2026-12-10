@@ -72,6 +72,29 @@ spec:
         - port: 8080
           protocol: TCP
 ---
+# 邮件接收器：只有 Keycloak 需要连它，且只连 SMTP 口。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mailpit
+  labels:
+    app.kubernetes.io/name: mailpit
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mailpit
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - port: 1025
+          protocol: TCP
+
+---
 # NameServer：只有 broker 与 proxy 需要它。
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
