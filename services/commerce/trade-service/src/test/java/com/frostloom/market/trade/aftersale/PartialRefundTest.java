@@ -642,6 +642,28 @@ class PartialRefundTest {
                 "an already-cancelled subscription converges rather than failing");
     }
 
+    /**
+     * Fails if an AI line with no beneficiary workspace reaches Billing.
+     *
+     * <p>The grant path refuses to schedule such a line, so one cannot
+     * normally exist; if it does, Billing answers "tenant_id must be positive"
+     * and the operator reads that as a caller bug rather than the data defect
+     * it is. The refund stops before the call and names the line.
+     */
+    @Test
+    void anAiLineWithoutAWorkspaceFailsBeforeBilling() {
+        lines.add(LINE, BUYER, 9L, 1L, 9900L, "PAID", "SUBSCRIPTION", 0L);
+        long requestId = service.requestAfterSale(BUYER, LINE, 1, "changed my mind", "cmd-32");
+        service.merchantDecision(SHOP_ACTOR, requestId, AfterSaleDecision.APPROVE, 0L);
+
+        IllegalStateException failure = assertThrows(IllegalStateException.class,
+                () -> service.executeRefund(requestId, 1L));
+        assertTrue(failure.getMessage().contains("no beneficiary workspace"),
+                "the message names the data defect, not a Billing argument error");
+        assertEquals(0, billing.cancelCalls, "Billing is never asked about tenant 0");
+        assertEquals(0, channel.calls, "no cash moves");
+    }
+
     static final class FakeBilling implements BillingPort {
         long balance;
         boolean refuseNext;

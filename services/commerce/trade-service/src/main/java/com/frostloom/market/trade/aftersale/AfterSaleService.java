@@ -166,6 +166,18 @@ public final class AfterSaleService {
         PaidLinePort.Line line = lines.findLine(lineId)
                 .orElseThrow(() -> new IllegalStateException("no order line " + lineId));
 
+        // An AI line's refund has to name the tenant it reverses. The grant
+        // path refuses to schedule a line without one (FulfillmentScheduler),
+        // and the same guard belongs here: Billing answers tenant_id must be
+        // positive, which reads as a caller bug rather than the data defect it
+        // is. A line that got this far without a workspace is a row that should
+        // never have been granted, and the operator needs to see that.
+        if (("AI_CREDIT".equals(line.kind()) || "SUBSCRIPTION".equals(line.kind()))
+                && line.tenantId() <= 0) {
+            throw new IllegalStateException("line " + lineId
+                    + " has no beneficiary workspace; an AI refund needs a target tenant");
+        }
+
         // Billing first: a refusal must stop the cash from moving, or the two
         // ledgers disagree by the whole amount.
         if ("AI_CREDIT".equals(line.kind())) {
