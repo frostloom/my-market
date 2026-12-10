@@ -100,7 +100,7 @@ AI 售卖沿用 gateway 现状，**只有两种模式**：
 
 ## 4. 整体体系
 
-分层结构与全部服务流转图见 **[architecture.md](architecture.md)**（八图：全景架构、充值闭环〔含支付回调与 outbox〕、混合订单、月卡生效、退款、秒杀、会话鉴权、部署演进）。此处仅列业务域：
+分层结构与全部服务流转图见 **[architecture.md](architecture.md)**（八图：全景架构、充值闭环〔含支付回调与 outbox〕、混合订单、月卡生效、退款、秒杀、会话鉴权、部署演进）。**注意：该文件是 R4 合并前的历史快照；当前目标架构以 [`architecture/my-market-final-atlas.html`](architecture/my-market-final-atlas.html) 为准。** 此处仅列业务域：
 
 | 业务域 | 服务 | 状态 | 职责 |
 |---|---|---|---|
@@ -207,7 +207,7 @@ created ──支付回调(验签·幂等)──► paid ──outbox worker 按
 
 ## 6. 核心业务流程
 
-八张图全部在 [architecture.md](architecture.md)：充值闭环（含支付回调 + outbox 履约 + 推理扣费）、混合购物车订单、月卡生效、**退款**、秒杀、会话鉴权、全景架构、部署演进。含错误分支的详细时序在 spec/sequences.md 产出。
+八张图全部在 [architecture.md](architecture.md)（**R4 前的历史快照；当前目标架构见 [`architecture/my-market-final-atlas.html`](architecture/my-market-final-atlas.html)**）：充值闭环（含支付回调 + outbox 履约 + 推理扣费）、混合购物车订单、月卡生效、**退款**、秒杀、会话鉴权、全景架构、部署演进。含错误分支的详细时序在 spec/sequences.md 产出。
 
 ---
 
@@ -300,7 +300,7 @@ fulfillment_tasks(id, order_no, line_no, type[ship|credit|subscribe],
 my-market/
 ├── docs/
 │   ├── PRD.md                 # 本文档
-│   ├── architecture.md        # 架构与服务流转图（八图）
+│   ├── architecture.md        # 架构与服务流转图（R4 前历史快照，八图）
 │   ├── spec/                  # 五份规格（SDD 依据）
 │   │   ├── api-contract.md    # REST/gRPC 全契约 + 全量错误码
 │   │   ├── db-schema.sql      # market 库 DDL

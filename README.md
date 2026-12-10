@@ -1,180 +1,284 @@
 # my-market
 
-<div align="center">
+**一个正在从 Go 算力商城演进为「实体电商 + AI 算力商品 + 安全 AI 客服」的多语言平台。**
 
-**一个「卖算力的商城」——Go 微服务商城 × AI 模型网关计费平台**
+保留 Go 的模型网关、路由、计费、Agent 和高并发秒杀，用 Java 建设规则密集的商城与交易核心，用两个 Vue 应用分别承载顾客端和商家／平台运营端。
 
-跑通完整商业闭环：**购买 → 入账 → 推理 → 计量 → 扣费**
+- [最终成品架构与请求流转图集](docs/architecture/my-market-final-atlas.html)：一个可离线打开的 HTML，内含 12 张交互图。
+- [已批准的整体设计](docs/superpowers/specs/2026-12-01-AI商城平台演进与多语言微服务-design.md)
+- [实施路线图](docs/superpowers/plans/2026-12-01-AI商城平台演进-roadmap.md)
 
-[![CI](https://github.com/frostloom/my-market/actions/workflows/ci.yml/badge.svg)](https://github.com/frostloom/my-market/actions/workflows/ci.yml) [![milestones](https://img.shields.io/badge/R0–R2.7-已交付-blue)](docs/spec/acceptance.md) [![smoke](https://img.shields.io/badge/SMOKE-R0%2FR1%2FR2%2CR2.5%20PASS-success)](scripts/) [![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go)](go.mod) [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
+> **当前定位：已有 Go AI／旧商城资产，并已建设 Java 领域实现、持久化适配器、部分入口与双前端薄页面；尚不是完整上线的最终商城。** 本文的当前状态按源码基线 `7b9676f2` 核对。架构图展示最终目标，不等于全部能力已经部署或通过端到端验收。
 
-</div>
+## 1. 项目要做什么
 
----
+### 面向顾客
 
-## 这是什么项目？
+- 浏览店铺、商品和活动，跨商家加购、报价与结算。
+- 同一结算单购买实体商品、AI Credit 充值商品和 Subscription 订阅商品。
+- 支付后按履约组处理：实体商品发货，AI 商品给指定且经过授权的 Workspace 发放余额或订阅权益。
+- 查询订单、申请订单项级部分售后／退款、领取和使用优惠券。
+- 对已购商品评价，与店铺成员私聊，举报不当内容。
+- 使用 AI 客服查询商品、订单、售后和活动；有副作用的操作必须预览并经用户明确确认。
 
-想象你在经营一家「算力商店」：
+### 面向 AI 使用者
 
-- 用户在商城里花 **¥10 买一个充值包**，余额立即到账；
-- 用户拿 API Key 调用 **OpenAI 兼容接口**跑大模型，每百万 token 按模型单价从余额扣费；
-- 或者按月订阅**月卡**，每个滚动窗口内推理免费，超额再按量计费；
-- 也可以买手机、衣服——一条标准电商链路。
+- 使用 API Key 调用 OpenAI 兼容的模型接口，支持流式响应。
+- 由 Router 选择模型 Provider，Billing 按实际 usage 结算预扣款或订阅额度。
+- 管理 Workspace、API Key、余额、订阅与账单，查看模型调用和客服执行记录。
 
-支撑这个生意的是 **8 个已实现业务的应用微服务**：商城域（浏览/下单/支付/履约）+ AI 域（网关/计费/路由/客服），两个域只通过 gRPC 契约通信，账本由计费服务独占，其余任何服务碰不到钱。（另有 MySQL/Redis/Kafka 三个基础设施容器随 compose 一键起，`services/` 下共 10 个目录——其中 mall-gen 是 proto 生成物包、mall-seckill 是 R4 的秒杀 API/消费者/运维 CLI 三入口。）
+### 面向商家与平台
 
-> 项目由已完成的 [ai-gateway](docs/ai-gateway/README.md)（AI 模型网关计费平台）融合生长而来：计费内核（原子预扣/幂等结算/对账）一行未动，在其上新建商城域并以 [ADR-011](docs/spec/adr/ADR-011-服务拆分与编译器强制边界.md) 完成服务化拆分。
+- 商家申请入驻、管理店铺与成员、维护商品和价格、处理订单与售后。
+- 平台审核商家和商品，管理营销活动、券、评价与消息治理。
+- 在同一个 Operations Web 中查看 AI 运营与经营指标，不另建第三套分析前端。
+- 最终具备 K8s 部署、服务隔离、弹性、监控、告警、备份与故障恢复能力。
 
----
+商业主线是：
 
-## 架构总览
-
-```mermaid
-flowchart TB
-    subgraph Clients["客户端"]
-        U["用户 / 脚本"]
-        EXT["外部程序"]
-    end
-
-    subgraph Mall["商城域"]
-        BFF["mall-bff :18090<br/>REST 入口 · 会话鉴权 · 限流<br/>统一错误模型 · 支付编排"]
-        GOODS["mall-goods :9111<br/>商品 · 品类 · 游标分页"]
-        ORDER["mall-order :9112<br/>购物车 · 订单状态机<br/>outbox 履约 worker"]
-    end
-
-    subgraph AIDomain["AI 域"]
-        GW["gateway :18080<br/>OpenAI 兼容 /v1 · SSE 流式<br/>鉴权 · 幂等 · 限流"]
-        BILL["billing :9101/:9103<br/>💰 计费权威<br/>预扣·结算·冲正·充值·订阅·对账"]
-        RT["router :9102<br/>上游选路 · 熔断"]
-        AG["agent :9105<br/>AI 客服"]
-        MOCK["mock-provider :9201<br/>测试假上游"]
-    end
-
-    subgraph Infra["基础设施"]
-        MY[("MySQL :3307<br/>ai 库 + market 库")]
-        RD[("Redis :6381<br/>实时余额 · 库存 · 限流")]
-        KF["Kafka<br/>削峰 · 计费事件"]
-    end
-
-    U -->|"HTTPS + 会话"| BFF
-    EXT -->|"Bearer API key"| GW
-    BFF --> GOODS & ORDER
-    ORDER -->|"Credit / Refund / ActivateSubscription<br/>（gRPC · ref 幂等）"| BILL
-    GW -->|"Reserve → Settle"| BILL
-    GW --> RT --> MOCK
-    BILL --> MY & RD & KF
+```text
+购买实体 / AI Credit / Subscription
+  → Java Checkout 生成结算单和商家子订单
+  → Payment 确认支付结果
+  → 按 FulfillmentGroup 发货或调用 Go Billing 发放权益
+  → 用户持 API Key 调用 Gateway
+  → Router 返回路由决策，Gateway 访问 Provider
+  → Billing 按实际用量结算
 ```
 
-**两张时序图看懂商业主线**（完整八图见 [architecture.md](docs/architecture.md)）：
+首版不做平台佣金、商家应收／结算周期／提现、真实渠道分账打款、多币种和跨境税务；订单内金额分摊不是可提现的商家账本。不为技术栈覆盖而重写 Go AI 或秒杀，也不提前拆出独立库存、支付、搜索、通知和私聊微服务。
 
-**① 按量计费闭环**——买充值包到余额归零的完整旅程：
+## 2. 现在已经做到什么
 
-```mermaid
-sequenceDiagram
-    participant U as 用户
-    participant BFF as mall-bff
-    participant O as mall-order
-    participant B as billing
-    participant G as gateway
+这里区分三种证据：**有领域实现**、**有运行入口／接线**、**有针对特定版本和环境执行过的验收**。它们不能相互替代。
 
-    U->>BFF: 买 ¥10 充值包（recharge 直购）
-    BFF->>O: 下单（Idempotency-Key）
-    O-->>U: created
-    U->>BFF: 支付 → 异步回调验签
-    O->>O: 事务: paid + outbox 履约任务
-    Note over O,B: worker 异步调 Credit(ref=订单号:行号)<br/>topups 账本入账 · 重复 no-op
-    U->>G: POST /v1/chat/completions（API key, SSE）
-    G->>B: Reserve 预扣（Redis Lua 判余额≥N 再扣）
-    G->>G: 流式转发（router 选上游）
-    G->>B: Settle 按实际用量结算
-    Note over B: Kafka 明细事件 · 定时批量落 MySQL
+### 2.1 已有的 Go 资产
+
+| 能力 | 当前实现 | 边界与说明 |
+| --- | --- | --- |
+| AI Gateway | OpenAI 兼容接口、SSE 中继、API Key 鉴权、幂等处理、Redis Lua 限流、Billing／Router 客户端 | Gateway 承载 Provider 请求与响应；Router 不是流量代理。 |
+| Router | Provider 配置读取、模型选路、熔断／失败窗口、路由缓存 | 读取 MySQL Provider 配置；失败窗口可使用 Redis，也有内存路径。 |
+| Billing | Reserve／Settle／Reverse、充值／退款、订阅、账本、Outbox、对账与恢复 | AI 余额和权益的权威模块。Redis 参与原子预扣与结算；启用批量落账时 Redis 实时余额到 SQL flush 前仍有权威职责，不能理解成每次调用同步提交 MySQL。 |
+| Agent | 对话会话、工具调用、确认流程、执行审计、知识／评测与 Langfuse 相关资产 | 会话使用 Redis，会话注册与审计使用 SQL；现有工具能力不等于最终商城工具全部接通。 |
+| 旧 Go 商城 | 商品、购物车、订单、支付回调、充值／订阅履约、取消与退款等既有链路 | `mall-bff`、`mall-goods`、`mall-order` 仍在代码和 Compose 中，不是已经退役。 |
+| Go 秒杀 | Redis Lua 准入、预留、Outbox、Kafka／RocketMQ 适配、消费者、活动生命周期及恢复／对账 CLI | 新生命周期有显式开关；默认 Compose 仍保留旧路径。不能据此宣称 Go→Java 最终订单切换已完成。 |
+
+这些资产有测试、脚本和历史运行记录。历史 smoke 的通过只对应其记录的版本与环境，不是当前主分支全链路通过的证明。
+
+### 2.2 已建设的 Java 商城与交易能力
+
+| 模块 | 已有源码能力 | 尚未完成的接线／验收 |
+| --- | --- | --- |
+| 工程与身份 | Java 21／Gradle 根工程、三个应用入口、Security／Health／Telemetry starter、OIDC 主体映射、ShopMember 授权与架构边界测试 | Keycloak 资源服务器接缝不等于所有浏览器登录、内部服务委托和部署场景都完成。 |
+| 账户／商家／店铺 | 身份与 Workspace 模型、入驻申请和店铺成员规则、Edge JDBC 适配器及申请 REST 入口 | 商家审批等完整 HTTP 表面和前端契约仍需补齐。 |
+| Catalog／Pricing | 商品草稿、审核／发布状态、价格与可售报价快照、领域测试和 SQL 迁移 | Catalog 持久化端口及对外商品接口还未完整实现／注册。 |
+| Inventory | SQL 库存账本、预留、活动分配、释放／归还、movement 记录和对账测试 | 普通结算与秒杀切换仍需完整生产入口、事务编排与跨服务验收。 |
+| Cart／Checkout／MerchantOrder | 无券报价／确认、购物车和报价版本检查、跨商家拆单、实体／AI 分履约组、整数分摊、权益类型与受益 Workspace 快照 | Cart／Checkout 持久化与 HTTP 入口不完整；不能把领域测试当成浏览器下单已通。 |
+| Payment／Outbox／Deadline | JDBC 支付记录、幂等回调、支付状态和履约任务同事务、Outbox／Inbox 抽象、SQL 截止扫尾、持久化测试 | `TradeConfiguration` 未注册真实 Broker Sender／Outbox Relay；支付渠道和消息消费的整条运行链未接齐。 |
+| Fulfillment | 实体与 AI 履约任务、重试／未知结果处理、稳定履约 ref、Go Billing gRPC 客户端、恢复和持久化测试 | Billing 客户端存在不代表执行 Worker 已在当前应用中完成运行注册。真实渠道与物流不能由 Mock 推导。 |
+| AfterSale | 订单项级部分售后、数量／金额预算、进行中退款占额、命令幂等、权益退款端口与 SQL 适配 | 尚缺完整公开接口、渠道退款和端到端恢复闭环。 |
+| Marketing | 券模板／领券、持久化券账本、Reserve／Commit／Release、到期与退款补券规则及测试 | `CheckoutService.previewWithCoupons` 仍明确拒绝调用，结算用券尚未接通；不代表 Redis 高并发抢券已完成。 |
+| Review／Messaging／Governance | 已购评价资格、店铺回复授权、SQL 评价与消息存储、动态店铺参与者授权、读游标、举报与审计；Edge 有 WebSocket 接缝 | 评价资格的 Trade 事实适配和完整 REST 界面待接；WebSocket 接口存在不等于完整私聊产品已可用。 |
+| Java 秒杀订单边界 | Java 侧最终秒杀订单的持久化／幂等实现与 parity 测试 | Go 消费者仍使用旧 `mall.v1.OrderService`；当前 Compose `ORDER_ADDR` 仍是 `mall-order:9112`，尚未切到 Java。 |
+
+主要源码在 [Commerce Core](services/commerce/commerce-core)、[Trade Service](services/commerce/trade-service) 和 [Commerce Edge](services/commerce/edge)。测试与源码放在同一 Gradle 模块的 `src/test` 中。
+
+### 2.3 前端、分析和部署
+
+| 部分 | 当前已有 | 不能据此宣称 |
+| --- | --- | --- |
+| Customer Web | Vue 购物车展示、无券结算／订单展示薄页面、HTTP 客户端、组件测试、Vite 构建配置 | 完整商城首页／商品浏览／登录／支付／售后都已交付；测试使用替代客户端，不验证真实网络。 |
+| Operations Web | 入驻申请／审核、商品草稿／提交／发布薄页面、客户端和组件测试 | 商家与平台权限视图已完善；前后端响应结构及对应接口尚未全部对齐。 |
+| 既有 AI Web | `services/gateway/web` 的 Portal／Dashboard 及相关校验资产继续存在 | 已经全部迁入两个新应用。 |
+| 经营分析 | 事件目录、异步 envelope、14 项 v1 指标、维度、归因和质量规则 | Behavior Collector、Kafka Connect→ClickHouse、指标 Query API 与运营看板的可运行闭环已完成。 |
+| 本地部署 | Go Compose、Keycloak 配置、Java Edge／Trade 的 `commerce` profile、SQL 迁移脚本与镜像构建文件 | 三个 Java 单元都已独立部署：当前 Compose 没有单独启动 Commerce Core，它作为模块被 Edge 引用。 |
+| K8s | 三个 Java 单元的 Deployment／Service、ConfigMap、dev overlay 和迁移 Job 骨架 | 全平台 K8s 交付、多副本 HA、HPA／PDB／mTLS／NetworkPolicy、备份恢复或生产 SLO 已验证。 |
+
+### 2.4 当前最准确的进度结论
+
+项目已不再只是早期的「纯 Go 算力商城」，也不是只有设计文档：Java 交易与商城领域已有实际实现和多类测试。但目前仍处于**领域实现向完整运行链路收敛、旧入口向新权威切换之前**的阶段。
+
+以下内容仍属于后续建设／验收，不应标记为已完成：
+
+- Java 商品、购物车、结算、支付、售后、营销和评价的完整 API，与双前端登录及业务契约对齐。
+- Checkout 的券协议和端到端事务编排，支付／履约／退款的真实消息与渠道接线。
+- Go 秒杀到 Java Trade 的运行切换、单一订单写权威、旧通道 drain 与回滚证明。
+- 商城 AI 工具的统一 Preview／Confirm 协议及服务端一次性确认令牌。
+- 经营事件摄取、ClickHouse 语义读模型、指标 Query API 和运营界面。
+- 全平台 K8s、安全／弹性／观测、故障演练与恢复验收。
+
+`docs/superpowers/plans` 中的模板、unchecked checklist、`Expected: PASS` 或 materialized 绑定不是执行结果。历史 [R4 冻结结果](docs/evidence/r4-freeze/RESULTS.md) 也明确记录了失败和 carry-over；本文没有把它们改写成当前全绿。本次 README 更新未启动业务栈或重跑业务测试。
+
+## 3. 最终架构与当前目录
+
+### 最终职责划分
+
+| 部署单元／模块 | 最终职责 |
+| --- | --- |
+| Commerce Edge（Java） | 对外商城入口、认证主体解析、聚合／协议适配；不持有交易账本。 |
+| Commerce Core（Java） | Account／Merchant／Shop／ShopMember、Catalog／Pricing、Marketing、Review、Messaging／Governance。 |
+| Trade Service（Java） | Cart／Inventory／Checkout／MerchantOrder／Payment／Fulfillment／AfterSale／Reconciliation／Outbox。API 与 Worker 复用领域规则。 |
+| Gateway／Router／Agent／Billing（Go） | AI 请求数据面、路由决策、受控助手、AI 计费与权益权威，保留而不重写。 |
+| Seckill（Go） | 活动分配库存和高并发预留；最终订单、支付与退款属于 Java Trade。 |
+| Customer／Operations Web | 恰好两个最终前端；Operations 包含商家、平台、AI 运营和经营分析。 |
+
+### 不变的设计原则
+
+- **一个聚合只有一个写权威。** 不让 Java 与 Go 双写同一订单／库存，Java 不直接写 Billing 表。
+- **身份维度不混用。** Keycloak `sub`、buyer、merchant、shop 和 AI workspace 各有含义；实体购物不强制建立 AI Workspace，动态店铺权限由权威成员关系确定。
+- **本地验签，不每次远程登录校验。** Keycloak 负责身份，领域服务负责对象权限；服务发现和 mTLS 不替代应用授权。
+- **SQL 保存持久业务事实，Redis 参与短状态和原子准入。** AI 域也使用 Redis：Gateway 限流、Billing 预扣／结算／可选 Key 缓存、Agent 会话、Router 可选失败窗口。
+- **RocketMQ 运业务任务，Kafka 运事实。** 不双发同一任务或自动跨 MQ 回退；至少一次投递靠稳定业务 ID、事务和幂等收敛。
+- **未知结果不是失败。** 支付、退款和权益发放超时后使用同一业务 ref 查询／重试；消息只唤醒，SQL 状态、版本和截止时间决定是否执行。
+- **金额用人民币整数分。** 商品／价格／优惠／运费／权益／支付分摊形成不可变快照；已退与在途退款同时计入预算。
+- **AI 不直接操作商城数据库。** 最终写工具先预览，再用绑定主体／对象／命令哈希／版本／有效期的令牌确认；自然语言“是”不能替代授权。
+- **分析不阻塞在线交易。** Langfuse 用于 LLM 观测／评测，Prometheus／Grafana 用于运行监控，业务 ClickHouse 用于 OLAP，三者不混为一套系统。
+
+最终设计要求按数据所有权隔离 Schema／账号。**当前本地 Compose 并非该最终隔离形态**：Java 使用同一个 `commerce` 数据库，以表权限区分账号，部分 Core 持久化适配器仍运行在 Edge 内；这也是目标图与当前部署不能画等号的原因。
+
+### 仓库地图（实际路径，不是未来目录示意）
+
+```text
+apps/
+  customer-web/                   顾客端薄页面
+  operations-web/                 商家／平台端薄页面
+services/
+  gateway/ router/ agent/ billing/ 保留的 Go AI 服务
+  mock-provider/                  测试上游，不是真实支付或生产模型渠道
+  mall-bff/ mall-goods/ mall-order/ 仍保留的旧 Go 商城
+  mall-seckill/                   保留的 Go 秒杀 API／消费者／CLI
+  commerce/
+    edge/ commerce-core/ trade-service/  Java 模块
+libs/go/ libs/java/                身份、内部调用、观测等公共接缝
+contracts/ gen/go/                跨语言契约与生成物
+pkg/proto/                       既有 Billing 契约
+analytics/                       事件与经营指标规格
+benchmarks/ eval/ tools/           性能、AI 评测与工程校验资产
+deploy/                          Compose、Docker、Keycloak、Kustomize、Langfuse
+scripts/ tests/e2e/               启动／验证脚本与跨服务测试
+docs/                            设计、领域规格、计划、历史证据与最终图集
 ```
 
-**② 月卡**——5 小时滚动窗口内免费、超额 402、退款=退订不退费（详见 [architecture.md §5](docs/architecture.md)）。
+保留目录是为了保护已有行为、Git 历史和验收资产；不能因为最终设计按领域组织目录，就说这些服务已经搬迁或退役。
 
----
+## 4. 如何阅读最终图集
 
-## 服务目录
+下载或直接打开 [my-market-final-atlas.html](docs/architecture/my-market-final-atlas.html)。GitHub 文件页不执行其中的交互脚本，需要下载后用现代浏览器打开。
 
-| 服务 | 端口 | 职责 | 关键实现 |
-|---|---|---|---|
-| **mall-bff** | 18090 | 商城唯一 REST 入口 | 会话鉴权（经 gateway /auth 代理）、per-tenant Redis 限流、`{error,code,retryable}` 统一错误模型、PaymentProvider 支付编排（HMAC 验签回调） |
-| **mall-goods** | 9111/9110 | 商品/品类 | 键集游标分页 `(created_at,id)`、多取一判 has_more |
-| **mall-order** | 9112/9120 | 订单/购物车/履约 | 同库事务扣库存、幂等键 `(tenant,key)`、**outbox 履约**（支付事务内写任务→worker 异步调 billing→指数退避→promote 自愈）、30min 超时关闭回补 |
-| **mall-seckill** | 9113/9114；消费者 9115 | 秒杀 API / 异步消费者 / 运维 CLI | Redis Lua 原子扣减（热路径零 MySQL）、Kafka 削峰、异步建单、权威 15min 超时回补（不清买家标记）、只读对账、显式 BuyerConflict 补偿；**性能验收 BLOCKED、最新镜像未重跑**，见[服务说明](services/mall-seckill/README.md) |
-| **gateway** | 18080 | AI 推理数据面 | OpenAI 兼容 + SSE 流式中继、流式 usage 计数、幂等键、Redis Lua 限流 |
-| **billing** | 9101/9103 | 💰 计费权威 | **Reserve/Settle/Reverse**（Lua 原子预扣·`uk_request_phase` 幂等·reconciler 对账）+ 五个加法 RPC（Credit/Refund/Activate/Cancel + 订阅窗口额度）；Redis 实时余额 + 批量落账；0 元锚订阅幂等 |
-| **router** | 9102 | 上游选路 | 加权随机 + 熔断状态机（CLOSED/OPEN/HALF-OPEN）+ AutoBan 持久化 |
-| **agent** | 9105 | AI 客服 | 意图路由（function calling）+ 写操作二次确认状态机 + 全量审计；执行层不信任 LLM |
+- 架构总图作为封面。
+- 左侧保留窄“图集”入口，桌面悬停展开、移开收起，触屏点击切换。
+- 目录覆盖在图上，不长期挤占画布；可切换其他图，图内保留缩放、节点说明和导出。
+- 所有读图资源内嵌，无需配套目录或联网。
 
-**边界纪律**（[ADR-011](docs/spec/adr/ADR-011-服务拆分与编译器强制边界.md)）：billing 核心（server/lua/reconciler/consumer/outbox）在 `internal/` 后——**编译器保证** mall 永远 import 不到；`store/admin` 公开位由 [importguard](pkg/importguard) 白名单门禁看守（26 哨兵 + 831 文件扫描，恶意导入双向实证）。
+内含：架构总图、AI 数据与基础设施、登录与领域授权、购物报价与结算、支付与分履约、秒杀到最终订单、AI 推理与计费、安全商城 AI 客服、部分售后与退款、评价与私聊、事件与经营分析、K8s 部署与治理，共 12 张。
 
----
+## 5. 开发与本地启动
 
-## 快速开始
+### 工具链
+
+- Go：以 [go.mod](go.mod) 为准，当前声明 `1.26.0`。
+- Java 21；使用仓库 `./gradlew`，版本集中在 [Gradle catalog](gradle/libs.versions.toml)。
+- Node.js `>=22.20.0`，pnpm `10.34.9`，使用根 lockfile。
+- 集成／持久化测试需要 Docker 和相应一次性测试依赖；不要指向真实业务数据库。
+
+### 先看代码与做本地校验
+
+从仓库根目录执行，以下是入口说明，不是本次已执行结果：
 
 ```bash
-# 1. 环境变量（控制面令牌用 openssl rand 生成，见文件内注释）
-cd deploy/compose && cp .env.example .env && $EDITOR .env
+# Go 编译；本机已有 CGO 兼容约束
+CGO_ENABLED=0 go build ./...
 
-# 2. 一键起全家（MySQL 3307 / Redis 6381 / Kafka / 10 个应用进程，含 R4 秒杀三入口）
-docker compose --profile infra --profile ai --profile mall up -d
+# Java 工程和测试；Testcontainers 类测试可能要求 Docker
+./gradlew projects
+./gradlew test --console=plain
 
-# 3. 端到端验证（可重复跑，随机租户零残留）
-bash scripts/smoke-r2.sh     # 商业主线：充值→入账→推理扣费→断电演练→退款
-bash scripts/smoke-r2.5.sh   # 月卡：混合单→窗口免费→超额402→退订
-# 秒杀冒烟只打私有验证项目（my-market-r4-verify），先 scripts/r4-verify-stack.sh 起栈
-bash scripts/smoke-r4.sh
+# 双前端的组件测试、类型检查和构建
+pnpm install --frozen-lockfile
+pnpm test
+pnpm -r --if-present typecheck
+pnpm build
+
+# 构建规则、契约与计划规格门禁
+make build-check
+make proto-check
+make verify-platform-plans
 ```
 
-开发：
+`make proto-check` 在缺工具时会安装 Makefile 固定版本的生成工具。`make verify-platform-plans` 验证文档和计划规则，不证明商城业务运行成功。
+
+前端开发：
 
 ```bash
-CGO_ENABLED=0 go build ./...          # 本机 SDK 兼容要求 CGO 关闭
-go test ./services/mall-goods/... ...  # mall 域全绿
-bash scripts/run-order-tests.sh        # mall-order 全量（自带一次性 schema，跑完即删）
-                                       # 这批测试只接受随机 schema，直接 go test 会在门槛上失败
-bash tools/verify/ci-gotest-baseline.sh tools/verify/ci-baseline-ai-gateway.txt
-                                       # AI 域：失败名基线棘轮（81 条已知失败只减不增）
+pnpm --filter @my-market/customer-web dev
+pnpm --filter @my-market/operations-web dev
 ```
 
----
+新前端目前不是开箱即用的完整商城：客户端使用同源 `/api/*`，Vite 未配置完整后端代理／登录接线，对应 Java API 尚不齐全。页面可用于开发和组件验证，不应据启动 Vite 成功宣称下单／支付已通。
 
-## 工程方法：规格驱动开发（SDD）
+### Compose 是本地开发栈，不是成品验收按钮
 
-本项目全程按 **PRD → 规格五件套 → 任务计划 → 子代理实现+独立审查+修复循环 → 整分支终审 → 合并** 的流水线交付，每个里程碑的完整裁定与审查记录归档于 [docs/plans/sdd-archive-*/](docs/plans/)。CI 拒绝基线外新增失败（诚实棘轮）、Windows runner 校验冻结证据跨平台字节保真——**测试口径本身就是文档化的架构决策**。
+先复制模板并填写本地配置，不提交 `.env`：
 
-## 测试与 CI
+```bash
+cp deploy/compose/.env.example deploy/compose/.env
+# 阅读并填写模板要求的本地令牌与密钥
 
-| CI Job | 验证什么 |
-|---|---|
-| mall | 根模块全量测试（真实 MySQL/Redis 服务容器 + schema/种子注入） |
-| ai-gateway | AI 域测试 + **失败名基线棘轮**（81 条历史已知失败精确复现、0 新增才绿）+ Unix 脚本套件 |
-| offline-evaluation (Windows) | 七个冻结证据校验器——跨平台**字节保真**验证 |
-| web | 前端契约回归（vue-tsc + vite build + 冒烟 + 数据回归） |
+# 仅在自己的隔离开发环境启动，避免端口或数据卷冲突
+docker compose -f deploy/compose/docker-compose.yml \
+  --profile infra --profile ai --profile mall --profile commerce up -d --build
+```
 
-## 路线图
+当前入口：AI Gateway `18080`、旧 Go BFF `18090`、Java Edge `18091`、Java Trade `18092`、Keycloak `8080`；这些是本地 Compose 映射，不是固定生产拓扑。
 
-- ✅ **R0** ai-gateway 整仓迁移（17k 文件零密钥）· **R1** 商城垂直切片 · **R2** 充值闭环（Credit/Refund + 断电不重不漏实证）· **R2.5** 月卡（退订语义）· **R2.6** 结构统一 + eval 顶层资产 · **R2.7** 服务拆分（编译器边界 + 白名单门禁双向实证）
-- 🔜 **R3** K8s 化（k3s 双机、多副本、HPA 压测扩容、Prometheus/Grafana/Jaeger）· **R6** Web 双前端（Vue3 用户端 + 管理端，mall-bff 托管）
-- 🔜 **R4** 秒杀（Redis Lua 扣减 + Kafka 削峰 + 只读对账 + 显式冲突恢复）代码与正确性冒烟已交付；**性能验收未通过**（10000 实测在飞/preparation/P99 未达、持续与商品/下单 P99 未测），最新镜像未重跑，见 [压测报告](docs/plans/2026-11-28-R4-压测报告.md)
+需要知道：
 
-## 文档地图
+- `mall` 仍启用旧 Go 商品／订单／BFF；`commerce` 启动迁移任务、Edge 和 Trade，未部署独立 Core。
+- Java SQL 迁移当前由 `commerce-migrate.sh` 记录版本并执行，不是已经完成 Flyway 运行集成。
+- 主 Compose 未提供完整 RocketMQ 栈，配置一个 Nameserver 地址不代表 Broker 可用，更不代表 Java Outbox 已投递。
+- liveness 仅说明进程存活；readiness、授权、业务调用、持久化与故障恢复需分别验证。
+- 旧 Kafka 通道仍有默认配置；最终 RocketMQ 路径必须经过显式切换、drain、验证和回滚，不能只改环境变量就宣布完成。
+- 不使用 `down -v`、清空 Redis 或删除历史订单／消息来制造“验收通过”。
 
-| 想了解 | 去哪 |
-|---|---|
-| 服务流转八图（时序） | [docs/architecture.md](docs/architecture.md) |
-| 产品需求与全部决策（D1-D18） | [docs/PRD.md](docs/PRD.md) |
-| REST 契约 + 27 错误码全表 | [docs/spec/api-contract.md](docs/spec/api-contract.md) |
-| 数据库 DDL（10 表） | [docs/spec/db-schema.sql](docs/spec/db-schema.sql) |
-| 架构决策记录（11 篇 ADR） | [docs/spec/adr/](docs/spec/adr/) |
-| 各里程碑审查台账 | [docs/plans/sdd-archive-*/](docs/plans/) |
-| 评测资产规约 | [eval/README.md](eval/README.md) |
+旧链路 smoke 和 R4 私有验证脚本保留在 [scripts](scripts)。它们会访问或修改测试栈，不是普通只读检查。订单测试的隔离 Schema 流程见 [run-order-tests.sh](scripts/run-order-tests.sh)；R4 验证入口见 [r4-verify-stack.sh](scripts/r4-verify-stack.sh)，运行前应先确认资源所有权和环境。
 
----
+## 6. 测试与证据如何理解
 
-<div align="center">
+| 层次 | 作用与当前边界 |
+| --- | --- |
+| 领域／组件测试 | 验证规则、状态机、授权和幂等；Mock／内存端口不证明真实服务接线。 |
+| SQL／Testcontainers 测试 | 验证特定持久化适配器和并发约束；履约持久化测试虽用真实 MySQL 和 gRPC 传输，服务端仍为 FakeBillingService；券持久化测试未验证真实 Redis 抢券。 |
+| `tests/e2e` | 存在旧充值／秒杀兼容测试，未设置 `MARKET_E2E_BASE_URL` 时跳过；跳过不是端到端通过。 |
+| CI `mall` | 测试所列 Go 普通商城与公共包，不是所有秒杀／全平台测试的统称。 |
+| CI `ai-gateway` | 失败名基线棘轮和脚本测试；基线内失败仍是失败，不能把“没有新增失败”写成零失败。 |
+| CI `web` | 校验既有 `services/gateway/web`，不自动代表两个新前端的全部回归。 |
+| CI `polyglot-build` | 构建规则、Gradle 工程解析、Java 测试与计划文档门禁；不是完整商城验收。 |
+| 冻结／性能／故障记录 | 必须同时看版本、环境、命令、实际结果、跳过项和缺失项，不把历史或占位记录当成当前运行结果。 |
 
- Built with spec-driven development · every decision traceable to an ADR
+## 7. 文档地图
 
-</div>
+| 想了解 | 入口 |
+| --- | --- |
+| 最终产品架构与 12 张请求／部署图 | [单文件 Archify 图集](docs/architecture/my-market-final-atlas.html) |
+| Go 商城 R4 前的历史架构快照 | [architecture.md](docs/architecture.md)（已归档，不含 Java 域） |
+| 目标、技术边界、非目标和总体决策 | [AI 商城平台整体设计](docs/superpowers/specs/2026-12-01-AI商城平台演进与多语言微服务-design.md) |
+| 建设阶段与验收顺序 | [Roadmap](docs/superpowers/plans/2026-12-01-AI商城平台演进-roadmap.md) |
+| 各阶段可执行计划 | [plans](docs/superpowers/plans) — 执行一律用 `.materialized.md`，模板只保留约束 |
+| Checkout、商家子订单、库存、履约与退款模型 | [Commerce 聚合模型](docs/specs/commerce-aggregate-model.md) |
+| 订单、支付、履约、售后、券、评价和消息状态 | [状态机](docs/specs/state-machines.md) |
+| 用户／商家／店铺／Workspace 身份关系 | [身份模型](docs/specs/identity-workspace-model.md) |
+| 领域权限规则 | [授权矩阵](docs/specs/authorization-matrix.md) |
+| Go 商城的 REST/gRPC 契约、DDL、时序与验收 | [spec](docs/spec) — `api-contract` / `db-schema.sql` / `sequences` / `acceptance` / `adr` |
+| 契约设计与实际 Proto | [契约说明](docs/contracts/README.md) · [contracts](contracts) |
+| 经营事件、指标与质量规则 | [analytics](analytics) |
+| Java／前端／K8s 工程标准 | [工程规格](docs/architecture/build) |
+| AI 网关、计费、客服与评测的历史资料 | [AI 文档](docs/ai-gateway/README.md) · [评测资产](eval/README.md) |
+| R4 历史冻结及未完成项 | [冻结结果](docs/evidence/r4-freeze/RESULTS.md) |
+
+**`docs/spec` 与 `docs/specs` 的分工**：`docs/spec`（单数）是 Go 商城 R4 的契约与验收基线；`docs/specs`（复数）是 Java 新平台（Commerce/Trade/Edge）的领域模型与状态机。两者服务不同代码基线，不合并。
+
+最终图集只有一份固定版本；历史规格、ADR、测试和验收证据仍保留，用于说明演进过程和约束，而不是作为新的成品图集副本。
+
+## License
+
+[MIT](LICENSE)

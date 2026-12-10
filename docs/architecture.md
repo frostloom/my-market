@@ -1,5 +1,7 @@
 # my-market 架构与服务流转图
 
+> **⚠️ 历史快照（2026-11-23，R4 合并前）。** 本文只描述 Go 单商城 + Kafka 的旧拓扑，**不含** Java Commerce/Trade/Edge、双前端、K8s 与事件分析。当前架构权威是 [`architecture/my-market-final-atlas.html`](architecture/my-market-final-atlas.html)（12 图，含 Java 域与部署治理）。新读者请从 README 的架构入口开始；本文件保留用于追溯 R4 之前的演进。
+
 > 配套 [PRD.md](PRD.md) v0.5 使用。图为规格与实现的统一依据，变更先改图再改码。
 > **2026-11-18 范围调整：鸿蒙作业取消，客户端改为 Web 双前端（用户端商城 + 管理端控制台，R6，见 PRD §5.4/D18）**——图中 App/调用方节点即前端；admin 契约 R6 前 spec 增补冻结。
 > 以下 Mermaid 图可在 GitHub / VS Code / Typora 直接渲染。

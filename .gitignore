@@ -78,3 +78,16 @@ __pycache__/
 # Playwright 运行产物：失败追踪与截图是本地排查材料，不是证据
 apps/browser-e2e/test-results/
 apps/browser-e2e/playwright-report/
+
+# 本地工具缓存（体量大、可再生成，不入库）
+# 注意：docs/architecture/my-market-final-atlas.html 是 README 的架构权威入口，
+# 必须入库，否则克隆后的链接是死的。
+.archify/
+
+# 编译产物（根目录临时二进制）
+/worker
+
+# Claude Code 本地配置与工作树（团队共享的 .claude/settings.json 仍可入库）
+.claude/settings.local.json
+.claude/launch.json
+.claude/worktrees/

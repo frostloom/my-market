@@ -37,13 +37,15 @@
 
 ## Plan Suite
 
+> 每份计划都有「模板骨架」与 `.materialized.md`（已绑定真实路径、测试类/方法、Run 命令与 ledger）两个文件。**执行一律用 `.materialized.md`**；模板只保留约束与 Review Focus，顶部有指针。
+
 | 顺序 | 子计划 | 进入条件 | 退出门禁 |
 |---|---|---|---|
 | 0 | `2026-12-01-R4前设计与验收准备.md` | 设计已批准、R4 尚未合并 | R4 合并验收清单、资产矩阵、目标契约草案、指标目录完成 |
 | 1 | `2026-12-01-R4冻结与Go-Java评测.md` | R4 已合并 main | 冻结 SHA/Schema/Proto/MQ，完成公平小规模评测与报告 |
-| 2 | `2026-12-01-身份契约与Java工程基础.md` | Plan 1 通过 | Keycloak、身份上下文、W3C Trace、Proto/Gradle/pnpm 基础通过 |
-| 3 | `2026-12-01-Java商城与交易核心.md` | Plan 2 通过 | 三 Java 部署单元、新业务、库存/交易/售后与 Go 秒杀契约通过 |
-| 4 | `2026-12-01-事件分析AI客服前端与K8s.md` | Plan 3 通过 | Kafka/CH、AI 工具、现有 Langfuse 扩展、完整前端、K8s 验收通过 |
+| 2 | [`2026-12-01-身份契约与Java工程基础.materialized.md`](2026-12-01-身份契约与Java工程基础.materialized.md) | Plan 1 通过 | Keycloak、身份上下文、W3C Trace、Proto/Gradle/pnpm 基础通过 |
+| 3 | [`2026-12-01-Java商城与交易核心.materialized.md`](2026-12-01-Java商城与交易核心.materialized.md) | Plan 2 通过 | 三 Java 部署单元、新业务、库存/交易/售后与 Go 秒杀契约通过 |
+| 4 | [`2026-12-01-事件分析AI客服前端与K8s.materialized.md`](2026-12-01-事件分析AI客服前端与K8s.materialized.md) | Plan 3 通过 | Kafka/CH、AI 工具、现有 Langfuse 扩展、完整前端、K8s 验收通过 |
 
 ## Cross-plan Interfaces
 
