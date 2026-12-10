@@ -120,6 +120,100 @@ class MerchantApplicationControllerTest {
     }
 
     /**
+     * The queue carries the applicant's subject, so the operator knows whom
+     * they are deciding on.
+     *
+     * <p>Without it the screen shows a shop name and a phone number and the
+     * decision is about an unnamed account; two applicants can share a shop
+     * name, and a phone number does not identify anyone.
+     */
+    @Test
+    void theQueueNamesTheApplicant() {
+        long id = controller.apply(principal("subject-1"),
+                new MerchantApplicationController.ApplyRequest("林记百货", "13800000000", null))
+                .getBody();
+
+        MerchantApplicationController.ApplicationView queued = controller.pending(operator("operator-1"))
+                .getBody().stream().filter(application -> application.applicationId() == id)
+                .findFirst().orElseThrow();
+
+        assertEquals("subject-1", queued.subjectId());
+    }
+
+    /**
+     * An operator turns an application down over HTTP, and the applicant can
+     * apply again.
+     *
+     * <p>This is the route that makes rejection reachable from the console:
+     * the service rule is covered in commerce-core, and this pins the mapping
+     * — a POST that answers 200 and moves the row.
+     */
+    @Test
+    void anOperatorRejectsAndTheApplicantIsFreed() {
+        long id = controller.apply(principal("subject-1"),
+                new MerchantApplicationController.ApplyRequest("林记百货", "13800000000", null))
+                .getBody();
+
+        controller.reject(operator("operator-1"), id,
+                new MerchantApplicationController.ApproveRequest(1L, null));
+
+        assertEquals(com.frostloom.market.merchant.ApplicationStatus.REJECTED,
+                applications.findById(id).orElseThrow().status());
+        // The freed slot is real: the same applicant opens a corrected one.
+        controller.apply(principal("subject-1"),
+                new MerchantApplicationController.ApplyRequest("林记百货（改正）", "13800000000", null));
+        assertEquals(2, applications.countApplicationsFor("subject-1"));
+    }
+
+    /**
+     * Fails if the reject route forgets the operator check. An applicant who
+     * could reject would clear their own pending slot and skip the review.
+     */
+    @Test
+    void onlyAPlatformOperatorCanReject() {
+        long id = controller.apply(principal("subject-1"),
+                new MerchantApplicationController.ApplyRequest("林记百货", "13800000000", null))
+                .getBody();
+
+        assertThrows(com.frostloom.market.merchant.ForbiddenException.class,
+                () -> controller.reject(principal("subject-1"), id,
+                        new MerchantApplicationController.ApproveRequest(1L, null)));
+        assertEquals(com.frostloom.market.merchant.ApplicationStatus.PENDING,
+                applications.findById(id).orElseThrow().status());
+    }
+
+    /**
+     * The onboarding entry point: an operator names the merchant.
+     *
+     * <p>The applicant route takes the subject from the token, so on this
+     * console it opens the operator's own shop. This is the route that actually
+     * onboards someone else, and it must create the application under the
+     * named subject rather than the caller's.
+     */
+    @Test
+    void anOperatorOpensAnApplicationForTheMerchantItNames() {
+        controller.applyOnBehalf(operator("operator-1"),
+                new MerchantApplicationController.OnBehalfRequest(
+                        "merchant-9", "联营店", "13900000000"));
+
+        assertEquals(1, applications.countApplicationsFor("merchant-9"));
+        assertEquals(0, applications.countApplicationsFor("operator-1"));
+    }
+
+    /**
+     * Fails if the on-behalf route forgets the operator check: a buyer naming
+     * another subject is the impersonation the token-derived applicant prevents.
+     */
+    @Test
+    void onlyAPlatformOperatorCanOpenAnApplicationForSomeoneElse() {
+        assertThrows(com.frostloom.market.merchant.ForbiddenException.class,
+                () -> controller.applyOnBehalf(principal("subject-1"),
+                        new MerchantApplicationController.OnBehalfRequest(
+                                "merchant-9", "联营店", "13900000000")));
+        assertEquals(0, applications.countApplicationsFor("merchant-9"));
+    }
+
+    /**
      * Fails if the queue shows a stale version. The operator acts at the version
      * they saw; a queue that answered a constant would make every approval stale.
      */
@@ -179,6 +273,20 @@ class MerchantApplicationControllerTest {
                     application.version() + 1));
             return Optional.of(new com.frostloom.market.merchant.ApprovedMerchant(applicationId,
                     applicationId));
+        }
+
+        @Override
+        public boolean reject(long applicationId, long expectedVersion) {
+            MerchantApplication application = byId.get(applicationId);
+            if (application == null || application.version() != expectedVersion
+                    || application.status() != com.frostloom.market.merchant.ApplicationStatus.PENDING) {
+                return false;
+            }
+            byId.put(applicationId, new MerchantApplication(application.id(),
+                    application.subjectId(), application.shopName(), application.contactPhone(),
+                    com.frostloom.market.merchant.ApplicationStatus.REJECTED,
+                    application.version() + 1));
+            return true;
         }
 
         @Override

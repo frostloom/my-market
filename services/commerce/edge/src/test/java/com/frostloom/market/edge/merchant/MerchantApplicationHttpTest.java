@@ -110,6 +110,11 @@ class MerchantApplicationHttpTest {
                 }
 
                 @Override
+                public boolean reject(long applicationId, long expectedVersion) {
+                    return false;
+                }
+
+                @Override
                 public int countApplicationsFor(String subjectId) {
                     return 0;
                 }

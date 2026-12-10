@@ -18,6 +18,13 @@ export type ApplicationStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
 
 export interface MerchantApplication {
   applicationId: string
+  /**
+   * The applicant's realm subject.
+   *
+   * <p>The operator's decision is about a person: two applications can share a
+   * shop name, and a phone number does not identify an account.
+   */
+  subjectId: string
   shopName: string
   contactPhone: string
   status: ApplicationStatus
@@ -121,6 +128,37 @@ export class OperationsApi {
       `/api/merchants/applications/${encodeURIComponent(applicationId)}/approve`,
       { method: 'POST', body: JSON.stringify({ expectedVersion }) },
     )
+  }
+
+  /**
+   * Turns a pending application down.
+   *
+   * <p>Approval is not the only decision: without this a mistaken application
+   * stays pending forever, and since one subject holds at most one pending
+   * application, that subject can never apply again. The row is kept as
+   * REJECTED on the server; this screen only asks.
+   */
+  async rejectApplication(applicationId: string, expectedVersion: number): Promise<void> {
+    await request<void>(
+      this.baseUrl,
+      `/api/merchants/applications/${encodeURIComponent(applicationId)}/reject`,
+      { method: 'POST', body: JSON.stringify({ expectedVersion }) },
+    )
+  }
+
+  /**
+   * Opens an application in a merchant's name. Operators only.
+   *
+   * <p>{@link #applyAsMerchant} takes the applicant from the verified token, so
+   * an operator using it on the console opens an application for *themselves*.
+   * Onboarding someone else needs a route that names that person, which is why
+   * this one exists and why the server gates it on the operator role.
+   */
+  async applyForMerchant(subjectId: string, shopName: string, contactPhone: string): Promise<number> {
+    return request<number>(this.baseUrl, '/api/merchants/applications/on-behalf', {
+      method: 'POST',
+      body: JSON.stringify({ subjectId, shopName, contactPhone }),
+    })
   }
 
   /**

@@ -117,6 +117,146 @@ class MerchantApplicationServiceTest {
                 "MerchantApplyCommand must not carry a subject: " + components);
     }
 
+    /**
+     * An operator can turn an application down, and that frees the applicant.
+     *
+     * <p>Without a rejection the only decisions are approve or leave it in the
+     * queue. A shop name typed wrong, or someone who applied by mistake, then
+     * holds their one pending application forever: {@link #rejectsDuplicateApplicationForSameSubject}
+     * is the rule that makes a second one impossible, so the subject can never
+     * apply again and no screen offers a way out. The application stays as a
+     * record — it is moved to REJECTED, not deleted.
+     */
+    @Test
+    void anOperatorRejectsAPendingApplicationAndTheSubjectMayApplyAgain() {
+        long id = service.apply("subject-1", APPLY);
+
+        service.reject(id, OPERATOR, 1L);
+
+        assertEquals(ApplicationStatus.REJECTED, applications.findById(id).orElseThrow().status(),
+                "a rejected application is kept, not deleted");
+        assertTrue(applications.findPendingForSubject("subject-1").isEmpty(),
+                "a rejected application must stop occupying the subject's pending slot");
+        // And the freed slot is real: the same subject can open a corrected one.
+        assertTrue(service.apply("subject-1", new MerchantApplyCommand("林记百货（改正）", "13800000000")) > 0);
+    }
+
+    /**
+     * Fails if rejection is open to the applicant. Rejecting is a platform
+     * decision, like approval: an applicant who could do it would clear their
+     * own pending slot and bypass the review the queue exists for.
+     */
+    @Test
+    void aNonOperatorCannotReject() {
+        long id = service.apply("subject-1", APPLY);
+
+        assertThrows(ForbiddenException.class, () -> service.reject(id, CUSTOMER, 1L));
+        assertEquals(ApplicationStatus.PENDING, applications.findById(id).orElseThrow().status(),
+                "a refused rejection changes no state");
+    }
+
+    /**
+     * Fails if rejection ignores the version the reviewer read. Two operators
+     * on one screen must not have one reject what the other just approved.
+     */
+    @Test
+    void rejectRejectsAStaleExpectedVersion() {
+        long id = service.apply("subject-1", APPLY);
+
+        assertThrows(OptimisticLockException.class, () -> service.reject(id, OPERATOR, 7L));
+        assertEquals(ApplicationStatus.PENDING, applications.findById(id).orElseThrow().status());
+    }
+
+    /**
+     * Fails if a decided application can be decided again. Approve-then-reject
+     * would leave the merchant and shop the approval minted in place while the
+     * application says it was refused.
+     */
+    @Test
+    void anApprovedApplicationCannotBeRejected() {
+        long id = service.apply("subject-1", APPLY);
+        service.approve(id, OPERATOR, 1L);
+
+        assertThrows(IllegalStateException.class, () -> service.reject(id, OPERATOR, 2L));
+        assertEquals(ApplicationStatus.APPROVED, applications.findById(id).orElseThrow().status());
+    }
+
+    /**
+     * The queue tells the operator who is applying.
+     *
+     * <p>The operator's decision is about a person, and until now the queue
+     * carried only a shop name and a phone number. Two applications can share
+     * a shop name, and a phone number does not identify an account: approving
+     * from that screen is approving an applicant the operator cannot name.
+     */
+    @Test
+    void theQueueNamesTheApplicant() {
+        long id = service.apply("subject-1", APPLY);
+
+        MerchantApplication queued = service.pending(OPERATOR).stream()
+                .filter(application -> application.id() == id)
+                .findFirst().orElseThrow();
+
+        assertEquals("subject-1", queued.subjectId(),
+                "the queue must carry the applicant's subject so the operator knows whom they decide on");
+    }
+
+    /**
+     * An operator opens an application in a merchant's name.
+     *
+     * <p>{@link #apply} takes the applicant from the token; on the operations
+     * console that token is the operator's, so using it to onboard a merchant
+     * opens the operator's own shop. This route names the merchant instead.
+     */
+    @Test
+    void anOperatorOpensAnApplicationInAMerchantsName() {
+        long id = service.applyOnBehalf("merchant-9", OPERATOR, APPLY);
+
+        assertEquals("merchant-9", applications.findById(id).orElseThrow().subjectId());
+        assertEquals(1, applications.countApplicationsFor("merchant-9"));
+        assertEquals(0, applications.countApplicationsFor("operator-1"),
+                "the operator's own subject must not gain an application");
+    }
+
+    /**
+     * Fails if the on-behalf route is open to anyone with a token. A buyer
+     * naming another subject would be opening an application in that person's
+     * name — the impersonation the self-service route exists to prevent.
+     */
+    @Test
+    void aNonOperatorCannotOpenAnApplicationForSomeoneElse() {
+        assertThrows(ForbiddenException.class,
+                () -> service.applyOnBehalf("merchant-9", CUSTOMER, APPLY));
+        assertEquals(0, applications.countApplicationsFor("merchant-9"),
+                "a refused on-behalf application writes nothing");
+    }
+
+    /**
+     * Opening an application is not approving it.
+     *
+     * <p>If on-behalf minted the merchant directly, one person could onboard
+     * themselves by naming themselves and never appear in the queue — the
+     * review the queue exists for would be skipped.
+     */
+    @Test
+    void anOnBehalfApplicationStillWaitsForReview() {
+        long id = service.applyOnBehalf("merchant-9", OPERATOR, APPLY);
+
+        assertEquals(ApplicationStatus.PENDING, applications.findById(id).orElseThrow().status());
+        assertEquals(0, applications.countApproved());
+        assertTrue(service.pending(OPERATOR).stream().anyMatch(a -> a.id() == id),
+                "it must be in the queue like any other application");
+    }
+
+    /** The pending rule applies to the named subject, not to the operator. */
+    @Test
+    void onBehalfRespectsTheTargetsExistingPendingApplication() {
+        service.applyOnBehalf("merchant-9", OPERATOR, APPLY);
+
+        assertThrows(IllegalStateException.class,
+                () -> service.applyOnBehalf("merchant-9", OPERATOR, new MerchantApplyCommand("第二家", "13900000000")));
+    }
+
     // ---- in-memory repositories: real behaviour, no mocking framework ----
 
     static final class InMemoryApplications implements MerchantApplicationRepository {
@@ -158,8 +298,20 @@ class MerchantApplicationServiceTest {
         }
 
         @Override
-        public MerchantApplication save(MerchantApplication application) {
-            MerchantApplication stored = application.id() == 0
+        public boolean reject(long applicationId, long expectedVersion) {
+            MerchantApplication application = byId.get(applicationId);
+            if (application == null || application.version() != expectedVersion
+                    || application.status() != ApplicationStatus.PENDING) {
+                return false;
+            }
+            byId.put(applicationId, new MerchantApplication(application.id(),
+                    application.subjectId(), application.shopName(), application.contactPhone(),
+                    ApplicationStatus.REJECTED, application.version() + 1));
+            return true;
+        }
+
+        @Override
+        public MerchantApplication save(MerchantApplication application) {            MerchantApplication stored = application.id() == 0
                     ? new MerchantApplication(nextId++, application.subjectId(), application.shopName(),
                             application.contactPhone(), application.status(), application.version())
                     : application;

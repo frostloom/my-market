@@ -144,6 +144,50 @@ class MerchantApprovalPersistenceTest {
         assertTrue(pending.stream().allMatch(a -> a.status() == ApplicationStatus.PENDING));
     }
 
+    /**
+     * Fails if rejection is not a real conditional write.
+     *
+     * <p>The status is part of the WHERE clause, exactly as in approval, so a
+     * stale reviewer or a second click writes nothing. And rejection must mint
+     * nothing: a refused application that still created a merchant would be an
+     * approval with a REJECTED label.
+     */
+    @Test
+    void rejectionIsConditionalAndMintsNothing() throws SQLException {
+        long applicationId = pending("reject-1", "六店");
+
+        assertTrue(applications.reject(applicationId, 1L), "a pending row at the read version moves");
+        assertEquals("REJECTED", status(applicationId));
+        assertEquals(2L, version(applicationId), "the transition bumps the version");
+        assertEquals(0, count("merchant", "subject_id", "reject-1"),
+                "a rejected application must not mint a merchant");
+        assertEquals(0, count("shop", "name", "六店"));
+
+        assertTrue(!applications.reject(applicationId, 1L),
+                "the row has moved past the version the reviewer saw");
+        assertTrue(!applications.reject(applicationId, 2L),
+                "the version matches but the status does not");
+        assertEquals("REJECTED", status(applicationId), "a refused rejection changes nothing");
+    }
+
+    /**
+     * Fails if a rejected application still occupies the applicant's pending
+     * slot. That is the whole point of the rejection: the subject applies again.
+     */
+    @Test
+    void aRejectedApplicationFreesTheSubjectsPendingSlot() throws SQLException {
+        long applicationId = pending("reject-2", "七店");
+
+        applications.reject(applicationId, 1L);
+
+        assertTrue(applications.findPendingForSubject("reject-2").isEmpty(),
+                "a rejected application is no longer pending");
+        long corrected = pending("reject-2", "七店（改正）");
+        assertTrue(corrected != applicationId);
+        assertEquals(2, count("merchant_application", "subject_id", "reject-2"),
+                "the rejected row is kept as the record of the decision");
+    }
+
     private static long pending(String subject, String shopName) {
         return applications.save(new MerchantApplication(0L, subject, shopName, "13800000000",
                 ApplicationStatus.PENDING, 1L)).id();

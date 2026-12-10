@@ -32,6 +32,17 @@ public interface MerchantApplicationRepository {
     Optional<ApprovedMerchant> approve(long applicationId, long expectedVersion);
 
     /**
+     * Turns a pending application down.
+     *
+     * <p>Same conditional transition as {@link #approve}, minus the mint: a
+     * stale reviewer or an already-decided row matches nothing. Nothing is
+     * deleted — the application is the record of the decision.
+     *
+     * @return whether the row was still PENDING at {@code expectedVersion}
+     */
+    boolean reject(long applicationId, long expectedVersion);
+
+    /**
      * Inserts or updates the row and returns the stored form.
      *
      * <p>The id is allocated by the store, so the returned record — not the

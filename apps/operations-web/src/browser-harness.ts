@@ -68,6 +68,23 @@ class AuthorizedApi extends OperationsApi {
     )
   }
 
+  // The two routes added with the onboarding entry point. They are re-declared
+  // for the same reason as the rest: the parent's typed methods call
+  // `request(baseUrl, ...)` directly, which would bypass the bearer.
+  override async rejectApplication(applicationId: string, expectedVersion: number) {
+    return this.requestWithToken<void>(
+      `/api/merchants/applications/${encodeURIComponent(applicationId)}/reject`,
+      { method: 'POST', body: JSON.stringify({ expectedVersion }) },
+    )
+  }
+
+  override async applyForMerchant(subjectId: string, shopName: string, contactPhone: string) {
+    return this.requestWithToken<number>('/api/merchants/applications/on-behalf', {
+      method: 'POST',
+      body: JSON.stringify({ subjectId, shopName, contactPhone }),
+    })
+  }
+
   override async listProducts(shopId: string) {
     return this.requestWithToken<import('./shared/api').Product[]>(
       `/api/products?shopId=${encodeURIComponent(shopId)}`,

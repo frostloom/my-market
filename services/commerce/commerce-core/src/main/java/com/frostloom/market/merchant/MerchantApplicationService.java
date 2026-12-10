@@ -43,6 +43,36 @@ public final class MerchantApplicationService {
     }
 
     /**
+     * Opens an application in someone else's name. Operators only.
+     *
+     * <p>{@link #apply} takes the applicant from the verified token, which is
+     * right for a buyer applying for themselves and wrong for the platform
+     * onboarding a merchant: on the operations console the token belongs to the
+     * operator, so the self-service route opens an application for the
+     * operator. This is the route that names the applicant.
+     *
+     * <p>The target subject is a body field by necessity — the operator is
+     * acting for a person they are not. What keeps that from becoming an
+     * impersonation hole is the role check: only a platform operator reaches
+     * it, and the applicant cannot use it on themselves because the pending
+     * rule applies to the named subject exactly as it does to a self-service
+     * application.
+     *
+     * <p>The application is still PENDING: opening an account is not approving
+     * it. The queue decides, exactly as for a self-service application, so one
+     * person cannot both open and approve without the second act being visible.
+     */
+    public long applyOnBehalf(String targetSubjectId, Actor actor, MerchantApplyCommand command) {
+        if (!actor.platformOperator()) {
+            throw new ForbiddenException(actor.subjectId() + " is not a platform operator");
+        }
+        if (targetSubjectId == null || targetSubjectId.isBlank()) {
+            throw new IllegalArgumentException("targetSubjectId must not be blank");
+        }
+        return apply(targetSubjectId, command);
+    }
+
+    /**
      * Approves a pending application and mints the merchant and shop.
      *
      * <p>The actor must be a platform operator, and the version must be the one
@@ -83,5 +113,39 @@ public final class MerchantApplicationService {
             throw new ForbiddenException(actor.subjectId() + " is not a platform operator");
         }
         return applications.findAllPending();
+    }
+
+    /**
+     * Turns a pending application down.
+     *
+     * <p>Approval is not the only decision a reviewer makes. Without rejection
+     * an application that should not go through — a mistyped shop name, someone
+     * who applied by mistake — stays PENDING forever, and since one subject
+     * holds at most one pending application, that subject can never apply
+     * again. The row is moved to REJECTED rather than deleted: it is the
+     * record of the decision.
+     *
+     * <p>The checks mirror {@link #approve}: the actor is a platform operator,
+     * the version is the one the reviewer read, and the row is still PENDING.
+     * The conditional write is the one that holds under concurrency.
+     */
+    public void reject(long applicationId, Actor actor, long expectedVersion) {
+        if (!actor.platformOperator()) {
+            throw new ForbiddenException(actor.subjectId() + " is not a platform operator");
+        }
+        MerchantApplication application = applications.findById(applicationId)
+                .orElseThrow(() -> new IllegalArgumentException("unknown application " + applicationId));
+        if (application.version() != expectedVersion) {
+            throw new OptimisticLockException(
+                    "application " + applicationId + " is at version " + application.version()
+                            + ", reviewer saw " + expectedVersion);
+        }
+        if (application.status() != ApplicationStatus.PENDING) {
+            throw new IllegalStateException("application " + applicationId + " is " + application.status());
+        }
+        if (!applications.reject(applicationId, expectedVersion)) {
+            throw new OptimisticLockException(
+                    "application " + applicationId + " moved while it was being rejected");
+        }
     }
 }

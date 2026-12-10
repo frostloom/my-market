@@ -48,6 +48,31 @@ class FakeOps extends OperationsApi {
     return 9
   }
 
+  onBehalf: { subjectId: string; shopName: string; contactPhone: string }[] = []
+  rejections: { applicationId: string; expectedVersion: number }[] = []
+  failReject: ApiError | null = null
+  failOnBehalf: ApiError | null = null
+
+  override async applyForMerchant(
+    subjectId: string,
+    shopName: string,
+    contactPhone: string,
+  ): Promise<number> {
+    this.onBehalf.push({ subjectId, shopName, contactPhone })
+    if (this.failOnBehalf) {
+      throw this.failOnBehalf
+    }
+    return 11
+  }
+
+  override async rejectApplication(applicationId: string, expectedVersion: number): Promise<void> {
+    this.rejections.push({ applicationId, expectedVersion })
+    if (this.failReject) {
+      throw this.failReject
+    }
+    this.queue = this.queue.filter((a) => a.applicationId !== applicationId)
+  }
+
   override async createProductDraft(shopId: string, name: string, priceCents: number): Promise<Product> {
     this.calls.push({ path: '/api/products', body: { shopId, name, priceCents } })
     const id = String(this.nextId++)
@@ -124,7 +149,7 @@ describe('merchant console', () => {
   it('lists the waiting applications and approves at the version it showed', async () => {
     const api = new FakeOps()
     api.queue = [
-      { applicationId: '3', shopName: '小店', contactPhone: '13800000000', status: 'PENDING', version: 4 },
+      { applicationId: '3', subjectId: 's-1', shopName: '小店', contactPhone: '13800000000', status: 'PENDING', version: 4 },
     ]
     const { wrapper } = await mounted(api)
     expect(wrapper.find('[data-test="application-shop"]').text()).toBe('小店')
@@ -139,7 +164,7 @@ describe('merchant console', () => {
   it('fills the minted shop id in, so the draft targets a shop that exists', async () => {
     const api = new FakeOps()
     api.queue = [
-      { applicationId: '3', shopName: '小店', contactPhone: '13800000000', status: 'PENDING', version: 1 },
+      { applicationId: '3', subjectId: 's-1', shopName: '小店', contactPhone: '13800000000', status: 'PENDING', version: 1 },
     ]
     const { wrapper } = await mounted(api)
     await wrapper.find('[data-test="approve-3"]').trigger('click')
@@ -173,6 +198,99 @@ describe('merchant console', () => {
     // operator without the role that the queue is clear. The browser suite
     // caught this — the 403 and 暂无待审核申请 rendered side by side.
     expect(wrapper.find('[data-test="no-applications"]').exists()).toBe(false)
+  })
+
+  /**
+   * The queue shows who is applying.
+   *
+   * <p>The operator's decision is about a person. Until the applicant's
+   * subject was in the view, two applications with one shop name were
+   * indistinguishable and approving was approving an unnamed account.
+   */
+  it('shows the applicant in the queue, not just the shop name', async () => {
+    const api = new FakeOps()
+    api.queue = [
+      {
+        applicationId: '3',
+        subjectId: '9f3c-subject',
+        shopName: '小店',
+        contactPhone: '13800000000',
+        status: 'PENDING',
+        version: 1,
+      },
+    ]
+    const { wrapper } = await mounted(api)
+    expect(wrapper.find('[data-test="application-subject"]').text()).toContain('9f3c-subject')
+  })
+
+  /**
+   * A mistaken application can be turned down, and the decision reaches the
+   * server at the version the screen showed.
+   */
+  it('rejects an application at the version it showed', async () => {
+    const api = new FakeOps()
+    api.queue = [
+      { applicationId: '3', subjectId: 's-1', shopName: '小店', contactPhone: '13800000000', status: 'PENDING', version: 4 },
+    ]
+    const { wrapper } = await mounted(api)
+
+    await wrapper.find('[data-test="reject-3"]').trigger('click')
+    await flushPromises()
+
+    expect(api.rejections).toEqual([{ applicationId: '3', expectedVersion: 4 }])
+    expect(wrapper.find('[data-test="application"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="notice"]').text()).toContain('驳回')
+  })
+
+  /** A refused rejection is shown, and the row stays where it was. */
+  it('keeps the application when the server refuses the rejection', async () => {
+    const api = new FakeOps()
+    api.queue = [
+      { applicationId: '3', subjectId: 's-1', shopName: '小店', contactPhone: '13800000000', status: 'PENDING', version: 1 },
+    ]
+    api.failReject = new ApiError(409, 'application 3 moved while it was being rejected')
+    const { wrapper } = await mounted(api)
+
+    await wrapper.find('[data-test="reject-3"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="error"]').text()).toContain('moved')
+    expect(wrapper.find('[data-test="application"]').exists()).toBe(true)
+  })
+
+  /**
+   * The platform opens an account for a merchant by naming that merchant.
+   *
+   * <p>The applicant endpoint takes the subject from the token, so an operator
+   * filling it in on the console opens an application for themselves — the
+   * opposite of onboarding someone else. This form sends the merchant's own
+   * subject and is the operator-only route.
+   */
+  it('opens an application on behalf of a named merchant', async () => {
+    const { wrapper, api } = await mounted()
+    await wrapper.find('[data-test="on-behalf-subject"]').setValue('merchant-subject-7')
+    await wrapper.find('[data-test="on-behalf-shop"]').setValue('联营店')
+    await wrapper.find('[data-test="on-behalf-phone"]').setValue('13900000000')
+    await wrapper.find('[data-test="on-behalf-apply"]').trigger('click')
+    await flushPromises()
+
+    expect(api.onBehalf).toEqual([
+      { subjectId: 'merchant-subject-7', shopName: '联营店', contactPhone: '13900000000' },
+    ])
+    expect(wrapper.find('[data-test="notice"]').text()).toContain('11')
+  })
+
+  /** A non-operator is told why the on-behalf route refused, not shown success. */
+  it('shows the refusal when a non-operator tries to open an account for someone', async () => {
+    const { wrapper, api } = await mounted()
+    api.failOnBehalf = new ApiError(403, 'operator-1 is not a platform operator')
+    await wrapper.find('[data-test="on-behalf-subject"]').setValue('merchant-subject-7')
+    await wrapper.find('[data-test="on-behalf-shop"]').setValue('联营店')
+    await wrapper.find('[data-test="on-behalf-phone"]').setValue('13900000000')
+    await wrapper.find('[data-test="on-behalf-apply"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="error"]').text()).toContain('not a platform operator')
   })
 
   it('converts a yuan price to integer fen on the wire', async () => {

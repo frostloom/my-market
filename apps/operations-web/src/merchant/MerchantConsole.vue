@@ -44,6 +44,17 @@ const PRODUCT_LABELS: Record<ProductStatus, string> = {
 const shopName = ref('')
 const contactPhone = ref('')
 const applicationId = ref<number | null>(null)
+/**
+ * The platform's own onboarding form.
+ *
+ * <p>The applicant form above opens an application for whoever is signed in —
+ * which, on this console, is the operator. Opening an account for a merchant is
+ * a different action: the operator names the merchant's subject, and the server
+ * refuses the route to anyone without the operator role.
+ */
+const onBehalfSubject = ref('')
+const onBehalfShop = ref('')
+const onBehalfPhone = ref('')
 const queue = ref<MerchantApplication[]>([])
 /**
  * Whether the queue has answered at least once.
@@ -133,6 +144,65 @@ async function approve(application: MerchantApplication) {
     await loadProducts()
   } catch (failure) {
     error.value = message(failure, '审核通过失败')
+  } finally {
+    busy.value = false
+  }
+}
+
+/**
+ * Turns an application down.
+ *
+ * <p>This is the decision that frees the applicant: one subject holds at most
+ * one pending application, so a queue with no way to reject keeps a mistyped
+ * application in front of every reviewer forever and blocks the applicant from
+ * trying again. The row stays on the server as REJECTED; it leaves this queue.
+ */
+async function reject(application: MerchantApplication) {
+  error.value = ''
+  notice.value = ''
+  busy.value = true
+  try {
+    await props.api.rejectApplication(application.applicationId, application.version)
+    notice.value = `已驳回「${application.shopName}」，申请人可以重新提交`
+    await loadQueue()
+  } catch (failure) {
+    // A refused rejection leaves the row where it was, so the queue is reloaded
+    // rather than assumed: a 409 means another reviewer already decided it.
+    // The refusal is set *after* the reload because loadQueue clears the error
+    // it did not raise — setting it first would erase the message.
+    await loadQueue()
+    if (error.value === '') {
+      error.value = message(failure, '驳回失败')
+    }
+  } finally {
+    busy.value = false
+  }
+}
+
+/**
+ * Opens an application in a merchant's name.
+ *
+ * <p>Not {@link apply}: that one takes the applicant from the token, and on
+ * this console the token belongs to the operator. This route names the
+ * merchant's subject and the server refuses it to a non-operator.
+ */
+async function applyOnBehalf() {
+  error.value = ''
+  notice.value = ''
+  busy.value = true
+  try {
+    const id = await props.api.applyForMerchant(
+      onBehalfSubject.value.trim(),
+      onBehalfShop.value,
+      onBehalfPhone.value,
+    )
+    notice.value = `已为 ${onBehalfSubject.value.trim()} 提交申请（编号 ${id}），等待审核`
+    onBehalfSubject.value = ''
+    onBehalfShop.value = ''
+    onBehalfPhone.value = ''
+    await loadQueue()
+  } catch (failure) {
+    error.value = message(failure, '代商家提交申请失败')
   } finally {
     busy.value = false
   }
@@ -246,12 +316,45 @@ onMounted(loadQueue)
           提交申请
         </button>
       </div>
+      <p class="section__hint form-hint">
+        这里提交的是你本人的开店申请；给商家开通账号请用下面的"平台开通"。
+      </p>
+    </section>
+
+    <section class="section">
+      <div class="section__head">
+        <h2>平台开通</h2>
+        <span class="section__hint">以商家本人的身份提交申请，仅平台运营可用</span>
+      </div>
+      <div class="toolbar">
+        <label class="field grow">
+          商家账号（subject）
+          <input v-model="onBehalfSubject" data-test="on-behalf-subject" type="text" />
+        </label>
+        <label class="field grow">
+          店铺名称
+          <input v-model="onBehalfShop" data-test="on-behalf-shop" type="text" />
+        </label>
+        <label class="field grow">
+          联系电话
+          <input v-model="onBehalfPhone" data-test="on-behalf-phone" type="tel" />
+        </label>
+        <button
+          type="button"
+          class="btn-primary"
+          data-test="on-behalf-apply"
+          :disabled="busy"
+          @click="applyOnBehalf"
+        >
+          为商家提交
+        </button>
+      </div>
     </section>
 
     <section class="section">
       <div class="section__head">
         <h2>待审核</h2>
-        <span class="section__hint">通过后生成店铺编号</span>
+        <span class="section__hint">通过后生成店铺编号；驳回后申请人可重新提交</span>
       </div>
       <p v-if="queueLoaded && queue.length === 0" class="empty" data-test="no-applications">
         暂无待审核申请
@@ -262,6 +365,7 @@ onMounted(loadQueue)
           <thead>
             <tr>
               <th>申请</th>
+              <th>申请人</th>
               <th>店铺名称</th>
               <th>联系电话</th>
               <th class="is-actions">操作</th>
@@ -270,6 +374,7 @@ onMounted(loadQueue)
           <tbody>
             <tr v-for="application in queue" :key="application.applicationId" data-test="application">
               <td class="num is-id is-muted">{{ application.applicationId }}</td>
+              <td class="num is-id" data-test="application-subject">{{ application.subjectId }}</td>
               <td class="nowrap" data-test="application-shop">{{ application.shopName }}</td>
               <td class="num is-id" data-test="application-phone">{{ application.contactPhone }}</td>
               <td class="is-actions">
@@ -281,6 +386,15 @@ onMounted(loadQueue)
                   @click="approve(application)"
                 >
                   通过
+                </button>
+                <button
+                  type="button"
+                  class="btn-quiet is-seal"
+                  :data-test="`reject-${application.applicationId}`"
+                  :disabled="busy"
+                  @click="reject(application)"
+                >
+                  驳回
                 </button>
               </td>
             </tr>
@@ -436,6 +550,15 @@ onMounted(loadQueue)
   margin-top: 0.5rem;
   color: var(--ink-3);
   font-size: 12px;
+}
+
+/*
+ * The sentence that keeps the two onboarding forms apart. It is a hint, not a
+ * warning: the applicant form is correct for the operator's own shop, and the
+ * failure it prevents is someone else's account being opened by accident.
+ */
+.form-hint {
+  margin-top: 0.6rem;
 }
 
 /*

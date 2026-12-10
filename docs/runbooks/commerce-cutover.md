@@ -248,6 +248,42 @@ and `platform-operator` and `admin` are composites of it. The condition names
 > temporary password was still valid. `UPDATE_PASSWORD` is now 10 and
 > `CONFIGURE_TOTP` is 20; `RealmExportTest` fails if the order is inverted.
 
+### Merchant onboarding
+
+Opening a merchant is two acts, and the console now has one form for each:
+
+| Form | Endpoint | Who it creates an application for |
+|---|---|---|
+| 开店申请 | `POST /api/merchants/applications` | the caller — the applicant is the verified token's subject |
+| 平台开通 | `POST /api/merchants/applications/on-behalf` | the merchant named in the body; operators only |
+
+The second one exists because the first is self-service by construction. On the
+operations console the token belongs to the operator, so filling in 开店申请
+opens the operator's own shop — the opposite of onboarding a merchant. The
+on-behalf route names the applicant, and the operator check is what keeps a
+body-supplied subject from being an impersonation hole: a customer calling it
+gets 403 and nothing is written.
+
+Either way the application is PENDING. Opening an account is not approving it,
+so the queue decides, exactly as for a self-service application.
+
+The queue shows the applicant's `subjectId` alongside the shop name. The
+operator's decision is about a person, and two applications can share a shop
+name — a phone number does not identify an account.
+
+> **Fixed 2026-12-10:** the console had no way to turn an application down, and
+> one subject holds at most one pending application. A mistyped shop name or an
+> application sent by mistake therefore blocked that subject from applying
+> again forever: no route moved the row out of PENDING, and no screen offered
+> one. `POST /api/merchants/applications/{id}/reject` now moves it to REJECTED
+> — conditional on the version and the current status, exactly like approval,
+> and minting nothing. The row is kept as the record of the decision.
+>
+> Verified against a live edge and MySQL: an operator opens an application for
+> a merchant's subject, the merchant's `/api/me/shops` is empty until approval
+> and holds the shop as `OWNER` after it; rejecting frees the slot and the same
+> subject's next application is accepted.
+
 ### Self-registration
 
 The gate offers a "注册新账号" button beside the login, and Keycloak creates the

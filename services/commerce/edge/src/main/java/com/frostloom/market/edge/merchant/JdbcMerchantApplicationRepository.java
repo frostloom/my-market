@@ -127,8 +127,23 @@ public final class JdbcMerchantApplicationRepository implements MerchantApplicat
         });
     }
 
-    private long insertReturningId(String sql, Object... arguments) {
-        KeyHolder keys = new GeneratedKeyHolder();
+    /**
+     * Flips a pending application to REJECTED.
+     *
+     * <p>The same conditional statement as approval's first line, minus the
+     * mint: a stale reviewer or an already-decided row matches nothing. The
+     * row stays — it is the record of what was decided and why the subject's
+     * pending slot is free again.
+     */
+    @Override
+    public boolean reject(long applicationId, long expectedVersion) {
+        return jdbc.update(
+                "UPDATE merchant_application SET status = 'REJECTED', version = version + 1"
+                        + " WHERE id = ? AND version = ? AND status = 'PENDING'",
+                applicationId, expectedVersion) == 1;
+    }
+
+    private long insertReturningId(String sql, Object... arguments) {        KeyHolder keys = new GeneratedKeyHolder();
         jdbc.update(connection -> {
             PreparedStatement statement = connection.prepareStatement(sql,
                     Statement.RETURN_GENERATED_KEYS);

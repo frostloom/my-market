@@ -85,6 +85,19 @@ class MerchantApprovalHttpTest {
         }
     }
 
+    /**
+     * A fresh store per test.
+     *
+     * <p>The Spring context is shared across the class, and so is the bean that
+     * holds the in-memory rows. Without this reset a test that leaves a pending
+     * application behind makes the next test's `apply` a 409 — the "one pending
+     * application per subject" rule firing across tests rather than within one.
+     */
+    @org.junit.jupiter.api.BeforeEach
+    void freshStore() {
+        ((InMemoryApplications) applications).clear();
+    }
+
     @Autowired
     private MockMvc mvc;
 
@@ -172,6 +185,79 @@ class MerchantApprovalHttpTest {
         mvc.perform(get("/api/merchants/applications")).andExpect(status().isUnauthorized());
     }
 
+    /**
+     * The onboarding entry point over HTTP: an operator names the merchant and
+     * the application lands under that merchant's subject, in the queue.
+     *
+     * <p>This is the route the console's 平台开通 form calls. Without it the
+     * only way to create an application is the self-service one, which takes
+     * the applicant from the token — so an operator onboarding a merchant would
+     * open their own shop.
+     */
+    @Test
+    void anOperatorOpensAnApplicationForTheNamedMerchant() throws Exception {
+        mvc.perform(post("/api/merchants/applications/on-behalf")
+                        .header("Authorization", "Bearer operator-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"subjectId\":\"merchant-9\",\"shopName\":\"联营店\","
+                                + "\"contactPhone\":\"13900000000\"}"))
+                .andExpect(status().isCreated());
+
+        // The queue names the applicant, which is the merchant — not the
+        // operator who submitted it.
+        mvc.perform(get("/api/merchants/applications").header("Authorization", "Bearer operator-token"))
+                .andExpect(jsonPath("$[?(@.subjectId == 'merchant-9')].shopName").value("联营店"))
+                .andExpect(jsonPath("$[?(@.subjectId == 'operator-1')]").isEmpty());
+    }
+
+    /**
+     * Fails if the on-behalf route forgets the operator check: a buyer naming
+     * another subject would open an application in that person's name.
+     */
+    @Test
+    void aCustomerCannotOpenAnApplicationForSomeoneElse() throws Exception {
+        mvc.perform(post("/api/merchants/applications/on-behalf")
+                        .header("Authorization", "Bearer applicant-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"subjectId\":\"merchant-9\",\"shopName\":\"联营店\","
+                                + "\"contactPhone\":\"13900000000\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+    }
+
+    /**
+     * Rejection over HTTP: the row leaves the queue, and the applicant can
+     * submit again — the reason the route exists.
+     */
+    @Test
+    void anOperatorRejectsAndTheApplicantCanApplyAgain() throws Exception {
+        long applicationId = apply("四店", "13600000000");
+
+        mvc.perform(post("/api/merchants/applications/" + applicationId + "/reject")
+                        .header("Authorization", "Bearer operator-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expectedVersion\":1}"))
+                .andExpect(status().isOk());
+
+        mvc.perform(get("/api/merchants/applications").header("Authorization", "Bearer operator-token"))
+                .andExpect(jsonPath("$[?(@.applicationId == " + applicationId + ")]").isEmpty());
+
+        // The freed slot is real: the same applicant submits a corrected one.
+        apply("四店（改正）", "13600000000");
+    }
+
+    /** Fails if rejection is served to a caller with no operator role. */
+    @Test
+    void aCustomerCannotReject() throws Exception {
+        long applicationId = apply("五店", "13500000000");
+
+        mvc.perform(post("/api/merchants/applications/" + applicationId + "/reject")
+                        .header("Authorization", "Bearer applicant-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expectedVersion\":1}"))
+                .andExpect(status().isForbidden());
+    }
+
     private long apply(String shopName, String phone) throws Exception {
         String body = mvc.perform(post("/api/merchants/applications")
                         .header("Authorization", "Bearer applicant-token")
@@ -205,6 +291,12 @@ class MerchantApprovalHttpTest {
         private final Map<Long, MerchantApplication> byId = new HashMap<>();
         private final AtomicLong nextId = new AtomicLong(1);
 
+        /** Empties the store so each test starts from no applications. */
+        void clear() {
+            byId.clear();
+            nextId.set(1);
+        }
+
         @Override
         public Optional<MerchantApplication> findPendingForSubject(String subjectId) {
             return byId.values().stream()
@@ -237,6 +329,19 @@ class MerchantApprovalHttpTest {
                     application.subjectId(), application.shopName(), application.contactPhone(),
                     ApplicationStatus.APPROVED, application.version() + 1));
             return Optional.of(new ApprovedMerchant(applicationId, applicationId));
+        }
+
+        @Override
+        public boolean reject(long applicationId, long expectedVersion) {
+            MerchantApplication application = byId.get(applicationId);
+            if (application == null || application.version() != expectedVersion
+                    || application.status() != ApplicationStatus.PENDING) {
+                return false;
+            }
+            byId.put(applicationId, new MerchantApplication(application.id(),
+                    application.subjectId(), application.shopName(), application.contactPhone(),
+                    ApplicationStatus.REJECTED, application.version() + 1));
+            return true;
         }
 
         @Override

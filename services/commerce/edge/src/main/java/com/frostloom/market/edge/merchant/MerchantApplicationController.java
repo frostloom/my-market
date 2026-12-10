@@ -54,6 +54,17 @@ public class MerchantApplicationController {
     public record ApproveRequest(long expectedVersion, String subjectId) {
     }
 
+    /**
+     * An operator opening an application in a merchant's name.
+     *
+     * <p>{@code subjectId} is the merchant's own realm subject — the only
+     * request in this controller where a body-supplied subject is read, and
+     * only because the caller is acting for someone else. The operator check in
+     * the service is what makes that safe.
+     */
+    public record OnBehalfRequest(String subjectId, String shopName, String contactPhone) {
+    }
+
     @PostMapping
     public ResponseEntity<Long> apply(PrincipalContext principal, @RequestBody ApplyRequest request) {
         // The subject comes from the verified principal. request.subjectId() is
@@ -61,6 +72,24 @@ public class MerchantApplicationController {
         // property, and deliberately never read: a body field would let one
         // account open an application in another's name.
         long id = service.apply(principal.subjectId(),
+                new MerchantApplyCommand(request.shopName(), request.contactPhone()));
+        return ResponseEntity.status(HttpStatus.CREATED).body(id);
+    }
+
+    /**
+     * Opens an application in a merchant's name. Operators only.
+     *
+     * <p>The route above takes the applicant from the token, which on this
+     * console is the operator: using it to onboard a merchant would open the
+     * operator's own shop. This one names the applicant, and the operator check
+     * is what keeps the body field from becoming an impersonation hole.
+     *
+     * <p>The result is still PENDING — opening an account is not approving it.
+     */
+    @PostMapping("/on-behalf")
+    public ResponseEntity<Long> applyOnBehalf(PrincipalContext principal,
+            @RequestBody OnBehalfRequest request) {
+        long id = service.applyOnBehalf(request.subjectId(), actor(principal),
                 new MerchantApplyCommand(request.shopName(), request.contactPhone()));
         return ResponseEntity.status(HttpStatus.CREATED).body(id);
     }
@@ -94,6 +123,22 @@ public class MerchantApplicationController {
     }
 
     /**
+     * Turns a pending application down.
+     *
+     * <p>Approval is not the only decision. Without this route a mistaken or
+     * mistyped application stays pending forever, and because one subject holds
+     * at most one pending application, that subject can never apply again —
+     * there is no screen and no command that frees them. The row is kept as
+     * REJECTED rather than deleted.
+     */
+    @PostMapping("/{applicationId}/reject")
+    public ResponseEntity<Void> reject(PrincipalContext principal,
+            @PathVariable long applicationId, @RequestBody ApproveRequest request) {
+        service.reject(applicationId, actor(principal), request.expectedVersion());
+        return ResponseEntity.ok().build();
+    }
+
+    /**
      * The acting identity, derived from the verified token.
      *
      * <p>{@code platformOperator} comes from the realm roles and nowhere else.
@@ -105,13 +150,21 @@ public class MerchantApplicationController {
                 || principal.roleSet().contains("admin"));
     }
 
-    /** An application as the operator's queue shows it. */
-    public record ApplicationView(long applicationId, String shopName, String contactPhone,
-            String status, long version) {
+    /**
+     * An application as the operator's queue shows it.
+     *
+     * <p>{@code subjectId} is included because the operator's decision is about
+     * a person: two applications can share a shop name, and a phone number does
+     * not identify an account. It is the applicant's own subject, which the
+     * queue already shows to operators only.
+     */
+    public record ApplicationView(long applicationId, String subjectId, String shopName,
+            String contactPhone, String status, long version) {
 
         static ApplicationView of(MerchantApplication application) {
-            return new ApplicationView(application.id(), application.shopName(),
-                    application.contactPhone(), application.status().name(), application.version());
+            return new ApplicationView(application.id(), application.subjectId(),
+                    application.shopName(), application.contactPhone(), application.status().name(),
+                    application.version());
         }
     }
 
