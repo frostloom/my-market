@@ -67,6 +67,9 @@ spec:
               value: trade-service:8080
             - name: QUERY_UPSTREAM
               value: query-api:18120
+            # AI gateway 与 query-api 共享 /v1 前缀；nginx 模板按路径先分给 AI。
+            - name: AI_UPSTREAM
+              value: gateway:18080
           volumeMounts:
             - name: tmp
               mountPath: /tmp
@@ -147,6 +150,9 @@ spec:
               value: trade-service:8080
             - name: QUERY_UPSTREAM
               value: query-api:18120
+            # AI gateway 与 query-api 共享 /v1 前缀；nginx 模板按路径先分给 AI。
+            - name: AI_UPSTREAM
+              value: gateway:18080
           volumeMounts:
             - name: tmp
               mountPath: /tmp
@@ -227,6 +233,9 @@ spec:
               value: trade-service:8080
             - name: QUERY_UPSTREAM
               value: query-api:18120
+            # AI gateway 与 query-api 共享 /v1 前缀；nginx 模板按路径先分给 AI。
+            - name: AI_UPSTREAM
+              value: gateway:18080
           volumeMounts:
             - name: tmp
               mountPath: /tmp

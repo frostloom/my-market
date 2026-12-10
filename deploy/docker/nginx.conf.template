@@ -102,6 +102,22 @@ http {
       proxy_read_timeout 120s;
     }
 
+    # AI gateway 的模型调用路径。它们与 query-api 的 /v1/metrics 共享 /v1 前缀，
+    # 所以必须排在 /v1/ 之前：nginx 取第一个匹配的正则 location。
+    #
+    # 浏览器目前不调这些接口（模型调用走 sk- key，不是页面会话），但同源入口
+    # 一旦有人调用，落到 query-api 就是 404。显式列出来，比让"暂时没人用"
+    # 决定路由更安全。
+    location ~ ^/v1/(chat/completions|messages|responses|models)$ {
+      proxy_pass http://${AI_UPSTREAM};
+      proxy_http_version 1.1;
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto $scheme;
+      # 模型调用是长请求，比分析查询慢得多。
+      proxy_read_timeout 300s;
+    }
+
     # Go query-api 的分析指标。
     location /v1/ {
       proxy_pass http://${QUERY_UPSTREAM};

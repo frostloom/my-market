@@ -156,9 +156,57 @@ what lets one image run in every environment without a rebuild.
 
 | Variable | Meaning |
 |---|---|
-| `VITE_OIDC_ISSUER` | the realm URL **the browser** can reach (not the in-cluster name) |
+| `VITE_OIDC_ISSUER` | the realm URL **the browser** can reach; must be the same string the services verify |
 | `VITE_OIDC_CLIENT_ID` | `commerce-edge` |
 | `VITE_OIDC_REDIRECT_URI` | must be registered on the client; defaults to the page origin |
+
+### One issuer, two resolutions
+
+A Keycloak writes its own `KC_HOSTNAME` into every token's `iss` and into the
+`issuer` of its discovery document, so one stack has exactly one issuer string.
+Two things then have to hold at once:
+
+- every service verifies that string (`MARKET_OIDC_ISSUER`), and
+- the browser is sent to that string (`WEB_OIDC_ISSUER`).
+
+In compose both default to `http://keycloak:8080/realms/my-market`. That is a
+container name, so the **host needs an `/etc/hosts` entry** for the browser to
+resolve it:
+
+```
+127.0.0.1 keycloak
+```
+
+With that entry the same string works on both sides: containers resolve
+`keycloak` on the compose network, the browser resolves it to the published
+port. Without it the discovery request itself fails and the login button does
+nothing.
+
+> **Fixed 2026-12-10:** `WEB_OIDC_ISSUER` used to default to
+> `http://127.0.0.1:8080/...` while the services verified
+> `http://keycloak:8080/...`. The stack's Keycloak advertises the latter (it is
+> `KC_HOSTNAME`), so discovery from the browser returned an issuer naming a host
+> the browser cannot resolve, and the login form's `action` pointed there too.
+> `deploy/compose/issuer_contract_test.go` now pins both: the browser and the
+> services must use the same issuer, and it must be the one `KC_HOSTNAME`
+> produces.
+
+The other stack, `deploy/keycloak/compose.yml`, pins `KC_HOSTNAME` to
+`http://127.0.0.1:8080` and needs no hosts entry — but its tokens have a
+different `iss`, so the two stacks' tokens are not interchangeable. Use it when
+you want a browser-only login without touching `/etc/hosts`; use the main
+compose when the services must accept the token too.
+
+The frontends are in profiles `[commerce, web]`; the services they proxy to are
+in `[commerce]` and `[analytics]`; Keycloak is in `[identity, mall]`. A working
+login therefore needs all of them up at once:
+
+```bash
+docker compose --profile identity --profile commerce --profile web up -d
+```
+
+`--profile web` alone starts only the three web containers, whose upstreams and
+identity provider are then absent.
 
 The realm registers the dev ports (`5173`–`5175` from `.claude/launch.json`, and
 `5273`–`5275` from the Playwright suite) and the compose ports (`18093`–`18095`),
@@ -225,15 +273,20 @@ Verified after both fixes: the image builds; a container on `18199` answers
 ### Trying it locally
 
 ```bash
-# the identity provider (host-mapped, so the browser can reach the issuer)
-KC_BOOTSTRAP_ADMIN_PASSWORD=... docker compose --profile identity up -d keycloak
+# once: let the browser resolve the same issuer the services verify
+printf '127.0.0.1 keycloak\n' | sudo tee -a /etc/hosts
 
-# an app, against the dev proxy
+# the identity provider, the services the pages proxy to, and the pages
+KC_BOOTSTRAP_ADMIN_PASSWORD=... \
+  docker compose --profile identity --profile commerce --profile web up -d
+
+# or one app against the dev proxy
 pnpm --filter @my-market/customer-web dev --port 5173
 ```
 
-Open `http://127.0.0.1:5173/` — the gate shows 使用统一账号登录, which redirects
-to Keycloak and back. The dev server serves `apps/<app>/public/config.js`, which
-is the empty-object placeholder, so the build-time `VITE_OIDC_*` values (or the
+Open `http://127.0.0.1:18093/` (the compose build) or `http://127.0.0.1:5173/`
+(the dev server) — the gate shows 使用统一账号登录, which redirects to Keycloak
+and back. The dev server serves `apps/<app>/public/config.js`, which is the
+empty-object placeholder, so the build-time `VITE_OIDC_*` values (or the
 defaults in `bootSession`) apply; only the image's entrypoint writes real values
 into it.

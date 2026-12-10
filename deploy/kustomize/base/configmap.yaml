@@ -35,7 +35,7 @@ data:
   # 的 issuer 与上面三个服务的不同——那些服务用集群内名字验签。
   #
   # 这是 dev 的占位值；真实环境由 overlay 覆盖成自己的域名。
-  WEB_OIDC_ISSUER: "http://127.0.0.1:8080/realms/my-market"
+  WEB_OIDC_ISSUER: "http://keycloak:8080/realms/my-market"
   WEB_OIDC_CLIENT_ID: "commerce-edge"
   # trade：履约 worker 的租约、退避与重试上限。非敏感，所以在这里而不在
   # Secret；BILLING_CONTROL_TOKEN 是凭据，只能来自 Secret，不写进 ConfigMap。

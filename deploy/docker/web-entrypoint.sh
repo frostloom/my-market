@@ -40,13 +40,17 @@ write_config > "${CONFIG_PATH}.tmp"
 mv "${CONFIG_PATH}.tmp" "${CONFIG_PATH}"
 
 # 上游 host 由部署注入；没配就回落到 compose 的服务名。nginx 不展开环境
-# 变量，所以这里用 envsubst 把模板渲染成实际配置——只替换这三个变量，
+# 变量，所以这里用 envsubst 把模板渲染成实际配置——只替换这四个变量，
 # nginx 自己的 $host / $scheme 必须原样保留。
 EDGE_UPSTREAM="${EDGE_UPSTREAM:-commerce-edge:8080}"
 TRADE_UPSTREAM="${TRADE_UPSTREAM:-trade-service:8080}"
-QUERY_UPSTREAM="${QUERY_UPSTREAM:-query-api:8080}"
-export EDGE_UPSTREAM TRADE_UPSTREAM QUERY_UPSTREAM
-envsubst '${EDGE_UPSTREAM} ${TRADE_UPSTREAM} ${QUERY_UPSTREAM}' \
+QUERY_UPSTREAM="${QUERY_UPSTREAM:-query-api:18120}"
+# AI gateway 与 query-api 共享 /v1 前缀（见 nginx.conf.template）。没有部署注入
+# 时留空：envsubst 会渲染成 `proxy_pass http://;`，nginx 启动即报配置错误——
+# 比一个能启动、却把模型调用悄悄转给 query-api 的配置更容易发现。
+AI_UPSTREAM="${AI_UPSTREAM:-}"
+export EDGE_UPSTREAM TRADE_UPSTREAM QUERY_UPSTREAM AI_UPSTREAM
+envsubst '${EDGE_UPSTREAM} ${TRADE_UPSTREAM} ${QUERY_UPSTREAM} ${AI_UPSTREAM}' \
   < /etc/nginx/nginx.conf.template > /tmp/nginx.conf
 
 exec nginx -c /tmp/nginx.conf -g 'daemon off;'
