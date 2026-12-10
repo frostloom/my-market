@@ -290,6 +290,35 @@ class RealmExportTest {
     }
 
     /**
+     * The export must carry no field Keycloak will refuse to read.
+     *
+     * <p>Written after a real failure: a rationale was added to the file as
+     * {@code "_comment_passwordPolicy"} — JSON has no comments, and that is the
+     * usual workaround. Keycloak's import is strict
+     * ({@code FAIL_ON_UNKNOWN_PROPERTIES}), so it rejected the whole realm with
+     * "Unrecognized field", the identity provider never started, and every
+     * service that verifies against it came up unable to authenticate anyone.
+     *
+     * <p>The check is the shape of the mistake, not a copy of Keycloak's field
+     * list: a leading underscore is the comment convention this format does not
+     * support, and nothing Keycloak defines starts with one.
+     */
+    @Test
+    void realmExportCarriesNoCommentPseudoFields() throws IOException {
+        JsonNode root = new ObjectMapper().readTree(realmText());
+        List<String> offenders = new ArrayList<>();
+        root.fieldNames().forEachRemaining(name -> {
+            if (name.startsWith("_")) {
+                offenders.add(name);
+            }
+        });
+        assertTrue(offenders.isEmpty(),
+                "these top-level fields start with '_', which Keycloak rejects with"
+                        + " 'Unrecognized field' and refuses the whole import: " + offenders
+                        + "; put the rationale in the runbook or a test comment instead");
+    }
+
+    /**
      * Reads role names out of the {@code roles.realm} array without a JSON
      * library: the build has none on the test classpath, and adding one just
      * for this would be a dependency the production code does not need.

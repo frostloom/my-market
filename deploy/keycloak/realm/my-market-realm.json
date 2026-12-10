@@ -5,7 +5,6 @@
   "sslRequired": "none",
   "registrationAllowed": true,
   "passwordPolicy": "length(10) and notUsername(undefined)",
-  "_comment_passwordPolicy": "notEmail is deliberately absent: Keycloak 26.4.2's sign-up form does not report it, and a sign-up whose password equals the email stores no credential while still returning a code. See RealmExportTest.thePasswordPolicyAvoidsTheRuleRegistrationCannotReport.",
   "loginWithEmailAllowed": true,
   "duplicateEmailsAllowed": false,
   "resetPasswordAllowed": true,
