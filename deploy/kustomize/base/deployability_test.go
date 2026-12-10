@@ -213,6 +213,12 @@ func TestTheDevOverlayDefinesTheMigrationPassword(t *testing.T) {
 func TestEveryDatabaseBackedWorkloadGetsTheDatasource(t *testing.T) {
 	for file, body := range manifests(t, ".") {
 		for _, document := range deploymentDocuments(body) {
+			// The frontends serve static files and proxy to the services; they
+			// own no database-backed endpoint, so the datasource is not theirs
+			// to take. Every other workload must have it.
+			if !ownsDatabaseEndpoints(document) {
+				continue
+			}
 			for _, required := range []string{
 				"SPRING_DATASOURCE_URL", "SPRING_DATASOURCE_USERNAME", "SPRING_DATASOURCE_PASSWORD",
 			} {
@@ -227,6 +233,22 @@ func TestEveryDatabaseBackedWorkloadGetsTheDatasource(t *testing.T) {
 		}
 	}
 }
+
+// ownsDatabaseEndpoints reports whether a Deployment serves the API itself.
+//
+// The three frontends are the only workloads that do not: their container is
+// nginx, and every database-backed endpoint they expose is a proxy to a service
+// that does hold the datasource. Reading that from the image name is exact — a
+// `my-market/<app>-web` image is the static site by construction — whereas
+// reading it from the absence of an env key would quietly exempt any workload
+// whose datasource was accidentally dropped, which is the defect this file's
+// test exists to catch.
+func ownsDatabaseEndpoints(document string) bool {
+	image := webImage.FindStringSubmatch(document)
+	return image == nil
+}
+
+var webImage = regexp.MustCompile(`(?m)^\s+image:\s*my-market/[a-z]+-web:`)
 
 // Fails if a rendered workload still carries the base's placeholder tag.
 //

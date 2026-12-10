@@ -11,6 +11,8 @@
  * transport only. Each app keeps its own typed client on top.
  */
 
+import { currentAccessToken } from './session'
+
 export class ApiError extends Error {
   readonly status: number
 
@@ -57,16 +59,30 @@ async function messageFrom(response: Response, path: string): Promise<string> {
  * client that dropped `credentials` would authenticate as nobody. And a 204 has
  * no body — parsing it throws on a write that actually succeeded, which is the
  * drift the two copies had already grown.
+ *
+ * <p>The bearer is attached here, once, from the session the app installed at
+ * boot. A typed client that sent its own header would be a second place that
+ * decides whether a request is authenticated; a request with nobody signed in
+ * carries no header at all rather than a placeholder the server would reject as
+ * a revoked account.
  */
 export async function request<T>(
   baseUrl: string,
   path: string,
   init: RequestInit = {},
 ): Promise<T> {
+  const headers = new Headers(init.headers ?? {})
+  if (!headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json')
+  }
+  const bearer = currentAccessToken()
+  if (bearer !== null && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${bearer}`)
+  }
   const response = await fetch(join(baseUrl, path), {
     ...init,
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
+    headers,
   })
   if (!response.ok) {
     throw new ApiError(response.status, await messageFrom(response, path))

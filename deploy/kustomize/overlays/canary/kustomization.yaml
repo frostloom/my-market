@@ -33,6 +33,12 @@ images:
     newTag: dev
   - name: my-market/trade-service
     newTag: dev
+  - name: my-market/customer-web
+    newTag: dev
+  - name: my-market/operations-web
+    newTag: dev
+  - name: my-market/merchant-web
+    newTag: dev
 
 # base 的 Deployment 与迁移 Job 引用这两个 Secret；canary overlay 必须自己生成，
 # 否则它渲染出的 Pod 停在 CreateContainerConfigError。这里与 dev 一样只有占位值：

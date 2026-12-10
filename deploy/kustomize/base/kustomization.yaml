@@ -9,16 +9,20 @@ kind: Kustomization
 resources:
   - configmap.yaml
   - deployment-edge.yaml
+  - deployment-web.yaml
   - deployment-core.yaml
   - deployment-trade.yaml
   - service-edge.yaml
+  - service-web.yaml
   - serviceaccount-commerce-edge.yaml
   - serviceaccount-commerce-core.yaml
   - serviceaccount-trade-service.yaml
+  - serviceaccount-web.yaml
   - service-core.yaml
   - service-trade.yaml
   - migration-job.yaml
   - networkpolicy.yaml
+  - networkpolicy-web.yaml
   - ha.yaml
 
 # 公共标签：让 kubectl get 能按组件过滤。

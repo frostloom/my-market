@@ -18,6 +18,12 @@ images:
     newTag: dev
   - name: my-market/trade-service
     newTag: dev
+  - name: my-market/customer-web
+    newTag: dev
+  - name: my-market/operations-web
+    newTag: dev
+  - name: my-market/merchant-web
+    newTag: dev
 
 # 数据库 Secret 的 dev 形状。
 #

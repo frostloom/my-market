@@ -415,9 +415,6 @@ services:
     environment:
       ORDER_TASK_TRANSPORT: rocketmq
       ORDER_ADDR: mall-order:9112
-      # 普通商城入口：默认 go。置 java 时商品/购物车/订单/支付由 trade-service
-      # 提供，本服务对同一组路径 503（不是回落），避免两套实现同时写订单库。
-      COMMERCE_ENTRY: ${COMMERCE_ENTRY:-go}
       CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?control token required}
       MALLMQ_ENDPOINT: ${MALLMQ_ENDPOINT:-}
       MALLMQ_PLAINTEXT: ${MALLMQ_PLAINTEXT:-false}
@@ -471,6 +468,10 @@ services:
       SECKILL_GRPC_ADDR: ":9113"
       SECKILL_HTTP_ADDR: ":9114"
       CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?CONTROL_PLANE_TOKEN is required - see deploy/compose/.env.example}
+      # 受管（policy2）入场。默认 off：开启后新的 buy 走 S 凭证 + RocketMQ
+      # 命令，需要 consumer 侧的 managed 路径一起打开，且要求 transport=rocketmq
+      # 与完整的 quote+lease 布局。与 SECKILL_MANAGED_TASKS 一样显式声明。
+      SECKILL_MANAGED_INGRESS: ${SECKILL_MANAGED_INGRESS:-off}
     depends_on:
       mysql:
         condition: service_healthy
@@ -521,6 +522,11 @@ services:
       ORDER_ADDR: mall-order:9112
       CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?CONTROL_PLANE_TOKEN is required - see deploy/compose/.env.example}
       SECKILL_CONSUMER_HTTP_ADDR: ":9115"
+      # 受管（policy2）建单路径。默认 off：开启后本消费者在 market 库写
+      # seckill_orders，而 Java trade-service 的 consumer 在 commerce 库写
+      # seckill_reservation——两条订单事实、两个库存计数器。两者必须只有一个
+      # 打开，所以这里显式声明默认值，而不是靠"没设这个键"隐式关闭。
+      SECKILL_MANAGED_TASKS: ${SECKILL_MANAGED_TASKS:-off}
     ports:
       - "9115:9115" # 消费者 HTTP 健康口
     depends_on:
@@ -565,6 +571,10 @@ services:
       ORDER_ADDR: mall-order:9112
       SECKILL_ADDR: mall-seckill:9113
       GATEWAY_ADDR: http://gateway:18080
+      # 普通商城入口：go（默认）由本服务提供；java 时商品/购物车/订单/支付
+      # 这组路径一律 503，由 Java trade-service 提供。这个开关只有 mall-bff
+      # 读，所以必须传给 mall-bff——只传给 worker（它不读）等于没切。
+      COMMERCE_ENTRY: ${COMMERCE_ENTRY:-go}
       # 与 ai 组共用同一 Redis 实例（compose 无密码启动）；mall-bff 现行代码
       # 只读 REDIS_ADDR 不读 REDIS_PASSWORD（本地未设密码，与 ai 侧同变量名预留，
       # 若后续给 redis 设密码需先补 bff 的 go-redis Password 透传）
@@ -988,6 +998,106 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:18120/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  # ================= 前端（customer / operations / merchant）=================
+  #
+  # 三个应用同一个镜像定义，APP 选构建哪个 workspace。生产里页面与 API 同源：
+  # Java 服务没有 CORS，浏览器不能像开发那样直连另一个端口。nginx 既托管
+  # dist，也按路径把 /api、/v1 转发到对应服务（见 deploy/docker/nginx.conf.template）。
+  #
+  # 部署配置（OIDC issuer/client/redirect）在启动时写进 /config.js，不烧进
+  # 镜像：同一份镜像要在每个环境启动，构建期注入等于每个环境重新构建。
+  customer-web:
+    profiles: [commerce, web]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/web-service.Dockerfile
+      args: { APP: customer-web }
+    image: my-market/customer-web:local
+    restart: unless-stopped
+    environment:
+      # 浏览器可达的 realm 地址：容器内的 keycloak:8080 浏览器解析不了，
+      # 所以这里默认走宿主机映射的 127.0.0.1:8080。
+      VITE_OIDC_ISSUER: ${WEB_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
+      VITE_OIDC_CLIENT_ID: ${WEB_OIDC_CLIENT_ID:-commerce-edge}
+      VITE_OIDC_REDIRECT_URI: ${CUSTOMER_WEB_REDIRECT_URI:-http://127.0.0.1:18093/}
+      EDGE_UPSTREAM: commerce-edge:8080
+      TRADE_UPSTREAM: trade-service:8080
+      QUERY_UPSTREAM: query-api:18120
+    ports:
+      - "18093:8080"
+    depends_on:
+      commerce-edge:
+        condition: service_started
+        required: false
+      trade-service:
+        condition: service_started
+        required: false
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  operations-web:
+    profiles: [commerce, web]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/web-service.Dockerfile
+      args: { APP: operations-web }
+    image: my-market/operations-web:local
+    restart: unless-stopped
+    environment:
+      VITE_OIDC_ISSUER: ${WEB_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
+      VITE_OIDC_CLIENT_ID: ${WEB_OIDC_CLIENT_ID:-commerce-edge}
+      VITE_OIDC_REDIRECT_URI: ${OPERATIONS_WEB_REDIRECT_URI:-http://127.0.0.1:18094/}
+      EDGE_UPSTREAM: commerce-edge:8080
+      TRADE_UPSTREAM: trade-service:8080
+      QUERY_UPSTREAM: query-api:18120
+    ports:
+      - "18094:8080"
+    depends_on:
+      commerce-edge:
+        condition: service_started
+        required: false
+      trade-service:
+        condition: service_started
+        required: false
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  merchant-web:
+    profiles: [commerce, web]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/web-service.Dockerfile
+      args: { APP: merchant-web }
+    image: my-market/merchant-web:local
+    restart: unless-stopped
+    environment:
+      VITE_OIDC_ISSUER: ${WEB_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
+      VITE_OIDC_CLIENT_ID: ${WEB_OIDC_CLIENT_ID:-commerce-edge}
+      VITE_OIDC_REDIRECT_URI: ${MERCHANT_WEB_REDIRECT_URI:-http://127.0.0.1:18095/}
+      EDGE_UPSTREAM: commerce-edge:8080
+      TRADE_UPSTREAM: trade-service:8080
+      QUERY_UPSTREAM: query-api:18120
+    ports:
+      - "18095:8080"
+    depends_on:
+      commerce-edge:
+        condition: service_started
+        required: false
+      trade-service:
+        condition: service_started
+        required: false
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 12

@@ -30,6 +30,13 @@ data:
   ROCKETMQ_SECKILL_TOPIC: "mall_seckill_orders_v2"
   ROCKETMQ_SECKILL_GROUP: "trade_seckill_order_v1"
   ROCKETMQ_SECKILL_CONSUMER_ENABLED: "false"
+  # 前端：写进 /config.js 交给浏览器，所以必须是浏览器可达的地址，而不是
+  # 集群内服务名。集群内的 keycloak:8080 浏览器解析不了，这就是为什么这里
+  # 的 issuer 与上面三个服务的不同——那些服务用集群内名字验签。
+  #
+  # 这是 dev 的占位值；真实环境由 overlay 覆盖成自己的域名。
+  WEB_OIDC_ISSUER: "http://127.0.0.1:8080/realms/my-market"
+  WEB_OIDC_CLIENT_ID: "commerce-edge"
   # trade：履约 worker 的租约、退避与重试上限。非敏感，所以在这里而不在
   # Secret；BILLING_CONTROL_TOKEN 是凭据，只能来自 Secret，不写进 ConfigMap。
   FULFILLMENT_LEASE_SECONDS: "30"

@@ -1,0 +1,119 @@
+# 前端容器的 nginx 配置模板。
+#
+# 页面与 API 同源：Java 服务没有 CORS，所以生产里不能像开发那样让页面直连
+# 另一个端口。这里既托管静态文件，也按路径把请求转发到对应服务。
+#
+# 上游 host 用 ${...} 占位而不是写死：同一份配置要被三个应用和多个环境共用，
+# 由入口脚本 envsubst 成实际值（nginx 自己不展开环境变量）。默认值是 compose
+# 里的服务名；K8s 里由 ConfigMap 覆盖成同名 Service。
+#   EDGE_UPSTREAM    commerce-edge（商品目录、商家入驻、店铺成员、AI 工作区）
+#   TRADE_UPSTREAM   trade-service（购物车、结算、订单、支付、售后、评价、秒杀）
+#   QUERY_UPSTREAM   Go query-api（/v1 分析指标）
+
+worker_processes auto;
+pid /tmp/nginx.pid;
+error_log /dev/stderr warn;
+
+events {
+  worker_connections 1024;
+}
+
+http {
+  include /etc/nginx/mime.types;
+  default_type application/octet-stream;
+  access_log /dev/stdout;
+
+  # 非 root 运行需要把临时目录指到可写位置（/tmp 由容器卷提供）。
+  client_body_temp_path /tmp/client_body;
+  proxy_temp_path /tmp/proxy;
+  fastcgi_temp_path /tmp/fastcgi;
+  uwsgi_temp_path /tmp/uwsgi;
+  scgi_temp_path /tmp/scgi;
+
+  sendfile on;
+  keepalive_timeout 65;
+  # 前端产物带内容哈希，压缩收益大；gzip 默认关闭，这里显式打开。
+  gzip on;
+  gzip_types text/css application/javascript application/json image/svg+xml;
+  gzip_min_length 1024;
+
+  server {
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # 健康检查：K8s 探针与 compose healthcheck 共用。
+    location = /healthz {
+      access_log off;
+      add_header Content-Type text/plain;
+      return 200 'ok';
+    }
+
+    # 部署配置不缓存：换环境重启后浏览器必须拿到新的 issuer。
+    location = /config.js {
+      add_header Cache-Control "no-store";
+      try_files $uri =404;
+    }
+
+    # 带哈希的产物可以永久缓存；入口 HTML 不行，否则发版后浏览器还拿着
+    # 旧的 index.html 去要已经不存在的 chunk。
+    location /assets/ {
+      add_header Cache-Control "public, max-age=31536000, immutable";
+      try_files $uri =404;
+    }
+
+    # 交易服务：购物车、结算、订单、支付、售后、评价、秒杀、店铺订单、商品目录、
+    # 我的券与我的评价。
+    #
+    # 这张表按控制器源码的 @RequestMapping 逐个核对（deploy/compose/nginx_routing_test.go
+    # 会重新解析两边并断言不漏、不错）。两个前缀容易漏：`/api/catalog/products`
+    # 是 trade 的（`/api/products` 才是 edge 的），`/api/me/coupons` 与
+    # `/api/me/reviews` 是 trade 的（`/api/me/shops`、`/api/me/workspaces` 是
+    # edge 的）——所以 `/api/me/` 不能整段转发。
+    location ~ ^/api/(cart|checkout|orders|payments|after-sales|reviews|catalog|seckill|shops|fulfillment)(/|$) {
+      proxy_pass http://${TRADE_UPSTREAM};
+      proxy_http_version 1.1;
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto $scheme;
+      # 支付回调与 checkout 都是写请求，超时给足；默认 60s 会把慢查询当失败。
+      proxy_read_timeout 120s;
+    }
+
+    # `/api/me/<子资源>` 分属两个服务：券与评价在 trade，店铺与工作区在 edge。
+    # 只列 trade 的那两个，其余落回下面的 edge 规则。
+    location ~ ^/api/me/(coupons|reviews)(/|$) {
+      proxy_pass http://${TRADE_UPSTREAM};
+      proxy_http_version 1.1;
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto $scheme;
+      proxy_read_timeout 120s;
+    }
+
+    # 其余 /api 归 edge：商品目录、商家入驻、店铺成员、AI 工作区、券。
+    location /api/ {
+      proxy_pass http://${EDGE_UPSTREAM};
+      proxy_http_version 1.1;
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto $scheme;
+      proxy_read_timeout 120s;
+    }
+
+    # Go query-api 的分析指标。
+    location /v1/ {
+      proxy_pass http://${QUERY_UPSTREAM};
+      proxy_http_version 1.1;
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_read_timeout 120s;
+    }
+
+    # 应用是单页：任何未命中的路径都回到 index.html，深链才不会 404。
+    location / {
+      try_files $uri $uri/ /index.html;
+    }
+  }
+}

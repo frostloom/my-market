@@ -1,0 +1,251 @@
+# 前端静态站点：三个应用同一个 Deployment 形状，只差镜像与名字。
+#
+# 为什么放在 base 而不是 overlay：一个应用"以非 root、只读根文件系统、
+# 有就绪探针的方式运行"是它作为可部署单元的性质，不是环境差异。overlay
+# 只改镜像 tag、副本数与 issuer。
+#
+# nginx 需要写 /tmp（渲染后的配置、临时缓冲），所以根文件系统只读时仍挂
+# 一个 emptyDir 到 /tmp——与 Java 服务同一个理由，deployability_test 会检查。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: customer-web
+  labels:
+    app.kubernetes.io/name: customer-web
+    app.kubernetes.io/component: web
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: customer-web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: customer-web
+        app.kubernetes.io/component: web
+    spec:
+      serviceAccountName: customer-web
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+      containers:
+        - name: web
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: my-market/customer-web:0.1.0
+          ports:
+            - name: http
+              containerPort: 8080
+          # 与其它工作负载一样从共享 ConfigMap 取配置：issuer 的取值属于
+          # 部署，不属于镜像。
+          envFrom:
+            - configMapRef:
+                name: commerce-config
+          env:
+            # 浏览器可达的 realm 地址。集群内 keycloak 是 keycloak:8080，但
+            # 这个值要写进 /config.js 交给浏览器，所以必须是外部可达地址。
+            # 由 overlay 的 ConfigMap 覆盖。
+            - name: VITE_OIDC_ISSUER
+              valueFrom:
+                configMapKeyRef:
+                  name: commerce-config
+                  key: WEB_OIDC_ISSUER
+                  optional: true
+            - name: VITE_OIDC_CLIENT_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: commerce-config
+                  key: WEB_OIDC_CLIENT_ID
+                  optional: true
+            # 转发目标：页面与 API 同源，nginx 按路径转发。
+            - name: EDGE_UPSTREAM
+              value: commerce-edge:8080
+            - name: TRADE_UPSTREAM
+              value: trade-service:8080
+            - name: QUERY_UPSTREAM
+              value: query-api:18120
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: operations-web
+  labels:
+    app.kubernetes.io/name: operations-web
+    app.kubernetes.io/component: web
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: operations-web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: operations-web
+        app.kubernetes.io/component: web
+    spec:
+      serviceAccountName: operations-web
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+      containers:
+        - name: web
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: my-market/operations-web:0.1.0
+          ports:
+            - name: http
+              containerPort: 8080
+          # 与其它工作负载一样从共享 ConfigMap 取配置：issuer 的取值属于
+          # 部署，不属于镜像。
+          envFrom:
+            - configMapRef:
+                name: commerce-config
+          env:
+            - name: VITE_OIDC_ISSUER
+              valueFrom:
+                configMapKeyRef:
+                  name: commerce-config
+                  key: WEB_OIDC_ISSUER
+                  optional: true
+            - name: VITE_OIDC_CLIENT_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: commerce-config
+                  key: WEB_OIDC_CLIENT_ID
+                  optional: true
+            - name: EDGE_UPSTREAM
+              value: commerce-edge:8080
+            - name: TRADE_UPSTREAM
+              value: trade-service:8080
+            - name: QUERY_UPSTREAM
+              value: query-api:18120
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: merchant-web
+  labels:
+    app.kubernetes.io/name: merchant-web
+    app.kubernetes.io/component: web
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: merchant-web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: merchant-web
+        app.kubernetes.io/component: web
+    spec:
+      serviceAccountName: merchant-web
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+      containers:
+        - name: web
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: my-market/merchant-web:0.1.0
+          ports:
+            - name: http
+              containerPort: 8080
+          # 与其它工作负载一样从共享 ConfigMap 取配置：issuer 的取值属于
+          # 部署，不属于镜像。
+          envFrom:
+            - configMapRef:
+                name: commerce-config
+          env:
+            - name: VITE_OIDC_ISSUER
+              valueFrom:
+                configMapKeyRef:
+                  name: commerce-config
+                  key: WEB_OIDC_ISSUER
+                  optional: true
+            - name: VITE_OIDC_CLIENT_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: commerce-config
+                  key: WEB_OIDC_CLIENT_ID
+                  optional: true
+            - name: EDGE_UPSTREAM
+              value: commerce-edge:8080
+            - name: TRADE_UPSTREAM
+              value: trade-service:8080
+            - name: QUERY_UPSTREAM
+              value: query-api:18120
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}

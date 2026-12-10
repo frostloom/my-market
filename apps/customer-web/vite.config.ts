@@ -5,13 +5,16 @@ import { rollupInput } from './build-entries'
 
 // The shared HTTP layer is consumed as source: the workspace package ships
 // TypeScript, and Vite compiles it with the app so a change to it is part of
-// the app's build and its tests, not a pre-built artifact.
+// the app's build and its tests, not a pre-built artifact. The theme stylesheet
+// gets its own alias: Vite's string aliases match on prefix, so `@my-market/web`
+// alone would resolve `@my-market/web/theme.css` to `.../index.ts/theme.css`.
 const sharedWeb = resolve(__dirname, '../../packages/web/src/index.ts')
+const sharedTheme = resolve(__dirname, '../../packages/web/src/theme.css')
 
 export default defineConfig({
   plugins: [vue()],
   resolve: {
-    alias: { '@my-market/web': sharedWeb },
+    alias: { '@my-market/web/theme.css': sharedTheme, '@my-market/web': sharedWeb },
   },
   server: {
     // The page and the API are one origin in production. In development they

@@ -7,6 +7,14 @@
   </head>
   <body>
     <div id="app"></div>
+    <!--
+      Deployment configuration, written by the container's entrypoint. It is a
+      classic script, so it runs before the app's module graph: the entry point
+      reads `__MY_MARKET_CONFIG__` while it builds its session, and a JSON fetch
+      would resolve too late. A dev server has no /config.js; the 404 leaves the
+      build-time values in place.
+    -->
+    <script src="/config.js"></script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

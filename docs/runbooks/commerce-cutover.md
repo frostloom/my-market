@@ -1,0 +1,237 @@
+# Commerce cutover runbook
+
+Written 2026-12-10. This is the operational side of Plan 3 Task 12 ("switch the
+entry, stop the old write path") and Plan 4 Task 11 ("connect Go seckill to Java
+trade authority"). It records what the switches are, what each one actually
+changes, how to verify a flip, and — the part that matters most — what is **not**
+ready to flip yet and why.
+
+Read this with the code open. Every claim here names the file that implements it.
+
+---
+
+## 1. The two entries
+
+The platform has two implementations of "buy something": the Go `mall-bff` and
+the Java `trade-service`. They must never both serve the same path — that is two
+orders written for one purchase. Which one answers is a single deployment value.
+
+| Value | `mall-bff` | `trade-service` |
+|---|---|---|
+| `COMMERCE_ENTRY=go` (default) | serves `/api/v1/{categories,goods,cart,orders,payments}` | not the entry |
+| `COMMERCE_ENTRY=java` | answers those paths `503`, naming Java | serves `/api/{cart,checkout,orders,payments,...}` |
+
+The switch is read in exactly one place — `services/mall-bff/router.go`
+(`commerceEntryIsJava`, and the `switchedAway` middleware on the commerce
+group). It is passed by `deploy/compose/docker-compose.yml` on the **`mall-bff`**
+service.
+
+> **Fixed 2026-12-10:** the value was previously passed only to
+> `mall-order-worker`, which does not read it. Setting `COMMERCE_ENTRY=java`
+> changed nothing that served a request, while Java was already answering the
+> same paths — the exact double-write the switch exists to prevent.
+> `deploy/compose/cutover_test.go` now pins that the reader receives it and that
+> the default stays `go`.
+
+### What is verified before flipping
+
+`tests/e2e/commerce_parity_test.go` (`TestCommerceParity`) is the contract test.
+Run it against the **pre-cutover** stack to pin the baseline, then against the
+**post-cutover** stack:
+
+```bash
+# baseline (COMMERCE_ENTRY=go)
+MARKET_E2E_BASE_URL=http://127.0.0.1:18090 go test ./tests/e2e -run TestCommerceParity -v
+
+# after the flip: Java answers the cart, the Go BFF refuses the same path
+MARKET_E2E_BASE_URL=http://127.0.0.1:18090 \
+MARKET_E2E_JAVA_BASE_URL=http://127.0.0.1:18092 \
+go test ./tests/e2e -run TestCommerceParity -v
+```
+
+The subtests that must pass after the flip: `legacyRechargeStillWorks` (recharge
+is billing's, unaffected), `switchedCommerceEntryIsServedByJava` (the Java cart
+answers; the Go BFF answers `503` on the same path), `seckillReservationIsStillServedByGo`.
+
+### Flipping and rolling back
+
+```bash
+# cut over
+COMMERCE_ENTRY=java docker compose --profile mall --profile commerce up -d mall-bff
+
+# roll back (Go was never stopped, only refused; this is the whole revert)
+COMMERCE_ENTRY=go docker compose --profile mall --profile commerce up -d mall-bff
+```
+
+Because Go is refused rather than stopped, the rollback is one variable and one
+recreate. Nothing is deleted; no data is migrated.
+
+**Not done:** the old Go write path is not deleted. The plan's Step 3 says "stop
+the old write path"; the code makes it refuse, which is the safe half. Deleting
+`mall-goods`/`mall-order`/`mall-bff` is a separate change and is not made here.
+
+---
+
+## 2. Seckill authority
+
+There are now **three** switches, and the invariant is that at most one order
+authority writes at a time.
+
+| Switch | Service | Default | What it does |
+|---|---|---|---|
+| `SECKILL_MANAGED_INGRESS` | `mall-seckill` (API) | `off` | new buys use `S` vouchers and the RocketMQ command; needs `SECKILL_TRANSPORT=rocketmq` and a complete quote+lease layout |
+| `SECKILL_MANAGED_TASKS` | `mall-seckill-consumer` | `off` | the Go consumer writes policy2 orders into `market.seckill_orders` |
+| `ROCKETMQ_SECKILL_CONSUMER_ENABLED` | `trade-service` | `false` | the Java consumer writes reservations into `commerce.seckill_reservation` |
+
+All three are declared explicitly in `deploy/compose/docker-compose.yml`; the
+previous file left the first two unset, which is indistinguishable from `off` but
+invisible in a manifest review. `deploy/compose/seckill_authority_test.go` pins
+the two defaults and the ORDER_ADDR target.
+
+### Why the Go consumer cannot simply be pointed at Java
+
+The Go consumer's `ORDER_ADDR` (`services/mall-seckill/cmd/consumer/main.go`)
+dials the **gRPC** `OrderService` for every create, state read and timeout
+(`CreateSeckillOrder`, `GetSeckillOrderState`, `ExpireSeckillOrder`). The
+authority is `services/mall-order/server_seckill.go`.
+
+**Java's `trade-service` exposes HTTP only.** There is no `io.grpc.Server`, no
+`ServiceImplBase` implementation and no gRPC server dependency in any
+`services/commerce/*` build file — verified 2026-12-10. So:
+
+- pointing `ORDER_ADDR` at `trade-service:8080` makes the consumer's startup
+  health check fail (`"order authority not serving"`) and the entire seckill
+  path stops;
+- flipping only `SECKILL_MANAGED_TASKS=on` with Java's consumer also on gives two
+  order authorities in two schemas, each blind to the other's stock counter.
+
+**What the handover still needs** (none of it is wiring):
+
+1. A gRPC `OrderService` server on the Java side, serving the same three RPCs
+   from `seckill_reservation` — including a `closed(timeout)` transition, which
+   the table does not yet model.
+2. A payment lifecycle for a seckill reservation: `seckill_reservation` has no
+   `payment_attempt`/deadline row, so nothing can settle or time out a seckill
+   order on the Java side today. Go's timeout loop drives expiry through the
+   gRPC authority.
+3. The Java consumer's `release_requested` handler is deliberately unimplemented
+   (`RocketMqSeckillWorker.RELEASE_REQUESTED`): Go does not produce the command
+   yet, so acting on it would invent a release.
+
+Until those exist, the correct state is what the compose now states: Go's
+consumer stays the authority, both managed flags default `off`, and Java's
+consumer stays `false`.
+
+### The drain/rollback sequence (once the above exists)
+
+Documented here so the eventual flip is not improvised:
+
+1. **Drain.** Set `SECKILL_MANAGED_INGRESS=off` on the API. New buys go back to
+   `M` vouchers (legacy Kafka path); no new `S` reservations are minted.
+2. **Wait for zero.** The managed outbox and the ticket scan must both reach
+   zero pending policy2 rows before the authority moves. Read
+   `CountUnfinishedOutbox` (the consumer's own readiness uses it) and the managed
+   ticket scan; do not move while either is non-zero.
+3. **Hand over.** Start Java's consumer with a **new** group (never
+   `mall_seckill_persist_v2` — that is the frozen R4 group), then set
+   `SECKILL_MANAGED_TASKS=off` on Go. The two must never overlap.
+4. **Verify.** The reconciliation test
+   (`tests/e2e/analytics_reconcile_test.go`, `-tags e2e_analytics`) checks
+   ClickHouse facts against MySQL vouchers for a cohort; run it after the
+   handover against the new authority's schema.
+5. **Roll back** by reversing 3→1. The Go consumer's group was never reset, so
+   it resumes where it left off.
+
+---
+
+## 3. Frontend
+
+The three frontends now sign in through Keycloak (public client `commerce-edge`,
+PKCE) and are served by nginx, which also proxies `/api` and `/v1` so the page
+and the API are one origin — the Java services have no CORS.
+
+Deployment configuration reaches a built page through `/config.js`, written at
+container start from the environment (`deploy/docker/web-entrypoint.sh`). That is
+what lets one image run in every environment without a rebuild.
+
+| Variable | Meaning |
+|---|---|
+| `VITE_OIDC_ISSUER` | the realm URL **the browser** can reach (not the in-cluster name) |
+| `VITE_OIDC_CLIENT_ID` | `commerce-edge` |
+| `VITE_OIDC_REDIRECT_URI` | must be registered on the client; defaults to the page origin |
+
+The realm registers the dev ports (`5173`–`5175` from `.claude/launch.json`, and
+`5273`–`5275` from the Playwright suite) and the compose ports (`18093`–`18095`),
+on both `127.0.0.1` and `localhost`, in `redirectUris`, `webOrigins` and
+`post.logout.redirect.uris` — all three lists, because sign-out lands on the
+third one. `deploy/compose/web_login_test.go` holds the two in step: every
+`*_WEB_REDIRECT_URI` default in the compose file must be registered, and the
+realm must register no port that nothing publishes. A new environment needs its
+own origin added to `deploy/keycloak/realm/my-market-realm.json` (or set in
+Keycloak directly) or the login redirect will be refused.
+
+Verified 2026-12-10 against a Keycloak 26.4.2 importing this exact file: the
+authorize endpoint renders the login form for `127.0.0.1:18093/` and answers
+`invalid_redirect_uri` for an unregistered port; a full authorize → form → code
+→ token exchange on `18093` returns an access token and a refresh token.
+
+### Refresh tokens
+
+The page keeps tokens in memory and uses the refresh grant when the bearer is
+within 30 s of expiry. Verified end to end with `packages/web`'s own
+`completeLogin`/`refreshTokens` against the live realm: the exchange returns a
+refresh token, the refresh grant returns a new access token, and the handshake
+values are cleared before the code is redeemed.
+
+One trap worth knowing when writing probes: redeeming the *same* code twice
+(the second time with a wrong verifier) makes Keycloak drop the authenticated
+client session, and every later refresh of the first response's refresh token
+then answers `invalid_grant: Session doesn't have required client`. That is
+correct provider behaviour, not a client bug — a page that follows
+`completeLogin` clears the handshake and never replays the code. A probe that
+tests "wrong verifier is rejected" must therefore use a fresh login for its
+refresh check.
+
+### What the image build caught that no unit test did
+
+Building `deploy/docker/web-service.Dockerfile` for the first time surfaced two
+defects, both now pinned by tests:
+
+1. **`.dockerignore` excluded `deploy/`.** That line exists to keep the Go
+   service images' context small, but the frontend Dockerfile COPYs
+   `deploy/docker/web-entrypoint.sh` and `deploy/docker/nginx.conf.template` —
+   and Docker does not enter an excluded directory, so the build failed at
+   checksum time with `not found`. The line is gone; `deploy/` is a few hundred
+   KB and `deploy/compose/.env` is still excluded on its own line.
+   `deploy/compose/docker_context_test.go` now asserts that every `COPY` source
+   in `deploy/docker/*.Dockerfile` is inside the build context.
+
+2. **The nginx proxy table was missing two trade-service prefixes.** The
+   template sent `/api/catalog/*` and `/api/me/*` to the edge; the edge owns
+   `/api/products` and `/api/me/{shops,workspaces}`, but trade owns
+   `/api/catalog/products`, `/api/me/coupons` and `/api/me/reviews`. A page
+   calling any of those three got the edge's 404 for a route that exists.
+   `deploy/compose/nginx_routing_test.go` parses both services'
+   `@RequestMapping`s and asserts the table routes every trade path to trade
+   and no edge path to trade — so a new controller cannot silently fall through.
+
+Verified after both fixes: the image builds; a container on `18199` answers
+`/healthz` 200, serves the hashed asset and the SPA fallback, writes
+`/config.js` from its environment, and logs `/api/cart`, `/api/catalog/products`,
+`/api/me/coupons`, `/api/me/reviews` going to `TRADE_UPSTREAM` while
+`/api/products`, `/api/conversations`, `/api/me/shops`, `/api/reports` go to
+`EDGE_UPSTREAM`.
+
+### Trying it locally
+
+```bash
+# the identity provider (host-mapped, so the browser can reach the issuer)
+KC_BOOTSTRAP_ADMIN_PASSWORD=... docker compose --profile identity up -d keycloak
+
+# an app, against the dev proxy
+pnpm --filter @my-market/customer-web dev --port 5173
+```
+
+Open `http://127.0.0.1:5173/` — the gate shows 使用统一账号登录, which redirects
+to Keycloak and back. The dev server has no `/config.js`, so the build-time
+`VITE_OIDC_*` values (or the defaults in `bootSession`) apply.

@@ -1,0 +1,45 @@
+# 三个前端的 Service：ClusterIP，入口由 Ingress 承担。
+apiVersion: v1
+kind: Service
+metadata:
+  name: customer-web
+  labels:
+    app.kubernetes.io/name: customer-web
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: customer-web
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: operations-web
+  labels:
+    app.kubernetes.io/name: operations-web
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: operations-web
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: merchant-web
+  labels:
+    app.kubernetes.io/name: merchant-web
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: merchant-web
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

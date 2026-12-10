@@ -138,6 +138,8 @@ running one.
    the frozen SHA (`docs/evidence/r4-freeze/RESULTS.md`, re-freeze 7863226d).
    That is a pre-existing R4 defect, not introduced by Plan 4, and it is not
    being waved through: it is BLOCKING in the freeze manifest's known_limits.
+   See "The R4 policy2 red tests — decision" below — they are **formally
+   accepted as a frozen-baseline defect**, not fixed here.
 
 ## Merging with PR #3 — what the merge changed
 
@@ -278,3 +280,75 @@ says otherwise.
   holds: `654ba52f` and `e9e89d16` are ancestors, and all 24 `.sql`/`.proto`
   files at `654ba52f` are byte-identical at HEAD — pinned now by
   `tests/chaos/r4_freeze_test.go`.
+
+## The R4 policy2 red tests — decision (2026-12-10)
+
+Re-run on the private verification MySQL (`127.0.0.1:23307`, the
+`my-market-r4-verify` stack's own schema, ownership marker verified) with the
+store package unchanged since the freeze `e9e89d16`:
+
+```
+SECKILL_TEST_MYSQL_DSN=... go test ./services/mall-seckill/internal/store/ \
+    ./services/mall-seckill/internal/consumer/ -count=1
+
+--- FAIL: TestTask6b2bFix1LegacyLoopsRefuseManagedActivity   (missing, legacy)
+--- FAIL: TestTask6b2bFix2CompletePolicy2RefusedByLegacy
+--- FAIL: TestTask3IntentGuardIdentityAndCursorProgress      (policy2, missing_nonlegacy)
+--- FAIL: TestTask3Policy2NeverUsesLegacyTimeout
+--- FAIL: TestTask3Fix1PolicyDeferralMakesLegacyPagesFair
+--- FAIL: TestTask3Fix1PolicyDeferralSQLFailureRollsBack
+--- FAIL: TestTask3Policy2OutboxDoesNotCallLegacyAuthority
+```
+
+Exactly the seven the freeze manifest names — no more, no fewer. Everything
+else in both packages passes (the store suite took 6 min; the consumer suite 65 s).
+
+### What the failures actually are
+
+Every one is the same disagreement, and both sides of it landed in the same
+commit `53e89aea`:
+
+- **The tests assert the legacy timeout/sync loops return `ErrPolicyNotReady`
+  when they meet a policy2 ticket.** They are contract tests for the design in
+  the Plan 3 ledger: a managed ticket is the managed worker's, and the legacy
+  loop must say so rather than skip it.
+- **The code instead skips policy2 silently** — `timeout.go:146-152` does
+  `scan.after = row.ID; continue` on `ErrPolicyNotReady` — and `PullOutbox`
+  (`outbox.go:103`) excludes policy2 rows from the legacy loop entirely.
+
+Neither behaviour is obviously wrong. Skipping is *quieter* (no permanent error
+logged every pass); returning `ErrPolicyNotReady` is *louder* and lets a caller
+distinguish "nothing to do" from "not mine". The code chose quiet; the tests
+chose loud.
+
+### Why this is accepted rather than fixed here
+
+Fixing it means changing the legacy timeout/sync/outbox paths — R4 business
+logic in a frozen package (`services/mall-seckill/internal/store/`, byte-identical
+since `e9e89d16`). The R4 freeze rule is explicit: never rewrite R4 business
+logic to make tests pass, and never fake a re-freeze. Changing the code to
+satisfy the tests would also change the behaviour the frozen manifest
+describes, which is exactly the drift the freeze exists to detect.
+
+Changing the *tests* to match the code is not available either: they are part
+of the frozen census, and editing them to go green would be the same
+certification of an unverified tree by a different route.
+
+So the seven are recorded as a **frozen-baseline defect, accepted with cause**,
+and remain BLOCKING in `docs/evidence/r4-freeze/manifest.json`'s `known_limits`
+where the next collected re-freeze will carry them forward. They are not
+"waved through": the re-freeze gate that would otherwise pass the seckill suite
+still fails on them, by design.
+
+**Cost if wrong:** the legacy loop silently skips a managed ticket instead of
+signalling it. If a future caller relied on `ErrPolicyNotReady` to route a
+managed ticket to the managed worker, that routing does not exist — the managed
+worker finds the ticket through its own scan, not through the legacy loop's
+error. The behaviour is correct for the deployed shape (managed worker scans
+independently) but the contract the tests describe is not the one the code
+implements.
+
+**What would close it:** a decision on which behaviour is authoritative, made
+outside the freeze, followed by a collected re-freeze that records the chosen
+behaviour and its tests together. That is the next freeze's job, not this
+pass's.

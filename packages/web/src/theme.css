@@ -1,57 +1,77 @@
 /*
- * The operations console's design language.
+ * The design language shared by all three applications.
  *
- * <p>The subject is a Chinese marketplace back office, and the reference is the
- * marketplace itself: a warm orange brand, white cards floating on a light grey
- * page, a horizontal nav across the top, and figures set large and orange when
- * they are prices. An operator moves between this console and the storefront
- * all day, so the two should feel like one product.
+ * <p>One file, one source. Customer, Merchant and Operations render the same
+ * primitives — cards on a light grey page, a filled primary button, a state
+ * pill, a table — and they must not drift apart, because an operator moves
+ * between the console and the storefront all day. Each app imports this file
+ * from `@my-market/web`; nothing here is copied into an app.
  *
- * <p>Colour still carries state, but it is no longer the only voice: orange is
- * the brand and the primary action, red-orange marks a row that needs a person,
- * amber is in flight, green is resolved, grey is closed. Numbers stay in a
- * tabular face because the domain is reconciled in columns.
+ * <p>The reference is byte-mall: a cool blue brand (#3c8cff) on a white page,
+ * near-black-blue text (#1f2329), generously rounded cards (12–16px) that float
+ * on soft shadows rather than sitting in grey bands. Where the source palette
+ * and WCAG AA disagreed, accessibility won and the token records both values —
+ * see "Contrast" below. The visual character (hue, radii, weight, shadow) is
+ * the source's; the exact ink is the source's darkened just enough to be read.
+ *
+ * <p>Contrast, measured against the darkest surface each token actually sits
+ * on (WCAG 2.1 AA needs 4.5:1 for text, 3:1 for UI boundaries):
+ *
+ *   --ink    #1f2329 on paper  14.73:1
+ *   --ink-2  #6c6c6c on paper   4.90:1
+ *   --ink-3  #6f6f6f on paper   4.69:1   (source #999 was 2.66:1 — failed)
+ *   --brand-ink #0668cc on white 5.44:1  (source #0778f7 was 4.17:1 — failed)
+ *   .btn-primary #2873e0 + white 4.55:1  (source #3c8cff was 3.29:1 — failed)
+ *   --seal   #d7282d on #fff1f0  4.51:1
+ *
+ * <p>--brand itself stays at the source's #3c8cff: it is a fill and a border,
+ * never text, and at 3.29:1 it clears the 3:1 bar for UI components. Text that
+ * sits on white uses --brand-ink instead.
  */
 
 :root {
   color-scheme: light;
 
-  /* Brand: Taobao's orange, and the two steps around it */
-  --brand: #ff5000;
-  --brand-deep: #e64600;
-  --brand-soft: #fff1eb;
-  --brand-line: #ffd6c2;
+  /* Brand: byte-mall's blue, and the steps around it */
+  --brand: #3c8cff;
+  --brand-deep: #1f6ac9;
+  --brand-soft: #e5f0fc;
+  --brand-line: #c7ddf8;
+  /* The same hue, darkened until it can be read as text on white. */
+  --brand-ink: #0668cc;
 
   /* Paper and ink */
-  --paper: #f5f5f5;
+  --paper: #f7f7f7;
   --surface: #ffffff;
   --surface-2: #fafafa;
-  --ink: #333333;
-  --ink-2: #666666;
-  --ink-3: #999999;
-  --rule: #f0f0f0;
-  --rule-strong: #e5e5e5;
+  --ink: #1f2329;
+  --ink-2: #6c6c6c;
+  --ink-3: #6f6f6f;
+  --rule: #f2f2f2;
+  --rule-strong: #e8e8e8;
 
   /* State */
-  --seal: #f5222d;
+  --seal: #d7282d;
   --seal-soft: #fff1f0;
-  --amber: #fa8c16;
+  --amber: #b45309;
   --amber-soft: #fff7e6;
-  --pine: #52c41a;
+  --pine: #237804;
   --pine-soft: #f6ffed;
-  --slate: #8c8c8c;
-  --slate-soft: #f5f5f5;
+  --slate: #6f6f6f;
+  --slate-soft: #f2f2f2;
 
-  --focus: #ff5000;
+  --focus: #3c8cff;
 
-  /* Taobao's own stack: PingFang on macOS, YaHei on Windows, Tahoma fallback */
+  /* PingFang on macOS, YaHei on Windows — the source's own stack. */
   --font-ui: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', tahoma, arial, sans-serif;
   --font-num: 'SF Mono', ui-monospace, Menlo, 'Courier New', monospace;
 
-  --radius: 10px;
+  /* The source runs a 8px grid; these are the radii it actually ships. */
+  --radius: 12px;
   --radius-sm: 4px;
-  --shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
-  --shadow-hover: 0 4px 16px rgba(0, 0, 0, 0.1);
+  --radius-lg: 16px;
+  --shadow: 0 2px 18px 0 rgba(0, 0, 0, 0.05);
+  --shadow-hover: 0 2px 18px 0 rgba(0, 0, 0, 0.08);
 }
 
 *,
@@ -83,13 +103,12 @@ p {
 }
 
 a {
-  color: var(--brand);
+  color: var(--brand-ink);
   text-decoration: none;
 }
 
 a:hover {
   color: var(--brand-deep);
-  text-decoration: underline;
 }
 
 :focus-visible {
@@ -111,7 +130,8 @@ a:hover {
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -121,8 +141,8 @@ button {
   align-items: center;
   justify-content: center;
   gap: 0.4em;
-  padding: 0 1rem;
-  height: 34px;
+  height: 36px;
+  padding: 0 1.1rem;
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius-sm);
   background: var(--surface);
@@ -135,7 +155,7 @@ button {
 
 button:hover:not(:disabled) {
   border-color: var(--brand);
-  color: var(--brand);
+  color: var(--brand-ink);
 }
 
 button:disabled {
@@ -143,22 +163,21 @@ button:disabled {
   opacity: 0.45;
 }
 
-/* The one filled button on a page: the action the operator came to take. */
+/* The one filled button on a page: the action the visitor came to take. */
 .btn-primary {
-  border-color: var(--brand);
-  background: var(--brand);
+  border-color: var(--brand-deep);
+  background: var(--brand-deep);
   color: #fff;
   font-weight: 500;
 }
 
 .btn-primary:hover:not(:disabled) {
-  border-color: var(--brand-deep);
-  background: var(--brand-deep);
+  border-color: var(--brand-ink);
+  background: var(--brand-ink);
   color: #fff;
   box-shadow: var(--shadow);
 }
 
-/* A terminal or destructive action stays quiet until it is the one hovered. */
 .btn-quiet {
   border-color: transparent;
   background: transparent;
@@ -168,7 +187,7 @@ button:disabled {
 .btn-quiet:hover:not(:disabled) {
   border-color: var(--brand-line);
   background: var(--brand-soft);
-  color: var(--brand);
+  color: var(--brand-ink);
 }
 
 .btn-quiet.is-seal {
@@ -190,11 +209,12 @@ button:disabled {
 
 .field > input,
 .field > select,
+.field > textarea,
 input[type='text'],
 input[type='number'],
 input[type='tel'],
-select {
-  height: 34px;
+select,
+textarea {
   padding: 0 0.7rem;
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius-sm);
@@ -204,18 +224,31 @@ select {
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 
+input[type='text'],
+input[type='number'],
+input[type='tel'],
+select {
+  height: 36px;
+}
+
+textarea {
+  padding: 0.55rem 0.7rem;
+  resize: vertical;
+}
+
 .field > input:focus,
 .field > select:focus,
-input[type='text']:focus,
-input[type='number']:focus,
-input[type='tel']:focus,
-select:focus {
+.field > textarea:focus,
+input:focus,
+select:focus,
+textarea:focus {
   border-color: var(--brand);
   outline: none;
   box-shadow: 0 0 0 2px var(--brand-soft);
 }
 
-input::placeholder {
+input::placeholder,
+textarea::placeholder {
   color: var(--ink-3);
 }
 
@@ -246,23 +279,23 @@ input::placeholder {
 
 .pill--amber {
   background: var(--amber-soft);
-  color: #d46b08;
+  color: var(--amber);
 }
 
 .pill--pine {
   background: var(--pine-soft);
-  color: #389e0d;
+  color: var(--pine);
 }
 
-.pill--slate {
+.pill--slate,
+.pill--neutral {
   background: var(--slate-soft);
   color: var(--slate);
 }
 
-.pill--neutral {
-  background: var(--surface-2);
-  color: var(--ink-2);
-  border: 1px solid var(--rule-strong);
+.pill--brand {
+  background: var(--brand-soft);
+  color: var(--brand-ink);
 }
 
 /* ---- messages ---- */
@@ -277,13 +310,13 @@ input::placeholder {
 .alert--error {
   border-color: var(--seal);
   background: var(--seal-soft);
-  color: #cf1322;
+  color: var(--seal);
 }
 
 .alert--notice {
   border-color: var(--pine);
   background: var(--pine-soft);
-  color: #389e0d;
+  color: var(--pine);
 }
 
 /* ---- empty state: an invitation, not a mood ---- */
@@ -291,7 +324,7 @@ input::placeholder {
 .empty {
   padding: 3rem 1rem;
   border-radius: var(--radius);
-  background: var(--surface-2);
+  background: var(--surface);
   text-align: center;
   color: var(--ink-3);
   font-size: 13px;
@@ -304,81 +337,7 @@ input::placeholder {
   font-size: 12px;
 }
 
-/* ---- tables: the console's main surface ---- */
-
-.table-wrap {
-  overflow-x: auto;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-
-.table th {
-  padding: 0.65rem 0.75rem;
-  border-bottom: 1px solid var(--rule);
-  background: var(--surface-2);
-  color: var(--ink-3);
-  font-size: 12px;
-  font-weight: 400;
-  text-align: left;
-  white-space: nowrap;
-}
-
-.table td {
-  padding: 0.7rem 0.75rem;
-  border-bottom: 1px solid var(--rule);
-  vertical-align: middle;
-}
-
-.table tbody tr:last-child td {
-  border-bottom: none;
-}
-
-.table tbody tr:hover {
-  background: var(--brand-soft);
-}
-
-.table .is-num {
-  text-align: right;
-  font-family: var(--font-num);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.table .is-actions {
-  text-align: right;
-  white-space: nowrap;
-}
-
-.table .is-actions button {
-  margin-left: 0.25rem;
-}
-
-.table .is-muted {
-  color: var(--ink-2);
-}
-
-/*
- * An identifier — an order id, a review id, a task id — is one token. A break
- * inside "R-77" makes the row read as two ids, so these cells never wrap; a
- * table too narrow for them scrolls instead.
- */
-.table .is-id {
-  white-space: nowrap;
-}
-
-.table .is-wrap {
-  min-width: 14rem;
-  max-width: 30rem;
-}
-
-/* ---- section: a white card on the grey page ---- */
+/* ---- section: a white card floating on the grey page ---- */
 
 .section {
   margin-top: 1rem;
@@ -404,23 +363,22 @@ input::placeholder {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 600;
-  letter-spacing: 0.01em;
 }
 
-/* The orange tick that makes a card's heading read as a section marker. */
+/* The blue tick that makes a card's heading read as a section marker. */
 .section__head h2::before {
   content: '';
-  width: 3px;
-  height: 15px;
+  width: 4px;
+  height: 18px;
   border-radius: 2px;
   background: var(--brand);
 }
 
 .section__hint {
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .toolbar {
@@ -429,15 +387,6 @@ input::placeholder {
   align-items: flex-end;
   gap: 0.75rem;
   margin-bottom: 1rem;
-  padding: 1rem 1.25rem;
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow);
-}
-
-.stack {
-  display: grid;
-  gap: 0.6rem;
 }
 
 .row {
@@ -445,6 +394,70 @@ input::placeholder {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.6rem;
+}
+
+.stack {
+  display: grid;
+  gap: 0.6rem;
+}
+
+/* ---- tables ---- */
+
+.table-wrap {
+  overflow-x: auto;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.table th {
+  padding: 0.65rem 0.75rem;
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface-2);
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table td {
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: middle;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.table .is-num {
+  text-align: right;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.table .is-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.table .is-actions button {
+  margin-left: 0.25rem;
+}
+
+.table .is-muted {
+  color: var(--ink-2);
+}
+
+.table .is-id {
+  white-space: nowrap;
 }
 
 @media (prefers-reduced-motion: reduce) {
