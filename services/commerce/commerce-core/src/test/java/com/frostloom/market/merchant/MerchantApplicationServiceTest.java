@@ -257,6 +257,59 @@ class MerchantApplicationServiceTest {
                 () -> service.applyOnBehalf("merchant-9", OPERATOR, new MerchantApplyCommand("第二家", "13900000000")));
     }
 
+    /**
+     * The applicant can read where their application stands.
+     *
+     * <p>Without this read the merchant's own console can only say "you have no
+     * shops": a pending or rejected application looks identical to one that was
+     * never sent, so the applicant re-applies into a 409 or gives up.
+     */
+    @Test
+    void theApplicantReadsTheirOwnApplication() {
+        long id = service.apply("subject-1", APPLY);
+
+        MerchantApplication mine = service.latestFor("subject-1").orElseThrow();
+
+        assertEquals(id, mine.id());
+        assertEquals(ApplicationStatus.PENDING, mine.status());
+    }
+
+    /**
+     * The latest row, not the first one. A rejected application is kept as the
+     * record, so a subject who corrected and resubmitted has two rows and the
+     * screen must show the one that is waiting.
+     */
+    @Test
+    void theApplicantSeesTheirLatestApplicationNotTheOldest() {
+        long rejected = service.apply("subject-1", APPLY);
+        service.reject(rejected, OPERATOR, 1L);
+        long pending = service.apply("subject-1", new MerchantApplyCommand("林记百货（改正）", "13800000000"));
+
+        assertEquals(pending, service.latestFor("subject-1").orElseThrow().id());
+    }
+
+    /**
+     * Fails if the read ignores the subject. A merchant must not be able to
+     * read someone else's application — there is no argument to name one, and
+     * the answer for a stranger is empty.
+     */
+    @Test
+    void aStrangerHasNoApplicationToRead() {
+        service.apply("subject-1", APPLY);
+
+        assertTrue(service.latestFor("subject-2").isEmpty(),
+                "another subject's application must not answer for this one");
+    }
+
+    /** Fails if an approved application stops being readable: the status is the answer. */
+    @Test
+    void anApprovedApplicationIsStillReadable() {
+        long id = service.apply("subject-1", APPLY);
+        service.approve(id, OPERATOR, 1L);
+
+        assertEquals(ApplicationStatus.APPROVED, service.latestFor("subject-1").orElseThrow().status());
+    }
+
     // ---- in-memory repositories: real behaviour, no mocking framework ----
 
     static final class InMemoryApplications implements MerchantApplicationRepository {
@@ -269,6 +322,13 @@ class MerchantApplicationServiceTest {
                     .filter(a -> a.subjectId().equals(subjectId))
                     .filter(a -> a.status() == ApplicationStatus.PENDING)
                     .findFirst();
+        }
+
+        @Override
+        public Optional<MerchantApplication> findLatestForSubject(String subjectId) {
+            return byId.values().stream()
+                    .filter(a -> a.subjectId().equals(subjectId))
+                    .max(java.util.Comparator.comparingLong(MerchantApplication::id));
         }
 
         @Override

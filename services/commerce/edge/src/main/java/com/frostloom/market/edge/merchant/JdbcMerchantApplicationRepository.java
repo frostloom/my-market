@@ -75,6 +75,22 @@ public final class JdbcMerchantApplicationRepository implements MerchantApplicat
         return rows.stream().findFirst();
     }
 
+    /**
+     * The subject's newest application, whatever its status.
+     *
+     * <p>Ordered by id descending rather than by {@code created_at}: the id is
+     * the insertion order and two rows created in the same second tie on the
+     * timestamp, which would make "which one is current" a coin flip.
+     */
+    @Override
+    public Optional<MerchantApplication> findLatestForSubject(String subjectId) {
+        List<MerchantApplication> rows = jdbc.query(
+                "SELECT id, subject_id, shop_name, contact_phone, status, version"
+                        + " FROM merchant_application WHERE subject_id = ? ORDER BY id DESC LIMIT 1",
+                (rs, rowNum) -> row(rs), subjectId);
+        return rows.stream().findFirst();
+    }
+
     @Override
     public List<MerchantApplication> findAllPending() {
         return jdbc.query(

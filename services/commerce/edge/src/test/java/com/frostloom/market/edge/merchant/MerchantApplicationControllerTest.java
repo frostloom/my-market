@@ -201,6 +201,50 @@ class MerchantApplicationControllerTest {
     }
 
     /**
+     * The applicant reads their own application from the verified subject.
+     *
+     * <p>This is what the merchant console shows while there is no shop yet:
+     * without it a pending application is indistinguishable from never having
+     * applied, and the merchant re-submits into a 409.
+     */
+    @Test
+    void theApplicantReadsTheirOwnApplication() {
+        long id = controller.apply(principal("subject-1"),
+                new MerchantApplicationController.ApplyRequest("林记百货", "13800000000", null))
+                .getBody();
+
+        MerchantApplicationController.ApplicationView mine =
+                controller.mine(principal("subject-1")).getBody();
+
+        assertEquals(id, mine.applicationId());
+        assertEquals("PENDING", mine.status());
+        assertEquals(1L, mine.version(), "the status page must show the version the reviewer acts on");
+    }
+
+    /**
+     * Fails if the read takes a subject from anywhere but the token. A
+     * body/query subject would let one account read another's application —
+     * the phone number on it included.
+     */
+    @Test
+    void theApplicantReadDoesNotAnswerForAnotherSubject() {
+        controller.apply(principal("subject-1"),
+                new MerchantApplicationController.ApplyRequest("林记百货", "13800000000", null));
+
+        assertEquals(204, controller.mine(principal("subject-2")).getStatusCode().value(),
+                "a stranger has no application, and gets no row about someone else's");
+    }
+
+    /**
+     * Fails if "never applied" is answered as an error. The merchant console
+     * needs the absence as a fact — it is the state in which the form is shown.
+     */
+    @Test
+    void aSubjectWithNoApplicationIsAnEmptyAnswer() {
+        assertEquals(204, controller.mine(principal("nobody")).getStatusCode().value());
+    }
+
+    /**
      * Fails if the on-behalf route forgets the operator check: a buyer naming
      * another subject is the impersonation the token-derived applicant prevents.
      */
@@ -244,6 +288,13 @@ class MerchantApplicationControllerTest {
                     .filter(a -> a.subjectId().equals(subjectId))
                     .filter(a -> a.status().name().equals("PENDING"))
                     .findFirst();
+        }
+
+        @Override
+        public Optional<MerchantApplication> findLatestForSubject(String subjectId) {
+            return byId.values().stream()
+                    .filter(a -> a.subjectId().equals(subjectId))
+                    .max(java.util.Comparator.comparingLong(MerchantApplication::id));
         }
 
         @Override

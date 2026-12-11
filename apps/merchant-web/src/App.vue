@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { MerchantApi, type Shop } from './shared/api'
 import Feedback from './shared/Feedback.vue'
+import OnboardingPage from './onboarding/OnboardingPage.vue'
 import ShopsPage from './shops/ShopsPage.vue'
 import ProductsPage from './products/ProductsPage.vue'
 import ShopOrdersPage from './orders/ShopOrdersPage.vue'
@@ -127,10 +128,13 @@ onMounted(loadShops)
 
       <p v-if="!shopsLoaded && !shopsError" class="empty">正在读取你的店铺…</p>
 
-      <p v-else-if="shopsLoaded && shops.length === 0" class="empty" data-test="no-shops">
-        你还没有店铺
-        <span class="empty__hint">先在平台上提交开店申请，审核通过后会出现在这里。</span>
-      </p>
+      <!--
+        No shop yet is three states, not one: never applied, waiting for review,
+        and turned down. The shop list is empty in all three, so the console
+        hands the question to the onboarding screen, which reads the
+        application and offers the form only when one is legal.
+      -->
+      <OnboardingPage v-else-if="shopsLoaded && shops.length === 0" :api="api" @changed="loadShops" />
 
       <p v-else-if="shopsLoaded && shopId === null" class="empty">
         选择一家店铺开始。

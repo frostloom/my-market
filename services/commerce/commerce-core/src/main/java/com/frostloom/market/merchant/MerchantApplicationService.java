@@ -116,6 +116,25 @@ public final class MerchantApplicationService {
     }
 
     /**
+     * The applicant's own most recent application.
+     *
+     * <p>The subject is an argument, never a parameter the caller names: the
+     * controller passes the verified principal's, so this read cannot be used
+     * to look at someone else's application.
+     *
+     * <p>Empty means this subject never applied — a different fact from PENDING
+     * and from REJECTED, and the reason the merchant console needs the read at
+     * all. Without it a merchant whose application is waiting sees only "no
+     * shops" and applies again, which is a 409.
+     */
+    public Optional<MerchantApplication> latestFor(String subjectId) {
+        if (subjectId == null || subjectId.isBlank()) {
+            throw new IllegalArgumentException("subjectId must not be blank");
+        }
+        return applications.findLatestForSubject(subjectId);
+    }
+
+    /**
      * Turns a pending application down.
      *
      * <p>Approval is not the only decision a reviewer makes. Without rejection

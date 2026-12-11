@@ -246,7 +246,9 @@ class MerchantApprovalHttpTest {
         apply("四店（改正）", "13600000000");
     }
 
-    /** Fails if rejection is served to a caller with no operator role. */
+    /**
+     * Fails if rejection is served to a caller with no operator role.
+     */
     @Test
     void aCustomerCannotReject() throws Exception {
         long applicationId = apply("五店", "13500000000");
@@ -256,6 +258,64 @@ class MerchantApprovalHttpTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"expectedVersion\":1}"))
                 .andExpect(status().isForbidden());
+    }
+
+    /**
+     * The applicant reads their own application over HTTP.
+     *
+     * <p>This is the read the merchant console's status page calls. Without it a
+     * pending application and "never applied" both look like an empty shop list
+     * to the applicant, who can only resubmit into a 409.
+     *
+     * <p>Fails if the route is gated to operators (the applicant could never
+     * see their own state), or if it answers with the queue's shape.
+     */
+    @Test
+    void theApplicantReadsTheirOwnApplication() throws Exception {
+        long applicationId = apply("八店", "13400000000");
+
+        mvc.perform(get("/api/merchants/applications/mine")
+                        .header("Authorization", "Bearer applicant-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.applicationId").value(applicationId))
+                .andExpect(jsonPath("$.shopName").value("八店"))
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.version").value(1));
+    }
+
+    /**
+     * Fails if "never applied" is answered as a 404 or an empty 200. The
+     * console renders the form on 204 and a status card on 200; an empty body
+     * on 200 would parse as a broken row.
+     */
+    @Test
+    void aSubjectWithNoApplicationGetsNoContent() throws Exception {
+        mvc.perform(get("/api/merchants/applications/mine")
+                        .header("Authorization", "Bearer operator-token"))
+                .andExpect(status().isNoContent());
+    }
+
+    /**
+     * The status is the applicant's own, whatever happened to it — an approved
+     * application must stop reading PENDING, or the console says "waiting"
+     * forever.
+     */
+    @Test
+    void theApplicantSeesTheDecisionOnTheirApplication() throws Exception {
+        long applicationId = apply("九店", "13300000000");
+        approve(applicationId, 1L);
+
+        mvc.perform(get("/api/merchants/applications/mine")
+                        .header("Authorization", "Bearer applicant-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPROVED"))
+                .andExpect(jsonPath("$.version").value(2));
+    }
+
+    /** Fails if the read opens for a caller with no token. */
+    @Test
+    void theApplicantReadNeedsAToken() throws Exception {
+        mvc.perform(get("/api/merchants/applications/mine")).andExpect(status().isUnauthorized());
     }
 
     private long apply(String shopName, String phone) throws Exception {
@@ -303,6 +363,13 @@ class MerchantApprovalHttpTest {
                     .filter(a -> a.subjectId().equals(subjectId))
                     .filter(a -> a.status() == ApplicationStatus.PENDING)
                     .findFirst();
+        }
+
+        @Override
+        public Optional<MerchantApplication> findLatestForSubject(String subjectId) {
+            return byId.values().stream()
+                    .filter(a -> a.subjectId().equals(subjectId))
+                    .max(java.util.Comparator.comparingLong(MerchantApplication::id));
         }
 
         @Override

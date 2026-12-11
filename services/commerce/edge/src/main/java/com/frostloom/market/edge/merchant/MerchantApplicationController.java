@@ -108,6 +108,30 @@ public class MerchantApplicationController {
     }
 
     /**
+     * The caller's own application, whatever its status.
+     *
+     * <p>This is the read the merchant console needs while it has no shop yet.
+     * A pending application and a rejected one both leave the shop list empty,
+     * and without this route they are indistinguishable from never having
+     * applied — the merchant's only option is to submit again, which the
+     * one-pending-application rule answers with a 409.
+     *
+     * <p>The subject comes from the verified principal and nowhere else: there
+     * is no path variable or query to name someone else. 204 means this subject
+     * never applied, which is a fact the console renders as the form, not an
+     * error.
+     *
+     * <p>Declared before the id-shaped routes only for readability — Spring
+     * matches {@code /mine} literally, so it cannot be read as an id.
+     */
+    @GetMapping("/mine")
+    public ResponseEntity<ApplicationView> mine(PrincipalContext principal) {
+        return service.latestFor(principal.subjectId())
+                .map(application -> ResponseEntity.ok(ApplicationView.of(application)))
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    /**
      * Approves a pending application and mints its merchant and shop.
      *
      * <p>{@code expectedVersion} is the version the reviewer read. A stale one

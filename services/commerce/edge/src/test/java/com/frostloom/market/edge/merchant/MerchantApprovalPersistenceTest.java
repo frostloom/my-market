@@ -188,6 +188,46 @@ class MerchantApprovalPersistenceTest {
                 "the rejected row is kept as the record of the decision");
     }
 
+    /**
+     * Fails if the applicant's status read is "the oldest row" or "the pending
+     * row". A subject who was rejected and resubmitted holds two rows, and the
+     * console must show the one that is waiting — not the rejected one it was
+     * told about before.
+     */
+    @Test
+    void theLatestApplicationIsTheNewestRowNotTheOldest() throws SQLException {
+        long rejected = pending("status-1", "八店");
+        applications.reject(rejected, 1L);
+        long resubmitted = pending("status-1", "八店（改正）");
+
+        assertEquals(resubmitted, applications.findLatestForSubject("status-1").orElseThrow().id());
+        assertEquals(ApplicationStatus.PENDING,
+                applications.findLatestForSubject("status-1").orElseThrow().status());
+    }
+
+    /**
+     * Fails if a decided application disappears from the applicant's read. The
+     * approved row is the answer "your shop exists"; a read that only saw
+     * pending rows would send the merchant back to the application form.
+     */
+    @Test
+    void anApprovedApplicationIsStillTheApplicantsLatest() {
+        long applicationId = pending("status-2", "九店");
+        applications.approve(applicationId, 1L).orElseThrow();
+
+        MerchantApplication latest = applications.findLatestForSubject("status-2").orElseThrow();
+        assertEquals(ApplicationStatus.APPROVED, latest.status());
+        assertEquals(2L, latest.version());
+    }
+
+    /** Fails if one subject's read answers for another. */
+    @Test
+    void theReadIsScopedToTheSubject() {
+        pending("status-3", "十店");
+
+        assertTrue(applications.findLatestForSubject("status-4").isEmpty());
+    }
+
     private static long pending(String subject, String shopName) {
         return applications.save(new MerchantApplication(0L, subject, shopName, "13800000000",
                 ApplicationStatus.PENDING, 1L)).id();

@@ -22,6 +22,25 @@ export interface Shop {
   role: string
 }
 
+export type ApplicationStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
+
+/**
+ * The caller's own onboarding application.
+ *
+ * <p>Read from `GET /api/merchants/applications/mine`, which answers from the
+ * verified subject — the console never names whose application it wants. A
+ * merchant with no application and one whose application is waiting both have
+ * no shops; this is the row that tells them apart.
+ */
+export interface MerchantApplication {
+  applicationId: number
+  shopName: string
+  contactPhone: string
+  status: ApplicationStatus
+  /** The version the platform's decision is made against. */
+  version: number
+}
+
 export type ProductStatus = 'DRAFT' | 'PENDING_REVIEW' | 'PUBLISHED' | 'DELISTED'
 
 export interface Product {
@@ -86,6 +105,34 @@ export class MerchantApi {
   /** The shops the signed-in merchant runs. */
   async myShops(): Promise<Shop[]> {
     return request<Shop[]>(this.baseUrl, '/api/me/shops')
+  }
+
+  /**
+   * The caller's own onboarding application, or null when they never applied.
+   *
+   * <p>The server answers 204 for "none", which the shared transport returns as
+   * undefined; null is the typed equivalent so the caller compares one value.
+   */
+  async myApplication(): Promise<MerchantApplication | null> {
+    const application = await request<MerchantApplication | undefined>(
+      this.baseUrl,
+      '/api/merchants/applications/mine',
+    )
+    return application ?? null
+  }
+
+  /**
+   * Applies for a shop.
+   *
+   * <p>The applicant is the verified token's subject; the server ignores a
+   * subject in the body. One pending application per subject, so a second call
+   * while one is waiting is refused with 409.
+   */
+  async applyAsMerchant(shopName: string, contactPhone: string): Promise<number> {
+    return request<number>(this.baseUrl, '/api/merchants/applications', {
+      method: 'POST',
+      body: JSON.stringify({ shopName, contactPhone }),
+    })
   }
 
   /** One shop's products. Membership is the server's check, not this client's. */

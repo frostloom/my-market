@@ -89,6 +89,11 @@ class MerchantApplicationHttpTest {
                 }
 
                 @Override
+                public Optional<MerchantApplication> findLatestForSubject(String subjectId) {
+                    return Optional.empty();
+                }
+
+                @Override
                 public MerchantApplication save(MerchantApplication application) {
                     return application;
                 }

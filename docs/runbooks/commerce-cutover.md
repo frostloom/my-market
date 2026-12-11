@@ -284,6 +284,35 @@ name — a phone number does not identify an account.
 > and holds the shop as `OWNER` after it; rejecting frees the slot and the same
 > subject's next application is accepted.
 
+#### The merchant's own side
+
+The merchant console (`apps/merchant-web`) shows no shop screen while the caller
+runs no shop, and an empty shop list is three different facts: never applied,
+waiting for review, and turned down. `GET /api/merchants/applications/mine`
+answers from the verified subject — the caller never names whose application
+they want — with the latest row whatever its status, or **204** when there is
+none. The console renders the form on 204, a status card on PENDING (no form: a
+second application is a 409, because one subject holds at most one pending
+application), and the form again on REJECTED — which is exactly what the
+rejection route's freed slot makes legal.
+
+"Latest" is by id, not by status: a subject who was rejected and resubmitted
+holds two rows, and the screen must show the one that is waiting.
+
+> **Fixed 2026-12-11:** the merchant side of onboarding was unreachable. The
+> application routes existed, but no merchant-facing screen called them:
+> `merchant-web`'s empty state told the merchant to apply "on the platform" and
+> offered no such screen, and the applicant had no way to read their own
+> application — so a pending or rejected one looked identical to never having
+> applied, and the only move was to resubmit into a 409.
+>
+> Verified in a browser against a live edge, MySQL and Keycloak: a signed-in
+> customer submits the form (201), sees 审核中 with the application's id and
+> phone; a reload shows the same state; an operator's approval followed by
+> 刷新状态 replaces the page with the shop's product screen, the shop picked as
+> current; a second subject opened via 平台开通 sees 审核中, and after a
+> rejection the card says 未通过 and the form submits a corrected application.
+
 ### Self-registration
 
 The gate offers a "注册新账号" button beside the login, and Keycloak creates the

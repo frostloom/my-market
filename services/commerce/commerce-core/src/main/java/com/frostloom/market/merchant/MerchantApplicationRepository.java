@@ -8,6 +8,19 @@ public interface MerchantApplicationRepository {
 
     Optional<MerchantApplication> findPendingForSubject(String subjectId);
 
+    /**
+     * The subject's most recent application, whatever its status.
+     *
+     * <p>Not {@link #findPendingForSubject}: a rejected or approved row is still
+     * the answer the applicant needs. The applicant's console has no other way
+     * to tell "waiting for review" from "turned down" from "never applied" —
+     * all three look like an empty shop list.
+     *
+     * <p>Newest by id, because a subject who was rejected and resubmitted holds
+     * two rows and the screen must show the one that is waiting.
+     */
+    Optional<MerchantApplication> findLatestForSubject(String subjectId);
+
     Optional<MerchantApplication> findById(long id);
 
     /** The operator's queue: everything still waiting, oldest first. */
