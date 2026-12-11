@@ -70,6 +70,12 @@ freeze-r4:
 		--output docs/evidence/r4-freeze/manifest.json \
 		--results docs/evidence/r4-freeze/observed-results.json
 
+# 图集把 12 张页共用的运行时/字体/样式只存一份；重新生成后若又内联回去，
+# 文件会悄悄涨回 14.6 MiB，这个检查让它在 CI 里红而不是在评审时才发现。
+.PHONY: atlas-check
+atlas-check:
+	python3 tools/atlas-dedupe.py --check docs/architecture/my-market-final-atlas.html
+
 .PHONY: verify-platform-plans
 verify-platform-plans:
 	python3 -m unittest tools.verify.tests.test_post_r4_plan_materializer -v

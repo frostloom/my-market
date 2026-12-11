@@ -243,3 +243,8 @@ jobs:
         run: ./gradlew test --console=plain
       - name: verify platform plan documents
         run: make verify-platform-plans
+      # 图集是单文件、12 页；每页都带同一份运行时和字体。重新生成后若把这些
+      # 共用块又内联回去，文件会从 1.9 MiB 悄悄涨回 14.6 MiB，而所有渲染测试
+      # 仍是绿的——只有体积变了。这条门禁让那种回归在 CI 里红。
+      - name: verify the atlas stores shared blocks once
+        run: make atlas-check
