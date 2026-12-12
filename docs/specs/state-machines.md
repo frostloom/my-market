@@ -55,6 +55,10 @@ Java Trade 把 Go 接受的 policy2 reservation 作为独立订单锚点。状�
 | `PENDING_PAYMENT` | ReleaseActiveSeckillReservation | 活动仍开放；买家放弃；尚未支付 | 条件写 CLOSED/released 和 allocation `held→returned`，`returned` 仅作累计 movement | 由 release command 驱动 | `CLOSED` | YES | `reservation_id:release` | 已支付预留不可释放；重复释放不改库存；释放单位仍可再次被活动预留 |
 | `PENDING_PAYMENT` | ReleaseClosedCampaignReservation | 活动 allocation 已关闭；仍有 held 单位；尚未支付 | 条件写 CLOSED/released，allocation `held→returned`，ledger `seckill_allocated→ordinary_available` | 由 release command 驱动 | `CLOSED` | YES | `reservation_id:release` | 关活动只返回一次余量；关闭后的 held 单位也必须回普通库存 |
 
+`PAID` reservation 的对外 `fulfilled` 是查询投影，不是第二个支付状态：唯一的
+`fulfillment_task` 为 `SHIPPED`（实体）或 `DELIVERED`（AI）时，`GetOrder` 与
+Go 状态读返回 fulfilled；reservation 本身仍保留 `PAID` 作为付款事实。
+
 ## Payment
 
 权威：Trade / Payment，支付对象是 `checkout_id`。状态：`CREATED`、`SUBMITTING`、`PENDING`、`RESULT_UNKNOWN`；终态：`SUCCEEDED`、`FAILED`、`CANCELLED`。退款不是重新修改成功扣款事实，属于独立 `refund_id`。

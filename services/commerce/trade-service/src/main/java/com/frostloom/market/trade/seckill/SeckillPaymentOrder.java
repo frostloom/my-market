@@ -18,7 +18,9 @@ public record SeckillPaymentOrder(
         boolean released,
         Instant createdAt,
         Instant paidAt,
-        String closedReason) {
+        String closedReason,
+        String fulfillmentState,
+        Instant fulfilledAt) {
 
     public long payableCents() {
         return Math.multiplyExact(unitPriceCents, quantity);

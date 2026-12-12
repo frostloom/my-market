@@ -264,6 +264,23 @@ class SeckillPaymentPersistenceTest {
                 order.allocationId()));
     }
 
+    @Test
+    void aDeliveredFulfillmentProjectsAsAFulfilledOrder() {
+        SeededOrder order = createOrder("S20261212400000000011", 1, 1990, 0, 0, 1, 6411);
+        SeckillPaymentStart start = payments.beginPayment(order.reservationId(), TENANT, "mock",
+                1990);
+        markPaid(order.reservationId(), start.tradeNo());
+        jdbc.update("UPDATE fulfillment_task SET state = 'DELIVERED' WHERE order_id = ?",
+                order.orderId());
+
+        Order.OrderReply read = get(order.reservationId());
+        Order.SeckillOrderStateReply state = grpcState(order.reservationId());
+
+        assertEquals("fulfilled", read.getStatus());
+        assertFalse(read.getFulfilledAt().isBlank());
+        assertEquals("fulfilled", state.getStatus());
+    }
+
     private static SeededOrder createOrder(String reservation, long quantity, long price,
             long faceValue, long bonus, int itemType, long skuSuffix) {
         long sku = 7000L + skuSuffix;
@@ -317,6 +334,14 @@ class SeckillPaymentPersistenceTest {
         AtomicReference<Order.OrderReply> reply = new AtomicReference<>();
         grpc.cancelOrder(Order.CancelOrderReq.newBuilder()
                         .setTenantId(tenantId).setOrderNo(reservationId).build(),
+                observer(reply::set));
+        return reply.get();
+    }
+
+    private static Order.SeckillOrderStateReply grpcState(String reservationId) {
+        AtomicReference<Order.SeckillOrderStateReply> reply = new AtomicReference<>();
+        grpc.getSeckillOrderState(Order.GetSeckillOrderStateReq.newBuilder()
+                        .setOrderNo(reservationId).build(),
                 observer(reply::set));
         return reply.get();
     }

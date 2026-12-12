@@ -276,7 +276,10 @@ public final class TradeSeckillGrpcService extends OrderServiceGrpc.OrderService
                 .build();
         Order.OrderReply.Builder reply = Order.OrderReply.newBuilder()
                 .setOrderNo(order.reservationId())
-                .setStatus(switch (order.status()) {
+                .setStatus("PAID".equals(order.status())
+                        && ("SHIPPED".equals(order.fulfillmentState())
+                                || "DELIVERED".equals(order.fulfillmentState()))
+                        ? "fulfilled" : switch (order.status()) {
                     case "PAID" -> "paid";
                     case "CLOSED" -> "closed";
                     default -> "created";
@@ -286,6 +289,10 @@ public final class TradeSeckillGrpcService extends OrderServiceGrpc.OrderService
                 .setCreatedAt(order.createdAt().toString());
         if (order.paidAt() != null) {
             reply.setPaidAt(order.paidAt().toString());
+        }
+        if (order.fulfilledAt() != null && (("SHIPPED".equals(order.fulfillmentState()))
+                || "DELIVERED".equals(order.fulfillmentState()))) {
+            reply.setFulfilledAt(order.fulfilledAt().toString());
         }
         if (!order.closedReason().isBlank()) {
             reply.setClosedReason(order.closedReason());

@@ -233,11 +233,14 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository,
     public Optional<SeckillOrderState> findState(String reservationId) {
         List<SeckillOrderState> rows = jdbc.query(
                 "SELECT reservation_id, status, closed_reason, created_at"
-                        + " FROM seckill_reservation"
-                        + " WHERE reservation_id = ?",
+                        + ", (SELECT state FROM fulfillment_task f"
+                        + " WHERE f.order_id = r.order_id LIMIT 1) AS fulfillment_state"
+                        + " FROM seckill_reservation r WHERE reservation_id = ?",
                 (rs, rowNum) -> new SeckillOrderState(
                         rs.getString("reservation_id"),
-                        switch (rs.getString("status")) {
+                        "PAID".equals(rs.getString("status"))
+                                && isFulfilled(rs.getString("fulfillment_state"))
+                                ? "fulfilled" : switch (rs.getString("status")) {
                             case "PAID" -> "paid";
                             case "CLOSED" -> "closed";
                             default -> "created";
@@ -458,10 +461,14 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository,
 
     private Optional<SeckillPaymentOrder> queryPaymentOrder(String reservationId, boolean lock) {
         List<SeckillPaymentOrder> rows = jdbc.query(
-                "SELECT order_id, reservation_id, tenant_id, allocation_id, sku_id, quantity,"
-                        + " seckill_price_cent, face_value_cent, bonus_cent, item_type, status,"
-                        + " released, created_at, paid_at, closed_reason"
-                        + " FROM seckill_reservation WHERE reservation_id = ?"
+                "SELECT r.order_id, r.reservation_id, r.tenant_id, r.allocation_id, r.sku_id,"
+                        + " r.quantity, r.seckill_price_cent, r.face_value_cent, r.bonus_cent,"
+                        + " r.item_type, r.status, r.released, r.created_at, r.paid_at,"
+                        + " r.closed_reason, f.state AS fulfillment_state,"
+                        + " f.updated_at AS fulfilled_at"
+                        + " FROM seckill_reservation r"
+                        + " LEFT JOIN fulfillment_task f ON f.order_id = r.order_id"
+                        + " WHERE r.reservation_id = ?"
                         + (lock ? " FOR UPDATE" : ""),
                 (rs, rowNum) -> new SeckillPaymentOrder(rs.getLong("order_id"),
                         rs.getString("reservation_id"), rs.getLong("tenant_id"),
@@ -472,7 +479,9 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository,
                         rs.getTimestamp("created_at").toInstant(),
                         rs.getTimestamp("paid_at") == null ? null
                                 : rs.getTimestamp("paid_at").toInstant(),
-                        rs.getString("closed_reason")),
+                        rs.getString("closed_reason"), rs.getString("fulfillment_state"),
+                        rs.getTimestamp("fulfilled_at") == null ? null
+                                : rs.getTimestamp("fulfilled_at").toInstant()),
                 reservationId);
         return rows.stream().findFirst();
     }
@@ -504,6 +513,10 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository,
             throw new IllegalArgumentException("payment amount " + amountCents
                     + " does not match reservation amount " + order.payableCents());
         }
+    }
+
+    private static boolean isFulfilled(String state) {
+        return "SHIPPED".equals(state) || "DELIVERED".equals(state);
     }
 
     private static SeckillPaymentResult resultFor(SeckillPaymentOrder order) {

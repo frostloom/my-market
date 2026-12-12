@@ -32,6 +32,9 @@
   `GetOrder`, `BeginPayment`, `MarkPaid` and unpaid cancellation to Java Trade.
   Ordinary orders and carts remain on `mall-order`; managed refund fails closed
   instead of falling back to the old writer.
+- `GetOrder` and the Go state read project `fulfilled` once the reservation's
+  single task is `SHIPPED` or `DELIVERED`; the reservation keeps `PAID` as the
+  payment fact rather than overloading it with fulfilment progress.
 
 ## Verification
 
