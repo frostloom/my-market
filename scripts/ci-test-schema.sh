@@ -63,8 +63,8 @@ sql_run() { # stdin = SQL
 
 sql_query() { sql_run -N -B -e "$1"; }
 
-sql_query "SELECT 1" >/dev/null 2>&1 || fail "MySQL 不可达（$HOST:$PORT）或凭据不符"
-info "MySQL 可达（$HOST:$PORT）"
+sql_query "SELECT 1" >/dev/null 2>&1 || fail "MySQL 不可达（${HOST}:${PORT}）或凭据不符"
+info "MySQL 可达（${HOST}:${PORT}）"
 
 # ---------- 1) 随机 schema 名 ----------
 SCHEMA="market_rmq_order_$(openssl rand -hex 16)"
@@ -133,7 +133,7 @@ if [ -n "${GITHUB_ENV:-}" ]; then
     echo "__CI_SCHEMA_ADMIN_DSN__"
     echo "CI_OWNED_SCHEMA=$SCHEMA"
   } >> "$GITHUB_ENV"
-  info "已写入 \$GITHUB_ENV（schema=$SCHEMA）"
+  info "已写入 \$GITHUB_ENV（schema=${SCHEMA}）"
 else
   info "导出（不打印 DSN 本体）："
   printf '  export MARKET_MYSQL_DSN=<owned schema %s>\n' "$SCHEMA"

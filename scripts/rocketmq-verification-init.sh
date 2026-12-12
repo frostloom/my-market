@@ -11,7 +11,7 @@ case "$role" in
   exec "$JAVA" -Xms256m -Xmx512m -XX:MaxDirectMemorySize=256m -XX:ActiveProcessorCount=2 -cp "$CP" org.apache.rocketmq.namesrv.NamesrvStartup
   ;;
  broker)
-  printf '%s\n' 'brokerClusterName=mall-verify-task1' 'brokerName=rmq-broker' 'brokerId=0' 'brokerIP1=rmq-broker' 'brokerIP2=rmq-broker' 'listenPort=10911' 'namesrvAddr=rmq-namesrv:9876' 'autoCreateTopicEnable=false' 'autoCreateSubscriptionGroup=false' 'brokerRole=ASYNC_MASTER' 'flushDiskType=SYNC_FLUSH' 'timerWheelEnable=true' 'timerMaxDelaySec=86400' 'storePathRootDir=/data/store' 'mappedFileSizeCommitLog=67108864' > /tmp/broker.conf
+  printf '%s\n' 'brokerClusterName=mall-verify-task1' 'brokerName=rmq-broker' 'brokerId=0' 'brokerIP1=rmq-broker' 'brokerIP2=rmq-broker' 'listenPort=10911' 'namesrvAddr=rmq-namesrv:9876' 'autoCreateTopicEnable=false' 'autoCreateSubscriptionGroup=false' 'brokerRole=ASYNC_MASTER' 'flushDiskType=SYNC_FLUSH' 'timerWheelEnable=true' 'timerMaxDelaySec=86400' 'storePathRootDir=/data/store' 'mappedFileSizeCommitLog=67108864' 'diskMaxUsedSpaceRatio=95' > /tmp/broker.conf
   exec "$JAVA" -Xms256m -Xmx512m -XX:MaxDirectMemorySize=256m -XX:ActiveProcessorCount=2 --add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED -cp "$CP" org.apache.rocketmq.broker.BrokerStartup -c /tmp/broker.conf
   ;;
  proxy)
