@@ -68,4 +68,35 @@ describe('merchant client endpoints', () => {
       contactPhone: '13800000000',
     })
   })
+
+  it('reads one shop\'s roster from the membership route', async () => {
+    const calls = stubFetch([{ subjectId: 'owner-1', role: 'OWNER' }])
+
+    await new MerchantApi('http://edge.test').listShopMembers(7)
+
+    expect(calls[0].url).toBe('http://edge.test/api/shops/7/members')
+    expect(calls[0].init?.method ?? 'GET').toBe('GET')
+  })
+
+  it('grants STAFF through the shop membership route', async () => {
+    const calls = stubFetch({ subjectId: 'staff-1', role: 'STAFF' }, 201)
+
+    await new MerchantApi('http://edge.test').grantShopMember(7, 'staff-1')
+
+    expect(calls[0].url).toBe('http://edge.test/api/shops/7/members')
+    expect(calls[0].init?.method).toBe('POST')
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      subjectId: 'staff-1',
+      role: 'STAFF',
+    })
+  })
+
+  it('encodes the subject when removing a member', async () => {
+    const calls = stubFetch(undefined, 204)
+
+    await new MerchantApi('http://edge.test').revokeShopMember(7, 'staff/user')
+
+    expect(calls[0].url).toBe('http://edge.test/api/shops/7/members/staff%2Fuser')
+    expect(calls[0].init?.method).toBe('DELETE')
+  })
 })

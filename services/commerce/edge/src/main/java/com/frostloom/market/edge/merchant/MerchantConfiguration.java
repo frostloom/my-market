@@ -2,6 +2,7 @@ package com.frostloom.market.edge.merchant;
 
 import com.frostloom.market.merchant.MerchantApplicationRepository;
 import com.frostloom.market.merchant.MerchantApplicationService;
+import com.frostloom.market.merchant.ShopMembershipAdminService;
 import com.frostloom.market.merchant.ShopMembershipRepository;
 import com.frostloom.market.merchant.ShopMembershipService;
 import javax.sql.DataSource;
@@ -86,6 +87,14 @@ public class MerchantConfiguration {
     @ConditionalOnBean(ShopMembershipRepository.class)
     public ShopMembershipService shopMembershipService(ShopMembershipRepository memberships) {
         return new ShopMembershipService(memberships);
+    }
+
+    @Bean
+    @ConditionalOnBean(ShopMembershipService.class)
+    public ShopMembershipAdminService shopMembershipAdminService(
+            ShopMembershipService authority, ShopMembershipRepository memberships,
+            com.frostloom.market.governance.AuditTrail audit) {
+        return new ShopMembershipAdminService(authority, memberships, audit);
     }
 
     /**

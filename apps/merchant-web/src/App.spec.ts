@@ -7,6 +7,7 @@ import {
   type Product,
   type Review,
   type Shop,
+  type ShopMember,
   type ShopOrder,
 } from './shared/api'
 
@@ -61,6 +62,10 @@ class FakeApi extends MerchantApi {
 
   override async listReviews(): Promise<Review[]> {
     return this.reviews
+  }
+
+  override async listShopMembers(shopId: number): Promise<ShopMember[]> {
+    return shopId === 7 ? [{ subjectId: 'owner-1', role: 'OWNER' }] : []
   }
 }
 
@@ -141,6 +146,21 @@ describe('merchant app shell', () => {
     const { wrapper } = await mountedAt('#/orders?shop=7')
     expect(wrapper.find('[data-test="nav-orders"]').attributes('aria-current')).toBe('page')
     expect(wrapper.find('[data-test="no-orders"]').exists()).toBe(true)
+  })
+
+  it('opens member management for a shop owner', async () => {
+    const { wrapper } = await mountedAt('#/members?shop=7')
+
+    expect(wrapper.find('[data-test="nav-members"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.find('[data-test="members-page"]').exists()).toBe(true)
+  })
+
+  it('does not offer member management to staff', async () => {
+    const api = new FakeApi()
+    api.shops = [{ ...api.shops[0], role: 'STAFF' }]
+    const { wrapper } = await mountedAt('#/products?shop=7', api)
+
+    expect(wrapper.find('[data-test="nav-members"]').exists()).toBe(false)
   })
 
   it('shows the refusal when the shop read fails', async () => {

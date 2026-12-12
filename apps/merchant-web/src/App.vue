@@ -7,6 +7,7 @@ import ShopsPage from './shops/ShopsPage.vue'
 import ProductsPage from './products/ProductsPage.vue'
 import ShopOrdersPage from './orders/ShopOrdersPage.vue'
 import ShopReviewsPage from './reviews/ShopReviewsPage.vue'
+import MembersPage from './members/MembersPage.vue'
 
 /**
  * The merchant console.
@@ -23,12 +24,13 @@ const props = defineProps<{ api?: MerchantApi }>()
 
 const api = props.api ?? new MerchantApi(import.meta.env.VITE_API_BASE_URL ?? '')
 
-type Route = 'products' | 'orders' | 'reviews' | 'shops'
+type Route = 'products' | 'orders' | 'reviews' | 'members' | 'shops'
 
 const ROUTES: { id: Route; label: string }[] = [
   { id: 'products', label: '商品' },
   { id: 'orders', label: '订单' },
   { id: 'reviews', label: '评价' },
+  { id: 'members', label: '成员' },
   { id: 'shops', label: '店铺' },
 ]
 
@@ -57,6 +59,9 @@ const shopsError = ref('')
 const shopId = ref<number | null>(state.value.shop)
 
 const currentShop = computed(() => shops.value.find((s) => s.shopId === shopId.value) ?? null)
+const visibleRoutes = computed(() =>
+  currentShop.value?.role === 'OWNER' ? ROUTES : ROUTES.filter((item) => item.id !== 'members'),
+)
 
 async function loadShops() {
   shopsError.value = ''
@@ -108,7 +113,7 @@ onMounted(loadShops)
 
         <nav class="tabs" aria-label="主导航">
           <button
-            v-for="item in ROUTES"
+            v-for="item in visibleRoutes"
             :key="item.id"
             type="button"
             class="tabs__item"
@@ -144,6 +149,7 @@ onMounted(loadShops)
         <ProductsPage v-if="state.route === 'products'" :api="api" :shop-id="shopId" />
         <ShopOrdersPage v-else-if="state.route === 'orders'" :api="api" :shop-id="shopId" />
         <ShopReviewsPage v-else-if="state.route === 'reviews'" :api="api" :shop-id="shopId" />
+        <MembersPage v-else-if="state.route === 'members'" :api="api" :shop-id="shopId" />
         <ShopsPage v-else :shops="shops" :current="shopId" @choose="choose" />
       </template>
     </main>

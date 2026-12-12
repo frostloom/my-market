@@ -22,6 +22,12 @@ export interface Shop {
   role: string
 }
 
+/** One person on a shop roster. OWNER and STAFF are the server's shop roles. */
+export interface ShopMember {
+  subjectId: string
+  role: 'OWNER' | 'STAFF'
+}
+
 export type ApplicationStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
 
 /**
@@ -133,6 +139,27 @@ export class MerchantApi {
       method: 'POST',
       body: JSON.stringify({ shopName, contactPhone }),
     })
+  }
+
+  /** The owner's roster. Staff are refused by the server. */
+  async listShopMembers(shopId: number): Promise<ShopMember[]> {
+    return request<ShopMember[]>(this.baseUrl, `/api/shops/${shopId}/members`)
+  }
+
+  /** Adds STAFF. Ownership is minted only by platform approval. */
+  async grantShopMember(shopId: number, subjectId: string): Promise<ShopMember> {
+    return request<ShopMember>(this.baseUrl, `/api/shops/${shopId}/members`, {
+      method: 'POST',
+      body: JSON.stringify({ subjectId, role: 'STAFF' }),
+    })
+  }
+
+  async revokeShopMember(shopId: number, subjectId: string): Promise<void> {
+    await request<void>(
+      this.baseUrl,
+      `/api/shops/${shopId}/members/${encodeURIComponent(subjectId)}`,
+      { method: 'DELETE' },
+    )
   }
 
   /** One shop's products. Membership is the server's check, not this client's. */
