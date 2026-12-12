@@ -103,8 +103,9 @@ serves those three RPCs on internal port `9091`, protected by exactly one
 
 **What the handover still needs:**
 
-1. Cross-language acceptance with the Go consumer pointed at
-   `trade-service:9091`, old-channel drain evidence, and rollback proof.
+1. Old-channel drain evidence and rollback proof. The generated Go client's
+   cross-language create/state/expiry acceptance against `trade-service:9091`
+   passed on 2026-12-12.
 2. A payment lifecycle for a seckill reservation: `seckill_reservation` has no
    `payment_attempt`/deadline row, so nothing can settle or time out a seckill
    order on the Java side today. Go's timeout loop drives expiry through the
