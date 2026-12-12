@@ -168,15 +168,14 @@ jobs:
   # 部署清单的契约测试（deploy/compose、deploy/kustomize）。
   #
   # 这些测试断言的是"仓库里这几个文件彼此一致"：compose 声明的回调地址在
-  # realm 里注册过、前端开关与 registrationAllowed 同向、每个 Deployment 都
+  # realm 里注册过、每个 Deployment 都
   # 拿到它代理的上游、镜像 tag 不是占位值……每一条对应一次真实的故障，而它们
   # 全都不在任何业务服务的测试里。mall / ai-gateway 两个 job 的 go test 都收窄
   # 到各自的服务包，deploy/ 下的包从来没被跑过——于是"契约测试"在本地是绿的，
   # 在 CI 里却不存在。
   #
   # 不需要任何服务：测试只读文件，需要 kubectl 的渲染检查在没有 kubectl 时
-  # t.Skip（runner 自带）。前端测试同理——packages/web 与三个 app 的 vitest
-  # 也不在别处跑。
+  # t.Skip（runner 自带）。
   deploy-contracts:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -186,38 +185,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
       - name: deploy manifests
         run: go test ./deploy/... -count=1
-      - name: install workspace
-        run: pnpm install --frozen-lockfile
-      - name: shared web package
-        run: pnpm --filter @my-market/web test
-      - name: frontends
-        run: pnpm --filter './apps/*-web' test
 
-  # ai-gateway web 前端契约校验（与旧仓一致）
-  web:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: services/gateway/web
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: services/gateway/web/package-lock.json
-      - name: verify
-        run: npm ci && npm run verify
-
-  # Java/前端 polyglot 根工程：只验证构建可复现，不跑业务测试（Plan 2 起才有业务）。
+  # Java/Go 根工程：只验证构建可复现，不跑业务测试。
   # 工具版本由 gradle/libs.versions.toml 与 wrapper properties 固定，
   # tools/buildcheck 断言没有 latest/范围/动态版本。
   polyglot-build:

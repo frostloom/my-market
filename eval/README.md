@@ -32,7 +32,7 @@
 - 服务树内工具（`services/agent/tools/eval`）：以**服务树为 cwd**（`cd services/agent && go run ./tools/eval`），默认仍为 `../../eval/ai-gateway/...`——服务目录深度与旧布局一致，层数零改。
 - Go 测试（包目录为 cwd）：`tools/<name>` 下为 `../../eval/ai-gateway/...`（距仓库根 2 层）；`tools/internal/*` 下为 `../../../eval/ai-gateway/...`（距仓库根 3 层）。
 - git pathspec 类消费者（`tools/paired-live/guards.go` 的冻结输入审查）：以**仓库根为基准**写作 `eval/ai-gateway/task-definitions` 等。
-- Node 工具（`services/gateway/web/scripts/gen-intent-suite.mjs` / `verify-intent-suite.mjs`）：以脚本自身位置推导，`resolve(here, '..', '..', '..', '..', 'eval', 'ai-gateway', ...)`（web/scripts 距仓库根 4 层，R2.7 树迁后深度不变）。
+- 浏览器前端移除后，原先随 `services/gateway/web` 保存的 Node 生成/验证脚本也已移除。若重建这些工具，必须继续从仓库根解析评测资产，不能依赖某个当前工作目录。
 - 新工具若需要 cwd 无关的定位，约定用 **env 覆盖**（如 `EVAL_DIR` 指向 `eval/ai-gateway`），缺省回退上述相对路径；不要发明第三种默认值。
 - Python/PowerShell 校验器（R2.7 起在 `tools/verify/`）：脚本位于仓库根下 2 层目录（与旧 `services/ai-gateway/scripts/` 同深，约束保持），`ROOT = parents[1]` 推导出树根（新位 `tools/`，旧位 `services/ai-gateway/`），`EVAL = ROOT.parent / eval / ai-gateway` 指向顶层资产；仅服务于**历史冻结证据**的工具（`tools/verify/tests/test_historical_evidence_checkout.py`、`tools/verify/helpers/*.go.txt`、window v6/v10 分类器与 `tools/internal/taskbench/window_actual_ready.go` 的冻结清单契约）保留旧布局路径原文——它们校验的是历史仓快照，不定位活树。
 

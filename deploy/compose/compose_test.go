@@ -28,6 +28,8 @@ import (
 	"testing"
 )
 
+const realmPath = "../../deploy/keycloak/realm/my-market-realm.json"
+
 func compose(t *testing.T) string {
 	t.Helper()
 	raw, err := os.ReadFile("docker-compose.yml")

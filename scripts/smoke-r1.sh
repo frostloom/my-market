@@ -101,8 +101,8 @@ for svc in mall-goods mall-order; do
     fail "$svc 容器非 healthy"
   fi
 done
-code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://$HOSTADDR:18080/")
-if [ "$code" = "200" ]; then pass "gateway 首页 :18080 = 200（会话链路上游）"; else fail "gateway :18080 = $code（会话链路依赖，期望 200）"; fi
+code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://$HOSTADDR:18080/healthz")
+if [ "$code" = "200" ]; then pass "gateway healthz :18080 = 200（会话链路上游）"; else fail "gateway healthz :18080 = $code（会话链路依赖，期望 200）"; fi
 if sql "SELECT COUNT(*) FROM goods" >/dev/null 2>&1; then
   pass "MySQL market 库可达"
 else

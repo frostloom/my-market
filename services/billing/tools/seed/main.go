@@ -1,4 +1,4 @@
-// seed 造面板演示数据：多租户 + 数千条历史账单 + M7 套餐/订阅/充值/入账。
+// seed 造 API 演示数据：多租户 + 数千条历史账单 + M7 套餐/订阅/充值/入账。
 // 关键约束：插完后按权威公式重算并 SET Redis balance（initial + Σtopups - Σsettled - Σpending），
 // 保证「Redis 投影 == MySQL 账本」——面板、压测断言、对账三口径保持一致。
 //
@@ -170,7 +170,7 @@ func main() {
 			t.ID, t.Name, t.InitialQuota, topups, settled, pending, balance)
 	}
 	fmt.Printf("\n✅ 完成：%d 条历史请求（%d 行账单）+ M7 套餐/订阅/充值已写入，Redis 余额已按账本重算一致。\n", *n, len(all))
-	fmt.Printf("打开 http://localhost:18080/ 看面板（admin token 见 gateway 日志 / 默认 admin-demo）。\n")
+	fmt.Printf("演示数据已写入；前端将在统一设计后重建。\n")
 }
 
 // ---------- 租户 / key ----------

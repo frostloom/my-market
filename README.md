@@ -2,13 +2,13 @@
 
 **一个正在从 Go 算力商城演进为「实体电商 + AI 算力商品 + 安全 AI 客服」的多语言平台。**
 
-保留 Go 的模型网关、路由、计费、Agent 和高并发秒杀，用 Java 建设规则密集的商城与交易核心，用三个 Vue 应用分别承载顾客端、商家后台和平台／AI 运营端。
+保留 Go 的模型网关、路由、计费、Agent 和高并发秒杀，用 Java 建设规则密集的商城与交易核心。浏览器前端暂时全部移除，等待统一设计后重建。
 
 - [最终成品架构与请求流转图集](docs/architecture/my-market-final-atlas.html)：一个可离线打开的 HTML，内含 12 张交互图。
 - [已批准的整体设计](docs/superpowers/specs/2026-12-01-AI商城平台演进与多语言微服务-design.md)
 - [实施路线图](docs/superpowers/plans/2026-12-01-AI商城平台演进-roadmap.md)
 
-> **当前定位：已有 Go AI／旧商城资产，并已建设 Java 领域实现、持久化适配器、HTTP 入口与三个前端应用；尚不是完整上线的最终商城。** 本文的当前状态按源码基线 `7b9676f2` 核对。架构图展示最终目标，不等于全部能力已经部署或通过端到端验收。
+> **当前定位：已有 Go AI／旧商城资产、Java 领域实现、持久化适配器和 HTTP API；浏览器前端已暂时移除，下一步统一设计后重建。** 架构图展示最终目标，不等于全部能力已经部署或通过端到端验收。
 
 ## 1. 项目要做什么
 
@@ -31,7 +31,7 @@
 
 - 商家申请入驻、管理店铺与成员、维护商品和价格、处理订单与售后。
 - 平台审核商家和商品，管理营销活动、券、评价与消息治理。
-- 在同一个 Operations Web 中查看 AI 运营与经营指标，不另建第三套分析前端。
+- 未来在统一设计的前端中查看平台、AI 运营与经营指标，不为每套业务重复建设前端。
 - 最终具备 K8s 部署、服务隔离、弹性、监控、告警、备份与故障恢复能力。
 
 商业主线是：
@@ -87,17 +87,14 @@
 
 | 部分 | 当前已有 | 不能据此宣称 |
 | --- | --- | --- |
-| Customer Web | Vue 商品目录、购物车、结算、订单、售后、评价、消息与福利页，HTTP 客户端、组件测试、Vite 构建配置 | 完整商城首页／登录／真实支付都已交付；测试使用替代客户端，不验证真实网络。 |
-| Merchant Web | 独立的商家后台应用：店铺、商品、订单、评价四个页面与客户端 | 平台侧能力已包含在商家后台内（平台能力在 Operations Web）。 |
-| Operations Web | 入驻申请／审核、商品草稿／提交／发布、纠纷队列、履约队列、举报队列、评价审核、秒杀活动与经营分析页 | 商家与平台权限视图已完善；前后端响应结构及对应接口尚未全部对齐。 |
-| 既有 AI Web | `services/gateway/web` 的 Portal／Dashboard 及相关校验资产继续存在 | 已经全部迁入三个新应用。 |
-| 经营分析 | 事件目录、异步 envelope、14 项 v1 指标、维度、归因和质量规则，以及 `AnalyticsPage` 前端 | Behavior Collector、Kafka Connect→ClickHouse、指标 Query API 与运营看板的可运行闭环已完成。 |
+| 浏览器前端 | 当前无前端源码、构建产物或部署工作负载；旧 Portal、Dashboard、Customer、Merchant、Operations 和浏览器 E2E 已移除 | 不能宣称存在可操作页面；统一设计后重新建立 |
+| 经营分析 | 事件目录、异步 envelope、14 项 v1 指标、维度、归因和质量规则；Behavior Collector、Kafka Connect→ClickHouse 与指标 Query API 保留 | 指标查询是 API，当前没有运营看板页面 |
 | 本地部署 | Go Compose、Keycloak 配置、Java Edge／Trade 的 `commerce` profile、RocketMQ `rocketmq` profile、SQL 迁移与授权脚本 | 三个 Java 单元都已独立部署：Compose 不单独启动 Commerce Core，它作为模块被 Edge 引用。 |
 | K8s | 三个 Java 单元的 Deployment／Service、ConfigMap、dev overlay、迁移 Job 骨架与独立 ServiceAccount | 全平台 K8s 交付、多副本 HA、HPA／PDB／mTLS／NetworkPolicy、备份恢复或生产 SLO 已验证。 |
 
 ### 2.4 当前最准确的进度结论
 
-项目已不再只是早期的「纯 Go 算力商城」，也不是只有设计文档：Java 交易与商城领域已有实际实现、HTTP 入口和跨模块测试，三个前端应用已覆盖后端实际提供的端点。
+项目已不再只是早期的「纯 Go 算力商城」，也不是只有设计文档：Java 交易与商城领域已有实际实现、HTTP 入口和跨模块测试。当前阶段专注 API、交易和部署能力，浏览器前端等待统一设计。
 
 以下内容仍属于后续建设／验收，不应标记为已完成：
 
@@ -105,7 +102,7 @@
 - 支付／履约／退款到真实渠道的接线：`BILLING_TARGET` 未配置时 AI 履约不装配；渠道是 mock。
 - 经营事件摄取、ClickHouse 语义读模型、指标 Query API 与运营看板的完整运行闭环。
 - 全平台 K8s 生产化：多副本 HA、HPA／PDB／mTLS／NetworkPolicy、备份恢复与 SLO 尚未验收。
-- 浏览器端真实登录与支付：前端测试使用替代客户端，不验证真实网络。
+- 浏览器前端整体重建：当前没有页面可执行真实登录、支付或端到端操作。
 
 已具备但曾在此列为「未完成」的项，按当前源码已补齐：Java 购物车／结算／下单／售后／营销的 HTTP 控制器（Trade 14 个、Edge 6 个）、商家审批与店铺成员的 REST 入口、结算用券（`previewWithCoupons` 已实现，缺券连接时拒收而非静默全价）、商城 AI 客服的两阶段 Preview／Confirm 一次性确认令牌。
 
@@ -129,7 +126,7 @@ timeout/sync 明确返回 `ErrPolicyNotReady`，legacy create 队列对 policy2 
 | Trade Service（Java） | Cart／Inventory／Checkout／MerchantOrder／Payment／Fulfillment／AfterSale／Reconciliation／Outbox。API 与 Worker 复用领域规则。 |
 | Gateway／Router／Agent／Billing（Go） | AI 请求数据面、路由决策、受控助手、AI 计费与权益权威，保留而不重写。 |
 | Seckill（Go） | 活动分配库存和高并发预留；最终订单、支付与退款属于 Java Trade。 |
-| Customer／Merchant／Operations Web | 恰好三个最终前端：顾客端、商家后台、平台／AI 运营（含经营分析）。 |
+| 统一 Web（未来） | 前端设计确定后重建；当前仓库不包含浏览器前端。 |
 
 ### 不变的设计原则
 
@@ -148,10 +145,6 @@ timeout/sync 明确返回 `ErrPolicyNotReady`，legacy create 队列对 policy2 
 ### 仓库地图（实际路径，不是未来目录示意）
 
 ```text
-apps/
-  customer-web/                   顾客端：目录、购物车、结算、订单、售后、评价、消息
-  merchant-web/                   商家后台：店铺、商品、订单、评价
-  operations-web/                 平台／AI 运营：审核、纠纷、履约、举报、评价审核、秒杀、经营分析
 services/
   gateway/ router/ agent/ billing/ 保留的 Go AI 服务
   mock-provider/                  测试上游，不是真实支付或生产模型渠道
@@ -160,7 +153,6 @@ services/
   commerce/
     edge/ commerce-core/ trade-service/  Java 模块
 libs/go/ libs/java/                身份、内部调用、观测等公共接缝
-packages/web/                     三个前端共享的 HTTP 层
 contracts/ gen/go/                跨语言契约与生成物
 pkg/proto/                       既有 Billing 契约
 analytics/                       事件与经营指标规格
@@ -189,7 +181,6 @@ docs/                            设计、领域规格、计划、历史证据�
 
 - Go：以 [go.mod](go.mod) 为准，当前声明 `1.26.0`。
 - Java 21；使用仓库 `./gradlew`，版本集中在 [Gradle catalog](gradle/libs.versions.toml)。
-- Node.js `>=22.20.0`，pnpm `10.34.9`，使用根 lockfile。
 - 集成／持久化测试需要 Docker 和相应一次性测试依赖；不要指向真实业务数据库。
 
 ### 先看代码与做本地校验
@@ -204,12 +195,6 @@ CGO_ENABLED=0 go build ./...
 ./gradlew projects
 ./gradlew test --console=plain
 
-# 三个前端的组件测试、类型检查和构建
-pnpm install --frozen-lockfile
-pnpm test
-pnpm -r --if-present typecheck
-pnpm build
-
 # 构建规则、契约与计划规格门禁
 make build-check
 make proto-check
@@ -218,15 +203,7 @@ make verify-platform-plans
 
 `make proto-check` 在缺工具时会安装 Makefile 固定版本的生成工具。`make verify-platform-plans` 验证文档和计划规则，不证明商城业务运行成功。
 
-前端开发：
-
-```bash
-pnpm --filter @my-market/customer-web dev
-pnpm --filter @my-market/merchant-web dev
-pnpm --filter @my-market/operations-web dev
-```
-
-新前端使用同源 `/api/*`。Customer Web 已覆盖目录、购物车、结算、订单、售后、评价、消息与福利页；Merchant Web 覆盖店铺、商品、订单、评价；Operations Web 覆盖审核、纠纷、履约、举报、评价审核、秒杀与经营分析。组件测试使用替代 HTTP 客户端，因此**启动 Vite 成功不等于真实登录／下单／支付已通**。
+浏览器前端当前已移除。统一设计完成后再重新建立工具链、页面、端到端测试与部署接线。
 
 ### Compose 是本地开发栈，不是成品验收按钮
 
@@ -263,7 +240,6 @@ docker compose -f deploy/compose/docker-compose.yml \
 | `tests/e2e` | 存在旧充值／秒杀兼容测试，未设置 `MARKET_E2E_BASE_URL` 时跳过；跳过不是端到端通过。 |
 | CI `mall` | 测试所列 Go 普通商城与公共包，不是所有秒杀／全平台测试的统称。 |
 | CI `ai-gateway` | 失败名基线棘轮和脚本测试；基线内失败仍是失败，不能把“没有新增失败”写成零失败。 |
-| CI `web` | 校验既有 `services/gateway/web`，不自动代表三个新前端的全部回归。 |
 | CI `polyglot-build` | 构建规则、Gradle 工程解析、Java 测试与计划文档门禁；不是完整商城验收。 |
 | 冻结／性能／故障记录 | 必须同时看版本、环境、命令、实际结果、跳过项和缺失项，不把历史或占位记录当成当前运行结果。 |
 
@@ -283,7 +259,7 @@ docker compose -f deploy/compose/docker-compose.yml \
 | Go 商城的 REST/gRPC 契约、DDL、时序与验收 | [spec](docs/spec) — `api-contract` / `db-schema.sql` / `sequences` / `acceptance` / `adr` |
 | 契约设计与实际 Proto | [契约说明](docs/contracts/README.md) · [contracts](contracts) |
 | 经营事件、指标与质量规则 | [analytics](analytics) |
-| Java／前端／K8s 工程标准 | [工程规格](docs/architecture/build) |
+| Java／K8s 工程标准 | [工程规格](docs/architecture/build) |
 | AI 网关、计费、客服与评测的历史资料 | [AI 文档](docs/ai-gateway/README.md) · [评测资产](eval/README.md) |
 | R4 历史冻结及未完成项 | [冻结结果](docs/evidence/r4-freeze/RESULTS.md) |
 

@@ -1,14 +1,7 @@
-# AI gateway 与 query-api：前端同源入口的另外两个转发目标。
-#
-# 前端的 nginx 把 /api 分给 edge 和 trade、把 /v1/metrics 分给 query-api、
-# 把 /v1/chat/completions 等分给 AI gateway。后两者此前没有任何 K8s 清单，
-# 于是前端 Deployment 指向的 Service 在集群里不存在——Pod 起得来、探针是绿的，
-# 每一次 /v1 请求都是 502。deploy/kustomize/base/upstream_test.go 现在把
-# "引用了谁就必须有谁"变成渲染层面的断言。
+# AI gateway 与 query-api API 工作负载。
 #
 # 两个工作负载都只读：gateway 通过 billing 记账，自己不碰数据库；query-api
-# 只查 ClickHouse。所以它们没有 SPRING_DATASOURCE_*，deployability_test 里
-# 的 datasource 要求按镜像名跳过它们（与三个前端同一个理由）。
+# 只查 ClickHouse，所以它们没有 SPRING_DATASOURCE_*。
 ---
 # AI gateway：OpenAI/Anthropic 兼容入口，鉴权是 sk- API Key。
 #
@@ -83,23 +76,23 @@ spec:
                   name: commerce-config
                   key: REDIS_ADDR
                   optional: true
-          # gateway 没有 /healthz 路由；探首页（管理面板 HTML，200）等价存活，
-          # 与 compose 的 healthcheck 同一判据。startup 给足冷启动余量。
+          # /healthz is the API liveness endpoint now that no browser page is
+          # served from the gateway process.
           startupProbe:
             httpGet:
-              path: /
+              path: /healthz
               port: http
             periodSeconds: 3
             failureThreshold: 20
           livenessProbe:
             httpGet:
-              path: /
+              path: /healthz
               port: http
             initialDelaySeconds: 10
             periodSeconds: 10
           readinessProbe:
             httpGet:
-              path: /
+              path: /healthz
               port: http
             initialDelaySeconds: 5
             periodSeconds: 5
@@ -119,7 +112,7 @@ spec:
 # query-api：只读指标查询。它不接受任意 SQL，只按目录里的指标名查询。
 #
 # ClickHouse 凭据来自 Secret：没有它们服务启动即失败，这是有意的——一个
-# 连不上数据源的 query-api 对前端而言与不存在没有区别，早失败比 502 好。
+# 连不上数据源的 query-api 与不存在没有区别，早失败比 502 好。
 apiVersion: apps/v1
 kind: Deployment
 metadata:

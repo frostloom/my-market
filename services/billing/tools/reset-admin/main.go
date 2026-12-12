@@ -52,5 +52,5 @@ func main() {
 	if err := db.Where("1 = 1").Delete(&store.AdminSession{}).Error; err != nil {
 		log.Printf("清会话失败（不影响登录）: %v", err)
 	}
-	fmt.Printf("已改管理员账号：%q / 密码 %d 位 ✓（登录 http://localhost:18080/ ）\n", *username, len(*password))
+	fmt.Printf("已改管理员账号：%q / 密码 %d 位 ✓\n", *username, len(*password))
 }

@@ -2,7 +2,7 @@
 # =仓库根；镜像构建只需 pkg/ proto/ services/ go.mod go.sum，与 mall 版同口径）：
 # 排除下列大目录/本地产物；deploy/compose/.env 含密钥，一并拦在上下文外。
 #
-# deploy/ 不整条排除：前端的 web-service.Dockerfile 要从 deploy/docker/ COPY
+# deploy/ 不整条排除：服务镜像仍会从 deploy/docker/ COPY
 # 入口脚本与 nginx 模板，而 Docker 不会进入被排除的目录——COPY 在算校验和时
 # 直接报 "not found"。整条 deploy/ 只有几百 KB，留在上下文里比维护一条
 # 例外规则更不容易再踩。deploy/compose/.env 仍单独拦在下面。

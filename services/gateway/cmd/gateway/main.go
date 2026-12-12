@@ -7,7 +7,6 @@ package main
 
 import (
 	"context"
-	"io/fs"
 	"net/http"
 	"os"
 	"time"
@@ -25,7 +24,6 @@ import (
 	"github.com/frostloom/my-market/services/gateway/internal/autoroute"
 	"github.com/frostloom/my-market/services/gateway/internal/handler"
 	"github.com/frostloom/my-market/services/gateway/internal/middleware"
-	"github.com/frostloom/my-market/services/gateway/internal/web"
 )
 
 func main() {
@@ -101,6 +99,9 @@ func main() {
 	r.Use(middleware.BrowserSameOrigin())
 	r.Use(metrics.GinMiddleware("gateway")) // M5 可观测
 	r.GET("/metrics", gin.WrapH(metrics.Handler()))
+	r.GET("/healthz", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
 
 	v1 := r.Group("/v1")
 	v1.Use(middleware.APIKey(bc))
@@ -125,24 +126,8 @@ func main() {
 	rootAPI.GET("/models", handler.OpenAIModels(billingAdminAddr, controlToken))
 	rootAPI.GET("/anthropic/v1/models", handler.OpenAIModels(billingAdminAddr, controlToken))
 
-	// 面板：独立前端工程产物（web/ → dist），无 CDN 离线可用。
-	//   /            → dashboard.html（管理面板）
-	//   /portal      → portal.html（用户商城，Bearer 租户 key）
-	//   /assets/*    → Vite 哈希产物（JS/CSS/字体）
-	webFS := web.Dist()
-	serveHTML := func(name string) gin.HandlerFunc {
-		return func(c *gin.Context) {
-			b, err := fs.ReadFile(webFS, name)
-			if err != nil {
-				c.String(http.StatusNotFound, "page not found")
-				return
-			}
-			c.Data(http.StatusOK, "text/html; charset=utf-8", b)
-		}
-	}
-	r.GET("/", serveHTML("dashboard.html"))
-	r.GET("/portal", serveHTML("portal.html"))
-	r.Any("/assets/*filepath", gin.WrapH(http.FileServer(http.FS(webFS))))
+	// The browser surfaces are intentionally absent while their design is
+	// rebuilt. Keep the portal APIs below; they are contracts used by clients.
 	portal := r.Group("/portal")
 	portal.Use(middleware.PortalSession(billingAdminAddr, bc, controlToken))
 	handler.RegisterPortal(portal, billingAdminAddr, agentAddr, log)

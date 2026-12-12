@@ -213,9 +213,6 @@ func TestTheDevOverlayDefinesTheMigrationPassword(t *testing.T) {
 func TestEveryDatabaseBackedWorkloadGetsTheDatasource(t *testing.T) {
 	for file, body := range manifests(t, ".") {
 		for _, document := range deploymentDocuments(body) {
-			// The frontends serve static files and proxy to the services; they
-			// own no database-backed endpoint, so the datasource is not theirs
-			// to take. Every other workload must have it.
 			if !ownsDatabaseEndpoints(document) {
 				continue
 			}
@@ -236,26 +233,12 @@ func TestEveryDatabaseBackedWorkloadGetsTheDatasource(t *testing.T) {
 
 // ownsDatabaseEndpoints reports whether a Deployment serves the API itself.
 //
-// Two kinds of workload do not:
-//   - the three frontends: their container is nginx, and every database-backed
-//     endpoint they expose is a proxy to a service that holds the datasource;
-//   - the AI gateway and query-api: the gateway keeps no state at all (balance,
-//     keys and bills are billing's), and query-api reads ClickHouse, whose
-//     credentials are a different Secret with different keys.
-//
-// Reading that from the image name is exact — a `my-market/<app>-web` image is
-// the static site by construction, and the other two are Go services with no
-// Spring datasource — whereas reading it from the absence of an env key would
-// quietly exempt any workload whose datasource was accidentally dropped, which
-// is the defect this file's test exists to catch.
+// The AI gateway and query-api do not serve relational database endpoints. The
+// gateway keeps no state at all and query-api reads ClickHouse credentials from
+// a different Secret.
 func ownsDatabaseEndpoints(document string) bool {
-	if webImage.MatchString(document) {
-		return false
-	}
 	return !statelessImage.MatchString(document)
 }
-
-var webImage = regexp.MustCompile(`(?m)^\s+image:\s*my-market/[a-z]+-web:`)
 
 // statelessImage matches the two services that hold no relational datasource.
 var statelessImage = regexp.MustCompile(`(?m)^\s+image:\s*my-market/(gateway|query-api):`)

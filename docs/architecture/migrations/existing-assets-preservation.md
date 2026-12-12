@@ -7,8 +7,8 @@
 - 本文是后续实施的保存契约，不是本次搬迁授权。不得修改产品代码、R4 工作树、Proto、Schema、Compose、CI；不提交、推送或合并。
 - 分类值只允许 `retain`、`move`、`extract`、`extend`、`replace`、`new`；每行只使用一个值，不使用“保留并扩展”等混合值。
 - 冻结证据默认 `retain`：`eval/ai-gateway`、`docs/ai-gateway` 的历史原文、快照、摘要、基线和相对路径不动；新增运行写入新证据，不覆写旧结果。`deploy/langfuse` 原位保留，其历史验证 JSON 同样不重写。
-- `current_path` 是本工作树中已实际存在的仓库相对路径，不使用通配符或占位符。已核对全部 16 个必需目录及附加资产。任何当前路径缺失必须报告并阻断，不能替换成相近目录。
-- `target_path` 表示后续计划的目录，不表示现在已经存在。`apps/customer-web`、`apps/operations-web`、`packages/web`、`services/ai/agent`、`contracts/proto/commerce`、`contracts/proto/ai`、`gen/go` 和 `legacy/go-commerce` 下的目标目前尚未创建；它们来自已批准目标架构，不是 R4 最终绑定。
+- `current_path` 是本工作树中已实际存在的仓库相对路径，不使用通配符或占位符。已核对全部 13 个必需目录及附加资产。任何当前路径缺失必须报告并阻断，不能替换成相近目录。
+- 浏览器前端已在 2026-12-12 整体移除，等待统一设计后重建；因此旧 Gateway Portal/Dashboard 源目录不再属于现存资产行。`services/ai/agent`、`contracts/proto/commerce`、`contracts/proto/ai`、`gen/go` 和 `legacy/go-commerce` 下的目标仍按后续计划判断。
 - `retain` 为本阶段原位保护；`move` 仅搬迁、不改行为；`extract` 抽取现有职责并保持单一实现；`extend` 为原位增量能力；`replace` 必须先通过对等验收再替换；`new` 只用于真正不存在的能力。本表不把现有能力重新命名为 `new`。
 - 表中 `verification_command` 是后续需运行的真实入口，不是已通过的验收记录。当前仅执行文档验证与路径存在性核对；不能把 `go test` 的跳过、编译通过或 `git diff` 无变化当作 E2E 通过。
 
@@ -17,7 +17,7 @@
 - 已验证 Langfuse/OTLP、指标、Request ID、Kafka ACK/分区、Billing Outbox/Consumer、Agent 工具与 Web Workbench 都是资产，不是重写任务。
 - Kafka 客户端和计费 Kafka/Outbox 的保留，不等于允许商城继续使用 Kafka 命令路径；商城运输切换必须通过 [R4 合并门禁](R4-rocketmq-merge-gate.md)。最终运输、字段号、生成布局与行为均待冻结绑定。
 - `pkg/trace` 的 Request ID 与 W3C Trace Context 不混同；可观测性新增能力在后续独立行为变更中实现。
-- 前端抽取保护旧 URL、鉴权、共享代码的唯一来源、Vite 输出和 Gateway 静态托管，不能以复制目录替代抽取。
+- 浏览器前端整体重建时，必须重新评审 URL、鉴权、共享代码、构建产物和部署接线；不能把当前删除当成已完成的新前端设计。
 - Proto 源契约与生成物统一迁移必须原子协调；生成代码只由源契约再生成，不直接编辑生成物；最终包映射与 Go/Java 插件参数待冻结绑定。
 - `services/mall-bff`、`services/mall-goods`、`services/mall-order` 在 Java 对等链路验收完成并切流前继续承担行为对照；`services/seckill` 不属于旧普通商城退役范围。
 
@@ -35,9 +35,6 @@
 | `services/agent` | move | `services/ai/agent` | R4 合并冻结后专门路径变更；所有运行/工具/评测入口和 Import Guard 已就绪；商城工具扩展另做行为变更 | CI 更新 Agent 测试入口；Docker 更新入口和 COPY；go:embed 检索 Agent 资源；Buf 核对契约依赖；Import Guard 更新白名单与扫描根；scripts 更新 tools/eval 调用；documentation links 建新路径索引但不改旧证据 | `go test ./services/agent/... -count=1`（移动前）；`go test ./services/ai/agent/... -count=1`（移动后） |
 | `services/billing/internal/outbox` | retain | `services/billing/internal/outbox` | 无移动；先提炼消息契约，不重写 Store/Relay、事务边界、重试和 DLQ 语义 | CI 保留 Relay 测试；Docker 保留 billing 上下文；go:embed/Buf 检索影响；Import Guard 维护 internal 边界；scripts 保留计费运行入口；documentation links 保留故障与账务基线 | `go test ./services/billing/internal/outbox/... -count=1` |
 | `services/billing/internal/consumer` | retain | `services/billing/internal/consumer` | 无移动；计费消费幂等、事务与审计基线保留，不能借商城 MQ 切换重写 | CI 保留消费测试和集成前提；Docker 保留 billing 入口；go:embed/Buf 检索影响；Import Guard 维护边界；scripts 保留 Kafka/MySQL E2E 入口；documentation links 标明未验证/跳过原因 | `go test ./services/billing/internal/consumer/... -count=1 -v` |
-| `services/gateway/web/src/portal` | extract | `apps/customer-web` | 独立前端抽取任务已批准，旧 URL/鉴权/Workbench 回归、共享库抽取和静态托管方案均已验收 | CI 更新 npm 工作目录与路径过滤；Docker 更新前端 Context/COPY；go:embed 核对 services/gateway/internal/web/dist 和 Vite 输出；Buf 检索 API 生成依赖；Import Guard 核对 Gateway 边界；scripts 更新 smoke/regression 相对路径；documentation links 更新构建入口、保留旧 URL | `npm --prefix services/gateway/web run verify`（抽取前）；`make verify-platform-plans`（文档门禁，不能替代抽取后的构建验收） |
-| `services/gateway/web/src/dashboard` | extract | `apps/operations-web` | 与 Portal/共享库协同抽取，角色路由和现有运维控制台回归通过；不新增独立 analytics-web | CI 更新 npm 工作目录；Docker 更新前端 Context/COPY；go:embed 保持 dist/dashboard.html 托管与旧 URL；Buf 检索接口依赖；Import Guard 核对 Gateway 边界；scripts 更新控制台回归入口；documentation links 更新运维应用索引 | `npm --prefix services/gateway/web run verify`（抽取前）；`make verify-platform-plans`（仅文档） |
-| `services/gateway/web/src/shared` | extract | `packages/web` | Portal/Dashboard 两个真实消费者同时使用同一共享实现；API、样式、组件和测试依赖已协调 | CI 更新共享库构建及两个应用验证；Docker 核对 Context/COPY；go:embed 保持最终 dist 资源可用；Buf 检索客户端生成依赖；Import Guard 核对跨域规则；scripts 更新共享代码引用和回归；documentation links 更新唯一实现索引，禁止复制 | `npm --prefix services/gateway/web run verify`（抽取前）；`make verify-platform-plans`（仅文档） |
 | `deploy/langfuse` | retain | `deploy/langfuse` | 无目录移动、不重复部署；K8s 客户端配置另做任务；历史 deployment/runtime-validation JSON 原文不动 | CI/Docker 保留 compose/diagnostics/zh 路径与 Context；go:embed/Buf/Import Guard 检索无关联需留结果；scripts 保留诊断入口；documentation links 保留部署、恢复与冻结验证引用 | `git diff --exit-code HEAD -- deploy/langfuse`（只证明跟踪资产未改，不证明部署健康） |
 | `eval/ai-gateway` | retain | `eval/ai-gateway` | 冻结证据默认 retain；无移动、无历史重写；新商城客服数据集单独新增并引用原基线 | CI/Docker 核对评测读取路径但不搬证据；go:embed/Buf/Import Guard 检索评测工具依赖；scripts 保留基线/快照/annotation 相对路径；documentation links 建索引，保持原文与摘要不变 | `git diff --exit-code HEAD -- eval/ai-gateway`（跟踪证据不变检查；新增/未跟踪文件另核对） |
 | `proto/mall/v1` | move | `contracts/proto/commerce` | 已执行：Task 6 原子迁移把源契约移到 `contracts/proto/commerce`、生成物移到 `gen/go`，字段号与包名保留，`make proto-check` 证明再生成逐字节一致 | CI 更新 Proto 检查入口；Docker 更新源契约/生成物 COPY；go:embed 检索使用方；Buf 同时更新 proto/mall/v1/buf.yaml、buf.gen.yaml 与根 Makefile proto 输入；Import Guard 同步合法契约 import；scripts 更新生成/验证入口；documentation links 更新生成索引但保留旧契约证据 | `git diff --exit-code HEAD -- proto/mall/v1`（当前冻结保护）；`make -n proto`（当前生成入口检查；后续实际再生成与兼容命令待冻结绑定） |
@@ -54,7 +51,7 @@
 
 ## Verification Boundaries
 
-- 前端目前共用 `services/gateway/web/package.json` 的 `verify`，它会构建并写入 Gateway `dist`；本次不运行。目标应用的构建命令由抽取任务建立并实际验证后记录，不能编造尚不存在的 package 脚本。
+- 当前没有浏览器前端工程、Node workspace 或前端部署工作负载。统一设计后重建时，必须重新记录真实构建、测试和部署命令。
 - `pkg/metrics`、`pkg/trace`、`pkg/kafka` 当前无源码旁单元测试；相应 `go test` 至多证明构建，不证明指标口径或运输行为。保留服务调用链/E2E 证据作为后续验收条件。
 - Billing Consumer 测试依赖专用 MySQL 测试库及 Kafka，缺依赖会跳过；不得把 skip 记为运行通过。本阶段不创建测试库、不启动服务。
 - `make -n proto`/`make -n proto-billing` 只展示现有生成入口，不生成、不安装工具；后续必须在冻结契约上记录实际生成、兼容验证命令与退出码。

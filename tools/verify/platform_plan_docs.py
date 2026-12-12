@@ -110,8 +110,7 @@ ASSET_CLASSIFICATIONS = {"retain", "move", "extract", "extend", "replace", "new"
 EXISTING_ASSET_PATHS = (
     "pkg/observability", "pkg/metrics", "pkg/trace", "pkg/kafka", "pkg/importguard",
     "services/agent", "services/billing/internal/outbox", "services/billing/internal/consumer",
-    "services/gateway/web/src/portal", "services/gateway/web/src/dashboard",
-    "services/gateway/web/src/shared", "deploy/langfuse", "eval/ai-gateway",
+    "deploy/langfuse", "eval/ai-gateway",
     "proto/mall/v1", "pkg/proto/billing/v1", "services/mall-gen",
 )
 # Historical evidence and deployment remain in place, including descendants.

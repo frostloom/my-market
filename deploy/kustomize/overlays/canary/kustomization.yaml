@@ -33,12 +33,6 @@ images:
     newTag: dev
   - name: my-market/trade-service
     newTag: dev
-  - name: my-market/customer-web
-    newTag: dev
-  - name: my-market/operations-web
-    newTag: dev
-  - name: my-market/merchant-web
-    newTag: dev
   - name: my-market/gateway
     newTag: dev
   - name: my-market/query-api

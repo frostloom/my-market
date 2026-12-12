@@ -94,14 +94,17 @@ func unpinned(t *testing.T, root string) []string {
 		bad = append(bad, "build.gradle.kts: Java toolchain is not pinned to 21")
 	}
 
-	// pnpm must be pinned in package.json; "latest" here means two developers
-	// resolve different lockfile formats.
-	pkg := read(t, root, "package.json")
-	if regexp.MustCompile(`(?i)"packageManager"\s*:\s*"[^"]*@(latest|next)"`).MatchString(pkg) {
-		bad = append(bad, "package.json: packageManager is not pinned")
-	}
-	if !regexp.MustCompile(`"packageManager"\s*:\s*"pnpm@\d+\.\d+\.\d+`).MatchString(pkg) {
-		bad = append(bad, "package.json: packageManager must name an exact pnpm release")
+	// The browser workspace is intentionally absent. If a future frontend adds
+	// one back, its package manager must still name an exact release.
+	pkgPath := filepath.Join(root, "package.json")
+	if _, err := os.Stat(pkgPath); err == nil {
+		pkg := read(t, root, "package.json")
+		if regexp.MustCompile(`(?i)"packageManager"\s*:\s*"[^"]*@(latest|next)"`).MatchString(pkg) {
+			bad = append(bad, "package.json: packageManager is not pinned")
+		}
+		if !regexp.MustCompile(`"packageManager"\s*:\s*"pnpm@\d+\.\d+\.\d+`).MatchString(pkg) {
+			bad = append(bad, "package.json: packageManager must name an exact pnpm release")
+		}
 	}
 
 	// One Go module, no workspace file: a go.work would let each developer

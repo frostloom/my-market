@@ -112,8 +112,7 @@ ASSET_COLUMNS = (
 EXISTING_ASSETS = (
     "pkg/observability", "pkg/metrics", "pkg/trace", "pkg/kafka", "pkg/importguard",
     "services/agent", "services/billing/internal/outbox", "services/billing/internal/consumer",
-    "services/gateway/web/src/portal", "services/gateway/web/src/dashboard",
-    "services/gateway/web/src/shared", "deploy/langfuse", "eval/ai-gateway",
+    "deploy/langfuse", "eval/ai-gateway",
     "pkg/proto/billing/v1",
 )
 # A move that has already run leaves its source path gone. The matrix keeps the
@@ -728,7 +727,7 @@ class PlatformPlanDocsTest(unittest.TestCase):
 
     def test_asset_matrix_requires_per_move_compatibility_updates(self):
         text = ASSET_MATRIX.read_text(encoding="utf-8")
-        row = next(line for line in text.splitlines() if line.startswith("| `services/gateway/web/src/portal` |"))
+        row = next(line for line in text.splitlines() if line.startswith("| `services/agent` |"))
         cells = re.split(r"(?<!\\)\|", row)
         for category in MOVE_UPDATES:
             changed = cells.copy()

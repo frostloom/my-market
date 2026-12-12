@@ -324,8 +324,7 @@ services:
       - router
       - agent
     healthcheck:
-      # gateway 无 /healthz 路由；探首页（管理面板 HTML，200）等价存活
-      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:18080/"]
+      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:18080/healthz"]
       interval: 10s
       timeout: 3s
       retries: 12
@@ -1028,118 +1027,6 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:18120/healthz >/dev/null 2>&1 || exit 1"]
-      interval: 10s
-      timeout: 3s
-      retries: 12
-
-  # ================= 前端（customer / operations / merchant）=================
-  #
-  # 三个应用同一个镜像定义，APP 选构建哪个 workspace。生产里页面与 API 同源：
-  # Java 服务没有 CORS，浏览器不能像开发那样直连另一个端口。nginx 既托管
-  # dist，也按路径把 /api、/v1 转发到对应服务（见 deploy/docker/nginx.conf.template）。
-  #
-  # 部署配置（OIDC issuer/client/redirect）在启动时写进 /config.js，不烧进
-  # 镜像：同一份镜像要在每个环境启动，构建期注入等于每个环境重新构建。
-  customer-web:
-    profiles: [commerce, web]
-    build:
-      context: ../..
-      dockerfile: deploy/docker/web-service.Dockerfile
-      args: { APP: customer-web }
-    image: my-market/customer-web:local
-    restart: unless-stopped
-    environment:
-      # 浏览器可达的 realm 地址：容器内的 keycloak:8080 浏览器解析不了，
-      # 所以这里默认走宿主机映射的 127.0.0.1:8080。
-      VITE_OIDC_ISSUER: ${WEB_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
-      VITE_OIDC_CLIENT_ID: ${WEB_OIDC_CLIENT_ID:-commerce-edge}
-      VITE_OIDC_REDIRECT_URI: ${CUSTOMER_WEB_REDIRECT_URI:-http://127.0.0.1:18093/}
-      # 自助注册开关：realm 的 registrationAllowed 必须与这里一致（见
-      # registration_test.go）。关着时页面不显示注册入口。
-      VITE_OIDC_REGISTRATION: ${WEB_OIDC_REGISTRATION:-on}
-      EDGE_UPSTREAM: commerce-edge:8080
-      TRADE_UPSTREAM: trade-service:8080
-      QUERY_UPSTREAM: query-api:18120
-      AI_UPSTREAM: gateway:18080
-    ports:
-      - "18093:8080"
-    depends_on:
-      commerce-edge:
-        condition: service_started
-        required: false
-      trade-service:
-        condition: service_started
-        required: false
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1"]
-      interval: 10s
-      timeout: 3s
-      retries: 12
-
-  operations-web:
-    profiles: [commerce, web]
-    build:
-      context: ../..
-      dockerfile: deploy/docker/web-service.Dockerfile
-      args: { APP: operations-web }
-    image: my-market/operations-web:local
-    restart: unless-stopped
-    environment:
-      VITE_OIDC_ISSUER: ${WEB_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
-      VITE_OIDC_CLIENT_ID: ${WEB_OIDC_CLIENT_ID:-commerce-edge}
-      VITE_OIDC_REDIRECT_URI: ${OPERATIONS_WEB_REDIRECT_URI:-http://127.0.0.1:18094/}
-      # 自助注册开关：realm 的 registrationAllowed 必须与这里一致（见
-      # registration_test.go）。关着时页面不显示注册入口。
-      VITE_OIDC_REGISTRATION: ${WEB_OIDC_REGISTRATION:-on}
-      EDGE_UPSTREAM: commerce-edge:8080
-      TRADE_UPSTREAM: trade-service:8080
-      QUERY_UPSTREAM: query-api:18120
-      AI_UPSTREAM: gateway:18080
-    ports:
-      - "18094:8080"
-    depends_on:
-      commerce-edge:
-        condition: service_started
-        required: false
-      trade-service:
-        condition: service_started
-        required: false
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1"]
-      interval: 10s
-      timeout: 3s
-      retries: 12
-
-  merchant-web:
-    profiles: [commerce, web]
-    build:
-      context: ../..
-      dockerfile: deploy/docker/web-service.Dockerfile
-      args: { APP: merchant-web }
-    image: my-market/merchant-web:local
-    restart: unless-stopped
-    environment:
-      VITE_OIDC_ISSUER: ${WEB_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
-      VITE_OIDC_CLIENT_ID: ${WEB_OIDC_CLIENT_ID:-commerce-edge}
-      VITE_OIDC_REDIRECT_URI: ${MERCHANT_WEB_REDIRECT_URI:-http://127.0.0.1:18095/}
-      # 自助注册开关：realm 的 registrationAllowed 必须与这里一致（见
-      # registration_test.go）。关着时页面不显示注册入口。
-      VITE_OIDC_REGISTRATION: ${WEB_OIDC_REGISTRATION:-on}
-      EDGE_UPSTREAM: commerce-edge:8080
-      TRADE_UPSTREAM: trade-service:8080
-      QUERY_UPSTREAM: query-api:18120
-      AI_UPSTREAM: gateway:18080
-    ports:
-      - "18095:8080"
-    depends_on:
-      commerce-edge:
-        condition: service_started
-        required: false
-      trade-service:
-        condition: service_started
-        required: false
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 12

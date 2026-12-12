@@ -1,5 +1,10 @@
 # Commerce cutover runbook
 
+> **2026-12-12:** the browser frontends and their deployment assets have been
+> removed pending a unified redesign. References below to Customer, Merchant,
+> Operations, `packages/web`, and nginx are historical verification records;
+> the Java/Go API runbooks remain current.
+
 Written 2026-12-10. This is the operational side of Plan 3 Task 12 ("switch the
 entry, stop the old write path") and Plan 4 Task 11 ("connect Go seckill to Java
 trade authority"). It records what the switches are, what each one actually

@@ -1,5 +1,8 @@
 # AI 模型网关 / 计费平台（Go 微服务）
 
+> **当前实现状态（2026-12-12）：** Portal/Dashboard 前端源码和静态产物已移除；
+> Gateway 当前只提供 API。本文其余前端描述是冻结的历史交付记录。
+
 > **R2.7 冻结声明（2026-11-20，置顶必读）**：本目录是 ai-gateway 旧仓 `docs/` 的**冻结历史文档**（随 R0 整仓迁入、R2.6 归位至此，R2.7 起不再随活码更新）。文中代码路径（`internal/...`、`cmd/...`、`services/ai-gateway/...` 等）描述的是**当时的仓库布局**——R2.7 服务拆分后活码已平铺 `services/{gateway,billing,router,agent,mock-provider,...}`、评测工具在 `tools/`、校验器在 `tools/verify/`，本文一律**不回改**。死链债如实入档：顶层面板共 121 处死链（107 个不同目标；全树含子目录 204 处，T2 审查口径 117），成因 = 迁移重锚 + 历史债（旧仓时代已断的链接），不做全量回改；仅本 README 自身 23 处 `docs/` 前缀的相对链接已修（指向本目录内 `interview/` 等）。活码与现行架构入口：仓库根 [README.md](../../README.md) 与 [docs/architecture.md](../architecture.md)、决策记录 [docs/spec/adr/](../spec/adr/)。
 
 > **现状说明（2026-11-11）**：默认计费已改为 Redis 实时余额与 MySQL 定时批量落账；下文带 M 编号的历史验收数字仅代表当时版本。最新学习入口及评测口径见 [当前架构与面试指南](interview/current-2026-11-11.md)。

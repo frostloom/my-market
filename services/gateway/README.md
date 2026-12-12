@@ -9,9 +9,9 @@ gateway：AI 域推理数据面（代码位于根模块 `github.com/frostloom/my
 | `:18080/v1/chat/completions` | OpenAI 兼容，非流式 + SSE 流式 |
 | `:18080/v1/responses` | Responses API 兼容 |
 | `:18080/auth/*` | 会话鉴权代理，mall-bff 依赖它 |
-| `:18080/portal/*` | 租户自助面板（余额、流水、充值） |
+| `:18080/portal/*` | 租户自助 API（余额、流水、充值） |
 | `:18080/admin/*` | 管理端 |
-| `:18080/` | 管理面板首页（健康检查探这个，无 `/healthz`） |
+| `:18080/healthz` | API 存活探针 |
 
 默认端口是 `8080`，compose 显式设为 `18080`（避开宿主占用）。
 
@@ -48,7 +48,8 @@ SSE 流式中继逐行转发并计 usage。两处上限：非流式响应体 8MB
 
 ## 前端
 
-`services/gateway/web/` 是本服务自带的 Vue 前端（dashboard / portal / shared），由本服务托管。商城双前端（R6）尚未建立，`mall-bff` 目前不托管静态资源。
+当前浏览器前端已全部移除，等待统一设计后重建。Gateway 只保留 API 路由，
+不再托管 Portal/Dashboard 页面或静态资源。
 
 ## 测试
 

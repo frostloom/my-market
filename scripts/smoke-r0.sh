@@ -3,7 +3,7 @@
 #
 # 前置：deploy/compose 的 infra + ai 两 profile 已起且 healthy（8/8）。
 # 步骤：
-#   1) 全 healthz（billing:9103 / router:9102 / agent:9105）+ gateway:18080 首页 200
+#   1) 全 healthz（billing:9103 / router:9102 / agent:9105 / gateway:18080）
 #      + billing gRPC :9101 / gateway :18080 TCP 可达
 #   2) 幂等造数（等价 SQL，复用 services/billing/scripts/schema.sql 的 seed 口径）：
 #      - providers mock-a/mock-b 重指到容器服务名 http://mock-provider:9201
@@ -101,8 +101,8 @@ for spec in "billing-admin 9103" "router 9102" "agent 9105"; do
   code=$(http_code "http://$HOSTADDR:$2/healthz")
   if [ "$code" = "200" ]; then pass "$1 healthz :$2 = 200"; else fail "$1 healthz :$2 = $code（期望 200）"; hc=1; fi
 done
-code=$(http_code "$GATEWAY/")
-if [ "$code" = "200" ]; then pass "gateway 首页 :18080 = 200"; else fail "gateway 首页 :18080 = $code（期望 200）"; hc=1; fi
+code=$(http_code "$GATEWAY/healthz")
+if [ "$code" = "200" ]; then pass "gateway healthz :18080 = 200"; else fail "gateway healthz :18080 = $code（期望 200）"; hc=1; fi
 if tcp_ok "$HOSTADDR" 9101; then pass "billing gRPC :9101 TCP 可达"; else fail "billing gRPC :9101 TCP 不可达"; hc=1; fi
 if tcp_ok "$HOSTADDR" 18080; then pass "gateway :18080 TCP 可达"; else fail "gateway :18080 TCP 不可达"; hc=1; fi
 if ! sql "SELECT 1" >/dev/null 2>&1; then fail "MySQL（compose mysql 容器）不可达或凭据不符"; hc=1; fi
