@@ -129,7 +129,7 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository,
         return transaction.execute(status -> {
             int taken = jdbc.update(
                     "UPDATE inventory_allocation SET held = held + ?"
-                            + " WHERE id = ? AND quantity - returned - held >= ?",
+                            + " WHERE id = ? AND closed = 0 AND quantity - sold - held >= ?",
                     snapshot.quantity(), allocationId, snapshot.quantity());
             if (taken == 0) {
                 throw new SeckillConflictException("allocation " + allocationId
@@ -199,6 +199,22 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository,
             if (moved == 0) {
                 throw new IllegalStateException("allocation " + allocationId
                         + " does not hold " + quantity + " for " + reservationId);
+            }
+            AllocationEnd end = jdbc.queryForObject(
+                    "SELECT closed, sku_id FROM inventory_allocation WHERE id = ?",
+                    (rs, rowNum) -> new AllocationEnd(rs.getBoolean("closed"), rs.getLong("sku_id")),
+                    allocationId);
+            if (end != null && end.closed()) {
+                int ledger = jdbc.update("UPDATE inventory_ledger SET"
+                                + " seckill_allocated = seckill_allocated - ?,"
+                                + " ordinary_available = ordinary_available + ?,"
+                                + " returned = returned + ?"
+                                + " WHERE sku_id = ? AND seckill_allocated >= ?",
+                        quantity, quantity, quantity, end.skuId(), quantity);
+                if (ledger != 1) {
+                    throw new IllegalStateException("closed allocation " + allocationId
+                            + " cannot return its held unit to ordinary stock");
+                }
             }
             return true;
         }));
@@ -287,20 +303,26 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository,
     public long returnRemainder(long allocationId) {
         return transaction.execute(status -> {
             List<long[]> rows = jdbc.query(
-                    "SELECT quantity - returned - held - sold AS remaining, sku_id"
+                    "SELECT quantity - held - sold AS remaining, sku_id, closed"
                             + " FROM inventory_allocation WHERE id = ? FOR UPDATE",
-                    (rs, rowNum) -> new long[] {rs.getLong("remaining"), rs.getLong("sku_id")},
+                    (rs, rowNum) -> new long[] {rs.getLong("remaining"), rs.getLong("sku_id"),
+                            rs.getBoolean("closed") ? 1 : 0},
                     allocationId);
             if (rows.isEmpty()) {
                 throw new IllegalStateException("no allocation " + allocationId);
             }
             long remaining = rows.get(0)[0];
             long skuId = rows.get(0)[1];
-            if (remaining <= 0) {
+            if (rows.get(0)[2] == 1) {
                 return 0L;
             }
-            jdbc.update("UPDATE inventory_allocation SET returned = returned + ? WHERE id = ?",
-                    remaining, allocationId);
+            if (remaining <= 0) {
+                jdbc.update("UPDATE inventory_allocation SET closed = 1 WHERE id = ?",
+                        allocationId);
+                return 0L;
+            }
+            jdbc.update("UPDATE inventory_allocation SET returned = returned + ?, closed = 1"
+                    + " WHERE id = ?", remaining, allocationId);
             jdbc.update("UPDATE inventory_ledger SET ordinary_available = ordinary_available + ?,"
                             + " seckill_allocated = seckill_allocated - ?, returned = returned + ?"
                             + " WHERE sku_id = ?",
@@ -538,5 +560,8 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository,
     }
 
     private record ExpiryRow(long allocationId, long quantity, boolean released, String status) {
+    }
+
+    private record AllocationEnd(boolean closed, long skuId) {
     }
 }

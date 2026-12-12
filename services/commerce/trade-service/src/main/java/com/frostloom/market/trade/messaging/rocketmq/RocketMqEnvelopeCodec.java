@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.frostloom.market.trade.messaging.outbox.OutboxEvent;
+import com.frostloom.market.trade.seckill.SeckillReleaseCommand;
 import com.frostloom.market.trade.seckill.SeckillReservationCommand;
 import com.frostloom.market.trade.seckill.SeckillReservationSnapshot;
 import java.io.IOException;
@@ -27,6 +28,7 @@ public final class RocketMqEnvelopeCodec {
             "transport_version", "policy_version", "ordinary_price_cent",
             "discount_deadline_ms", "allocation_id", "promotion_version",
             "start_at_ms", "end_at_ms");
+    private static final Set<String> RELEASE_FIELDS = Set.of("reservation_id", "reason");
 
     private final ObjectMapper json = JsonMapper.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
@@ -120,6 +122,25 @@ public final class RocketMqEnvelopeCodec {
         return new SeckillReservationCommand(voucher, tenantId, allocationId,
                 new SeckillReservationSnapshot(activityId, goodsId, seckillPrice, ordinaryPrice,
                         1, startAt, endAt, createdAt, promotionVersion));
+    }
+
+    /** Converts Go's reservation release command into Trade's stock decision. */
+    public SeckillReleaseCommand decodeRelease(byte[] raw) {
+        RocketMqEnvelope envelope = decode(raw);
+        if (!"seckill.reservation.release_requested".equals(envelope.eventType())
+                || envelope.schemaVersion() != 2 || envelope.aggregateVersion() != 1) {
+            throw new IllegalArgumentException("not a policy-2 seckill release envelope");
+        }
+        JsonNode payload = envelope.payload();
+        requireExactFields(payload, RELEASE_FIELDS, "seckill release payload");
+        String reservationId = requiredText(payload, "reservation_id");
+        String reason = requiredText(payload, "reason");
+        String expectedEventId = "seckill.reservation.release_requested:" + reservationId;
+        if (!expectedEventId.equals(envelope.eventId())
+                || !reservationId.equals(envelope.aggregateId())) {
+            throw new IllegalArgumentException("seckill release identity mismatch");
+        }
+        return new SeckillReleaseCommand(reservationId, reason);
     }
 
     private static void requireObject(JsonNode node, String label) {

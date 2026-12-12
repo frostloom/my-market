@@ -67,6 +67,7 @@ class SeckillPersistenceTest {
         apply("db/migration/V8__inventory_movement.sql");
         apply("db/migration/V14__seckill_item_snapshot.sql");
         apply("db/migration/V15__seckill_payment_lifecycle.sql");
+        apply("db/migration/V16__seckill_release_resellable.sql");
         ledger = new InventoryLedgerService(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
                 MYSQL.getPassword());
         store = new JdbcSeckillOrderStore(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
@@ -171,6 +172,71 @@ class SeckillPersistenceTest {
         consumer.release("S20261206200400000001", "ACTIVE_CAMPAIGN");
 
         assertEquals(1, store.returned(allocation), "one unit returned, not two");
+    }
+
+    @Test
+    void anActiveCampaignCanResellAReleasedUnit() {
+        long allocation = seedAllocation(1, 6208L);
+        consumer.createOrder(command(allocation, "S20261206200800000001", 1));
+
+        consumer.release("S20261206200800000001", "ACTIVE_CAMPAIGN");
+        long replay = consumer.createOrder(command(allocation, "S20261206200800000002", 1));
+
+        assertTrue(replay > 0);
+        assertEquals(1, store.held(allocation), "the released unit is held by the new order");
+        assertEquals(1, store.returned(allocation), "the release movement remains visible");
+        assertTrue(store.findOrder("S20261206200800000001").isPresent());
+        assertEquals(1, orderCount("S20261206200800000002"));
+    }
+
+    @Test
+    void closingAfterAReleaseReturnsEveryUnsoldUnitOnce() {
+        long allocation = seedAllocation(5, 6209L);
+        long sku = 6000L + 6209L;
+        consumer.createOrder(command(allocation, "S20261206200900000001", 1));
+        consumer.createOrder(command(allocation, "S20261206200900000002", 2));
+        consumer.release("S20261206200900000002", "ACTIVE_CAMPAIGN");
+
+        long returned = consumer.closeCampaign(allocation, ACTIVITY);
+        long replay = consumer.closeCampaign(allocation, ACTIVITY);
+
+        assertEquals(4, returned);
+        assertEquals(0, replay, "a closed campaign cannot return its remainder twice");
+        assertEquals(4, ledger.available(sku));
+        assertEquals(1, ledger.allocated(sku),
+                "the still-live reservation remains in the campaign bucket");
+        assertEquals(5, ledger.traceableTotal(sku));
+    }
+
+    @Test
+    void aReleaseAfterCampaignCloseMovesTheHeldUnitToOrdinaryStock() {
+        long allocation = seedAllocation(2, 6210L);
+        long sku = 6000L + 6210L;
+        String reservation = "S20261206201000000001";
+        consumer.createOrder(command(allocation, reservation, 1));
+        consumer.closeCampaign(allocation, ACTIVITY);
+
+        consumer.release(reservation, "CAMPAIGN_ENDED");
+
+        assertEquals(0, store.held(allocation));
+        assertEquals(2, ledger.available(sku));
+        assertEquals(0, ledger.allocated(sku));
+        assertEquals(2, ledger.traceableTotal(sku));
+    }
+
+    @Test
+    void aCampaignEndedReleaseClosesAndReturnsEveryUnit() {
+        long allocation = seedAllocation(2, 6211L);
+        long sku = 6000L + 6211L;
+        String reservation = "S20261206201100000001";
+        consumer.createOrder(command(allocation, reservation, 1));
+
+        consumer.release(reservation, "CAMPAIGN_ENDED");
+
+        assertEquals(0, store.held(allocation));
+        assertEquals(2, ledger.available(sku));
+        assertEquals(0, ledger.allocated(sku));
+        assertEquals(2, ledger.traceableTotal(sku));
     }
 
     /**

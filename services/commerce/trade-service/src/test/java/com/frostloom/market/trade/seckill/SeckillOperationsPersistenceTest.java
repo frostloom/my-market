@@ -46,7 +46,8 @@ class SeckillOperationsPersistenceTest {
                 "db/migration/V6__seckill_reservation.sql",
                 "db/migration/V11__fulfillment_lease.sql",
                 "db/migration/V14__seckill_item_snapshot.sql",
-                "db/migration/V15__seckill_payment_lifecycle.sql")) {
+                "db/migration/V15__seckill_payment_lifecycle.sql",
+                "db/migration/V16__seckill_release_resellable.sql")) {
             try (Connection connection = open(); Statement statement = connection.createStatement()) {
                 for (String sql : MigrationSql.statements(file)) {
                     statement.execute(sql);
@@ -58,7 +59,7 @@ class SeckillOperationsPersistenceTest {
     }
 
     /**
-     * Fails if the reconciliation does not hold. The three counters are what an
+     * Fails if the reconciliation does not hold. The counters are what an
      * operator checks a campaign against; a sellable figure computed from the
      * wrong columns would make a stuck campaign look healthy.
      */
@@ -72,7 +73,7 @@ class SeckillOperationsPersistenceTest {
         assertEquals(10L, campaign.quantity());
         assertEquals(2L, campaign.held());
         assertEquals(1L, campaign.returned());
-        assertEquals(7L, campaign.sellable(), "quantity - held - returned");
+        assertEquals(8L, campaign.sellable(), "quantity - held - sold");
         assertEquals(9101L, campaign.activityId());
         assertEquals(2L, campaign.reservationCount());
         assertEquals(1L, campaign.releasedCount());

@@ -112,9 +112,11 @@ serves those three RPCs on internal port `9091`, protected by exactly one
    unpaid hold; a late success stays closed and creates a refund intent. The
    remaining cutover work is to route the BFF to these methods, replace the mock
    provider, and prove the refund executor against the real channel.
-3. The Java consumer's `release_requested` handler is deliberately unimplemented
-   (`RocketMqSeckillWorker.RELEASE_REQUESTED`): Go does not produce the command
-   yet, so acting on it would invent a release.
+3. The Java consumer now applies `release_requested` with strict
+   `ACTIVE_CAMPAIGN` / `CAMPAIGN_ENDED` reasons. An active release is sellable
+   again; a post-close release moves the held unit to ordinary stock. Go still
+   does not publish this command, so its buyer-cancel and terminal compensation
+   producers remain the handover work before enabling them.
 
 Until those exist, the correct state is what the compose now states: Go's
 consumer stays the authority, both managed flags default `off`, and Java's

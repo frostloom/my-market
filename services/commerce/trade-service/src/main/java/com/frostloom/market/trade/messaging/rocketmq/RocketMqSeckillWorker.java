@@ -14,8 +14,8 @@ import java.security.NoSuchAlgorithmException;
  * <ul>
  *   <li><b>Applied</b> — the order exists (or already existed). Acknowledge.
  *   <li><b>Poison</b> — the message is wrong in a way no retry can fix: a
- *       malformed envelope, a release command Go does not yet produce, or a
- *       reservation whose frozen facts conflict with Trade's allocation.
+ *       malformed envelope, an invalid release reason, or a reservation whose
+ *       frozen facts conflict with Trade's allocation.
  *       Record it durably, then acknowledge, so it cannot block the topic
  *       forever.
  *   <li><b>Retry</b> — the database or another dependency failed. Do not
@@ -30,7 +30,7 @@ import java.security.NoSuchAlgorithmException;
  */
 public final class RocketMqSeckillWorker {
 
-    /** Go's release command; declared in Go but not yet produced on the wire. */
+    /** Go's release command. */
     static final String RELEASE_REQUESTED = "seckill.reservation.release_requested";
 
     private final RocketMqEnvelopeCodec codec;
@@ -68,12 +68,10 @@ public final class RocketMqSeckillWorker {
         try {
             String eventType = peekEventType(body);
             if (RELEASE_REQUESTED.equals(eventType)) {
-                // Go declares this command but publishes nothing yet, so there is
-                // no frozen payload shape to act on. Inventing a release would
-                // return a unit nobody asked to return; refusing is honest.
-                record(messageId, null, body,
-                        "release_requested is not implemented; no release was applied");
-                return Outcome.POISON;
+                var release = codec.decodeRelease(body);
+                eventId = release.reservationId();
+                orders.release(release.reservationId(), release.reason());
+                return Outcome.APPLIED;
             }
             SeckillReservationCommand command = codec.decodeReservation(body);
             eventId = command.reservationId();

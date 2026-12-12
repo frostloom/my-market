@@ -23,6 +23,11 @@
   by the single control-plane token.
 - RocketMQ policy2 decoding no longer discards `tenant_id`; the contract now
   carries it explicitly.
+- `release_requested` is now applied with strict reason validation. A release
+  during an active campaign becomes sellable again, a second release is a
+  no-op, and a release after campaign close moves the still-held unit to
+  ordinary stock. Campaign close is idempotent and returns only the remaining
+  unsold quantity.
 
 ## Verification
 

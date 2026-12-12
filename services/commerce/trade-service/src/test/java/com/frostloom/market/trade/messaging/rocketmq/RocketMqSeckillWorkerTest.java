@@ -78,22 +78,32 @@ class RocketMqSeckillWorkerTest {
         assertEquals(0, allocations.reservations.size(), "no stock moves for a bad message");
     }
 
-    /**
-     * Fails if a release is applied before Go produces it. There is no frozen
-     * release payload yet, so any release is a message Trade cannot honestly
-     * act on; applying one would return a unit nobody asked to return.
-     */
+    /** Fails if a valid release command does not return its reservation unit. */
     @Test
-    void aReleaseCommandIsRefusedRatherThanGuessed() {
+    void aReleaseCommandReturnsItsReservationExactlyOnce() {
+        allocations.issue(9L, 9113L, 1L);
+        worker.handle("msg-1", reservation("V1", 9L));
+
         RocketMqSeckillWorker.Outcome outcome =
-                worker.handle("msg-3", releaseRequested("V1"));
+                worker.handle("msg-3", releaseRequested("V1", "ACTIVE_CAMPAIGN"));
+        RocketMqSeckillWorker.Outcome replay =
+                worker.handle("msg-4", releaseRequested("V1", "ACTIVE_CAMPAIGN"));
+
+        assertEquals(RocketMqSeckillWorker.Outcome.APPLIED, outcome);
+        assertEquals(RocketMqSeckillWorker.Outcome.APPLIED, replay);
+        assertEquals(2, allocations.releases, "both deliveries reached the idempotent release");
+        assertEquals(1, allocations.released.size(), "the unit was released once");
+        assertTrue(failures.records.isEmpty());
+    }
+
+    @Test
+    void anUnknownReleaseReasonIsPoison() {
+        RocketMqSeckillWorker.Outcome outcome =
+                worker.handle("msg-3", releaseRequested("V1", "GUESS"));
 
         assertEquals(RocketMqSeckillWorker.Outcome.POISON, outcome);
-        assertTrue(outcome.acknowledge(), "an unimplemented command must not stall the topic");
-        assertEquals(1, failures.records.size(), "the refusal is durably visible");
-        assertTrue(failures.records.get(0).reason().contains("release"),
-                "the reason names what was refused");
-        assertEquals(0, allocations.releases, "no release was applied");
+        assertEquals(0, allocations.releases);
+        assertEquals(1, failures.records.size());
     }
 
     /**
@@ -248,14 +258,15 @@ class RocketMqSeckillWorkerTest {
         return json.getBytes();
     }
 
-    static byte[] releaseRequested(String voucher) {
+    static byte[] releaseRequested(String voucher, String reason) {
         String json = "{\"event_id\":\"seckill.reservation.release_requested:" + voucher + "\","
                 + "\"event_type\":\"seckill.reservation.release_requested\","
                 + "\"schema_version\":2,"
                 + "\"aggregate_id\":\"" + voucher + "\","
                 + "\"aggregate_version\":1,"
                 + "\"occurred_at_ms\":1795771200123,"
-                + "\"payload\":{\"reservation_id\":\"" + voucher + "\"}}";
+                + "\"payload\":{\"reservation_id\":\"" + voucher + "\","
+                + "\"reason\":\"" + reason + "\"}}";
         return json.getBytes();
     }
 
@@ -311,6 +322,7 @@ class RocketMqSeckillWorkerTest {
         final Map<Long, Allocation> allocations = new HashMap<>();
         final Map<String, Long> orders = new HashMap<>();
         final Map<Long, Long> held = new HashMap<>();
+        final Map<String, Long> allocationForOrder = new HashMap<>();
         final Set<String> reservations = new HashSet<>();
         final Set<String> released = new HashSet<>();
         RuntimeException failWith;
@@ -334,7 +346,7 @@ class RocketMqSeckillWorkerTest {
 
         @Override
         public Optional<Long> allocationOf(String reservationId) {
-            return Optional.empty();
+            return Optional.ofNullable(allocationForOrder.get(reservationId));
         }
 
         @Override
@@ -363,6 +375,7 @@ class RocketMqSeckillWorkerTest {
             reservations.add(reservationId);
             long orderId = orders.size() + 1L;
             orders.put(reservationId, orderId);
+            allocationForOrder.put(reservationId, allocationId);
             return orderId;
         }
 

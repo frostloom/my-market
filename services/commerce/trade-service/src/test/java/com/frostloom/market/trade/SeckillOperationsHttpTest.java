@@ -115,7 +115,8 @@ class SeckillOperationsHttpTest {
             "db/migration/V6__seckill_reservation.sql",
             "db/migration/V11__fulfillment_lease.sql",
             "db/migration/V14__seckill_item_snapshot.sql",
-            "db/migration/V15__seckill_payment_lifecycle.sql"}) {
+            "db/migration/V15__seckill_payment_lifecycle.sql",
+            "db/migration/V16__seckill_release_resellable.sql"}) {
             for (String sql : MigrationSql.statements(migration)) {
                 execute(openTrade(), sql);
             }
@@ -168,7 +169,7 @@ class SeckillOperationsHttpTest {
                 .andExpect(jsonPath("$[?(@.allocationId == " + id + ")].quantity").value(10))
                 .andExpect(jsonPath("$[?(@.allocationId == " + id + ")].held").value(2))
                 .andExpect(jsonPath("$[?(@.allocationId == " + id + ")].returned").value(1))
-                .andExpect(jsonPath("$[?(@.allocationId == " + id + ")].sellable").value(7))
+                .andExpect(jsonPath("$[?(@.allocationId == " + id + ")].sellable").value(8))
                 .andExpect(jsonPath("$[?(@.allocationId == " + id + ")].reservationCount").value(2));
     }
 
@@ -232,9 +233,9 @@ class SeckillOperationsHttpTest {
         long sku = skuOf(id);
         // The ledger's conservation sum must hold before the close, or the
         // update is refused by the check constraint rather than by the close.
-        // 3 ordinary + 7 allocated = 10 traceable; the close moves the 7 back.
+        // 10 allocated = 10 traceable; the close moves the 8 unsold units back.
         execute(openTrade(), "INSERT INTO inventory_ledger (sku_id, ordinary_available,"
-                + " seckill_allocated, traceable_total) VALUES (" + sku + ", 3, 7, 10)");
+                + " seckill_allocated, traceable_total) VALUES (" + sku + ", 0, 10, 10)");
 
         mvc.perform(post("/api/seckill/campaigns/" + id + "/close").with(token("operator-token"))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -242,14 +243,14 @@ class SeckillOperationsHttpTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.allocationId").value(id))
                 .andExpect(jsonPath("$.activityId").value(9305))
-                .andExpect(jsonPath("$.returnedQuantity").value(7));
+                .andExpect(jsonPath("$.returnedQuantity").value(8));
 
-        assertEquals(8L, returnedOf(id), "the allocation records what went back");
-        assertEquals(10L, ordinaryOf(sku), "the remainder is ordinary stock again");
+        assertEquals(9L, returnedOf(id), "the movement counter records the campaign remainder");
+        assertEquals(8L, ordinaryOf(sku), "the unsold remainder is ordinary stock again");
         assertEquals(1, auditRows(id), "a close must leave one audit entry");
         assertEquals("seckill.close", auditAction(id));
         assertEquals(OPERATOR, auditActor(id));
-        assertEquals("activity=9305 returned=7", auditDetail(id));
+        assertEquals("activity=9305 returned=8", auditDetail(id));
     }
 
     /** Fails if an unknown allocation is closed as if it existed. */

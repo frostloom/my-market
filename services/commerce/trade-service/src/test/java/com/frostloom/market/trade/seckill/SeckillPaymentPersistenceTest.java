@@ -65,6 +65,7 @@ class SeckillPaymentPersistenceTest {
         apply("db/migration/V11__fulfillment_lease.sql");
         apply("db/migration/V14__seckill_item_snapshot.sql");
         apply("db/migration/V15__seckill_payment_lifecycle.sql");
+        apply("db/migration/V16__seckill_release_resellable.sql");
         ledger = new InventoryLedgerService(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
                 MYSQL.getPassword());
         orders = new JdbcSeckillOrderStore(MYSQL.getJdbcUrl(), MYSQL.getUsername(),

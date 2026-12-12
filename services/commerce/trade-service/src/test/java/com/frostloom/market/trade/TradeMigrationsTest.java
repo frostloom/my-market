@@ -49,6 +49,7 @@ class TradeMigrationsTest {
         "db/migration/V13__delivery.sql",
         "db/migration/V14__seckill_item_snapshot.sql",
         "db/migration/V15__seckill_payment_lifecycle.sql",
+        "db/migration/V16__seckill_release_resellable.sql",
     };
 
     @BeforeAll
@@ -148,6 +149,8 @@ class TradeMigrationsTest {
             }
             assertEquals(1, countColumns(statement, "inventory_allocation", "sold"),
                     "inventory_allocation.sold must exist");
+            assertEquals(1, countColumns(statement, "inventory_allocation", "closed"),
+                    "inventory_allocation.closed must exist");
             assertEquals(1, countIndex(statement, "seckill_payment_attempt",
                     "uk_seckill_payment_order"));
             assertEquals(1, countIndex(statement, "seckill_payment_attempt",

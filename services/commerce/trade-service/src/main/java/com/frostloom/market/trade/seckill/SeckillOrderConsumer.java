@@ -79,6 +79,11 @@ public final class SeckillOrderConsumer {
         }
         SeckillOrderRepository.Allocation allocation = allocationFor(reservationId);
         long quantity = quantityFor(reservationId);
+        if ("CAMPAIGN_ENDED".equals(reason)) {
+            closeCampaign(allocation.allocationId(), allocation.activityId());
+        } else if (!"ACTIVE_CAMPAIGN".equals(reason)) {
+            throw new IllegalArgumentException("unknown seckill release reason: " + reason);
+        }
         orders.markReleased(reservationId, allocation.allocationId(), quantity);
     }
 

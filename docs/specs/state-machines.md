@@ -52,7 +52,8 @@ Java Trade 把 Go 接受的 policy2 reservation 作为独立订单锚点。状�
 | `PENDING_PAYMENT` | ApplySeckillPaymentSuccess | 回传 tenant/provider/trade/amount 与已开支付单一致；reservation 行锁内仍未关闭 | 写 PAID、支付 SUCCEEDED、allocation `held→sold`、ledger `seckill_allocated→sold` 和唯一履约任务 | `SECKILL_FULFILLMENT_DUE` | `PAID` | NO | `reservation_id:payment-success` | 重放返回原状态，不重复出售或建任务 |
 | `CLOSED` | ReconcileLateSeckillPayment | 已关闭且未支付后的支付成功；tenant/provider/trade/amount 与支付单一致 | 保持 CLOSED，条件写支付 SUCCEEDED 与唯一退款意图 | `SECKILL_REFUND_REQUIRED` | `CLOSED` | YES | `reservation_id:late-success:payment-attempt` | 迟到成功不复活订单、不履约；重放不重复退款意图 |
 | `PENDING_PAYMENT` | CloseExpiredSeckillOrder | 共享同一 reservation 行锁；数据库时钟已达创建后 15 分钟 | 条件写 CLOSED/timeout，allocation `held→returned`，失效未完成支付单 | 可由 gRPC 调用方重试同一关单 | `CLOSED` | YES | `reservation_id:timeout` | 第二次关单返回同一终态；不重复归还库存 |
-| `PENDING_PAYMENT` | ReleaseSeckillReservation | 活动内放弃或活动结束归还；尚未支付 | 条件写 CLOSED/released 和 allocation `held→returned` | 由操作或 campaign close 驱动 | `CLOSED` | YES | `reservation_id:release` | 已支付预留不可释放；重复释放不改库存 |
+| `PENDING_PAYMENT` | ReleaseActiveSeckillReservation | 活动仍开放；买家放弃；尚未支付 | 条件写 CLOSED/released 和 allocation `held→returned`，`returned` 仅作累计 movement | 由 release command 驱动 | `CLOSED` | YES | `reservation_id:release` | 已支付预留不可释放；重复释放不改库存；释放单位仍可再次被活动预留 |
+| `PENDING_PAYMENT` | ReleaseClosedCampaignReservation | 活动 allocation 已关闭；仍有 held 单位；尚未支付 | 条件写 CLOSED/released，allocation `held→returned`，ledger `seckill_allocated→ordinary_available` | 由 release command 驱动 | `CLOSED` | YES | `reservation_id:release` | 关活动只返回一次余量；关闭后的 held 单位也必须回普通库存 |
 
 ## Payment
 
