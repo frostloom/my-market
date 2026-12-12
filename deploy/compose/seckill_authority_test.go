@@ -74,3 +74,13 @@ func TestTradeExposesTokenProtectedOrderGrpc(t *testing.T) {
 		t.Error("trade-service gRPC must require the control-plane token")
 	}
 }
+
+// Fails if the BFF cannot route an S-voucher payment to the same explicitly
+// selected Java authority. The consumer switch alone would create an order in
+// Java while the browser payment still landed in mall-order.
+func TestBffCanRouteManagedPaymentsToJava(t *testing.T) {
+	bff := section(t, readCompose(t), "mall-bff")
+	if !strings.Contains(bff, "SECKILL_ORDER_ADDR: ${SECKILL_ORDER_ADDR:-}") {
+		t.Error("mall-bff must accept the explicit SECKILL_ORDER_ADDR switch; empty keeps legacy")
+	}
+}

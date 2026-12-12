@@ -7,6 +7,7 @@
 //	GOODS_ADDR          默认 127.0.0.1:9111
 //	SECKILL_ADDR        默认 127.0.0.1:9113
 //	ORDER_ADDR          默认 127.0.0.1:9112
+//	SECKILL_ORDER_ADDR  empty=legacy; explicit Java Trade OrderService for S orders
 //	GATEWAY_ADDR        默认 http://127.0.0.1:18080（会话链路 /auth/*，D14）
 //	BILLING_ADDR        默认 127.0.0.1:9101（billing gRPC；/me/overview 余额）
 //	BILLING_ADMIN_ADDR  默认 http://127.0.0.1:9103（admin HTTP；流水最近 10 条）
@@ -86,6 +87,20 @@ func main() {
 	orders, closeOrder, err := dialOrder(envOr("ORDER_ADDR", "127.0.0.1:9112"), tokenFor)
 	if err != nil {
 		log.Fatalf("连接 mall-order 失败: %v", err)
+	}
+	if managedAddr := strings.TrimSpace(os.Getenv("SECKILL_ORDER_ADDR")); managedAddr != "" {
+		managedOrders, closeManagedOrders, dialErr := dialSeckillOrderAuthority(
+			managedAddr, os.Getenv("CONTROL_PLANE_TOKEN"))
+		if dialErr != nil {
+			closeOrder()
+			log.Fatalf("连接 Java Trade 秒杀订单接口失败: %v", dialErr)
+		}
+		orders = newRoutedOrderClient(orders, managedOrders)
+		legacyClose := closeOrder
+		closeOrder = func() {
+			closeManagedOrders()
+			legacyClose()
+		}
 	}
 	// billing 两侧（R2 overview）：gRPC 余额 + admin HTTP 流水。
 	// CONTROL_PLANE_TOKEN 未设置即退出（fail-closed，见 handler_me.go）。

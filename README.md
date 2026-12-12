@@ -79,7 +79,7 @@
 | AfterSale | 订单项级部分售后、数量／金额预算、进行中退款占额、命令幂等、权益退款端口与 SQL 适配；`AfterSaleController`／`AfterSaleQueueController` 已提供 HTTP 入口 | 真实渠道退款未接；退款闭环只在 mock 上验证。 |
 | Marketing | 券模板／领券、持久化券账本、Reserve／Commit／Release、到期与退款补券规则及测试；结算用券已实现 | 不代表 Redis 高并发抢券压测已完成。 |
 | Review／Messaging／Governance | 已购评价资格、店铺回复授权、SQL 评价与消息存储、动态店铺参与者授权、读游标、举报与审计；Edge 有 WebSocket 接缝 | WebSocket 接口存在不等于完整私聊产品已可用。 |
-| Java 秒杀订单边界 | Java `OrderService` gRPC 已实现创建、状态、支付发起、支付回调、订单查询和 15 分钟超时关单；policy2 general/credit 快照持久化，支付成功原子转售并生成单一实体／AI 履约任务，迟到扣款只留退款意图 | Compose 仍默认 `mall-order:9112`；只有显式设置 `SECKILL_ORDER_ADDR=trade-service:9091` 才切到 Java。支付渠道仍为 mock，BFF 全量切换、真实退款执行与旧通道 drain 尚未完成 |
+| Java 秒杀订单边界 | Java `OrderService` gRPC 已实现创建、状态、支付发起、支付回调、订单查询和 15 分钟超时关单；policy2 general/credit 快照持久化，支付成功原子转售并生成单一实体／AI 履约任务，迟到扣款只留退款意图；BFF 可按 S 单号灰度把查单/支付切到 Java | Compose 仍默认 `mall-order:9112`；只有显式设置 `SECKILL_ORDER_ADDR=trade-service:9091` 才启用。支付渠道仍为 mock，秒杀取消/退款和列表尚未在 Java 实现，真实退款执行与旧通道 drain 尚未完成 |
 
 主要源码在 [Commerce Core](services/commerce/commerce-core)、[Trade Service](services/commerce/trade-service) 和 [Commerce Edge](services/commerce/edge)。测试与源码放在同一 Gradle 模块的 `src/test` 中。
 

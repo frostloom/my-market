@@ -1,0 +1,85 @@
+package main
+
+import (
+	"context"
+	"testing"
+
+	mallv1 "github.com/frostloom/my-market/gen/go/commerce"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// TestRoutedOrderClientSplitsManagedAndLegacyAuthorities prevents a gray
+// cutover from sending an S voucher's payment to the old order writer while
+// ordinary orders still use it.
+func TestRoutedOrderClientSplitsManagedAndLegacyAuthorities(t *testing.T) {
+	legacy := &stubOrder{}
+	java := &stubOrder{}
+	var legacyOrders, javaOrders int
+	legacy.getOrder = func(context.Context, *mallv1.GetOrderReq, ...grpc.CallOption) (*mallv1.OrderReply, error) {
+		legacyOrders++
+		return &mallv1.OrderReply{OrderNo: "M20261212120000000001"}, nil
+	}
+	java.getOrder = func(_ context.Context, req *mallv1.GetOrderReq, _ ...grpc.CallOption) (*mallv1.OrderReply, error) {
+		javaOrders++
+		return &mallv1.OrderReply{OrderNo: req.GetOrderNo()}, nil
+	}
+	java.markPaid = func(req *mallv1.MarkPaidReq) (*mallv1.OrderReply, error) {
+		return &mallv1.OrderReply{OrderNo: req.GetOrderNo(), Status: "paid"}, nil
+	}
+
+	routed := newRoutedOrderClient(legacy, java)
+	managed, err := routed.GetOrder(context.Background(), &mallv1.GetOrderReq{
+		TenantId: 7, OrderNo: "S20261212120000000001",
+	})
+	if err != nil || managed.GetOrderNo() != "S20261212120000000001" {
+		t.Fatalf("managed GetOrder = %+v, %v", managed, err)
+	}
+	ordinary, err := routed.GetOrder(context.Background(), &mallv1.GetOrderReq{
+		TenantId: 7, OrderNo: "M20261212120000000001",
+	})
+	if err != nil || ordinary.GetOrderNo() != "M20261212120000000001" {
+		t.Fatalf("ordinary GetOrder = %+v, %v", ordinary, err)
+	}
+	if javaOrders != 1 || legacyOrders != 1 {
+		t.Fatalf("GetOrder routes java=%d legacy=%d", javaOrders, legacyOrders)
+	}
+
+	begin, err := routed.BeginPayment(context.Background(), &mallv1.BeginPaymentReq{
+		TenantId: 7, OrderNo: "S20261212120000000001", AmountCent: 100,
+	})
+	if err != nil || begin.GetTradeNo() == "" {
+		t.Fatalf("managed BeginPayment = %+v, %v", begin, err)
+	}
+	if len(java.beginPaymentCalls()) != 1 || len(legacy.beginPaymentCalls()) != 0 {
+		t.Fatal("managed BeginPayment reached the legacy authority")
+	}
+	paid, err := routed.MarkPaid(context.Background(), &mallv1.MarkPaidReq{
+		TenantId: 7, OrderNo: "S20261212120000000001", Provider: "mock",
+		ProviderTradeNo: begin.GetTradeNo(), AmountCent: 100, Paid: true,
+	})
+	if err != nil || paid.GetStatus() != "paid" {
+		t.Fatalf("managed MarkPaid = %+v, %v", paid, err)
+	}
+	if len(java.markPaidCalls()) != 1 || len(legacy.markPaidCalls()) != 0 {
+		t.Fatal("managed MarkPaid reached the legacy authority")
+	}
+}
+
+// TestRoutedOrderClientRefusesUnsupportedManagedTerminalCommands prevents a
+// cancel/refund from falling back to the old writer after payment moved.
+func TestRoutedOrderClientRefusesUnsupportedManagedTerminalCommands(t *testing.T) {
+	routed := newRoutedOrderClient(&stubOrder{}, &stubOrder{})
+
+	if _, err := routed.CancelOrder(context.Background(), &mallv1.CancelOrderReq{
+		TenantId: 7, OrderNo: "S20261212120000000001",
+	}); status.Code(err) != codes.Unimplemented {
+		t.Fatalf("managed CancelOrder code=%v, want Unimplemented", status.Code(err))
+	}
+	if _, err := routed.RefundOrder(context.Background(), &mallv1.RefundOrderReq{
+		TenantId: 7, OrderNo: "S20261212120000000001",
+	}); status.Code(err) != codes.Unimplemented {
+		t.Fatalf("managed RefundOrder code=%v, want Unimplemented", status.Code(err))
+	}
+}

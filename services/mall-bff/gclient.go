@@ -17,8 +17,8 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/emptypb"
 
-	"github.com/frostloom/my-market/pkg/controlplane"
 	"github.com/frostloom/my-market/gen/go/commerce"
+	"github.com/frostloom/my-market/pkg/controlplane"
 )
 
 // GoodsClient 商品域下游（mall-goods :9111）。签名与 mallv1.GoodsServiceClient 一致。
@@ -135,6 +135,16 @@ func DialAdminOrder(addr, secret string) (AdminOrderClient, func(), error) {
 		return nil, nil, err
 	}
 	return mallv1.NewOrderServiceClient(conn), func() { _ = conn.Close() }, nil
+}
+
+// dialSeckillOrderAuthority opens the Java Trade OrderService with the same
+// exactly-one control token used by the Go seckill consumer.
+func dialSeckillOrderAuthority(addr, secret string) (OrderClient, func(), error) {
+	conn, closeFn, err := dialSeckillConn(addr, secret)
+	if err != nil {
+		return nil, nil, err
+	}
+	return mallv1.NewOrderServiceClient(conn), closeFn, nil
 }
 
 // 编译期守卫：生成 client 满足接口（签名漂移在编译期暴露）。

@@ -601,6 +601,9 @@ services:
       PAY_CALLBACK_URL: http://mall-bff:18090
       GOODS_ADDR: mall-goods:9111
       ORDER_ADDR: mall-order:9112
+      # Empty keeps every order on legacy. When set to trade-service:9091, only
+      # S-voucher query/payment is routed to Java; ordinary orders stay legacy.
+      SECKILL_ORDER_ADDR: ${SECKILL_ORDER_ADDR:-}
       SECKILL_ADDR: mall-seckill:9113
       GATEWAY_ADDR: http://gateway:18080
       # 普通商城入口：go（默认）由本服务提供；java 时商品/购物车/订单/支付

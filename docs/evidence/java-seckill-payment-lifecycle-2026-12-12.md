@@ -28,6 +28,10 @@
   no-op, and a release after campaign close moves the still-held unit to
   ordinary stock. Campaign close is idempotent and returns only the remaining
   unsold quantity.
+- With `SECKILL_ORDER_ADDR` explicitly set, the BFF routes only S-voucher
+  `GetOrder`, `BeginPayment` and `MarkPaid` to Java Trade. Ordinary orders and
+  carts remain on `mall-order`; managed cancellation/refund fail closed instead
+  of falling back to the old writer.
 
 ## Verification
 

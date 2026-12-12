@@ -87,7 +87,7 @@ authority writes at a time.
 | `SECKILL_MANAGED_INGRESS` | `mall-seckill` (API) | `off` | new buys use `S` vouchers and the RocketMQ command; needs `SECKILL_TRANSPORT=rocketmq` and a complete quote+lease layout |
 | `SECKILL_MANAGED_TASKS` | `mall-seckill-consumer` | `off` | the Go consumer writes policy2 orders into `market.seckill_orders` |
 | `ROCKETMQ_SECKILL_CONSUMER_ENABLED` | `trade-service` | `false` | the Java consumer writes reservations into `commerce.seckill_reservation` |
-| `SECKILL_ORDER_ADDR` | `mall-seckill-consumer` | `mall-order:9112` | explicit authority target; `trade-service:9091` selects the new Java gRPC endpoint |
+| `SECKILL_ORDER_ADDR` | `mall-seckill-consumer`; `mall-bff` | consumer `mall-order:9112`; BFF empty | consumer uses it as its full authority target; when set, BFF routes only S-voucher query/payment to Java and leaves ordinary orders on legacy |
 
 All switches are declared explicitly in `deploy/compose/docker-compose.yml`;
 `deploy/compose/seckill_authority_test.go` pins the conservative defaults and the
@@ -134,13 +134,17 @@ Documented here so the eventual flip is not improvised:
    ticket scan; do not move while either is non-zero.
 3. **Hand over.** Start Java's consumer with a **new** group (never
    `mall_seckill_persist_v2` — that is the frozen R4 group), then set
-   `SECKILL_MANAGED_TASKS=off` on Go. The two must never overlap.
+   `SECKILL_MANAGED_TASKS=off` on Go and set `SECKILL_ORDER_ADDR=trade-service:9091`
+   for both the Go authority target and the BFF S-voucher payment split. The two
+   writers must never overlap.
 4. **Verify.** The reconciliation test
    (`tests/e2e/analytics_reconcile_test.go`, `-tags e2e_analytics`) checks
    ClickHouse facts against MySQL vouchers for a cohort; run it after the
    handover against the new authority's schema.
 5. **Roll back** by reversing 3→1. The Go consumer's group was never reset, so
-   it resumes where it left off.
+   it resumes where it left off. Clear the BFF switch at the same time so S
+   payments return to the old authority rather than pointing at a rolled-back
+   consumer target.
 
 ---
 
