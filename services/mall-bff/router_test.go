@@ -163,6 +163,7 @@ type stubOrder struct {
 	markPaid         func(*mallv1.MarkPaidReq) (*mallv1.OrderReply, error)
 	beginPaymentHook func(*mallv1.BeginPaymentReq) (*mallv1.BeginPaymentReply, error)
 	cancelOrderHook  func(*mallv1.CancelOrderReq) (*mallv1.OrderReply, error)
+	refundOrderHook  func(*mallv1.RefundOrderReq) (*mallv1.RefundReply, error)
 	createCart       func(context.Context, *mallv1.CreateCartOrderReq, ...grpc.CallOption) (*mallv1.OrderReply, error)
 	createRech       func(context.Context, *mallv1.CreateRechargeOrderReq, ...grpc.CallOption) (*mallv1.OrderReply, error)
 	cartItems        []*mallv1.CartItem // GetCart 返回行（nil = 空购物车）
@@ -225,6 +226,9 @@ func (s *stubOrder) CancelOrder(ctx context.Context, req *mallv1.CancelOrderReq,
 	panic("unexpected CancelOrder")
 }
 func (s *stubOrder) RefundOrder(ctx context.Context, req *mallv1.RefundOrderReq, co ...grpc.CallOption) (*mallv1.RefundReply, error) {
+	if s.refundOrderHook != nil {
+		return s.refundOrderHook(req)
+	}
 	panic("unexpected RefundOrder")
 }
 func (s *stubOrder) GetCart(ctx context.Context, req *mallv1.GetCartReq, co ...grpc.CallOption) (*mallv1.CartReply, error) {

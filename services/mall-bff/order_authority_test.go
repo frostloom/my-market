@@ -6,8 +6,6 @@ import (
 
 	mallv1 "github.com/frostloom/my-market/gen/go/commerce"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 // TestRoutedOrderClientSplitsManagedAndLegacyAuthorities prevents a gray
@@ -83,14 +81,18 @@ func TestRoutedOrderClientRoutesManagedCancelToJava(t *testing.T) {
 	}
 }
 
-// TestRoutedOrderClientRefusesUnsupportedManagedRefund prevents a refund from
+// TestRoutedOrderClientRoutesManagedRefundToJava prevents a refund from
 // silently falling back to the old writer.
-func TestRoutedOrderClientRefusesUnsupportedManagedRefund(t *testing.T) {
-	routed := newRoutedOrderClient(&stubOrder{}, &stubOrder{})
+func TestRoutedOrderClientRoutesManagedRefundToJava(t *testing.T) {
+	java := &stubOrder{refundOrderHook: func(req *mallv1.RefundOrderReq) (*mallv1.RefundReply, error) {
+		return &mallv1.RefundReply{Status: "refunding", RefundCent: 100}, nil
+	}}
+	routed := newRoutedOrderClient(&stubOrder{}, java)
 
-	if _, err := routed.RefundOrder(context.Background(), &mallv1.RefundOrderReq{
+	reply, err := routed.RefundOrder(context.Background(), &mallv1.RefundOrderReq{
 		TenantId: 7, OrderNo: "S20261212120000000001",
-	}); status.Code(err) != codes.Unimplemented {
-		t.Fatalf("managed RefundOrder code=%v, want Unimplemented", status.Code(err))
+	})
+	if err != nil || reply.GetStatus() != "refunding" || reply.GetRefundCent() != 100 {
+		t.Fatalf("managed RefundOrder = %+v, %v", reply, err)
 	}
 }

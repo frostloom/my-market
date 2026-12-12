@@ -106,12 +106,12 @@ serves those three RPCs on internal port `9091`, protected by exactly one
 1. Old-channel drain evidence and rollback proof. The generated Go client's
    cross-language create/state/expiry acceptance against `trade-service:9091`
    passed on 2026-12-12.
-2. The Java payment lifecycle now covers `BeginPayment`, `MarkPaid` and
-   `GetOrder` for a seckill reservation. A matched success converts the
-   allocation hold to sold and creates one fulfilment task; timeout releases an
-   unpaid hold; a late success stays closed and creates a refund intent. The
-   remaining cutover work is to route the BFF to these methods, replace the mock
-   provider, and prove the refund executor against the real channel.
+2. The Java payment lifecycle now covers `BeginPayment`, `MarkPaid`,
+   `GetOrder`, unpaid cancel and the safe unfulfilled-refund branch. A matched
+   success converts the allocation hold to sold and creates one fulfilment task;
+   timeout releases an unpaid hold; a READY task can be cancelled into one
+   durable refund intent. The remaining work is the channel refund executor,
+   real provider wiring and the old-channel drain proof.
 3. The Java consumer now applies `release_requested` with strict
    `ACTIVE_CAMPAIGN` / `CAMPAIGN_ENDED` reasons. An active release is sellable
    again; a post-close release moves the held unit to ordinary stock. Go still

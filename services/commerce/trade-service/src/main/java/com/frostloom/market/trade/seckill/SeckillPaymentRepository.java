@@ -10,6 +10,8 @@ public interface SeckillPaymentRepository {
 
     Optional<SeckillPaymentAttempt> findPaymentAttempt(String reservationId);
 
+    Optional<SeckillRefund> findRefund(String reservationId);
+
     SeckillPaymentStart beginPayment(String reservationId, long tenantId, String provider,
             long amountCents);
 
@@ -17,4 +19,6 @@ public interface SeckillPaymentRepository {
             String providerTradeNo, long amountCents, boolean signatureVerified, Instant paidAt);
 
     void failPayment(String reservationId, String providerTradeNo, boolean signatureVerified);
+
+    SeckillRefundResult requestRefund(String reservationId, long tenantId);
 }

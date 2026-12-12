@@ -29,7 +29,7 @@ RocketMQ 只唤醒，MySQL 条件状态转换为权威。RocketMQ 不是状态�
 
 ## Order
 
-权威：Trade / Order；Checkout 管理报价/支付范围，子订单使用 `merchant_order_id`。状态：`PENDING_PAYMENT`、`PAYMENT_CHECKING`、`PAID`、`FULFILLING`；终态：`CLOSED`、`COMPLETED`。报价失效必须重新确认，不能修改已支付快照。
+权威：Trade / Order；Checkout 管理报价/支付范围，子订单使用 `merchant_order_id`。状态：`PENDING_PAYMENT`、`PAYMENT_CHECKING`、`PAID`、`FULFILLING`、`REFUNDING`；终态：`CLOSED`、`COMPLETED`、`REFUNDED`。报价失效必须重新确认，不能修改已支付快照。
 
 | Prior state | Command | Guard | Transaction writes | Outbox | Next state | Terminal | Idempotency key | Compensation/reconciliation |
 |---|---|---|---|---|---|---|---|---|
@@ -58,6 +58,11 @@ Java Trade 把 Go 接受的 policy2 reservation 作为独立订单锚点。状�
 `PAID` reservation 的对外 `fulfilled` 是查询投影，不是第二个支付状态：唯一的
 `fulfillment_task` 为 `SHIPPED`（实体）或 `DELIVERED`（AI）时，`GetOrder` 与
 Go 状态读返回 fulfilled；reservation 本身仍保留 `PAID` 作为付款事实。
+
+| Prior state | Command | Guard | Transaction writes | Outbox | Next state | Terminal | Idempotency key | Compensation/reconciliation |
+|---|---|---|---|---|---|---|---|---|
+| `PAID` | RequestUnfulfilledSeckillRefund | 唯一履约任务仍为 `READY`；尚未开始外部动作 | 任务 `READY→CANCELLED`；reservation `PAID→REFUNDING`；写唯一 `seckill_refund` 意图 | `SECKILL_REFUND_REQUESTED` | `REFUNDING` | NO | `seckill-refund:<order_id>` | 已 EXECUTING/UNKNOWN/FAILED/SHIPPED/DELIVERED 一律拒绝自动退款；库存保持 sold |
+| `REFUNDING` | ConfirmChannelRefund | 渠道以同一 refund ref 确认成功；之后才可归还库存 | 写 refund SUCCEEDED/refunded_at，处理库存与 reservation 终态 | 以后续渠道执行器设计为准 | `REFUNDED` | YES | 原 `seckill-refund:<order_id>` | 渠道未知不能假成功；本轮只落耐久请求，执行器后续接入 |
 
 ## Payment
 

@@ -66,6 +66,7 @@ class SeckillPaymentPersistenceTest {
         apply("db/migration/V14__seckill_item_snapshot.sql");
         apply("db/migration/V15__seckill_payment_lifecycle.sql");
         apply("db/migration/V16__seckill_release_resellable.sql");
+        apply("db/migration/V17__seckill_refund.sql");
         ledger = new InventoryLedgerService(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
                 MYSQL.getPassword());
         orders = new JdbcSeckillOrderStore(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
@@ -281,6 +282,51 @@ class SeckillPaymentPersistenceTest {
         assertEquals("fulfilled", state.getStatus());
     }
 
+    @Test
+    void refundingAnUnfulfilledPaidOrderCancelsItsTaskOnce() {
+        SeededOrder order = createOrder("S20261212400000000012", 1, 1990, 0, 0, 1, 6412);
+        SeckillPaymentStart start = payments.beginPayment(order.reservationId(), TENANT, "mock",
+                1990);
+        markPaid(order.reservationId(), start.tradeNo());
+
+        Order.RefundReply first = refund(order.reservationId(), TENANT);
+        Order.RefundReply replay = refund(order.reservationId(), TENANT);
+
+        assertEquals("refunding", first.getStatus());
+        assertEquals(1990, first.getRefundCent());
+        assertEquals("refunding", replay.getStatus());
+        assertEquals("REFUNDING", scalar(
+                "SELECT status FROM seckill_reservation WHERE order_id = ?", order.orderId()));
+        assertEquals("CANCELLED", scalar(
+                "SELECT state FROM fulfillment_task WHERE order_id = ?", order.orderId()));
+        assertEquals(1, count("SELECT COUNT(*) FROM seckill_refund WHERE order_id = ?",
+                order.orderId()));
+        assertEquals(1, count("SELECT sold FROM inventory_allocation WHERE id = ?",
+                order.allocationId()), "stock waits for channel success before returning");
+        assertEquals(1, count("SELECT COUNT(*) FROM outbox_event"
+                + " WHERE event_type = 'SECKILL_REFUND_REQUESTED' AND aggregate_id = ?",
+                order.orderId()));
+    }
+
+    @Test
+    void anExecutingFulfillmentCannotBeRefundedAutomatically() {
+        SeededOrder order = createOrder("S20261212400000000013", 1, 1990, 0, 0, 1, 6413);
+        SeckillPaymentStart start = payments.beginPayment(order.reservationId(), TENANT, "mock",
+                1990);
+        markPaid(order.reservationId(), start.tradeNo());
+        jdbc.update("UPDATE fulfillment_task SET state = 'EXECUTING' WHERE order_id = ?",
+                order.orderId());
+
+        assertThrows(RuntimeException.class, () -> refund(order.reservationId(), TENANT));
+
+        assertEquals("PAID", scalar(
+                "SELECT status FROM seckill_reservation WHERE order_id = ?", order.orderId()));
+        assertEquals("EXECUTING", scalar(
+                "SELECT state FROM fulfillment_task WHERE order_id = ?", order.orderId()));
+        assertEquals(0, count("SELECT COUNT(*) FROM seckill_refund WHERE order_id = ?",
+                order.orderId()));
+    }
+
     private static SeededOrder createOrder(String reservation, long quantity, long price,
             long faceValue, long bonus, int itemType, long skuSuffix) {
         long sku = 7000L + skuSuffix;
@@ -333,6 +379,14 @@ class SeckillPaymentPersistenceTest {
     private static Order.OrderReply cancel(String reservationId, long tenantId) {
         AtomicReference<Order.OrderReply> reply = new AtomicReference<>();
         grpc.cancelOrder(Order.CancelOrderReq.newBuilder()
+                        .setTenantId(tenantId).setOrderNo(reservationId).build(),
+                observer(reply::set));
+        return reply.get();
+    }
+
+    private static Order.RefundReply refund(String reservationId, long tenantId) {
+        AtomicReference<Order.RefundReply> reply = new AtomicReference<>();
+        grpc.refundOrder(Order.RefundOrderReq.newBuilder()
                         .setTenantId(tenantId).setOrderNo(reservationId).build(),
                 observer(reply::set));
         return reply.get();

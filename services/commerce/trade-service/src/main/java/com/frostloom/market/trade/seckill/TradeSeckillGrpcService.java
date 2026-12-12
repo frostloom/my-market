@@ -144,6 +144,40 @@ public final class TradeSeckillGrpcService extends OrderServiceGrpc.OrderService
     }
 
     @Override
+    public void refundOrder(Order.RefundOrderReq request,
+            StreamObserver<Order.RefundReply> response) {
+        if (payments == null) {
+            response.onError(Status.UNAVAILABLE
+                    .withDescription("seckill payment state is not configured").asRuntimeException());
+            return;
+        }
+        if (request.getTenantId() <= 0 || request.getOrderNo().isBlank()) {
+            response.onError(Status.INVALID_ARGUMENT
+                    .withDescription("tenant and order number are required").asRuntimeException());
+            return;
+        }
+        try {
+            SeckillPaymentOrder order = payments.findOrder(request.getOrderNo())
+                    .filter(found -> found.tenantId() == request.getTenantId())
+                    .orElse(null);
+            if (order == null) {
+                response.onError(Status.NOT_FOUND.withDescription("seckill order not found")
+                        .asRuntimeException());
+                return;
+            }
+            SeckillRefundResult refund = payments.refund(request.getOrderNo(),
+                    request.getTenantId());
+            response.onNext(Order.RefundReply.newBuilder()
+                    .setStatus(refund.status())
+                    .setRefundCent(refund.refundCents())
+                    .build());
+            response.onCompleted();
+        } catch (RuntimeException failure) {
+            response.onError(paymentFailure(failure));
+        }
+    }
+
+    @Override
     public void getOrder(Order.GetOrderReq request,
             StreamObserver<Order.OrderReply> response) {
         if (payments == null) {
@@ -282,6 +316,8 @@ public final class TradeSeckillGrpcService extends OrderServiceGrpc.OrderService
                         ? "fulfilled" : switch (order.status()) {
                     case "PAID" -> "paid";
                     case "CLOSED" -> "closed";
+                    case "REFUNDING" -> "refunding";
+                    case "REFUNDED" -> "refunded";
                     default -> "created";
                 })
                 .setAmountCent(order.payableCents())

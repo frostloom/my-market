@@ -35,6 +35,13 @@
 - `GetOrder` and the Go state read project `fulfilled` once the reservation's
   single task is `SHIPPED` or `DELIVERED`; the reservation keeps `PAID` as the
   payment fact rather than overloading it with fulfilment progress.
+- A paid order whose one task is still `READY` can request a refund. One
+  transaction changes the task to `CANCELLED`, the reservation to `REFUNDING`,
+  writes one `seckill_refund` intent and one stable outbox event. Replays return
+  the same amount/status. `EXECUTING`, `RESULT_UNKNOWN`, `FAILED`, `SHIPPED` and
+  `DELIVERED` tasks are refused rather than guessed safe.
+- Refund stock remains `sold` until channel success. This delivery records the
+  intent honestly as `refunding`; it does not claim the money or stock moved.
 
 ## Verification
 

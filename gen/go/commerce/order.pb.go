@@ -1580,7 +1580,8 @@ func (x *RefundOrderReq) GetOrderNo() string {
 	return ""
 }
 
-// RefundReply 退款结果（契约：{"status":"refunded","refund_cent":..}）。
+// RefundReply 退款结果（契约：{"status":"refunding","refund_cent":..}）。
+// 秒杀安全分支只创建耐久退款意图，不伪称渠道已退款；渠道执行器完成后才可返回 refunded。
 type RefundReply struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Status        string                 `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
@@ -1790,7 +1791,7 @@ func (x *OrderQuote) GetPaymentDeadlineMs() int64 {
 	return 0
 }
 
-// OrderReply 订单聚合。status ∈ created|paid|fulfilled|closed；
+// OrderReply 订单聚合。status ∈ created|paid|fulfilled|closed|refunding|refunded；
 // pay_params_json 为 Provider 创建支付单返回的 JSON 透传（契约 POST /orders
 // 响应中的 pay_params），无则留空。quote 仅 managed 订单填充。
 type OrderReply struct {

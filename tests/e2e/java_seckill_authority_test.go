@@ -40,6 +40,7 @@ func TestGoClientUsesJavaSeckillAuthority(t *testing.T) {
 		for _, candidate := range []string{voucher, cancelledVoucher} {
 			_, _ = db.Exec("DELETE FROM fulfillment_task WHERE order_id IN (SELECT order_id FROM seckill_reservation WHERE reservation_id=?)", candidate)
 			_, _ = db.Exec("DELETE FROM seckill_payment_attempt WHERE order_id IN (SELECT order_id FROM seckill_reservation WHERE reservation_id=?)", candidate)
+			_, _ = db.Exec("DELETE FROM seckill_refund WHERE order_id IN (SELECT order_id FROM seckill_reservation WHERE reservation_id=?)", candidate)
 			_, _ = db.Exec("DELETE FROM outbox_event WHERE aggregate_id IN (SELECT order_id FROM seckill_reservation WHERE reservation_id=?)", candidate)
 			_, _ = db.Exec("DELETE FROM seckill_reservation WHERE reservation_id=?", candidate)
 		}
@@ -142,6 +143,22 @@ func TestGoClientUsesJavaSeckillAuthority(t *testing.T) {
 	})
 	if err != nil || expiry.GetExpired() || expiry.GetStatus() != "paid" {
 		t.Fatalf("paid reservation changed by expiry: %+v, %v", expiry, err)
+	}
+	refund, err := client.RefundOrder(ctx, &mallv1.RefundOrderReq{
+		TenantId: 7, OrderNo: voucher,
+	})
+	if err != nil || refund.GetStatus() != "refunding" || refund.GetRefundCent() != 1990 {
+		t.Fatalf("unexpected refund reply: %+v, %v", refund, err)
+	}
+	refunding, err := client.GetOrder(ctx, &mallv1.GetOrderReq{TenantId: 7, OrderNo: voucher})
+	if err != nil || refunding.GetStatus() != "refunding" {
+		t.Fatalf("unexpected refunding order: %+v, %v", refunding, err)
+	}
+	var taskState string
+	if err := db.QueryRow(`SELECT f.state FROM fulfillment_task f
+		JOIN seckill_reservation r ON r.order_id=f.order_id WHERE r.reservation_id=?`, voucher).
+		Scan(&taskState); err != nil || taskState != "CANCELLED" {
+		t.Fatalf("refund task state=%q err=%v", taskState, err)
 	}
 
 	_, err = client.CreateSeckillOrder(ctx, &mallv1.CreateSeckillOrderReq{

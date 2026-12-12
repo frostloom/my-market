@@ -243,6 +243,8 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository,
                                 ? "fulfilled" : switch (rs.getString("status")) {
                             case "PAID" -> "paid";
                             case "CLOSED" -> "closed";
+                            case "REFUNDING" -> "refunding";
+                            case "REFUNDED" -> "refunded";
                             default -> "created";
                         },
                         rs.getString("closed_reason"),
@@ -358,6 +360,19 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository,
     }
 
     @Override
+    public Optional<SeckillRefund> findRefund(String reservationId) {
+        List<SeckillRefund> rows = jdbc.query(
+                "SELECT rf.id, rf.order_id, rf.refund_ref, rf.amount_cents, rf.status"
+                        + " FROM seckill_refund rf JOIN seckill_reservation r"
+                        + " ON r.order_id = rf.order_id WHERE r.reservation_id = ?",
+                (rs, rowNum) -> new SeckillRefund(rs.getLong("id"), rs.getLong("order_id"),
+                        rs.getString("refund_ref"), rs.getLong("amount_cents"),
+                        rs.getString("status")),
+                reservationId);
+        return rows.stream().findFirst();
+    }
+
+    @Override
     public SeckillPaymentStart beginPayment(String reservationId, long tenantId, String provider,
             long amountCents) {
         if (provider == null || provider.isBlank()) {
@@ -459,6 +474,60 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository,
                 signatureVerified, reservationId, providerTradeNo);
     }
 
+    @Override
+    public SeckillRefundResult requestRefund(String reservationId, long tenantId) {
+        return transaction.execute(status -> {
+            SeckillPaymentOrder order = queryPaymentOrder(reservationId, true)
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "no seckill reservation " + reservationId));
+            if (order.tenantId() != tenantId) {
+                throw new IllegalStateException("reservation " + reservationId
+                        + " does not belong to tenant " + tenantId);
+            }
+            if ("REFUNDING".equals(order.status()) || "REFUNDED".equals(order.status())) {
+                SeckillRefund existing = lockRefund(order.orderId())
+                        .orElseThrow(() -> new IllegalStateException(
+                                "refund state without a refund intent"));
+                return new SeckillRefundResult(
+                        "REFUNDED".equals(order.status()) ? "refunded" : "refunding",
+                        existing.amountCents());
+            }
+            if (!"PAID".equals(order.status())) {
+                throw new IllegalStateException(
+                        "only a paid seckill order can be refunded");
+            }
+            if (!"READY".equals(order.fulfillmentState())) {
+                throw new IllegalStateException(
+                        "fulfilment is already " + order.fulfillmentState()
+                                + "; automatic refund is unsafe");
+            }
+            int cancelled = jdbc.update(
+                    "UPDATE fulfillment_task SET state = 'CANCELLED',"
+                            + " lease_owner = NULL, lease_until = NULL,"
+                            + " last_error = 'refund requested', version = version + 1"
+                            + " WHERE order_id = ? AND state = 'READY'",
+                    order.orderId());
+            if (cancelled != 1) {
+                throw new IllegalStateException("fulfilment moved before it could be cancelled");
+            }
+            int refunding = jdbc.update(
+                    "UPDATE seckill_reservation SET status = 'REFUNDING'"
+                            + " WHERE order_id = ? AND status = 'PAID'",
+                    order.orderId());
+            if (refunding != 1) {
+                throw new IllegalStateException("reservation moved before it could be refunded");
+            }
+            String refundRef = "seckill-refund:" + order.orderId();
+            jdbc.update("INSERT INTO seckill_refund"
+                            + " (order_id, refund_ref, amount_cents, status)"
+                            + " VALUES (?, ?, ?, 'REQUESTED')",
+                    order.orderId(), refundRef, order.payableCents());
+            enqueue(OutboxPublisher.seckillRefundRequested(order.orderId(),
+                    order.reservationId(), refundRef, order.payableCents()));
+            return new SeckillRefundResult("refunding", order.payableCents());
+        });
+    }
+
     private Optional<SeckillPaymentOrder> queryPaymentOrder(String reservationId, boolean lock) {
         List<SeckillPaymentOrder> rows = jdbc.query(
                 "SELECT r.order_id, r.reservation_id, r.tenant_id, r.allocation_id, r.sku_id,"
@@ -495,6 +564,17 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository,
                         rs.getLong("order_id"), rs.getString("provider_trade_no"),
                         rs.getString("provider"), rs.getLong("amount_cents"),
                         rs.getString("status"), rs.getBoolean("signature_verified")),
+                orderId);
+        return rows.stream().findFirst();
+    }
+
+    private Optional<SeckillRefund> lockRefund(long orderId) {
+        List<SeckillRefund> rows = jdbc.query(
+                "SELECT id, order_id, refund_ref, amount_cents, status"
+                        + " FROM seckill_refund WHERE order_id = ? FOR UPDATE",
+                (rs, rowNum) -> new SeckillRefund(rs.getLong("id"), rs.getLong("order_id"),
+                        rs.getString("refund_ref"), rs.getLong("amount_cents"),
+                        rs.getString("status")),
                 orderId);
         return rows.stream().findFirst();
     }

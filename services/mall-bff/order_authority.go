@@ -6,8 +6,6 @@ import (
 
 	mallv1 "github.com/frostloom/my-market/gen/go/commerce"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 // routedOrderClient keeps ordinary orders on the legacy writer while an
@@ -63,8 +61,7 @@ func (r *routedOrderClient) CancelOrder(ctx context.Context, in *mallv1.CancelOr
 
 func (r *routedOrderClient) RefundOrder(ctx context.Context, in *mallv1.RefundOrderReq, opts ...grpc.CallOption) (*mallv1.RefundReply, error) {
 	if isManagedSeckillOrder(in.GetOrderNo()) {
-		return nil, status.Error(codes.Unimplemented,
-			"managed seckill refund is not available on the Java authority")
+		return r.seckill.RefundOrder(ctx, in, opts...)
 	}
 	return r.legacy.RefundOrder(ctx, in, opts...)
 }

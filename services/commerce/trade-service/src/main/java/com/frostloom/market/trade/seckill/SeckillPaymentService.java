@@ -69,6 +69,15 @@ public final class SeckillPaymentService {
         return payments.findPaymentOrder(reservationId);
     }
 
+    public SeckillRefundResult refund(String reservationId, long tenantId) {
+        SeckillPaymentOrder order = requireOrder(reservationId);
+        if (order.tenantId() != tenantId) {
+            throw new IllegalStateException("reservation " + reservationId
+                    + " does not belong to tenant " + tenantId);
+        }
+        return payments.requestRefund(reservationId, tenantId);
+    }
+
     private SeckillPaymentOrder requireOrder(String reservationId) {
         Optional<SeckillPaymentOrder> order = payments.findPaymentOrder(reservationId);
         return order.orElseThrow(() -> new IllegalArgumentException(

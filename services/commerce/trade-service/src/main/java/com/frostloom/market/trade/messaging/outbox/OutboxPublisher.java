@@ -54,4 +54,13 @@ public final class OutboxPublisher {
                 "{\"orderId\":" + orderId + ",\"reservationId\":\"" + reservationId + "\"}",
                 "PENDING");
     }
+
+    public static OutboxEvent seckillRefundRequested(long orderId, String reservationId,
+            String refundRef, long amountCents) {
+        return new OutboxEvent(eventId("SECKILL_REFUND_REQUESTED", refundRef),
+                "SECKILL_REFUND_REQUESTED", orderId,
+                "{\"orderId\":" + orderId + ",\"reservationId\":\"" + reservationId
+                        + "\",\"refundRef\":\"" + refundRef + "\",\"amountCents\":"
+                        + amountCents + "}", "PENDING");
+    }
 }

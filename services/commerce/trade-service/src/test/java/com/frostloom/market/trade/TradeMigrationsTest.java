@@ -50,6 +50,7 @@ class TradeMigrationsTest {
         "db/migration/V14__seckill_item_snapshot.sql",
         "db/migration/V15__seckill_payment_lifecycle.sql",
         "db/migration/V16__seckill_release_resellable.sql",
+        "db/migration/V17__seckill_refund.sql",
     };
 
     @BeforeAll
@@ -76,7 +77,8 @@ class TradeMigrationsTest {
                             "payment_attempt", "payment_deadline_task", "outbox_event", "inbox_event",
                             "fulfillment_task", "fulfillment_execution", "fulfillment_effect",
                             "after_sale_request", "after_sale_budget", "after_sale_refund",
-                            "seckill_reservation", "seckill_payment_attempt", "inventory_movement",
+                            "seckill_reservation", "seckill_payment_attempt", "seckill_refund",
+                            "inventory_movement",
                             "cart", "cart_line", "cart_line_command", "checkout_id_seq",
                             "checkout_reservation", "checkout_coupon", "delivery")),
                     "missing tables: " + tables);
@@ -151,10 +153,14 @@ class TradeMigrationsTest {
                     "inventory_allocation.sold must exist");
             assertEquals(1, countColumns(statement, "inventory_allocation", "closed"),
                     "inventory_allocation.closed must exist");
+            assertEquals(1, countColumns(statement, "seckill_reservation", "refunded_at"),
+                    "seckill_reservation.refunded_at must exist");
             assertEquals(1, countIndex(statement, "seckill_payment_attempt",
                     "uk_seckill_payment_order"));
             assertEquals(1, countIndex(statement, "seckill_payment_attempt",
                     "uk_seckill_payment_trade"));
+            assertEquals(1, countIndex(statement, "seckill_refund", "uk_seckill_refund_order"));
+            assertEquals(1, countIndex(statement, "seckill_refund", "uk_seckill_refund_ref"));
         }
     }
 
