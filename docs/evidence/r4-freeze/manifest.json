@@ -1,22 +1,26 @@
 {
-  "git_sha": "e9e89d16fab056f4898ffedde7ef1f26f6769468",
-  "schema_sha256": "a0f02753db686d8ff21ee66a3952863db48cb6fe44d20143d146f8317932f0b5",
+  "git_sha": "69bf9e9ffebd3ad000c758d660b16b1209224eba",
+  "schema_sha256": "a96ad17a953230e9c68a92e264761444cc143c13082bae0b399ae7a1dbd0c149",
   "proto_sha256": "af504e2c952a0d3482ad0f712059488cb08b11539f2f40a12c594804ee608dc3",
   "go_sum_sha256": "2119bb7e3e0c04cff674aa4db7b58576f24ccad8c6519bc9aa9daa0f10b51722",
   "docker_image_digests": {
-    "my-market-r4-verify/billing:48907d2-refreeze": "sha256:0c32c25d2ba3ca4f16c20b284fe44ebe5ec69d732d664bb3a27d45dd1db1da9c",
-    "my-market-r4-verify/gateway:48907d2-refreeze": "sha256:ddd513ccaa00cc65a733f9b227722f38d0863617db65b54d3645bc6d758376a9",
-    "my-market-r4-verify/mall-bff:48907d2-refreeze": "sha256:43b950b9af4874f7ef4c9003282779800b640a38f07a890854162df41450669d",
-    "my-market-r4-verify/mall-goods:48907d2-refreeze": "sha256:7e57ed8bde6917ccb8b26324f7cbc7dec615449ba332cc7732fc486d7ea62d9e",
-    "my-market-r4-verify/mall-order-worker:48907d2-refreeze": "sha256:1cbbaef2406ff97b46f2884cfc4521df2ccb62432ca11ec24d99f8de5c1c66d6",
-    "my-market-r4-verify/mall-order:48907d2-refreeze": "sha256:938fdf5225662c00ad1746e93c988bb32a1d7af411a8052c7d6a1bc29a40085e",
-    "my-market-r4-verify/mall-seckill-consumer:48907d2-refreeze": "sha256:178d075b2cf8b2e14bd73db8fff3ccbf9e15ba9fc56ac5cfc051332e5ee75130",
-    "my-market-r4-verify/mall-seckill:48907d2-refreeze": "sha256:b4a8b11883c63d79dbd5ff64eb374c3cdb241037fa14df9c747cfb1bd2be7712",
-    "my-market-r4-verify/seckillctl:48907d2-refreeze": "sha256:5c1a86b90698aa5d388d7b3a3c56f2c487ba3db2d8131a6685405b9fa4a51fd9"
+    "my-market-r4-verify/billing:cb710efa-refreeze": "sha256:c28c7d89f9faab173072246d0ee3bb75d5ebd71c3c4d37ff5b66ed906aa8a9b4",
+    "my-market-r4-verify/gateway:cb710efa-refreeze": "sha256:6c614ba7290ecb747e6f0149a6d554f5517d736fbc38ececc22c91ef55346f96",
+    "my-market-r4-verify/mall-bff:cb710efa-refreeze": "sha256:ad3b14af0d5334ba5552c7c4a7a7af128f68bbf54ac19d5b812846bf8113c63a",
+    "my-market-r4-verify/mall-goods:cb710efa-refreeze": "sha256:92653bbbb1fb307657d79fbca069757d9ed8ca98fe827ecc8f42d5bf4cb18b19",
+    "my-market-r4-verify/mall-order-worker:cb710efa-refreeze": "sha256:0a6abaee1d7d9369e7284cdb77a90f755ac6f71716a9a8080346f21402e463da",
+    "my-market-r4-verify/mall-order:cb710efa-refreeze": "sha256:ba8a05bb6b25907753d545c59ab989979b7779d824c87c5eeaea21aeb9c6f858",
+    "my-market-r4-verify/mall-seckill-consumer:cb710efa-refreeze": "sha256:88ed0aca55730c49d1f39a93f2d5cca862d9b32f97d5319863c2c9cc445bb377",
+    "my-market-r4-verify/mall-seckill:cb710efa-refreeze": "sha256:a9ab949743f1d9ce94c777bf7c342ca865d1b8294eabe810ec4b21f8e9cd42e9",
+    "my-market-r4-verify/seckillctl:cb710efa-refreeze": "sha256:ecec132ea637f605ce891397513c4f63fd2f5482b7087b4e6521ee07698aa331"
   },
   "kafka_topics": [
     "billing.events",
     "billing.events.dlq",
+    "commerce.behavior.v1",
+    "commerce.marketing.facts.v1",
+    "commerce.review.facts.v1",
+    "commerce.trade.facts.v1",
     "seckill.orders"
   ],
   "rocketmq_topics": [
@@ -40,8 +44,8 @@
     "go test ./services/mall-order/ -count=1 (owned random schema)",
     "go test ./services/mall-seckill/... -count=1 (owned random schema)",
     "python3 scripts/r4_verify_suite.py",
-    "python3 scripts/r4_verify_rocketmq_bridge.py freeze4",
-    "python3 scripts/r4_verify_order_worker.py refreeze4",
+    "python3 scripts/r4_verify_rocketmq_bridge.py cb710efa3",
+    "python3 scripts/r4_verify_order_worker.py cb710efa2",
     "make verify-platform-plans"
   ],
   "test_results": [
@@ -50,11 +54,11 @@
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/freeze-r4-tests-refreeze4.log"
+        "docs/evidence/r4-freeze/refreeze-cb710efa/freeze-r4-tests.log"
       ],
       "unverified": [
-        "scope: tools/freeze-r4 only; not the R4 business gate",
-        "run at HEAD 7863226d"
+        "scope: freeze collector tests only; not the R4 business gate",
+        "run at HEAD cb710efa"
       ]
     },
     {
@@ -62,11 +66,11 @@
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/build-refreeze4.log"
+        "docs/evidence/r4-freeze/refreeze-cb710efa/build.log"
       ],
       "unverified": [
         "build only; no runtime behaviour",
-        "run at HEAD 7863226d; the log is empty because the build printed nothing on success"
+        "run at HEAD cb710efa; success printed no build output"
       ]
     },
     {
@@ -74,11 +78,11 @@
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/go-tests-refreeze4.log"
+        "docs/evidence/r4-freeze/refreeze-cb710efa/go-tests.log"
       ],
       "unverified": [
-        "packages that need the private MySQL (mall-order, mall-seckill internal/store and internal/consumer) are excluded; they run separately on an owned schema",
-        "run at HEAD 7863226d; 19 packages ok"
+        "database-backed packages are excluded here and run separately on owned schemas",
+        "run at HEAD cb710efa"
       ]
     },
     {
@@ -86,23 +90,23 @@
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/owned-order-schema-refreeze4.log"
+        "docs/evidence/r4-freeze/refreeze-cb710efa/order-tests-20261212-133713.jsonlog"
       ],
       "unverified": [
-        "run at HEAD 7863226d through scripts/run-order-tests.sh with CI_SCHEMA_DOCKER=1; the dev MySQL was used because no host mysql client is installed",
-        "one owned schema market_rmq_order_234fe50f5dea077c2789c2ac64cb870a, dropped after the run"
+        "run through scripts/run-order-tests.sh with CI_SCHEMA_DOCKER=1 at HEAD cb710efa",
+        "uses a disposable schema on the development MySQL and drops it after the run"
       ]
     },
     {
       "command": "go test ./services/mall-seckill/... -count=1 (owned random schema)",
-      "exit_code": 1,
-      "status": "FAIL",
+      "exit_code": 0,
+      "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/seckill-suite-serial-refreeze4.log"
+        "docs/evidence/r4-freeze/refreeze-cb710efa/seckill-suite.log"
       ],
       "unverified": [
-        "run at HEAD 7863226d on the private verification MySQL (port 23307) with an owned schema, serially",
-        "five of seven packages pass; internal/consumer and internal/store fail with exactly the seven documented policy2/legacy failures — the same names as the previous re-freeze, so this run confirms them rather than adding new ones"
+        "run at HEAD cb710efa on private MySQL with owned per-test schemas",
+        "internal/store completed in 412.947s; the seven former policy2/legacy failures now pass"
       ]
     },
     {
@@ -110,38 +114,41 @@
       "exit_code": 1,
       "status": "FAIL",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/verify-suite-refreeze4.log"
+        "docs/evidence/r4-freeze/refreeze-cb710efa/r4-verify-suite.log"
       ],
       "unverified": [
-        "exit 1: the launcher still exports MARKET_MYSQL_DSN pointing at the shared market schema, so mall-order Task6b1 fixtures t.Fatalf on the owned-schema guard and mall-seckill internal/consumer+store fail with the seven documented tests",
-        "run at HEAD 7863226d"
+        "launcher points MARKET_MYSQL_DSN at shared market, so mall-order owned-schema guards reject it",
+        "mall-seckill passes; the owned order suite and MQ probes cover the rejected path separately",
+        "run at HEAD cb710efa"
       ]
     },
     {
-      "command": "python3 scripts/r4_verify_rocketmq_bridge.py freeze4",
+      "command": "python3 scripts/r4_verify_rocketmq_bridge.py cb710efa3",
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/rocketmq-bridge-4.log",
-        "docs/evidence/r4-freeze/refreeze4/task-3-real-probefreeze4.jsonlog"
+        "docs/evidence/r4-freeze/refreeze-cb710efa/rocketmq-bridge-init.log",
+        "docs/evidence/r4-freeze/refreeze-cb710efa/rocketmq-bridge-probe.jsonlog"
       ],
       "unverified": [
-        "run at HEAD 7863226d"
+        "policy1 diagnostic transport bridge only; public policy2 ingress remains closed",
+        "run at HEAD cb710efa against private RocketMQ 5.5.1"
       ]
     },
     {
-      "command": "python3 scripts/r4_verify_order_worker.py refreeze4",
+      "command": "python3 scripts/r4_verify_order_worker.py cb710efa2",
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/order-worker-7.log",
-        "docs/evidence/r4-freeze/refreeze4/task-42-real-probe-refreeze4.jsonlog",
-        "docs/evidence/r4-freeze/refreeze4/task-433-ack-index-refreeze4.json",
-        "docs/evidence/r4-freeze/refreeze4/task-433-real-probe-manifest-refreeze4.json",
-        "docs/evidence/r4-freeze/refreeze4/task-431-verify-evidence-refreeze4.log"
+        "docs/evidence/r4-freeze/refreeze-cb710efa/order-worker-init.log",
+        "docs/evidence/r4-freeze/refreeze-cb710efa/order-worker-probe.jsonlog",
+        "docs/evidence/r4-freeze/refreeze-cb710efa/order-worker-verify.log",
+        "docs/evidence/r4-freeze/refreeze-cb710efa/order-worker-ack-index.json",
+        "docs/evidence/r4-freeze/refreeze-cb710efa/order-worker-manifest.json"
       ],
       "unverified": [
-        "run at HEAD 7863226d; all eight PROOF lines present and the independent ACK index matched 2/2",
+        "run at HEAD cb710efa; the successful second run has two matched ACK-index entries",
+        "one earlier fresh owned run timed out waiting for credit/subscription fulfilment and remains a timing risk",
         "uses a fake funds authority, not real payment or billing SQL"
       ]
     },
@@ -150,28 +157,28 @@
       "exit_code": 0,
       "status": "PASS",
       "evidence_paths": [
-        "docs/evidence/r4-freeze/verify-platform-plans-refreeze4.log"
+        "docs/evidence/r4-freeze/refreeze-cb710efa/verify-platform-plans.log"
       ],
       "unverified": [
-        "150 tests, 26 documents; run at HEAD 7863226d"
+        "151 tests and 26 documents; documentation gate only",
+        "run at HEAD cb710efa"
       ]
     }
   ],
   "known_limits": [
-    "BLOCKING for the seckill suite: 7 tests fail at merge commit 53e89aea itself — TestTask3IntentGuardIdentityAndCursorProgress{policy2,missing_nonlegacy}, TestTask3Policy2NeverUsesLegacyTimeout, TestTask6b2bFix1LegacyLoopsRefuseManagedActivity{missing,legacy}, TestTask6b2bFix2CompletePolicy2RefusedByLegacy, TestTask3Fix1PolicyDeferralMakesLegacyPagesFair, TestTask3Fix1PolicyDeferralSQLFailureRollsBack, TestTask3Policy2OutboxDoesNotCallLegacyAuthority. Cause: the legacy timeout/sync loops skip policy2 tickets silently and PullOutbox filters policy2 out of the legacy loop, while the tests added in the same commit assert ErrPolicyNotReady is returned. The 7863226d re-freeze reproduced all seven serially on the private MySQL (seckill-suite-serial-refreeze4.log) and three of them inside the launcher, so they are the code's behaviour, not a flaky host.",
-    "CI never ran ./services/mall-seckill/... (mall job lists goods/order/bff/pkg only), so the merge landed with this package red.",
-    "scripts/r4_verify_suite.py still exports MARKET_MYSQL_DSN=/market; owned-schema guards t.Fatalf on it. Suite exit 1 is therefore not a business verdict.",
-    "The private MySQL on this host intermittently times out (i/o timeout, 'invalid connection', 'ownership marker unavailable') under load; several 48907d2f seckill failures are that infrastructure fault, not assertions.",
-    "smoke-r4.sh not verified at this runtime: it seeds legacy policy0 activities which managed ingress rejects with MALL_40001.",
-    "Performance gate NOT passed: load report records one of eight rounds at P99\u003c100ms; sustained QPS/10min, list/order P99 and HPA curves untested.",
+    "Browser frontends were intentionally removed at cb710efa pending a unified redesign. There are no frontend routes, assets, browser E2E suites or frontend K8s workloads in this baseline.",
+    "scripts/r4_verify_suite.py still exports MARKET_MYSQL_DSN=/market; mall-order owned-schema guards reject it. Suite exit 1 is not a business verdict; the owned-schema order suite is the order verdict.",
+    "Performance gate NOT passed: sustained QPS/10-minute run, list/order p99 and HPA curves remain untested.",
     "Single broker, single architecture (arm64), plaintext private proxy; production TLS/HA/AMD64 capacity unverified.",
     "Order worker probe uses a fake funds authority (mock credits/subscriptions), not real payment or billing SQL.",
-    "deploy/compose/docker-compose.yml still defaults SECKILL_TRANSPORT=kafka and ORDER_TASK_TRANSPORT=legacy; only the private verification env sets rocketmq.",
-    "The private compose file has no Keycloak/IdP wiring, so its Go app containers cannot pass the inbound OIDC interceptor added in Plan 2; the 48907d2f evidence therefore builds and inspects the app images but does not boot mall-goods/mall-order/mall-bff/mall-seckill as containers. The order-worker and RocketMQ-bridge probes run the binaries directly against the private MySQL/Redis/broker and do not depend on that wiring."
+    "Private RocketMQ uses diskMaxUsedSpaceRatio=95 because the Docker VM root was 89-90% used. This verification threshold does not validate production capacity or disk policy.",
+    "deploy/compose/docker-compose.yml still defaults SECKILL_TRANSPORT=kafka and ORDER_TASK_TRANSPORT=legacy; only private verification selects RocketMQ.",
+    "The private compose file has no Keycloak/IdP wiring, so Go app containers cannot pass inbound OIDC. Images are built and inspected; MQ probes run binaries directly against private SQL/Redis/broker.",
+    "One fresh order-worker run timed out in a 20-second credit/subscription wait window; a new owned group/schema rerun passed with two matched ACK entries."
   ],
   "rollback_entrypoints": [
     "scripts/seckillctl end -activity=\u003cid\u003e (private project only; refuses pending handoff or live durable order)",
-    "docker compose --env-file deploy/compose/.env.r4-verify -p my-market-r4-verify -f deploy/compose/docker-compose.r4-verify.yml down (stops the private stack; volumes retained)",
-    "git revert \u003csha\u003e on main for a code-level rollback (requires review; no one-click script exists)"
+    "docker compose --env-file deploy/compose/.env.r4-verify -p my-market-r4-verify -f deploy/compose/docker-compose.r4-verify.yml down (stops private stack; volumes retained)",
+    "git revert \u003csha\u003e on main for code-level rollback (requires review; no one-click script exists)"
   ]
 }
