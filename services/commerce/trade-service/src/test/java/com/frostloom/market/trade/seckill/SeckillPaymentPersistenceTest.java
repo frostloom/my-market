@@ -14,6 +14,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -45,12 +46,15 @@ class SeckillPaymentPersistenceTest {
 
     private static final long TENANT = 920701L;
     private static final long ACTIVITY = 9401L;
+    private static final Clock CLOCK =
+            Clock.fixed(Instant.parse("2026-12-12T04:15:00Z"), ZoneOffset.UTC);
 
     private static InventoryLedgerService ledger;
     private static JdbcSeckillOrderStore orders;
     private static SeckillOrderConsumer consumer;
     private static SeckillPaymentService payments;
     private static TradeSeckillGrpcService grpc;
+    private static JdbcSeckillRefundStore refunds;
     private static JdbcTemplate jdbc;
 
     @BeforeAll
@@ -67,15 +71,16 @@ class SeckillPaymentPersistenceTest {
         apply("db/migration/V15__seckill_payment_lifecycle.sql");
         apply("db/migration/V16__seckill_release_resellable.sql");
         apply("db/migration/V17__seckill_refund.sql");
+        apply("db/migration/V18__seckill_refund_execution.sql");
         ledger = new InventoryLedgerService(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
                 MYSQL.getPassword());
         orders = new JdbcSeckillOrderStore(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
                 MYSQL.getPassword());
         consumer = new SeckillOrderConsumer(orders);
-        payments = new SeckillPaymentService(orders,
-                Clock.fixed(Instant.parse("2026-12-12T04:15:00Z"), ZoneOffset.UTC));
-        grpc = new TradeSeckillGrpcService(consumer, orders, payments,
-                Clock.fixed(Instant.parse("2026-12-12T04:15:00Z"), ZoneOffset.UTC));
+        payments = new SeckillPaymentService(orders, CLOCK);
+        grpc = new TradeSeckillGrpcService(consumer, orders, payments, CLOCK);
+        refunds = new JdbcSeckillRefundStore(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
+                MYSQL.getPassword());
         jdbc = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
                 MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()));
     }
@@ -84,6 +89,7 @@ class SeckillPaymentPersistenceTest {
     static void tearDown() {
         ledger.close();
         orders.close();
+        refunds.close();
     }
 
     @Test
@@ -327,6 +333,60 @@ class SeckillPaymentPersistenceTest {
                 order.orderId()));
     }
 
+    @Test
+    void aConfirmedRefundReturnsStockAndCannotBeReturnedAgain() {
+        SeededOrder order = createOrder("S20261212400000000014", 1, 1990, 0, 0, 1, 6414);
+        SeckillPaymentStart start = payments.beginPayment(order.reservationId(), TENANT, "mock",
+                1990);
+        markPaid(order.reservationId(), start.tradeNo());
+        refund(order.reservationId(), TENANT);
+        makeRefundDue(order.orderId());
+        SeckillRefundWorker worker = refundWorker(task -> task.amountCents());
+
+        assertEquals(1, worker.runOnce(10));
+        assertEquals(0, worker.runOnce(10), "a succeeded unit is never claimed again");
+
+        assertEquals("SUCCEEDED", scalar(
+                "SELECT status FROM seckill_refund WHERE order_id = ?", order.orderId()));
+        assertEquals("REFUNDED", scalar(
+                "SELECT status FROM seckill_reservation WHERE order_id = ?", order.orderId()));
+        assertEquals(0, count("SELECT sold FROM inventory_allocation WHERE id = ?",
+                order.allocationId()));
+        assertEquals(1, count("SELECT refunded FROM inventory_allocation WHERE id = ?",
+                order.allocationId()));
+        assertEquals(0, ledger.sold(order.skuId()));
+        assertEquals(1, ledger.available(order.skuId()));
+        assertEquals(0, consumer.closeCampaign(order.allocationId(), ACTIVITY),
+                "a refunded unit is not campaign remainder");
+        assertEquals(1, ledger.available(order.skuId()), "campaign close cannot return it twice");
+        assertEquals("refunded", refund(order.reservationId(), TENANT).getStatus());
+    }
+
+    @Test
+    void anUnknownRefundOutcomeKeepsStockSoldForRetry() {
+        SeededOrder order = createOrder("S20261212400000000015", 1, 1990, 0, 0, 1, 6415);
+        SeckillPaymentStart start = payments.beginPayment(order.reservationId(), TENANT, "mock",
+                1990);
+        markPaid(order.reservationId(), start.tradeNo());
+        refund(order.reservationId(), TENANT);
+        makeRefundDue(order.orderId());
+        SeckillRefundWorker worker = refundWorker(task -> {
+            throw new IllegalStateException("provider timeout");
+        });
+
+        assertEquals(1, worker.runOnce(10));
+
+        assertEquals("UNKNOWN", scalar(
+                "SELECT status FROM seckill_refund WHERE order_id = ?", order.orderId()));
+        assertEquals(1, count("SELECT attempts FROM seckill_refund WHERE order_id = ?",
+                order.orderId()));
+        assertEquals("REFUNDING", scalar(
+                "SELECT status FROM seckill_reservation WHERE order_id = ?", order.orderId()));
+        assertEquals(1, count("SELECT sold FROM inventory_allocation WHERE id = ?",
+                order.allocationId()));
+        assertEquals(0, ledger.available(order.skuId()));
+    }
+
     private static SeededOrder createOrder(String reservation, long quantity, long price,
             long faceValue, long bonus, int itemType, long skuSuffix) {
         long sku = 7000L + skuSuffix;
@@ -347,6 +407,16 @@ class SeckillPaymentPersistenceTest {
         jdbc.update("UPDATE seckill_reservation"
                 + " SET created_at = DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 16 MINUTE)"
                 + " WHERE reservation_id = ?", reservation);
+    }
+
+    private static void makeRefundDue(long orderId) {
+        jdbc.update("UPDATE seckill_refund SET next_run_at = ? WHERE order_id = ?",
+                Timestamp.from(CLOCK.instant().minusSeconds(1)), orderId);
+    }
+
+    private static SeckillRefundWorker refundWorker(SeckillRefundChannel channel) {
+        return new SeckillRefundWorker(refunds, channel, "refund-test", Duration.ofSeconds(30),
+                Duration.ofSeconds(5), 3, CLOCK);
     }
 
     private static Order.BeginPaymentReply begin(String reservationId) {

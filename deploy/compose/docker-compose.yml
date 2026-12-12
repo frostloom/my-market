@@ -770,6 +770,12 @@ services:
       FULFILLMENT_LEASE_SECONDS: ${FULFILLMENT_LEASE_SECONDS:-30}
       FULFILLMENT_BACKOFF_SECONDS: ${FULFILLMENT_BACKOFF_SECONDS:-30}
       FULFILLMENT_MAX_ATTEMPTS: ${FULFILLMENT_MAX_ATTEMPTS:-8}
+      # The refund sweep is ready, but there is no live channel adapter yet.
+      # Enabling this without one must fail startup instead of faking success.
+      SECKILL_REFUND_EXECUTION_ENABLED: ${SECKILL_REFUND_EXECUTION_ENABLED:-false}
+      SECKILL_REFUND_LEASE_SECONDS: ${SECKILL_REFUND_LEASE_SECONDS:-30}
+      SECKILL_REFUND_BACKOFF_SECONDS: ${SECKILL_REFUND_BACKOFF_SECONDS:-30}
+      SECKILL_REFUND_MAX_ATTEMPTS: ${SECKILL_REFUND_MAX_ATTEMPTS:-8}
       # 购物接口由 trade-service 自己出：它用同一 realm 验签，audience 与 Go 侧
       # 及 edge 一致。没有 issuer 时链上 fail-closed，所有 /api 路径拒绝。
       MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}

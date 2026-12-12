@@ -117,7 +117,8 @@ class SeckillOperationsHttpTest {
             "db/migration/V14__seckill_item_snapshot.sql",
             "db/migration/V15__seckill_payment_lifecycle.sql",
             "db/migration/V16__seckill_release_resellable.sql",
-            "db/migration/V17__seckill_refund.sql"}) {
+            "db/migration/V17__seckill_refund.sql",
+            "db/migration/V18__seckill_refund_execution.sql"}) {
             for (String sql : MigrationSql.statements(migration)) {
                 execute(openTrade(), sql);
             }

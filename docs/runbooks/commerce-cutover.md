@@ -107,10 +107,11 @@ serves those three RPCs on internal port `9091`, protected by exactly one
    cross-language create/state/expiry acceptance against `trade-service:9091`
    passed on 2026-12-12.
 2. The Java payment lifecycle now covers `BeginPayment`, `MarkPaid`,
-   `GetOrder`, unpaid cancel and the safe unfulfilled-refund branch. A matched
-   success converts the allocation hold to sold and creates one fulfilment task;
-   timeout releases an unpaid hold; a READY task can be cancelled into one
-   durable refund intent. The remaining work is the channel refund executor,
+   `GetOrder`, unpaid cancel, unfulfilled refund and its leased execution core.
+   A matched success converts the allocation hold to sold and creates one
+   fulfilment task; timeout releases an unpaid hold; a READY task can be
+   cancelled into one durable refund intent. The worker remains dark until a
+   real refund-channel adapter is supplied. Remaining work is that adapter,
    real provider wiring and the old-channel drain proof.
 3. The Java consumer now applies `release_requested` with strict
    `ACTIVE_CAMPAIGN` / `CAMPAIGN_ENDED` reasons. An active release is sellable

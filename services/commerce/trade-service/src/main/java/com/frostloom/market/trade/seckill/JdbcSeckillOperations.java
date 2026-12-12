@@ -50,7 +50,7 @@ public final class JdbcSeckillOperations implements SeckillOperationsRepository,
     @Override
     public List<Campaign> campaigns(Long activityId, int limit) {
         String columns = "a.id, a.sku_id, a.activity_id, a.campaign_ref, a.quantity, a.held,"
-                + " a.returned, a.quantity - a.held - a.sold AS sellable,"
+                + " a.returned, a.quantity - a.held - a.sold - a.refunded AS sellable,"
                 + " (SELECT COUNT(*) FROM seckill_reservation r WHERE r.allocation_id = a.id)"
                 + "   AS reservation_count,"
                 + " (SELECT COUNT(*) FROM seckill_reservation r"

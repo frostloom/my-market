@@ -56,6 +56,15 @@ commerce:
     backoff-seconds: ${FULFILLMENT_BACKOFF_SECONDS:30}
     # 未知结果重试到这个次数仍不成功即终态失败，避免毒单元永久占用补扫。
     max-attempts: ${FULFILLMENT_MAX_ATTEMPTS:8}
+  seckill:
+    refund-execution:
+      # No live refund-channel adapter exists yet. Explicit enablement without
+      # one fails startup rather than marking refunds successful without money.
+      enabled: ${SECKILL_REFUND_EXECUTION_ENABLED:false}
+      lease-seconds: ${SECKILL_REFUND_LEASE_SECONDS:30}
+      backoff-seconds: ${SECKILL_REFUND_BACKOFF_SECONDS:30}
+      max-attempts: ${SECKILL_REFUND_MAX_ATTEMPTS:8}
+      sweep-ms: ${SECKILL_REFUND_SWEEP_MS:5000}
   health:
     required-config-keys:
       - spring.datasource.url

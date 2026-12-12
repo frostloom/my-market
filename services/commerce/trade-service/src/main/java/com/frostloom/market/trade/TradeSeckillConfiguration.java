@@ -9,11 +9,15 @@ import com.frostloom.market.trade.messaging.rocketmq.SeckillMessageSource;
 import com.frostloom.market.trade.messaging.rocketmq.SeckillPollingLoop;
 import com.frostloom.market.trade.messaging.rocketmq.SimpleConsumerMessageSource;
 import com.frostloom.market.trade.seckill.JdbcSeckillOrderStore;
+import com.frostloom.market.trade.seckill.JdbcSeckillRefundStore;
 import com.frostloom.market.trade.seckill.SeckillOrderConsumer;
 import com.frostloom.market.trade.seckill.SeckillPaymentService;
+import com.frostloom.market.trade.seckill.SeckillRefundChannel;
+import com.frostloom.market.trade.seckill.SeckillRefundWorker;
 import com.frostloom.market.trade.seckill.TradeSeckillGrpcServer;
 import com.frostloom.market.trade.seckill.TradeSeckillGrpcService;
 import java.time.Clock;
+import java.time.Duration;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -79,6 +83,51 @@ public class TradeSeckillConfiguration {
     @Bean
     public SeckillPaymentService seckillPaymentService(JdbcSeckillOrderStore store) {
         return new SeckillPaymentService(store, Clock.systemUTC());
+    }
+
+    @Bean
+    public JdbcSeckillRefundStore seckillRefundStore(DataSource dataSource) {
+        return new JdbcSeckillRefundStore(dataSource);
+    }
+
+    /**
+     * Refund execution is dark until a real channel adapter exists. Enabling the
+     * switch without an adapter fails at startup rather than pretending a refund.
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "commerce.seckill.refund-execution",
+            name = "enabled", havingValue = "true")
+    public SeckillRefundWorker seckillRefundWorker(JdbcSeckillRefundStore refunds,
+            SeckillRefundChannel channel,
+            @Value("${commerce.seckill.refund-execution.lease-seconds:30}") long leaseSeconds,
+            @Value("${commerce.seckill.refund-execution.backoff-seconds:30}") long backoffSeconds,
+            @Value("${commerce.seckill.refund-execution.max-attempts:8}") int maxAttempts) {
+        String worker = System.getenv().getOrDefault("HOSTNAME", "trade")
+                + ":" + ProcessHandle.current().pid();
+        return new SeckillRefundWorker(refunds, channel, worker,
+                Duration.ofSeconds(leaseSeconds), Duration.ofSeconds(backoffSeconds),
+                maxAttempts, Clock.systemUTC());
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "commerce.seckill.refund-execution",
+            name = "enabled", havingValue = "true")
+    public SeckillRefundSweep seckillRefundSweep(SeckillRefundWorker worker) {
+        return new SeckillRefundSweep(worker);
+    }
+
+    public static final class SeckillRefundSweep {
+        private final SeckillRefundWorker worker;
+
+        SeckillRefundSweep(SeckillRefundWorker worker) {
+            this.worker = worker;
+        }
+
+        @org.springframework.scheduling.annotation.Scheduled(
+                fixedDelayString = "${commerce.seckill.refund-execution.sweep-ms:5000}")
+        public void run() {
+            worker.runOnce(100);
+        }
     }
 
     @Bean

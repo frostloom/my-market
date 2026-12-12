@@ -51,6 +51,7 @@ class TradeMigrationsTest {
         "db/migration/V15__seckill_payment_lifecycle.sql",
         "db/migration/V16__seckill_release_resellable.sql",
         "db/migration/V17__seckill_refund.sql",
+        "db/migration/V18__seckill_refund_execution.sql",
     };
 
     @BeforeAll
@@ -155,12 +156,20 @@ class TradeMigrationsTest {
                     "inventory_allocation.closed must exist");
             assertEquals(1, countColumns(statement, "seckill_reservation", "refunded_at"),
                     "seckill_reservation.refunded_at must exist");
+            for (String column : List.of("attempts", "next_run_at", "lease_owner", "lease_until",
+                    "last_error")) {
+                assertEquals(1, countColumns(statement, "seckill_refund", column),
+                        "seckill_refund." + column + " must exist");
+            }
+            assertEquals(1, countColumns(statement, "inventory_allocation", "refunded"),
+                    "inventory_allocation.refunded must exist");
             assertEquals(1, countIndex(statement, "seckill_payment_attempt",
                     "uk_seckill_payment_order"));
             assertEquals(1, countIndex(statement, "seckill_payment_attempt",
                     "uk_seckill_payment_trade"));
             assertEquals(1, countIndex(statement, "seckill_refund", "uk_seckill_refund_order"));
             assertEquals(1, countIndex(statement, "seckill_refund", "uk_seckill_refund_ref"));
+            assertEquals(1, countIndex(statement, "seckill_refund", "idx_seckill_refund_due"));
         }
     }
 

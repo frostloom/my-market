@@ -49,6 +49,16 @@ func TestJavaSeckillConsumerDefaultOff(t *testing.T) {
 	}
 }
 
+// Refund execution requires a real provider adapter. It must stay dark by
+// default instead of marking refunds successful without money moving.
+func TestSeckillRefundExecutionDefaultOff(t *testing.T) {
+	trade := section(t, readCompose(t), "trade-service")
+	if !strings.Contains(trade,
+		"SECKILL_REFUND_EXECUTION_ENABLED: ${SECKILL_REFUND_EXECUTION_ENABLED:-false}") {
+		t.Error("trade-service must declare refund execution defaulting to false")
+	}
+}
+
 // Fails if the Go consumer's order authority points at a service that does not
 // answer it.
 //

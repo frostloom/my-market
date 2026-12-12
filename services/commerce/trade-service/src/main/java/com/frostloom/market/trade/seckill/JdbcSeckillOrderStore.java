@@ -129,7 +129,8 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository,
         return transaction.execute(status -> {
             int taken = jdbc.update(
                     "UPDATE inventory_allocation SET held = held + ?"
-                            + " WHERE id = ? AND closed = 0 AND quantity - sold - held >= ?",
+                            + " WHERE id = ? AND closed = 0"
+                            + " AND quantity - sold - refunded - held >= ?",
                     snapshot.quantity(), allocationId, snapshot.quantity());
             if (taken == 0) {
                 throw new SeckillConflictException("allocation " + allocationId
@@ -308,7 +309,7 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository,
     public long returnRemainder(long allocationId) {
         return transaction.execute(status -> {
             List<long[]> rows = jdbc.query(
-                    "SELECT quantity - held - sold AS remaining, sku_id, closed"
+                    "SELECT quantity - held - sold - refunded AS remaining, sku_id, closed"
                             + " FROM inventory_allocation WHERE id = ? FOR UPDATE",
                     (rs, rowNum) -> new long[] {rs.getLong("remaining"), rs.getLong("sku_id"),
                             rs.getBoolean("closed") ? 1 : 0},

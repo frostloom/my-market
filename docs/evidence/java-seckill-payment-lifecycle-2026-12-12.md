@@ -42,6 +42,15 @@
   `DELIVERED` tasks are refused rather than guessed safe.
 - Refund stock remains `sold` until channel success. This delivery records the
   intent honestly as `refunding`; it does not claim the money or stock moved.
+- The refund execution core now leases due `REQUESTED/UNKNOWN` rows. A channel
+  success atomically writes `SUCCEEDED`, reservation `REFUNDED`, allocation
+  `sold→refunded`, and ledger `sold→ordinary_available`. Unknown outcomes keep
+  `REFUNDING`, record `UNKNOWN`, and retry with the same refund reference.
+- Refunded allocation units are excluded from campaign-end remainder, so a
+  refund and a later campaign close cannot return the same unit twice.
+- The worker is dark by default because no live provider adapter exists. Turning
+  on `SECKILL_REFUND_EXECUTION_ENABLED=true` without a channel bean fails
+  startup rather than fabricating success.
 
 ## Verification
 

@@ -62,7 +62,7 @@ Go 状态读返回 fulfilled；reservation 本身仍保留 `PAID` 作为付款�
 | Prior state | Command | Guard | Transaction writes | Outbox | Next state | Terminal | Idempotency key | Compensation/reconciliation |
 |---|---|---|---|---|---|---|---|---|
 | `PAID` | RequestUnfulfilledSeckillRefund | 唯一履约任务仍为 `READY`；尚未开始外部动作 | 任务 `READY→CANCELLED`；reservation `PAID→REFUNDING`；写唯一 `seckill_refund` 意图 | `SECKILL_REFUND_REQUESTED` | `REFUNDING` | NO | `seckill-refund:<order_id>` | 已 EXECUTING/UNKNOWN/FAILED/SHIPPED/DELIVERED 一律拒绝自动退款；库存保持 sold |
-| `REFUNDING` | ConfirmChannelRefund | 渠道以同一 refund ref 确认成功；之后才可归还库存 | 写 refund SUCCEEDED/refunded_at，处理库存与 reservation 终态 | 以后续渠道执行器设计为准 | `REFUNDED` | YES | 原 `seckill-refund:<order_id>` | 渠道未知不能假成功；本轮只落耐久请求，执行器后续接入 |
+| `REFUNDING` | ConfirmChannelRefund | 渠道以同一 refund ref 确认成功；Worker 仍持有租约 | refund SUCCEEDED/refunded_at、reservation REFUNDED、allocation `sold→refunded`、ledger `sold→ordinary_available` 同事务 | 无；结果由退款表耐久记录 | `REFUNDED` | YES | 原 `seckill-refund:<order_id>` | 渠道未知转 UNKNOWN 退避；确定拒绝转 FAILED；已退款单位不进入活动余量 |
 
 ## Payment
 
