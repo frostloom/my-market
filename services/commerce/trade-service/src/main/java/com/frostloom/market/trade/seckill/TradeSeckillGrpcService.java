@@ -98,6 +98,52 @@ public final class TradeSeckillGrpcService extends OrderServiceGrpc.OrderService
     }
 
     @Override
+    public void cancelOrder(Order.CancelOrderReq request,
+            StreamObserver<Order.OrderReply> response) {
+        if (payments == null) {
+            response.onError(Status.UNAVAILABLE
+                    .withDescription("seckill payment state is not configured").asRuntimeException());
+            return;
+        }
+        if (request.getTenantId() <= 0 || request.getOrderNo().isBlank()) {
+            response.onError(Status.INVALID_ARGUMENT
+                    .withDescription("tenant and order number are required").asRuntimeException());
+            return;
+        }
+        try {
+            SeckillPaymentOrder before = payments.findOrder(request.getOrderNo())
+                    .filter(found -> found.tenantId() == request.getTenantId())
+                    .orElse(null);
+            if (before == null) {
+                response.onError(Status.NOT_FOUND.withDescription("seckill order not found")
+                        .asRuntimeException());
+                return;
+            }
+            if ("PAID".equals(before.status())) {
+                response.onError(Status.FAILED_PRECONDITION
+                        .withDescription("a paid seckill order cannot be cancelled")
+                        .asRuntimeException());
+                return;
+            }
+            if ("PENDING_PAYMENT".equals(before.status())) {
+                consumer.release(request.getOrderNo(), "ACTIVE_CAMPAIGN");
+            }
+            SeckillPaymentOrder cancelled = payments.findOrder(request.getOrderNo())
+                    .orElseThrow(() -> new IllegalStateException("the cancelled order disappeared"));
+            if ("PAID".equals(cancelled.status())) {
+                response.onError(Status.FAILED_PRECONDITION
+                        .withDescription("the order became paid before cancellation")
+                        .asRuntimeException());
+                return;
+            }
+            response.onNext(orderReply(cancelled, ""));
+            response.onCompleted();
+        } catch (RuntimeException failure) {
+            response.onError(paymentFailure(failure));
+        }
+    }
+
+    @Override
     public void getOrder(Order.GetOrderReq request,
             StreamObserver<Order.OrderReply> response) {
         if (payments == null) {

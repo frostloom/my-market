@@ -67,16 +67,27 @@ func TestRoutedOrderClientSplitsManagedAndLegacyAuthorities(t *testing.T) {
 	}
 }
 
-// TestRoutedOrderClientRefusesUnsupportedManagedTerminalCommands prevents a
-// cancel/refund from falling back to the old writer after payment moved.
-func TestRoutedOrderClientRefusesUnsupportedManagedTerminalCommands(t *testing.T) {
+// TestRoutedOrderClientRoutesManagedCancelToJava prevents a cancel from
+// returning stock through the old writer after payment moved.
+func TestRoutedOrderClientRoutesManagedCancelToJava(t *testing.T) {
+	java := &stubOrder{cancelOrderHook: func(req *mallv1.CancelOrderReq) (*mallv1.OrderReply, error) {
+		return &mallv1.OrderReply{OrderNo: req.GetOrderNo(), Status: "closed", ClosedReason: "released"}, nil
+	}}
+	routed := newRoutedOrderClient(&stubOrder{}, java)
+
+	reply, err := routed.CancelOrder(context.Background(), &mallv1.CancelOrderReq{
+		TenantId: 7, OrderNo: "S20261212120000000001",
+	})
+	if err != nil || reply.GetStatus() != "closed" || reply.GetClosedReason() != "released" {
+		t.Fatalf("managed CancelOrder = %+v, %v", reply, err)
+	}
+}
+
+// TestRoutedOrderClientRefusesUnsupportedManagedRefund prevents a refund from
+// silently falling back to the old writer.
+func TestRoutedOrderClientRefusesUnsupportedManagedRefund(t *testing.T) {
 	routed := newRoutedOrderClient(&stubOrder{}, &stubOrder{})
 
-	if _, err := routed.CancelOrder(context.Background(), &mallv1.CancelOrderReq{
-		TenantId: 7, OrderNo: "S20261212120000000001",
-	}); status.Code(err) != codes.Unimplemented {
-		t.Fatalf("managed CancelOrder code=%v, want Unimplemented", status.Code(err))
-	}
 	if _, err := routed.RefundOrder(context.Background(), &mallv1.RefundOrderReq{
 		TenantId: 7, OrderNo: "S20261212120000000001",
 	}); status.Code(err) != codes.Unimplemented {

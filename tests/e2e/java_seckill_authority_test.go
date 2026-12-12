@@ -35,11 +35,14 @@ func TestGoClientUsesJavaSeckillAuthority(t *testing.T) {
 	sku := uint64(9_900_000 + suffix%1_000_000)
 	activity := uint64(9_800_000 + suffix%1_000_000)
 	voucher := fmt.Sprintf("S%d", suffix)
+	cancelledVoucher := fmt.Sprintf("S%d", suffix+1)
 	defer func() {
-		_, _ = db.Exec("DELETE FROM fulfillment_task WHERE order_id IN (SELECT order_id FROM seckill_reservation WHERE reservation_id=?)", voucher)
-		_, _ = db.Exec("DELETE FROM seckill_payment_attempt WHERE order_id IN (SELECT order_id FROM seckill_reservation WHERE reservation_id=?)", voucher)
-		_, _ = db.Exec("DELETE FROM outbox_event WHERE aggregate_id IN (SELECT order_id FROM seckill_reservation WHERE reservation_id=?)", voucher)
-		_, _ = db.Exec("DELETE FROM seckill_reservation WHERE reservation_id=?", voucher)
+		for _, candidate := range []string{voucher, cancelledVoucher} {
+			_, _ = db.Exec("DELETE FROM fulfillment_task WHERE order_id IN (SELECT order_id FROM seckill_reservation WHERE reservation_id=?)", candidate)
+			_, _ = db.Exec("DELETE FROM seckill_payment_attempt WHERE order_id IN (SELECT order_id FROM seckill_reservation WHERE reservation_id=?)", candidate)
+			_, _ = db.Exec("DELETE FROM outbox_event WHERE aggregate_id IN (SELECT order_id FROM seckill_reservation WHERE reservation_id=?)", candidate)
+			_, _ = db.Exec("DELETE FROM seckill_reservation WHERE reservation_id=?", candidate)
+		}
 		_, _ = db.Exec("DELETE FROM inventory_allocation WHERE idem_key=?", fmt.Sprintf("java-grpc-%d", suffix))
 		_, _ = db.Exec("DELETE FROM inventory_ledger WHERE sku_id=?", sku)
 	}()
@@ -139,5 +142,28 @@ func TestGoClientUsesJavaSeckillAuthority(t *testing.T) {
 	})
 	if err != nil || expiry.GetExpired() || expiry.GetStatus() != "paid" {
 		t.Fatalf("paid reservation changed by expiry: %+v, %v", expiry, err)
+	}
+
+	_, err = client.CreateSeckillOrder(ctx, &mallv1.CreateSeckillOrderReq{
+		TenantId: 7, Voucher: cancelledVoucher, GoodsId: sku, PriceCent: 1990, ItemType: 1,
+		PolicyVersion: 2, EventId: "seckill.reservation:" + cancelledVoucher,
+		ActivityId: activity, AllocationId: uint64(allocation), PromotionVersion: 1,
+		AcceptedAtMs: now.UnixMilli(), StartAtMs: now.Add(-time.Hour).UnixMilli(),
+		EndAtMs: now.Add(time.Hour).UnixMilli(), OrdinaryPriceCent: 2990,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelled, err := client.CancelOrder(ctx, &mallv1.CancelOrderReq{
+		TenantId: 7, OrderNo: cancelledVoucher,
+	})
+	if err != nil || cancelled.GetStatus() != "closed" || cancelled.GetClosedReason() != "released" {
+		t.Fatalf("unexpected cancelled order: %+v, %v", cancelled, err)
+	}
+	var cancelledSold, cancelledReturned int64
+	if err := db.QueryRow(`SELECT sold, returned FROM inventory_allocation WHERE id=?`, allocation).
+		Scan(&cancelledSold, &cancelledReturned); err != nil || cancelledSold != 1 || cancelledReturned != 1 {
+		t.Fatalf("cancelled allocation sold=%d returned=%d err=%v",
+			cancelledSold, cancelledReturned, err)
 	}
 }

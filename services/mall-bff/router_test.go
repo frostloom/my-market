@@ -28,8 +28,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 
-	"github.com/frostloom/my-market/pkg/mallerr"
 	"github.com/frostloom/my-market/gen/go/commerce"
+	"github.com/frostloom/my-market/pkg/mallerr"
 )
 
 // ---------------------------------------------------------------------------
@@ -162,6 +162,7 @@ type stubOrder struct {
 	getOrder         func(context.Context, *mallv1.GetOrderReq, ...grpc.CallOption) (*mallv1.OrderReply, error)
 	markPaid         func(*mallv1.MarkPaidReq) (*mallv1.OrderReply, error)
 	beginPaymentHook func(*mallv1.BeginPaymentReq) (*mallv1.BeginPaymentReply, error)
+	cancelOrderHook  func(*mallv1.CancelOrderReq) (*mallv1.OrderReply, error)
 	createCart       func(context.Context, *mallv1.CreateCartOrderReq, ...grpc.CallOption) (*mallv1.OrderReply, error)
 	createRech       func(context.Context, *mallv1.CreateRechargeOrderReq, ...grpc.CallOption) (*mallv1.OrderReply, error)
 	cartItems        []*mallv1.CartItem // GetCart 返回行（nil = 空购物车）
@@ -218,6 +219,9 @@ func (s *stubOrder) MarkPaid(ctx context.Context, req *mallv1.MarkPaidReq, co ..
 	return s.markPaid(req)
 }
 func (s *stubOrder) CancelOrder(ctx context.Context, req *mallv1.CancelOrderReq, co ...grpc.CallOption) (*mallv1.OrderReply, error) {
+	if s.cancelOrderHook != nil {
+		return s.cancelOrderHook(req)
+	}
 	panic("unexpected CancelOrder")
 }
 func (s *stubOrder) RefundOrder(ctx context.Context, req *mallv1.RefundOrderReq, co ...grpc.CallOption) (*mallv1.RefundReply, error) {

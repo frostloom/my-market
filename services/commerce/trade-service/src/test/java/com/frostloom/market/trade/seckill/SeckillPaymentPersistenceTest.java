@@ -233,6 +233,37 @@ class SeckillPaymentPersistenceTest {
                 order.orderId()));
     }
 
+    @Test
+    void theGoOrderServiceCancelsAnUnpaidReservationAndReturnsItsUnit() {
+        SeededOrder order = createOrder("S20261212400000000009", 1, 1990, 0, 0, 1, 6409);
+
+        Order.OrderReply cancelled = cancel(order.reservationId(), TENANT);
+
+        assertEquals("closed", cancelled.getStatus());
+        assertEquals("released", cancelled.getClosedReason());
+        assertEquals("CLOSED", scalar(
+                "SELECT status FROM seckill_reservation WHERE order_id = ?", order.orderId()));
+        assertEquals(0, count("SELECT held FROM inventory_allocation WHERE id = ?",
+                order.allocationId()));
+        assertEquals(1, count("SELECT returned FROM inventory_allocation WHERE id = ?",
+                order.allocationId()));
+    }
+
+    @Test
+    void aPaidOrderCannotBeCancelled() {
+        SeededOrder order = createOrder("S20261212400000000010", 1, 1990, 0, 0, 1, 6410);
+        SeckillPaymentStart start = payments.beginPayment(order.reservationId(), TENANT, "mock",
+                1990);
+        markPaid(order.reservationId(), start.tradeNo());
+
+        assertThrows(RuntimeException.class, () -> cancel(order.reservationId(), TENANT));
+
+        assertEquals("PAID", scalar(
+                "SELECT status FROM seckill_reservation WHERE order_id = ?", order.orderId()));
+        assertEquals(1, count("SELECT sold FROM inventory_allocation WHERE id = ?",
+                order.allocationId()));
+    }
+
     private static SeededOrder createOrder(String reservation, long quantity, long price,
             long faceValue, long bonus, int itemType, long skuSuffix) {
         long sku = 7000L + skuSuffix;
@@ -278,6 +309,14 @@ class SeckillPaymentPersistenceTest {
         AtomicReference<Order.OrderReply> reply = new AtomicReference<>();
         grpc.getOrder(Order.GetOrderReq.newBuilder()
                         .setTenantId(TENANT).setOrderNo(reservationId).build(),
+                observer(reply::set));
+        return reply.get();
+    }
+
+    private static Order.OrderReply cancel(String reservationId, long tenantId) {
+        AtomicReference<Order.OrderReply> reply = new AtomicReference<>();
+        grpc.cancelOrder(Order.CancelOrderReq.newBuilder()
+                        .setTenantId(tenantId).setOrderNo(reservationId).build(),
                 observer(reply::set));
         return reply.get();
     }

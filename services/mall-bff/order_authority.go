@@ -56,8 +56,7 @@ func (r *routedOrderClient) BeginPayment(ctx context.Context, in *mallv1.BeginPa
 
 func (r *routedOrderClient) CancelOrder(ctx context.Context, in *mallv1.CancelOrderReq, opts ...grpc.CallOption) (*mallv1.OrderReply, error) {
 	if isManagedSeckillOrder(in.GetOrderNo()) {
-		return nil, status.Error(codes.Unimplemented,
-			"managed seckill cancellation is not available on the Java authority")
+		return r.seckill.CancelOrder(ctx, in, opts...)
 	}
 	return r.legacy.CancelOrder(ctx, in, opts...)
 }
