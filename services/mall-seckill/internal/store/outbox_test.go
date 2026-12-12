@@ -441,10 +441,10 @@ func TestOrderEventJSONRoundTrip(t *testing.T) {
 	}
 }
 
-// TestPullOutboxExcludesManagedCreateIntent proves the legacy outbox loop never
-// claims a policy2 create intent (left for the managed loop) while a legacy create
-// intent is still returned, and the managed row is untouched.
-func TestPullOutboxExcludesManagedCreateIntent(t *testing.T) {
+// TestPullOutboxReturnsManagedIntentForTypedDeferral proves the legacy pass sees
+// a policy2 create intent so it can explicitly defer it and surface not-ready.
+// Filtering it out would hide the block and let its due row starve later work.
+func TestPullOutboxReturnsManagedIntentForTypedDeferral(t *testing.T) {
 	s, rdb, cleanup := storetest.New(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -457,10 +457,18 @@ func TestPullOutboxExcludesManagedCreateIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 || rows[0].VoucherNo != "M20261204120000000001" {
-		t.Fatalf("legacy pull rows=%+v, want only the legacy intent", rows)
+	if len(rows) != 2 {
+		t.Fatalf("legacy pull rows=%+v, want managed and legacy", rows)
 	}
-	// The policy2 row is untouched: status/next_run_at/retry_count unchanged.
+	seen := map[string]bool{}
+	for _, row := range rows {
+		seen[row.VoucherNo] = true
+	}
+	if !seen["S20261204120000000001"] || !seen["M20261204120000000001"] {
+		t.Fatalf("legacy pull omitted a due intent: %+v", rows)
+	}
+	// Pulling is read-only: the policy2 row remains for ProcessOutbox's guarded
+	// transaction to defer.
 	before := outbox(t, s, f.OutboxID)
 	if before.Status != 1 || before.RetryCount != 0 || !before.NextRunAt.Equal(now) {
 		t.Fatalf("managed row mutated by legacy pull: %+v", before)

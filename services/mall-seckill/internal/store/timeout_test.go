@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/frostloom/my-market/gen/go/commerce"
+	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store/storetest"
 )
@@ -321,10 +322,10 @@ func TestTicketScansRejectTypedNilAndCancel(t *testing.T) {
 	}
 }
 
-// TestLegacyLoopsSkipManagedTicketSilently proves the legacy sync/timeout loops
-// skip a policy2 activity ticket silently (nil error, no authority call, no state
-// change) while a legacy ticket still behaves as before.
-func TestLegacyLoopsSkipManagedTicketSilently(t *testing.T) {
+// TestLegacyLoopsReportManagedTicketNotReady proves the legacy sync/timeout
+// loops identify a policy2 activity ticket as managed work (typed not-ready, no
+// authority call, no state change) while leaving it for the managed loops.
+func TestLegacyLoopsReportManagedTicketNotReady(t *testing.T) {
 	s, rdb, cleanup := storetest.New(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -346,11 +347,11 @@ func TestLegacyLoopsSkipManagedTicketSilently(t *testing.T) {
 			return &mallv1.ExpireSeckillOrderReply{Expired: true, Status: "closed", ClosedReason: "timeout"}, nil
 		},
 	}
-	if n, err := s.SyncTicketStates(ctx, orders, time.Now(), 100); err != nil || n != 0 {
-		t.Fatalf("legacy sync over managed ticket = (%d,%v), want (0,nil)", n, err)
+	if n, err := s.SyncTicketStates(ctx, orders, time.Now(), 100); !errors.Is(err, seckill.ErrPolicyNotReady) || n != 0 {
+		t.Fatalf("legacy sync over managed ticket = (%d,%v), want typed not-ready", n, err)
 	}
-	if n, err := s.CloseTimedOutSeckill(ctx, orders, time.Now(), 100); err != nil || n != 0 {
-		t.Fatalf("legacy timeout over managed ticket = (%d,%v), want (0,nil)", n, err)
+	if n, err := s.CloseTimedOutSeckill(ctx, orders, time.Now(), 100); !errors.Is(err, seckill.ErrPolicyNotReady) || n != 0 {
+		t.Fatalf("legacy timeout over managed ticket = (%d,%v), want typed not-ready", n, err)
 	}
 	if calls != 0 {
 		t.Fatalf("legacy loops called the authority %d times for a managed ticket", calls)

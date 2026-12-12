@@ -98,9 +98,6 @@ func (s *Store) PullOutbox(ctx context.Context, kind OutboxKind, now time.Time, 
 	q := s.db.WithContext(ctx).Where("kind = ? AND status = 1 AND next_run_at <= ?", kind, now)
 	if kind == OutboxCreateOrder {
 		order = "next_run_at ASC, id ASC"
-		// A policy2 create intent belongs to the managed loop: the legacy loop must
-		// never claim/defer/fail it. Exclude it by the committed JSON policy marker.
-		q = q.Where("COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.policy_version')),'') <> '2'")
 	}
 	err := q.Order(order).Limit(limit).Find(&rows).Error
 	return rows, err

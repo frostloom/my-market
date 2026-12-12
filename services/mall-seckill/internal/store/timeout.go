@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/frostloom/my-market/gen/go/commerce"
-	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
 	"gorm.io/gorm"
 )
 
@@ -144,13 +143,10 @@ func (s *Store) CloseTimedOutSeckill(ctx context.Context, orders OrderStateClien
 			return count, errors.Join(result, err)
 		}
 		if err := s.legacyAuthorityPolicy(ctx, row); err != nil {
-			if errors.Is(err, seckill.ErrPolicyNotReady) {
-				// A policy2 ticket belongs to the managed loops; skip it silently
-				// instead of logging a permanent failure every pass.
-				scan.after = row.ID
-				continue
-			}
-			result = errors.Join(result, err)
+			// Policy2 is owned by the managed loop, but legacy must say so. A
+			// silent skip hides the routing boundary and breaks callers' liveness
+			// contract; advance the cursor so the next legacy ticket still runs.
+			result = errors.Join(result, fmt.Errorf("timeout %s: %w", row.VoucherNo, err))
 			scan.after = row.ID
 			continue
 		}

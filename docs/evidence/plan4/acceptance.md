@@ -134,12 +134,13 @@ running one.
 3. **ClickHouse/MySQL reconciliation is measured for `seckill.orders` only.**
    The commerce fact topics are named in the bindings but no service writes
    them, so there is nothing to reconcile.
-4. **The R4 seckill suite is red** with seven documented policy2/legacy tests at
-   the frozen SHA (`docs/evidence/r4-freeze/RESULTS.md`, re-freeze 7863226d).
-   That is a pre-existing R4 defect, not introduced by Plan 4, and it is not
-   being waved through: it is BLOCKING in the freeze manifest's known_limits.
-   See "The R4 policy2 red tests — decision" below — they are **formally
-   accepted as a frozen-baseline defect**, not fixed here.
+4. **The freeze manifest remains historical.** At the frozen SHA it records
+   seven policy2/legacy failures. Those failures were resolved in source on
+   2026-12-12 by making legacy return typed not-ready and defer policy2 create
+   intents for the managed worker; the full seckill suite now passes. The
+   manifest is not being rewritten from a dirty worktree, so it still names the
+   old limit until the next clean collected re-freeze. See
+   [policy2 resolution](../r4-freeze/policy2-resolution-2026-12-12.md).
 
 ## Merging with PR #3 — what the merge changed
 
@@ -281,7 +282,25 @@ says otherwise.
   files at `654ba52f` are byte-identical at HEAD — pinned now by
   `tests/chaos/r4_freeze_test.go`.
 
-## The R4 policy2 red tests — decision (2026-12-10)
+## The R4 policy2 red tests — historical decision and resolution
+
+### Resolution (2026-12-12)
+
+The test contract was selected as authoritative and the legacy boundary now
+implements it:
+
+- timeout/sync report `ErrPolicyNotReady` and continue past the blocked cursor;
+- the legacy create pass returns due policy2 rows so they can be durably
+  deferred for 30 seconds and surfaced as not-ready;
+- the managed worker still consumes policy2 through `PullManagedCreate`.
+
+The nine focused tests pass under `-race -count=2`, and the final full
+`go test ./services/mall-seckill/... -count=1` passes. Exact commands and the
+remaining re-freeze boundary are recorded in
+[policy2-resolution-2026-12-12.md](../r4-freeze/policy2-resolution-2026-12-12.md).
+
+The text below is the earlier 2026-12-10 decision record and is retained as the
+reason the frozen manifest was not silently edited.
 
 Re-run on the private verification MySQL (`127.0.0.1:23307`, the
 `my-market-r4-verify` stack's own schema, ownership marker verified) with the

@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"time"
-
-	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
 )
 
 // SyncTicketStates moves forward only; refunded/user cancellation retains sold
@@ -33,13 +31,10 @@ func (s *Store) SyncTicketStates(ctx context.Context, orders OrderStateClient, n
 			return count, errors.Join(result, err)
 		}
 		if err := s.legacyAuthorityPolicy(ctx, row); err != nil {
-			if errors.Is(err, seckill.ErrPolicyNotReady) {
-				// A policy2 ticket belongs to the managed loops; skip it silently
-				// instead of logging a permanent failure every pass.
-				scan.after = row.ID
-				continue
-			}
-			result = errors.Join(result, err)
+			// A policy2 ticket belongs to the managed loops, but legacy reports
+			// not-ready explicitly. Advancing the cursor keeps later legacy work
+			// live instead of letting one blocked policy starve the page.
+			result = errors.Join(result, fmt.Errorf("sync %s: %w", row.VoucherNo, err))
 			scan.after = row.ID
 			continue
 		}

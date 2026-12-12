@@ -111,6 +111,13 @@
 
 `docs/superpowers/plans` 中的模板、unchecked checklist、`Expected: PASS` 或 materialized 绑定不是执行结果。历史 [R4 冻结结果](docs/evidence/r4-freeze/RESULTS.md) 也明确记录了失败和 carry-over；本文没有把它们改写成当前全绿。本次 README 更新未启动业务栈或重跑业务测试。
 
+R4 policy2 的 legacy/managed 边界已在 2026-12-12 按设计统一：legacy
+timeout/sync 明确返回 `ErrPolicyNotReady`，legacy create 队列对 policy2 做
+30 秒有界延后，managed worker 继续独立处理。当前源码的完整
+`mall-seckill/...` 回归已通过，证据见
+[policy2 resolution](docs/evidence/r4-freeze/policy2-resolution-2026-12-12.md)。
+冻结 Manifest 仍是历史基线，必须在干净提交后的 collected re-freeze 中更新。
+
 ## 3. 最终架构与当前目录
 
 ### 最终职责划分
