@@ -13,6 +13,9 @@ public record SeckillReservationSnapshot(
         long skuId,
         long seckillPriceCents,
         long ordinaryPriceCents,
+        long faceValueCents,
+        long bonusCents,
+        int itemType,
         long quantity,
         long startAtMillis,
         long endAtMillis,
@@ -29,9 +32,22 @@ public record SeckillReservationSnapshot(
         if (seckillPriceCents < 0 || ordinaryPriceCents < 0) {
             throw new IllegalArgumentException("prices must not be negative");
         }
+        if (faceValueCents < 0 || bonusCents < 0 || (itemType != 1 && itemType != 2)) {
+            throw new IllegalArgumentException("invalid item snapshot");
+        }
+        if (itemType == 1 && (faceValueCents != 0 || bonusCents != 0)) {
+            throw new IllegalArgumentException("general items have no credit face or bonus");
+        }
         if (endAtMillis <= startAtMillis) {
             throw new IllegalArgumentException("the campaign window must be non-empty");
         }
+    }
+
+    public SeckillReservationSnapshot(long activityId, long skuId, long seckillPriceCents,
+            long ordinaryPriceCents, long quantity, long startAtMillis, long endAtMillis,
+            long acceptedAtMillis, long promotionVersion) {
+        this(activityId, skuId, seckillPriceCents, ordinaryPriceCents, 0, 0, 1,
+                quantity, startAtMillis, endAtMillis, acceptedAtMillis, promotionVersion);
     }
 
     /**

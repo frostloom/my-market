@@ -10,7 +10,7 @@
 | 消费者 | `cmd/consumer/main.go` | `SECKILL_CONSUMER_HTTP_ADDR=:9115`（`/healthz`、`/status`；`/status` 含各类计数、`outbox_pending`、`compensation_pending` 与 `ready`） |
 | 运维 CLI | `cmd/seckillctl/main.go` | 见下方子命令 |
 
-两个常驻进程都**真实连接依赖**并做启动检查：`MARKET_MYSQL_DSN`、`REDIS_ADDR`/`REDIS_PASSWORD`、`KAFKA_BROKERS`/`SECKILL_TOPIC`、`GOODS_ADDR`；消费者额外使用 `ORDER_ADDR`。API 与消费者均要求合法 `CONTROL_PLANE_TOKEN`，业务 RPC 须且只须一个 `x-control-token`，健康 RPC 保持开放。缺失配置或启动依赖失败会退出；周期检查更新依赖就绪，`/healthz` 不是单纯进程存活。SIGINT/SIGTERM 触发优雅停机，5 秒后强制关闭未完成连接。消费者额外支持 `SECKILL_MANAGED_TASKS=off|on`（缺省 off）：on 时强制 `SECKILL_TRANSPORT=rocketmq`、已注入 managed Redis 且 quote+lease 完整布局校验通过，否则启动前拒绝；on 不解除 policy2 新 Reserve/Persist 的入场门禁。on 时另需 `mall_promotion_deadlines` 只读布局与 DELAY 路由可用，才启动自然截止 worker；缺表/缺路由在监听前拒绝。
+两个常驻进程都**真实连接依赖**并做启动检查：`MARKET_MYSQL_DSN`、`REDIS_ADDR`/`REDIS_PASSWORD`、`KAFKA_BROKERS`/`SECKILL_TOPIC`、`GOODS_ADDR`；消费者额外使用 `ORDER_ADDR`。Java Trade 现在提供 token 保护的 gRPC OrderService（默认内部端口 9091）；Compose 仍默认把 `ORDER_ADDR` 指向冻结的 `mall-order:9112`，切流必须显式设置 `SECKILL_ORDER_ADDR=trade-service:9091`。API 与消费者均要求合法 `CONTROL_PLANE_TOKEN`，业务 RPC 须且只须一个 `x-control-token`，健康 RPC 保持开放。缺失配置或启动依赖失败会退出；周期检查更新依赖就绪，`/healthz` 不是单纯进程存活。SIGINT/SIGTERM 触发优雅停机，5 秒后强制关闭未完成连接。消费者额外支持 `SECKILL_MANAGED_TASKS=off|on`（缺省 off）：on 时强制 `SECKILL_TRANSPORT=rocketmq`、已注入 managed Redis 且 quote+lease 完整布局校验通过，否则启动前拒绝；on 不解除 policy2 新 Reserve/Persist 的入场门禁。on 时另需 `mall_promotion_deadlines` 只读布局与 DELAY 路由可用，才启动自然截止 worker；缺表/缺路由在监听前拒绝。
 
 gRPC 业务 RPC（`proto/mall/v1/seckill.proto`，经根 `make proto` 生成到 `services/mall-gen/mallv1`）：
 

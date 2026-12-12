@@ -15,6 +15,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -63,6 +64,7 @@ class SeckillPersistenceTest {
         apply("db/migration/V5__aftersale_refund.sql");
         apply("db/migration/V6__seckill_reservation.sql");
         apply("db/migration/V8__inventory_movement.sql");
+        apply("db/migration/V14__seckill_item_snapshot.sql");
         ledger = new InventoryLedgerService(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
                 MYSQL.getPassword());
         store = new JdbcSeckillOrderStore(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
@@ -268,6 +270,50 @@ class SeckillPersistenceTest {
         assertEquals(command.snapshot().acceptedAtMillis(), frozen[3], "accepted at");
     }
 
+    /** Fails if Trade stores a credit reservation as a general item. */
+    @Test
+    void aCreditReservationKeepsFaceBonusAndItemType() {
+        long allocation = seedAllocation(2, 6315L);
+        SeckillReservationSnapshot snapshot = new SeckillReservationSnapshot(
+                ACTIVITY, store.findAllocation(allocation).orElseThrow().skuId(),
+                1990L, 2990L, 10_000L, 500L, 2, 1,
+                Instant.parse("2026-12-06T09:00:00Z").toEpochMilli(),
+                Instant.parse("2026-12-06T11:00:00Z").toEpochMilli(),
+                Instant.parse("2026-12-06T09:30:00Z").toEpochMilli(), 3L);
+
+        long orderId = consumer.createOrder(new SeckillReservationCommand(
+                "S20261206319000000100", allocation, snapshot));
+
+        assertEquals(10_000L, itemColumn(orderId, "face_value_cent"));
+        assertEquals(500L, itemColumn(orderId, "bonus_cent"));
+        assertEquals(2L, itemColumn(orderId, "item_type"));
+    }
+
+    /**
+     * Fails if the authority state is absent or expiry returns the held unit
+     * twice. The row lock and released flag are the deduplicator.
+     */
+    @Test
+    void expiryClosesAndReleasesTheReservationExactlyOnce() {
+        long allocation = seedAllocation(5, 6320L);
+        String reservation = "S20261206319000000099";
+        consumer.createOrder(command(allocation, reservation, 1));
+
+        SeckillOrderState created = store.findState(reservation).orElseThrow();
+        assertEquals("created", created.status());
+        assertEquals(3, created.kind());
+        assertFalse(store.expireIfDue(reservation, Duration.ofMinutes(15)));
+
+        ageReservation(reservation);
+        assertTrue(store.expireIfDue(reservation, Duration.ofMinutes(15)));
+        assertTrue(store.expireIfDue(reservation, Duration.ofMinutes(15)));
+
+        assertEquals("closed", store.findState(reservation).orElseThrow().status());
+        assertEquals("timeout", store.findState(reservation).orElseThrow().closedReason());
+        assertEquals(0, store.held(allocation));
+        assertEquals(1, store.returned(allocation));
+    }
+
     /**
      * Stocks the SKU and allocates through the ledger, which is what actually
      * moves stock into the seckill bucket and creates the allocation row.
@@ -297,6 +343,18 @@ class SeckillPersistenceTest {
         }
     }
 
+    private static void ageReservation(String reservationId) {
+        try (Connection connection = DriverManager.getConnection(
+                MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+                Statement statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE seckill_reservation"
+                    + " SET created_at = DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 16 MINUTE)"
+                    + " WHERE reservation_id = '" + reservationId + "'");
+        } catch (SQLException failed) {
+            throw new IllegalStateException(failed);
+        }
+    }
+
     /** The snapshot columns of one reservation: seckill, ordinary, version, accepted. */
     private static long[] frozenColumns(long orderId) {
         try (Connection connection = DriverManager.getConnection(
@@ -308,6 +366,23 @@ class SeckillPersistenceTest {
                                 + orderId)) {
             rs.next();
             return new long[] {rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4)};
+        } catch (SQLException failed) {
+            throw new IllegalStateException(failed);
+        }
+    }
+
+    private static long itemColumn(long orderId, String column) {
+        if (!java.util.Set.of("face_value_cent", "bonus_cent", "item_type").contains(column)) {
+            throw new IllegalArgumentException("unexpected item column");
+        }
+        try (Connection connection = DriverManager.getConnection(
+                MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+                Statement statement = connection.createStatement();
+                java.sql.ResultSet rs = statement.executeQuery(
+                        "SELECT " + column + " FROM seckill_reservation WHERE order_id = "
+                                + orderId)) {
+            rs.next();
+            return rs.getLong(1);
         } catch (SQLException failed) {
             throw new IllegalStateException(failed);
         }

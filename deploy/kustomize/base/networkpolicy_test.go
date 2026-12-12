@@ -131,6 +131,25 @@ func TestEveryPolicyAllowsDNS(t *testing.T) {
 	}
 }
 
+/** Fails if the Java seckill authority is reachable only over HTTP. */
+func TestTradeGrpcAdmitsTheSeckillConsumer(t *testing.T) {
+	body := manifests(t, ".")["networkpolicy.yaml"]
+	var trade string
+	for _, document := range strings.Split(body, "\n---\n") {
+		if strings.Contains(document, "name: trade-service\n") {
+			trade = document
+			break
+		}
+	}
+	if trade == "" {
+		t.Fatal("trade-service NetworkPolicy missing")
+	}
+	if !strings.Contains(trade, "app.kubernetes.io/name: mall-seckill-consumer") ||
+		!strings.Contains(trade, "port: 9091") {
+		t.Fatal("trade-service must admit mall-seckill-consumer to gRPC port 9091")
+	}
+}
+
 // Fails if a Secret value is inlined in a manifest. A Secret committed as
 // stringData is a credential in git history forever; only references belong in
 // the repository.

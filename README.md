@@ -79,7 +79,7 @@
 | AfterSale | 订单项级部分售后、数量／金额预算、进行中退款占额、命令幂等、权益退款端口与 SQL 适配；`AfterSaleController`／`AfterSaleQueueController` 已提供 HTTP 入口 | 真实渠道退款未接；退款闭环只在 mock 上验证。 |
 | Marketing | 券模板／领券、持久化券账本、Reserve／Commit／Release、到期与退款补券规则及测试；结算用券已实现 | 不代表 Redis 高并发抢券压测已完成。 |
 | Review／Messaging／Governance | 已购评价资格、店铺回复授权、SQL 评价与消息存储、动态店铺参与者授权、读游标、举报与审计；Edge 有 WebSocket 接缝 | WebSocket 接口存在不等于完整私聊产品已可用。 |
-| Java 秒杀订单边界 | Java 侧最终秒杀订单的持久化／幂等实现与 parity 测试 | Go 消费者仍使用旧 `mall.v1.OrderService`；当前 Compose `ORDER_ADDR` 仍是 `mall-order:9112`，尚未切到 Java。 |
+| Java 秒杀订单边界 | Java `OrderService` gRPC 已实现创建、状态和 15 分钟超时关单；policy2 general/credit 快照持久化、token 校验与真实 gRPC 协议测试已具备 | Compose 仍默认 `mall-order:9112`；只有显式设置 `SECKILL_ORDER_ADDR=trade-service:9091` 才切到 Java。Seckill 支付与履约生命周期仍未接入 |
 
 主要源码在 [Commerce Core](services/commerce/commerce-core)、[Trade Service](services/commerce/trade-service) 和 [Commerce Edge](services/commerce/edge)。测试与源码放在同一 Gradle 模块的 `src/test` 中。
 

@@ -1,6 +1,7 @@
 package com.frostloom.market.trade.seckill;
 
 import java.util.Optional;
+import java.time.Duration;
 
 /**
  * Trade's side of the seckill boundary.
@@ -35,10 +36,32 @@ public interface SeckillOrderRepository {
             long seckillPriceCents, long ordinaryPriceCents, long promotionVersion,
             long acceptedAtMillis);
 
+    /** Persists the complete accepted item snapshot. Older doubles delegate. */
+    default long reserveAndInsert(String reservationId, long allocationId,
+            SeckillReservationSnapshot snapshot) {
+        return reserveAndInsert(reservationId, allocationId, snapshot.quantity(),
+                snapshot.seckillPriceCents(), snapshot.ordinaryPriceCents(),
+                snapshot.promotionVersion(), snapshot.acceptedAtMillis());
+    }
+
     /** Marks the reservation released; false when it was already released. */
     boolean markReleased(String reservationId, long allocationId, long quantity);
 
     boolean isReleased(String reservationId);
+
+    /** The reservation's current state, or empty when it was never materialised. */
+    default Optional<SeckillOrderState> findState(String reservationId) {
+        return Optional.empty();
+    }
+
+    /**
+     * Atomically closes and releases one reservation once its captured
+     * {@code created_at + timeout} deadline has passed. An already closed
+     * reservation returns true without returning stock twice.
+     */
+    default boolean expireIfDue(String reservationId, Duration timeout) {
+        return false;
+    }
 
     /** Returns everything never held back to ordinary stock; the returned quantity. */
     long returnRemainder(long allocationId);

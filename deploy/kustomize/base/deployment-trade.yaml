@@ -35,6 +35,8 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            - name: grpc
+              containerPort: 9091
           envFrom:
             - configMapRef:
                 name: commerce-config
@@ -62,6 +64,13 @@ spec:
                 secretKeyRef:
                   name: commerce-callback
                   key: pay-callback-secret
+            - name: COMMERCE_TRADE_GRPC_PORT
+              value: "9091"
+            - name: COMMERCE_TRADE_GRPC_CONTROL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: control-plane-token
           # startup 允许冷启动：JVM 起来之前 liveness 不应判死。
           startupProbe:
             httpGet:

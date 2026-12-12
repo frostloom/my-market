@@ -87,34 +87,24 @@ authority writes at a time.
 | `SECKILL_MANAGED_INGRESS` | `mall-seckill` (API) | `off` | new buys use `S` vouchers and the RocketMQ command; needs `SECKILL_TRANSPORT=rocketmq` and a complete quote+lease layout |
 | `SECKILL_MANAGED_TASKS` | `mall-seckill-consumer` | `off` | the Go consumer writes policy2 orders into `market.seckill_orders` |
 | `ROCKETMQ_SECKILL_CONSUMER_ENABLED` | `trade-service` | `false` | the Java consumer writes reservations into `commerce.seckill_reservation` |
+| `SECKILL_ORDER_ADDR` | `mall-seckill-consumer` | `mall-order:9112` | explicit authority target; `trade-service:9091` selects the new Java gRPC endpoint |
 
-All three are declared explicitly in `deploy/compose/docker-compose.yml`; the
-previous file left the first two unset, which is indistinguishable from `off` but
-invisible in a manifest review. `deploy/compose/seckill_authority_test.go` pins
-the two defaults and the ORDER_ADDR target.
+All switches are declared explicitly in `deploy/compose/docker-compose.yml`;
+`deploy/compose/seckill_authority_test.go` pins the conservative defaults and the
+Java gRPC endpoint configuration.
 
-### Why the Go consumer cannot simply be pointed at Java
+### Java authority endpoint
 
 The Go consumer's `ORDER_ADDR` (`services/mall-seckill/cmd/consumer/main.go`)
 dials the **gRPC** `OrderService` for every create, state read and timeout
-(`CreateSeckillOrder`, `GetSeckillOrderState`, `ExpireSeckillOrder`). The
-authority is `services/mall-order/server_seckill.go`.
+(`CreateSeckillOrder`, `GetSeckillOrderState`, `ExpireSeckillOrder`). Trade now
+serves those three RPCs on internal port `9091`, protected by exactly one
+`x-control-token`; Compose exposes that endpoint for explicit cutover.
 
-**Java's `trade-service` exposes HTTP only.** There is no `io.grpc.Server`, no
-`ServiceImplBase` implementation and no gRPC server dependency in any
-`services/commerce/*` build file — verified 2026-12-10. So:
+**What the handover still needs:**
 
-- pointing `ORDER_ADDR` at `trade-service:8080` makes the consumer's startup
-  health check fail (`"order authority not serving"`) and the entire seckill
-  path stops;
-- flipping only `SECKILL_MANAGED_TASKS=on` with Java's consumer also on gives two
-  order authorities in two schemas, each blind to the other's stock counter.
-
-**What the handover still needs** (none of it is wiring):
-
-1. A gRPC `OrderService` server on the Java side, serving the same three RPCs
-   from `seckill_reservation` — including a `closed(timeout)` transition, which
-   the table does not yet model.
+1. Cross-language acceptance with the Go consumer pointed at
+   `trade-service:9091`, old-channel drain evidence, and rollback proof.
 2. A payment lifecycle for a seckill reservation: `seckill_reservation` has no
    `payment_attempt`/deadline row, so nothing can settle or time out a seckill
    order on the Java side today. Go's timeout loop drives expiry through the

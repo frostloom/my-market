@@ -2,6 +2,7 @@ package com.frostloom.market.trade.seckill;
 
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import javax.sql.DataSource;
@@ -104,11 +105,21 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository, Auto
     public long reserveAndInsert(String reservationId, long allocationId, long quantity,
             long seckillPriceCents, long ordinaryPriceCents, long promotionVersion,
             long acceptedAtMillis) {
+        return reserveAndInsert(reservationId, allocationId,
+                new SeckillReservationSnapshot(1, 1, seckillPriceCents, ordinaryPriceCents,
+                        0, 0, 1, quantity,
+                        acceptedAtMillis, acceptedAtMillis + 1, acceptedAtMillis,
+                        promotionVersion));
+    }
+
+    @Override
+    public long reserveAndInsert(String reservationId, long allocationId,
+            SeckillReservationSnapshot snapshot) {
         return transaction.execute(status -> {
             int taken = jdbc.update(
                     "UPDATE inventory_allocation SET held = held + ?"
                             + " WHERE id = ? AND quantity - returned - held >= ?",
-                    quantity, allocationId, quantity);
+                    snapshot.quantity(), allocationId, snapshot.quantity());
             if (taken == 0) {
                 throw new SeckillConflictException("allocation " + allocationId
                         + " has no stock left for reservation " + reservationId);
@@ -119,17 +130,21 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository, Auto
                     PreparedStatement statement = connection.prepareStatement(
                             "INSERT INTO seckill_reservation (reservation_id, allocation_id,"
                                     + " activity_id, sku_id, quantity, seckill_price_cent,"
-                                    + " ordinary_price_cent, promotion_version, accepted_at_ms)"
+                                    + " ordinary_price_cent, face_value_cent, bonus_cent,"
+                                    + " item_type, promotion_version, accepted_at_ms)"
                                     + " SELECT ?, a.id, a.activity_id, a.sku_id, ?, ?, ?, ?, ?"
-                                    + " FROM inventory_allocation a WHERE a.id = ?",
+                                    + ", ?, ?, ? FROM inventory_allocation a WHERE a.id = ?",
                             Statement.RETURN_GENERATED_KEYS);
                     statement.setString(1, reservationId);
-                    statement.setLong(2, quantity);
-                    statement.setLong(3, seckillPriceCents);
-                    statement.setLong(4, ordinaryPriceCents);
-                    statement.setLong(5, promotionVersion);
-                    statement.setLong(6, acceptedAtMillis);
-                    statement.setLong(7, allocationId);
+                    statement.setLong(2, snapshot.quantity());
+                    statement.setLong(3, snapshot.seckillPriceCents());
+                    statement.setLong(4, snapshot.ordinaryPriceCents());
+                    statement.setLong(5, snapshot.faceValueCents());
+                    statement.setLong(6, snapshot.bonusCents());
+                    statement.setInt(7, snapshot.itemType());
+                    statement.setLong(8, snapshot.promotionVersion());
+                    statement.setLong(9, snapshot.acceptedAtMillis());
+                    statement.setLong(10, allocationId);
                     return statement;
                 }, keys);
             } catch (DuplicateKeyException concurrentReplay) {
@@ -179,6 +194,57 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository, Auto
                 (rs, rowNum) -> rs.getBoolean("released"), reservationId);
         // An unknown reservation is not released; it never held stock.
         return !rows.isEmpty() && rows.get(0);
+    }
+
+    @Override
+    public Optional<SeckillOrderState> findState(String reservationId) {
+        List<SeckillOrderState> rows = jdbc.query(
+                "SELECT reservation_id, released, created_at FROM seckill_reservation"
+                        + " WHERE reservation_id = ?",
+                (rs, rowNum) -> new SeckillOrderState(
+                        rs.getString("reservation_id"),
+                        rs.getBoolean("released") ? "closed" : "created",
+                        rs.getBoolean("released") ? "timeout" : "",
+                        rs.getTimestamp("created_at").toInstant(), 3),
+                reservationId);
+        return rows.stream().findFirst();
+    }
+
+    @Override
+    public boolean expireIfDue(String reservationId, Duration timeout) {
+        return Boolean.TRUE.equals(transaction.execute(status -> {
+            List<ExpiryRow> rows = jdbc.query(
+                    "SELECT allocation_id, quantity, released"
+                            + " FROM seckill_reservation WHERE reservation_id = ? FOR UPDATE",
+                    (rs, rowNum) -> new ExpiryRow(rs.getLong("allocation_id"),
+                            rs.getLong("quantity"), rs.getBoolean("released")),
+                    reservationId);
+            if (rows.isEmpty()) {
+                return false;
+            }
+            ExpiryRow row = rows.get(0);
+            if (row.released()) {
+                return true;
+            }
+            int flipped = jdbc.update(
+                    "UPDATE seckill_reservation SET released = 1,"
+                            + " released_at = CURRENT_TIMESTAMP"
+                            + " WHERE reservation_id = ? AND released = 0"
+                            + " AND DATE_ADD(created_at, INTERVAL ? SECOND) <= CURRENT_TIMESTAMP",
+                    reservationId, timeout.toSeconds());
+            if (flipped == 0) {
+                return false;
+            }
+            int moved = jdbc.update(
+                    "UPDATE inventory_allocation SET held = held - ?,"
+                            + " returned = returned + ? WHERE id = ? AND held >= ?",
+                    row.quantity(), row.quantity(), row.allocationId(), row.quantity());
+            if (moved != 1) {
+                throw new IllegalStateException("allocation " + row.allocationId()
+                        + " does not hold the expired reservation quantity");
+            }
+            return true;
+        }));
     }
 
     /**
@@ -231,5 +297,8 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository, Auto
         Long returned = jdbc.queryForObject(
                 "SELECT returned FROM inventory_allocation WHERE id = ?", Long.class, allocationId);
         return returned == null ? 0 : returned;
+    }
+
+    private record ExpiryRow(long allocationId, long quantity, boolean released) {
     }
 }

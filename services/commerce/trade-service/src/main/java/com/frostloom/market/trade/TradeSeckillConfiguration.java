@@ -10,7 +10,11 @@ import com.frostloom.market.trade.messaging.rocketmq.SeckillPollingLoop;
 import com.frostloom.market.trade.messaging.rocketmq.SimpleConsumerMessageSource;
 import com.frostloom.market.trade.seckill.JdbcSeckillOrderStore;
 import com.frostloom.market.trade.seckill.SeckillOrderConsumer;
+import com.frostloom.market.trade.seckill.TradeSeckillGrpcServer;
+import com.frostloom.market.trade.seckill.TradeSeckillGrpcService;
+import java.time.Clock;
 import javax.sql.DataSource;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -69,6 +73,25 @@ public class TradeSeckillConfiguration {
     @Bean
     public SeckillOrderConsumer seckillOrderConsumer(JdbcSeckillOrderStore store) {
         return new SeckillOrderConsumer(store);
+    }
+
+    @Bean
+    public TradeSeckillGrpcService tradeSeckillGrpcService(SeckillOrderConsumer orders,
+            JdbcSeckillOrderStore allocations) {
+        return new TradeSeckillGrpcService(orders, allocations, Clock.systemUTC());
+    }
+
+    /**
+     * Starts the Go-facing authority endpoint only when its port is configured.
+     * Tests and HTTP-only deployments therefore do not contend for a listener.
+     */
+    @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(prefix = "commerce.trade", name = "grpc-port")
+    public TradeSeckillGrpcServer tradeSeckillGrpcServer(
+            TradeSeckillGrpcService service,
+            @Value("${commerce.trade.grpc-port}") int port,
+            @Value("${commerce.trade.grpc-control-token:}") String token) {
+        return TradeSeckillGrpcServer.start(port, service, token);
     }
 
     /**

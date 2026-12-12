@@ -9,8 +9,8 @@
 //
 // 这个文件把两件事变成可检查的事实：
 //  1. 开发栈里两个消费者默认都关（Go 侧此前根本没有这两个键，等于隐式 off）；
-//  2. Go consumer 的 ORDER_ADDR 仍指向真正回答它的 mall-order gRPC 服务——
-//     trade-service 只有 HTTP，没有 gRPC OrderService。
+//  2. Trade now exposes gRPC, but the Go consumer stays on its current
+//     mall-order authority until the cutover is explicitly flipped.
 package compose_test
 
 import (
@@ -53,15 +53,24 @@ func TestJavaSeckillConsumerDefaultOff(t *testing.T) {
 // answer it.
 //
 // The consumer calls the gRPC OrderService for every create, timeout and state
-// read. Java's trade-service exposes HTTP only — there is no gRPC server in it —
-// so pointing ORDER_ADDR at it makes the consumer fail its startup health check
-// ("order authority not serving") and the whole seckill path stops. The switch
-// to Java authority needs a Java gRPC OrderService first; until then the
-// authority stays with mall-order, which is what this asserts.
+// read. Trade now has that endpoint, but the default compose switch remains on
+// mall-order until the explicit cutover and old-channel drain are performed.
 func TestGoSeckillConsumerKeepsTheAuthorityThatAnswersIt(t *testing.T) {
 	consumer := section(t, readCompose(t), "mall-seckill-consumer")
-	if !strings.Contains(consumer, "ORDER_ADDR: mall-order:9112") {
-		t.Error("mall-seckill-consumer's ORDER_ADDR must stay mall-order:9112;" +
-			" trade-service has no gRPC OrderService to answer it")
+	if !strings.Contains(consumer, "ORDER_ADDR: ${SECKILL_ORDER_ADDR:-mall-order:9112}") {
+		t.Error("mall-seckill-consumer must default to mall-order:9112 and allow an explicit Java gRPC cutover")
+	}
+}
+
+// Fails if Trade's gRPC server is not given a listener port and the same
+// control-plane token the Go authority client sends.
+func TestTradeExposesTokenProtectedOrderGrpc(t *testing.T) {
+	trade := section(t, readCompose(t), "trade-service")
+	if !strings.Contains(trade, `COMMERCE_TRADE_GRPC_PORT: "9091"`) {
+		t.Error("trade-service must expose the Java OrderService gRPC port 9091")
+	}
+	if !strings.Contains(trade,
+		"COMMERCE_TRADE_GRPC_CONTROL_TOKEN: ${CONTROL_PLANE_TOKEN:?CONTROL_PLANE_TOKEN is required for Trade gRPC}") {
+		t.Error("trade-service gRPC must require the control-plane token")
 	}
 }

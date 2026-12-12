@@ -124,6 +124,15 @@ spec:
       ports:
         - port: 8080
           protocol: TCP
+    # The Go seckill consumer calls OrderService over gRPC. Without this rule
+    # the endpoint is healthy but every authority call is a connection timeout.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mall-seckill-consumer
+      ports:
+        - port: 9091
+          protocol: TCP
     # 灰度 overlay 的 Ingress 直接把流量送进 trade-service。策略里没有这一条时，
     # Ingress 看起来完全正常，每个请求 504，controller 只记 "upstream timed
     # out"——没有任何地方提示是策略拦的。Ingress 存在就意味着 controller 要能连。

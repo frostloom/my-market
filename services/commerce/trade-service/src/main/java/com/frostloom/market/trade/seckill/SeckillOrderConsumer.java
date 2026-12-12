@@ -59,9 +59,7 @@ public final class SeckillOrderConsumer {
         // pass the lookup above, and a reserve outside the insert's
         // transaction leaks a held unit when the loser's insert is a
         // duplicate. The store rolls the loser's reserve back with its insert.
-        return orders.reserveAndInsert(command.reservationId(), command.allocationId(),
-                snapshot.quantity(), snapshot.seckillPriceCents(), snapshot.ordinaryPriceCents(),
-                snapshot.promotionVersion(), snapshot.acceptedAtMillis());
+        return orders.reserveAndInsert(command.reservationId(), command.allocationId(), snapshot);
     }
 
     /**

@@ -548,7 +548,10 @@ services:
       MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
       MARKET_SERVICE_CLIENT_ID: ${MARKET_SERVICE_CLIENT_ID:?MARKET_SERVICE_CLIENT_ID is required - see deploy/compose/.env.example}
       MARKET_SERVICE_CLIENT_SECRET: ${MARKET_SERVICE_CLIENT_SECRET:?MARKET_SERVICE_CLIENT_SECRET is required - see deploy/compose/.env.example}
-      ORDER_ADDR: mall-order:9112
+      # Seckill authority cutover is explicit. Leave the frozen Go authority as
+      # the default; set SECKILL_ORDER_ADDR=trade-service:9091 only with the
+      # commerce profile and after the old-channel drain checkpoints.
+      ORDER_ADDR: ${SECKILL_ORDER_ADDR:-mall-order:9112}
       CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?CONTROL_PLANE_TOKEN is required - see deploy/compose/.env.example}
       SECKILL_CONSUMER_HTTP_ADDR: ":9115"
       # 受管（policy2）建单路径。默认 off：开启后本消费者在 market 库写
@@ -774,6 +777,10 @@ services:
       # 报错（与 mall-bff 同一个 :? 写法），而不是让服务带着「拒绝一切回调」
       # 的状态起来——那样它 readiness 会 DOWN、订单永远停在待支付。
       PAY_CALLBACK_SECRET: ${PAY_CALLBACK_SECRET:?PAY_CALLBACK_SECRET is required - see deploy/compose/.env.example}
+      # Go seckill consumer -> Java OrderService gRPC. The token is the same
+      # control-plane credential already used for internal Go calls.
+      COMMERCE_TRADE_GRPC_PORT: "9091"
+      COMMERCE_TRADE_GRPC_CONTROL_TOKEN: ${CONTROL_PLANE_TOKEN:?CONTROL_PLANE_TOKEN is required for Trade gRPC}
       # 券台账是 Commerce Core 的权威，trade 账号在 coupon_* 上没有写权限。
       # 这里给它一条到 commerce 账号的连接：领券、锁券、核销都经它写，
       # 与 edge 写核心表是同一个账户。缺这条连接时 checkout 拒收任何券
@@ -783,6 +790,7 @@ services:
       COMMERCE_COUPONS_LEDGER_PASSWORD: commerce
     ports:
       - "18092:8080"
+      - "19092:9091"
     depends_on:
       mysql:
         condition: service_healthy
