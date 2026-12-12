@@ -39,6 +39,12 @@ public interface SeckillOrderRepository {
     /** Persists the complete accepted item snapshot. Older doubles delegate. */
     default long reserveAndInsert(String reservationId, long allocationId,
             SeckillReservationSnapshot snapshot) {
+        return reserveAndInsert(reservationId, 0, allocationId, snapshot);
+    }
+
+    /** Persists the buyer tenant alongside the accepted snapshot. */
+    default long reserveAndInsert(String reservationId, long tenantId, long allocationId,
+            SeckillReservationSnapshot snapshot) {
         return reserveAndInsert(reservationId, allocationId, snapshot.quantity(),
                 snapshot.seckillPriceCents(), snapshot.ordinaryPriceCents(),
                 snapshot.promotionVersion(), snapshot.acceptedAtMillis());

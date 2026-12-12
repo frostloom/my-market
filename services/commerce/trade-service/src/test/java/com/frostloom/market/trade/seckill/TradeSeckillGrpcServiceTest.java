@@ -114,6 +114,21 @@ class TradeSeckillGrpcServiceTest {
         assertEquals(0, orders.orderCount());
     }
 
+    @Test
+    void aPolicy2ReservationWithoutABuyerTenantIsRefused() {
+        RuntimeException failure = grpcFailure(() -> create(request().setTenantId(0)
+                .setPolicyVersion(2).setEventId("evt-1").setActivityId(9001)
+                .setAllocationId(77).setPromotionVersion(4)
+                .setAcceptedAtMs(NOW.minusSeconds(10).toEpochMilli())
+                .setStartAtMs(NOW.minusSeconds(3600).toEpochMilli())
+                .setEndAtMs(NOW.plusSeconds(3600).toEpochMilli())
+                .setOrdinaryPriceCent(2990).build()));
+
+        assertTrue(Status.fromThrowable(failure).getCode() == Status.Code.INVALID_ARGUMENT,
+                failure.getMessage());
+        assertEquals(0, orders.orderCount());
+    }
+
     private Order.CreateSeckillOrderReq.Builder request() {
         return Order.CreateSeckillOrderReq.newBuilder()
                 .setTenantId(9)

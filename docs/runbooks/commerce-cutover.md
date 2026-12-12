@@ -106,10 +106,12 @@ serves those three RPCs on internal port `9091`, protected by exactly one
 1. Old-channel drain evidence and rollback proof. The generated Go client's
    cross-language create/state/expiry acceptance against `trade-service:9091`
    passed on 2026-12-12.
-2. A payment lifecycle for a seckill reservation: `seckill_reservation` has no
-   `payment_attempt`/deadline row, so nothing can settle or time out a seckill
-   order on the Java side today. Go's timeout loop drives expiry through the
-   gRPC authority.
+2. The Java payment lifecycle now covers `BeginPayment`, `MarkPaid` and
+   `GetOrder` for a seckill reservation. A matched success converts the
+   allocation hold to sold and creates one fulfilment task; timeout releases an
+   unpaid hold; a late success stays closed and creates a refund intent. The
+   remaining cutover work is to route the BFF to these methods, replace the mock
+   provider, and prove the refund executor against the real channel.
 3. The Java consumer's `release_requested` handler is deliberately unimplemented
    (`RocketMqSeckillWorker.RELEASE_REQUESTED`): Go does not produce the command
    yet, so acting on it would invent a release.

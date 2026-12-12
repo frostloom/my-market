@@ -25,6 +25,8 @@ message CreateOrderForSeckillReservation {
   uint64 allocation_id = 2;
   // 接受那一刻冻结的快照。
   SeckillReservationSnapshot snapshot = 3;
+  // 买家租户；支付归属和 AI 权益发放的目标身份。
+  uint64 tenant_id = 4;
 }
 
 // ReservationReleaseRequested 由 Go 的释放意图发布。
@@ -39,6 +41,7 @@ message SeckillReservationAccepted {
   string reservation_id = 1;
   uint64 allocation_id = 2;
   SeckillReservationSnapshot snapshot = 3;
+  uint64 tenant_id = 4;
 }
 
 // SeckillReservationSnapshot 是 Go 侧接受秒杀时冻结的不可变事实。

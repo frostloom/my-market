@@ -50,6 +50,7 @@ class SeckillPersistenceTest {
             new MySQLContainer<>("mysql:8.0.40").withDatabaseName("trade").withUsername("trade");
 
     private static final long ACTIVITY = 9101L;
+    private static final long TENANT = 920701L;
 
     private static InventoryLedgerService ledger;
     private static JdbcSeckillOrderStore store;
@@ -65,6 +66,7 @@ class SeckillPersistenceTest {
         apply("db/migration/V6__seckill_reservation.sql");
         apply("db/migration/V8__inventory_movement.sql");
         apply("db/migration/V14__seckill_item_snapshot.sql");
+        apply("db/migration/V15__seckill_payment_lifecycle.sql");
         ledger = new InventoryLedgerService(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
                 MYSQL.getPassword());
         store = new JdbcSeckillOrderStore(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
@@ -80,7 +82,7 @@ class SeckillPersistenceTest {
 
     private SeckillReservationCommand command(long allocationId, String reservationId, long quantity) {
         long sku = store.findAllocation(allocationId).orElseThrow().skuId();
-        return new SeckillReservationCommand(reservationId, allocationId,
+        return new SeckillReservationCommand(reservationId, TENANT, allocationId,
                 new SeckillReservationSnapshot(ACTIVITY, sku, 1990L, 2990L, quantity,
                         Instant.parse("2026-12-06T09:00:00Z").toEpochMilli(),
                         Instant.parse("2026-12-06T11:00:00Z").toEpochMilli(),
@@ -268,6 +270,7 @@ class SeckillPersistenceTest {
         assertEquals(command.snapshot().ordinaryPriceCents(), frozen[1], "ordinary price");
         assertEquals(command.snapshot().promotionVersion(), frozen[2], "promotion version");
         assertEquals(command.snapshot().acceptedAtMillis(), frozen[3], "accepted at");
+        assertEquals(TENANT, frozen[4], "buyer tenant");
     }
 
     /** Fails if Trade stores a credit reservation as a general item. */
@@ -282,7 +285,7 @@ class SeckillPersistenceTest {
                 Instant.parse("2026-12-06T09:30:00Z").toEpochMilli(), 3L);
 
         long orderId = consumer.createOrder(new SeckillReservationCommand(
-                "S20261206319000000100", allocation, snapshot));
+                "S20261206319000000100", TENANT, allocation, snapshot));
 
         assertEquals(10_000L, itemColumn(orderId, "face_value_cent"));
         assertEquals(500L, itemColumn(orderId, "bonus_cent"));
@@ -355,17 +358,18 @@ class SeckillPersistenceTest {
         }
     }
 
-    /** The snapshot columns of one reservation: seckill, ordinary, version, accepted. */
+    /** The snapshot columns of one reservation: buyer, seckill, ordinary, version, accepted. */
     private static long[] frozenColumns(long orderId) {
         try (Connection connection = DriverManager.getConnection(
                 MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
                 Statement statement = connection.createStatement();
                 java.sql.ResultSet rs = statement.executeQuery(
                         "SELECT seckill_price_cent, ordinary_price_cent, promotion_version,"
-                                + " accepted_at_ms FROM seckill_reservation WHERE order_id = "
+                                + " accepted_at_ms, tenant_id FROM seckill_reservation WHERE order_id = "
                                 + orderId)) {
             rs.next();
-            return new long[] {rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4)};
+            return new long[] {rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4),
+                    rs.getLong(5)};
         } catch (SQLException failed) {
             throw new IllegalStateException(failed);
         }

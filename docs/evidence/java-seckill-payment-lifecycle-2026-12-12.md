@@ -1,0 +1,58 @@
+# Java seckill payment and fulfilment lifecycle — 2026-12-12
+
+## Delivered
+
+- V15 adds the buyer tenant, `PENDING_PAYMENT / PAID / CLOSED` state and
+  paid/closed timestamps to `seckill_reservation`.
+- One payment attempt is allowed per reservation. A repeated begin returns the
+  same trade number; a different tenant, amount or provider identity is refused.
+- A matched success writes the payment, reservation, allocation and inventory
+  ledger in one transaction:
+  - allocation `held` decreases and `sold` increases exactly once;
+  - ledger `seckill_allocated` decreases and `sold` increases;
+  - exactly one HTTP-visible `fulfillment_task` row is created.
+- `item_type=1` schedules `PHYSICAL`; `item_type=2` schedules `AI_CREDIT` with
+  the accepted face value plus bonus and the trusted policy2 `tenant_id`.
+- A timeout closes only an unpaid reservation and returns its allocation unit
+  once. A paid reservation cannot be timed out.
+- A success callback that arrives after closure keeps the order closed, records
+  the payment success and creates one `SECKILL_REFUND_REQUIRED` intent. It never
+  schedules fulfilment.
+- Go's existing `OrderService` now supports `BeginPayment`, `MarkPaid` and
+  `GetOrder` in addition to create/state/expiry. Every method remains protected
+  by the single control-plane token.
+- RocketMQ policy2 decoding no longer discards `tenant_id`; the contract now
+  carries it explicitly.
+
+## Verification
+
+Passed on 2026-12-12:
+
+```text
+./gradlew :services:commerce:trade-service:test --no-daemon
+go test ./services/mall-seckill/... -count=1
+make proto-check
+```
+
+The real generated Go client against Compose Java Trade also passed:
+
+```text
+=== RUN   TestGoClientUsesJavaSeckillAuthority
+--- PASS: TestGoClientUsesJavaSeckillAuthority (0.13s)
+```
+
+That test creates a policy2 reservation, opens payment, reads the pending
+order, settles it, reads the paid order, proves the allocation moved to sold,
+and proves expiry cannot close the paid order.
+
+## Remaining boundary
+
+- Compose still selects the old order authority unless
+  `SECKILL_ORDER_ADDR=trade-service:9091` is set explicitly.
+- The provider is still the mock channel; the refund intent is durable but a
+  real-channel refund executor is not this delivery.
+- Fulfilment tasks are durable and visible to the existing worker. Actual AI
+  credit still requires Billing target/token configuration, and physical
+  fulfilment still requires a carrier adapter.
+- Rows created before V15 have tenant `0`. They are not payable under the new
+  tenant check and naturally expire through the authoritative timeout path.

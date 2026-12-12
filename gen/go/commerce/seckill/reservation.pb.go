@@ -29,7 +29,9 @@ type CreateOrderForSeckillReservation struct {
 	// Go 侧分配 id；Trade 用它校验预留属于哪一次分配。
 	AllocationId uint64 `protobuf:"varint,2,opt,name=allocation_id,json=allocationId,proto3" json:"allocation_id,omitempty"`
 	// 接受那一刻冻结的快照。
-	Snapshot      *SeckillReservationSnapshot `protobuf:"bytes,3,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
+	Snapshot *SeckillReservationSnapshot `protobuf:"bytes,3,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
+	// 买家租户；支付归属和 AI 权益发放的目标身份。
+	TenantId      uint64 `protobuf:"varint,4,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -83,6 +85,13 @@ func (x *CreateOrderForSeckillReservation) GetSnapshot() *SeckillReservationSnap
 		return x.Snapshot
 	}
 	return nil
+}
+
+func (x *CreateOrderForSeckillReservation) GetTenantId() uint64 {
+	if x != nil {
+		return x.TenantId
+	}
+	return 0
 }
 
 // ReservationReleaseRequested 由 Go 的释放意图发布。
@@ -145,6 +154,7 @@ type SeckillReservationAccepted struct {
 	ReservationId string                      `protobuf:"bytes,1,opt,name=reservation_id,json=reservationId,proto3" json:"reservation_id,omitempty"`
 	AllocationId  uint64                      `protobuf:"varint,2,opt,name=allocation_id,json=allocationId,proto3" json:"allocation_id,omitempty"`
 	Snapshot      *SeckillReservationSnapshot `protobuf:"bytes,3,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
+	TenantId      uint64                      `protobuf:"varint,4,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -198,6 +208,13 @@ func (x *SeckillReservationAccepted) GetSnapshot() *SeckillReservationSnapshot {
 		return x.Snapshot
 	}
 	return nil
+}
+
+func (x *SeckillReservationAccepted) GetTenantId() uint64 {
+	if x != nil {
+		return x.TenantId
+	}
+	return 0
 }
 
 // SeckillReservationSnapshot 是 Go 侧接受秒杀时冻结的不可变事实。
@@ -317,18 +334,20 @@ var File_commerce_seckill_reservation_proto protoreflect.FileDescriptor
 
 const file_commerce_seckill_reservation_proto_rawDesc = "" +
 	"\n" +
-	"\"commerce/seckill/reservation.proto\x12\x13commerce.seckill.v1\"\xbb\x01\n" +
+	"\"commerce/seckill/reservation.proto\x12\x13commerce.seckill.v1\"\xd8\x01\n" +
 	" CreateOrderForSeckillReservation\x12%\n" +
 	"\x0ereservation_id\x18\x01 \x01(\tR\rreservationId\x12#\n" +
 	"\rallocation_id\x18\x02 \x01(\x04R\fallocationId\x12K\n" +
-	"\bsnapshot\x18\x03 \x01(\v2/.commerce.seckill.v1.SeckillReservationSnapshotR\bsnapshot\"\\\n" +
+	"\bsnapshot\x18\x03 \x01(\v2/.commerce.seckill.v1.SeckillReservationSnapshotR\bsnapshot\x12\x1b\n" +
+	"\ttenant_id\x18\x04 \x01(\x04R\btenantId\"\\\n" +
 	"\x1bReservationReleaseRequested\x12%\n" +
 	"\x0ereservation_id\x18\x01 \x01(\tR\rreservationId\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"\xb5\x01\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"\xd2\x01\n" +
 	"\x1aSeckillReservationAccepted\x12%\n" +
 	"\x0ereservation_id\x18\x01 \x01(\tR\rreservationId\x12#\n" +
 	"\rallocation_id\x18\x02 \x01(\x04R\fallocationId\x12K\n" +
-	"\bsnapshot\x18\x03 \x01(\v2/.commerce.seckill.v1.SeckillReservationSnapshotR\bsnapshot\"\xe1\x02\n" +
+	"\bsnapshot\x18\x03 \x01(\v2/.commerce.seckill.v1.SeckillReservationSnapshotR\bsnapshot\x12\x1b\n" +
+	"\ttenant_id\x18\x04 \x01(\x04R\btenantId\"\xe1\x02\n" +
 	"\x1aSeckillReservationSnapshot\x12\x1f\n" +
 	"\vactivity_id\x18\x01 \x01(\x04R\n" +
 	"activityId\x12\x19\n" +

@@ -11,6 +11,7 @@ package com.frostloom.market.trade.seckill;
  */
 public record SeckillReservationCommand(
         String reservationId,
+        long tenantId,
         long allocationId,
         SeckillReservationSnapshot snapshot) {
 
@@ -21,5 +22,11 @@ public record SeckillReservationCommand(
         if (allocationId <= 0) {
             throw new IllegalArgumentException("allocationId must be positive");
         }
+    }
+
+    /** Keeps older in-process callers source-compatible while tenant 0 is upgraded. */
+    public SeckillReservationCommand(String reservationId, long allocationId,
+            SeckillReservationSnapshot snapshot) {
+        this(reservationId, 0, allocationId, snapshot);
     }
 }

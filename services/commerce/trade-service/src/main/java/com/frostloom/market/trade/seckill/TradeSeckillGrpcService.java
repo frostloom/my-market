@@ -9,7 +9,7 @@ import mall.v1.Order;
 import mall.v1.OrderServiceGrpc;
 
 /**
- * The three Go-facing seckill authority RPCs.
+ * The Go-facing seckill order and payment authority RPCs.
  *
  * <p>The Java reservation core only accepts a complete policy2 acceptance
  * snapshot. Legacy policy0/1 stays on its frozen Go authority until an explicit
@@ -22,13 +22,108 @@ public final class TradeSeckillGrpcService extends OrderServiceGrpc.OrderService
 
     private final SeckillOrderConsumer consumer;
     private final SeckillOrderRepository orders;
+    private final SeckillPaymentService payments;
     private final Clock clock;
 
     public TradeSeckillGrpcService(SeckillOrderConsumer consumer,
             SeckillOrderRepository orders, Clock clock) {
+        this(consumer, orders, null, clock);
+    }
+
+    public TradeSeckillGrpcService(SeckillOrderConsumer consumer,
+            SeckillOrderRepository orders, SeckillPaymentService payments, Clock clock) {
         this.consumer = consumer;
         this.orders = orders;
+        this.payments = payments;
         this.clock = clock;
+    }
+
+    @Override
+    public void beginPayment(Order.BeginPaymentReq request,
+            StreamObserver<Order.BeginPaymentReply> response) {
+        if (payments == null) {
+            response.onError(Status.UNAVAILABLE
+                    .withDescription("seckill payment state is not configured").asRuntimeException());
+            return;
+        }
+        if (request.getTenantId() <= 0 || request.getOrderNo().isBlank()
+                || request.getAmountCent() <= 0 || request.getProvider().isBlank()) {
+            response.onError(Status.INVALID_ARGUMENT
+                    .withDescription("tenant, order, positive amount and provider are required")
+                    .asRuntimeException());
+            return;
+        }
+        try {
+            SeckillPaymentStart start = payments.beginPayment(request.getOrderNo(),
+                    request.getTenantId(), request.getProvider(), request.getAmountCent());
+            response.onNext(Order.BeginPaymentReply.newBuilder()
+                    .setTradeNo(start.tradeNo())
+                    .setReused(start.reused())
+                    .build());
+            response.onCompleted();
+        } catch (RuntimeException failure) {
+            response.onError(paymentFailure(failure));
+        }
+    }
+
+    @Override
+    public void markPaid(Order.MarkPaidReq request,
+            StreamObserver<Order.OrderReply> response) {
+        if (payments == null) {
+            response.onError(Status.UNAVAILABLE
+                    .withDescription("seckill payment state is not configured").asRuntimeException());
+            return;
+        }
+        if (request.getTenantId() <= 0 || request.getOrderNo().isBlank()
+                || request.getProvider().isBlank()
+                || request.getProviderTradeNo().isBlank()
+                || request.getAmountCent() <= 0) {
+            response.onError(Status.INVALID_ARGUMENT
+                    .withDescription("complete provider callback identity is required")
+                    .asRuntimeException());
+            return;
+        }
+        try {
+            SeckillPaymentResult result = payments.handleCallback(request.getTenantId(),
+                    request.getOrderNo(),
+                    request.getProvider(), request.getProviderTradeNo(),
+                    request.getAmountCent(), request.getPaid(), request.getSignatureVerified());
+            SeckillPaymentOrder order = payments.findOrder(request.getOrderNo())
+                    .orElseThrow(() -> new IllegalStateException("the paid order disappeared"));
+            response.onNext(orderReply(order, result.compensationStatus()));
+            response.onCompleted();
+        } catch (RuntimeException failure) {
+            response.onError(paymentFailure(failure));
+        }
+    }
+
+    @Override
+    public void getOrder(Order.GetOrderReq request,
+            StreamObserver<Order.OrderReply> response) {
+        if (payments == null) {
+            response.onError(Status.UNAVAILABLE
+                    .withDescription("seckill payment state is not configured").asRuntimeException());
+            return;
+        }
+        if (request.getTenantId() <= 0 || request.getOrderNo().isBlank()) {
+            response.onError(Status.INVALID_ARGUMENT
+                    .withDescription("tenant and order number are required").asRuntimeException());
+            return;
+        }
+        try {
+            SeckillPaymentOrder order = payments.findOrder(request.getOrderNo())
+                    .filter(found -> found.tenantId() == request.getTenantId())
+                    .orElse(null);
+            if (order == null) {
+                response.onError(Status.NOT_FOUND.withDescription("seckill order not found")
+                        .asRuntimeException());
+                return;
+            }
+            response.onNext(orderReply(order, ""));
+            response.onCompleted();
+        } catch (RuntimeException failure) {
+            response.onError(paymentFailure(failure));
+        }
     }
 
     @Override
@@ -47,7 +142,7 @@ public final class TradeSeckillGrpcService extends OrderServiceGrpc.OrderService
                     request.getEndAtMs(), request.getAcceptedAtMs(),
                     request.getPromotionVersion());
             SeckillReservationCommand command = new SeckillReservationCommand(
-                    request.getVoucher(), request.getAllocationId(), snapshot);
+                    request.getVoucher(), request.getTenantId(), request.getAllocationId(), snapshot);
             consumer.createOrder(command);
             response.onNext(Order.OrderReply.newBuilder()
                     .setOrderNo(request.getVoucher())
@@ -99,7 +194,7 @@ public final class TradeSeckillGrpcService extends OrderServiceGrpc.OrderService
         if (request.getPolicyVersion() != 2) {
             return "policy_version must be 2 for the Java seckill authority";
         }
-        if (request.getEventId().isBlank() || request.getActivityId() <= 0
+        if (request.getTenantId() <= 0 || request.getEventId().isBlank() || request.getActivityId() <= 0
                 || request.getAllocationId() <= 0 || request.getPromotionVersion() <= 0) {
             return "complete policy2 identity and allocation are required";
         }
@@ -123,5 +218,41 @@ public final class TradeSeckillGrpcService extends OrderServiceGrpc.OrderService
             return "credit items require a positive face value";
         }
         return null;
+    }
+
+    private static Order.OrderReply orderReply(SeckillPaymentOrder order,
+            String compensationStatus) {
+        Order.OrderItem item = Order.OrderItem.newBuilder()
+                .setGoodsId(order.skuId())
+                .setGoodsType(order.itemType())
+                .setPriceCent(order.unitPriceCents())
+                .setQty(Math.toIntExact(order.quantity()))
+                .build();
+        Order.OrderReply.Builder reply = Order.OrderReply.newBuilder()
+                .setOrderNo(order.reservationId())
+                .setStatus(switch (order.status()) {
+                    case "PAID" -> "paid";
+                    case "CLOSED" -> "closed";
+                    default -> "created";
+                })
+                .setAmountCent(order.payableCents())
+                .addItems(item)
+                .setCreatedAt(order.createdAt().toString());
+        if (order.paidAt() != null) {
+            reply.setPaidAt(order.paidAt().toString());
+        }
+        if (!order.closedReason().isBlank()) {
+            reply.setClosedReason(order.closedReason());
+        }
+        if (!compensationStatus.isBlank()) {
+            reply.setCompensationStatus(compensationStatus);
+        }
+        return reply.build();
+    }
+
+    private static RuntimeException paymentFailure(RuntimeException failure) {
+        Status status = failure instanceof IllegalArgumentException
+                ? Status.INVALID_ARGUMENT : Status.FAILED_PRECONDITION;
+        return status.withDescription(failure.getMessage()).withCause(failure).asRuntimeException();
     }
 }

@@ -1,8 +1,12 @@
 package com.frostloom.market.trade.seckill;
 
+import com.frostloom.market.trade.messaging.outbox.OutboxEvent;
+import com.frostloom.market.trade.messaging.outbox.OutboxPublisher;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.sql.Timestamp;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import javax.sql.DataSource;
@@ -29,7 +33,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * returns the still-sellable remainder to the ordinary ledger along the
  * allocation, so the conservation sum still holds.
  */
-public final class JdbcSeckillOrderStore implements SeckillOrderRepository, AutoCloseable {
+public final class JdbcSeckillOrderStore implements SeckillOrderRepository,
+        SeckillPaymentRepository, AutoCloseable {
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
@@ -115,6 +120,12 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository, Auto
     @Override
     public long reserveAndInsert(String reservationId, long allocationId,
             SeckillReservationSnapshot snapshot) {
+        return reserveAndInsert(reservationId, 0, allocationId, snapshot);
+    }
+
+    @Override
+    public long reserveAndInsert(String reservationId, long tenantId, long allocationId,
+            SeckillReservationSnapshot snapshot) {
         return transaction.execute(status -> {
             int taken = jdbc.update(
                     "UPDATE inventory_allocation SET held = held + ?"
@@ -129,22 +140,25 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository, Auto
                 jdbc.update(connection -> {
                     PreparedStatement statement = connection.prepareStatement(
                             "INSERT INTO seckill_reservation (reservation_id, allocation_id,"
-                                    + " activity_id, sku_id, quantity, seckill_price_cent,"
+                                    + " tenant_id, activity_id, sku_id, quantity,"
+                                    + " seckill_price_cent,"
                                     + " ordinary_price_cent, face_value_cent, bonus_cent,"
-                                    + " item_type, promotion_version, accepted_at_ms)"
-                                    + " SELECT ?, a.id, a.activity_id, a.sku_id, ?, ?, ?, ?, ?"
-                                    + ", ?, ?, ? FROM inventory_allocation a WHERE a.id = ?",
+                                    + " item_type, promotion_version, accepted_at_ms, status)"
+                                    + " SELECT ?, a.id, ?, a.activity_id, a.sku_id, ?, ?, ?, ?, ?"
+                                    + ", ?, ?, ?, 'PENDING_PAYMENT'"
+                                    + " FROM inventory_allocation a WHERE a.id = ?",
                             Statement.RETURN_GENERATED_KEYS);
                     statement.setString(1, reservationId);
-                    statement.setLong(2, snapshot.quantity());
-                    statement.setLong(3, snapshot.seckillPriceCents());
-                    statement.setLong(4, snapshot.ordinaryPriceCents());
-                    statement.setLong(5, snapshot.faceValueCents());
-                    statement.setLong(6, snapshot.bonusCents());
-                    statement.setInt(7, snapshot.itemType());
-                    statement.setLong(8, snapshot.promotionVersion());
-                    statement.setLong(9, snapshot.acceptedAtMillis());
-                    statement.setLong(10, allocationId);
+                    statement.setLong(2, tenantId);
+                    statement.setLong(3, snapshot.quantity());
+                    statement.setLong(4, snapshot.seckillPriceCents());
+                    statement.setLong(5, snapshot.ordinaryPriceCents());
+                    statement.setLong(6, snapshot.faceValueCents());
+                    statement.setLong(7, snapshot.bonusCents());
+                    statement.setInt(8, snapshot.itemType());
+                    statement.setLong(9, snapshot.promotionVersion());
+                    statement.setLong(10, snapshot.acceptedAtMillis());
+                    statement.setLong(11, allocationId);
                     return statement;
                 }, keys);
             } catch (DuplicateKeyException concurrentReplay) {
@@ -169,8 +183,11 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository, Auto
     public boolean markReleased(String reservationId, long allocationId, long quantity) {
         return Boolean.TRUE.equals(transaction.execute(status -> {
             int flipped = jdbc.update(
-                    "UPDATE seckill_reservation SET released = 1, released_at = CURRENT_TIMESTAMP"
-                            + " WHERE reservation_id = ? AND released = 0",
+                    "UPDATE seckill_reservation SET released = 1,"
+                            + " released_at = CURRENT_TIMESTAMP, status = 'CLOSED',"
+                            + " closed_at = CURRENT_TIMESTAMP, closed_reason = 'released'"
+                            + " WHERE reservation_id = ? AND released = 0"
+                            + " AND status = 'PENDING_PAYMENT'",
                     reservationId);
             if (flipped == 0) {
                 return false;
@@ -199,12 +216,17 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository, Auto
     @Override
     public Optional<SeckillOrderState> findState(String reservationId) {
         List<SeckillOrderState> rows = jdbc.query(
-                "SELECT reservation_id, released, created_at FROM seckill_reservation"
+                "SELECT reservation_id, status, closed_reason, created_at"
+                        + " FROM seckill_reservation"
                         + " WHERE reservation_id = ?",
                 (rs, rowNum) -> new SeckillOrderState(
                         rs.getString("reservation_id"),
-                        rs.getBoolean("released") ? "closed" : "created",
-                        rs.getBoolean("released") ? "timeout" : "",
+                        switch (rs.getString("status")) {
+                            case "PAID" -> "paid";
+                            case "CLOSED" -> "closed";
+                            default -> "created";
+                        },
+                        rs.getString("closed_reason"),
                         rs.getTimestamp("created_at").toInstant(), 3),
                 reservationId);
         return rows.stream().findFirst();
@@ -214,22 +236,27 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository, Auto
     public boolean expireIfDue(String reservationId, Duration timeout) {
         return Boolean.TRUE.equals(transaction.execute(status -> {
             List<ExpiryRow> rows = jdbc.query(
-                    "SELECT allocation_id, quantity, released"
+                    "SELECT allocation_id, quantity, released, status"
                             + " FROM seckill_reservation WHERE reservation_id = ? FOR UPDATE",
                     (rs, rowNum) -> new ExpiryRow(rs.getLong("allocation_id"),
-                            rs.getLong("quantity"), rs.getBoolean("released")),
+                            rs.getLong("quantity"), rs.getBoolean("released"),
+                            rs.getString("status")),
                     reservationId);
             if (rows.isEmpty()) {
                 return false;
             }
             ExpiryRow row = rows.get(0);
-            if (row.released()) {
+            if ("CLOSED".equals(row.status())) {
                 return true;
+            }
+            if ("PAID".equals(row.status())) {
+                return false;
             }
             int flipped = jdbc.update(
                     "UPDATE seckill_reservation SET released = 1,"
-                            + " released_at = CURRENT_TIMESTAMP"
-                            + " WHERE reservation_id = ? AND released = 0"
+                            + " released_at = CURRENT_TIMESTAMP, status = 'CLOSED',"
+                            + " closed_at = CURRENT_TIMESTAMP, closed_reason = 'timeout'"
+                            + " WHERE reservation_id = ? AND released = 0 AND status = 'PENDING_PAYMENT'"
                             + " AND DATE_ADD(created_at, INTERVAL ? SECOND) <= CURRENT_TIMESTAMP",
                     reservationId, timeout.toSeconds());
             if (flipped == 0) {
@@ -243,6 +270,9 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository, Auto
                 throw new IllegalStateException("allocation " + row.allocationId()
                         + " does not hold the expired reservation quantity");
             }
+            jdbc.update("UPDATE seckill_payment_attempt SET status = 'FAILED'"
+                    + " WHERE order_id = (SELECT order_id FROM seckill_reservation"
+                    + " WHERE reservation_id = ?) AND status = 'PENDING'", reservationId);
             return true;
         }));
     }
@@ -257,7 +287,7 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository, Auto
     public long returnRemainder(long allocationId) {
         return transaction.execute(status -> {
             List<long[]> rows = jdbc.query(
-                    "SELECT quantity - returned - held AS remaining, sku_id"
+                    "SELECT quantity - returned - held - sold AS remaining, sku_id"
                             + " FROM inventory_allocation WHERE id = ? FOR UPDATE",
                     (rs, rowNum) -> new long[] {rs.getLong("remaining"), rs.getLong("sku_id")},
                     allocationId);
@@ -277,6 +307,214 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository, Auto
                     remaining, remaining, remaining, skuId);
             return remaining;
         });
+    }
+
+    // ---- SeckillPaymentRepository ----
+
+    @Override
+    public Optional<SeckillPaymentOrder> findPaymentOrder(String reservationId) {
+        return queryPaymentOrder(reservationId, false);
+    }
+
+    @Override
+    public Optional<SeckillPaymentAttempt> findPaymentAttempt(String reservationId) {
+        List<SeckillPaymentAttempt> rows = jdbc.query(
+                "SELECT p.id, p.order_id, p.provider_trade_no, p.provider, p.amount_cents,"
+                        + " p.status, p.signature_verified"
+                        + " FROM seckill_payment_attempt p"
+                        + " JOIN seckill_reservation r ON r.order_id = p.order_id"
+                        + " WHERE r.reservation_id = ?",
+                (rs, rowNum) -> new SeckillPaymentAttempt(rs.getLong("id"),
+                        rs.getLong("order_id"), rs.getString("provider_trade_no"),
+                        rs.getString("provider"), rs.getLong("amount_cents"),
+                        rs.getString("status"), rs.getBoolean("signature_verified")),
+                reservationId);
+        return rows.stream().findFirst();
+    }
+
+    @Override
+    public SeckillPaymentStart beginPayment(String reservationId, long tenantId, String provider,
+            long amountCents) {
+        if (provider == null || provider.isBlank()) {
+            throw new IllegalArgumentException("provider must not be blank");
+        }
+        return transaction.execute(status -> {
+            SeckillPaymentOrder order = queryPaymentOrder(reservationId, true)
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "no seckill reservation " + reservationId));
+            requirePayable(order, tenantId, amountCents);
+            Optional<SeckillPaymentAttempt> existing = lockPaymentAttempt(order.orderId());
+            if (existing.isPresent()) {
+                SeckillPaymentAttempt attempt = existing.get();
+                if (!provider.equals(attempt.provider()) || amountCents != attempt.amountCents()) {
+                    throw new IllegalStateException(
+                            "the reservation already has a different payment attempt");
+                }
+                return new SeckillPaymentStart(attempt.tradeNo(), true, attempt.amountCents());
+            }
+            String tradeNo = "SPAY-" + order.orderId();
+            jdbc.update("INSERT INTO seckill_payment_attempt"
+                            + " (order_id, tenant_id, provider, provider_trade_no, amount_cents,"
+                            + " status, signature_verified)"
+                            + " VALUES (?, ?, ?, ?, ?, 'PENDING', FALSE)",
+                    order.orderId(), tenantId, provider, tradeNo, amountCents);
+            return new SeckillPaymentStart(tradeNo, false, amountCents);
+        });
+    }
+
+    @Override
+    public SeckillPaymentResult settlePayment(String reservationId, String provider,
+            String providerTradeNo, long amountCents, boolean signatureVerified,
+            Instant paidAt) {
+        return transaction.execute(status -> {
+            SeckillPaymentOrder order = queryPaymentOrder(reservationId, true)
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "no seckill reservation " + reservationId));
+            SeckillPaymentAttempt attempt = lockPaymentAttempt(order.orderId())
+                    .orElseThrow(() -> new IllegalStateException(
+                            "reservation " + reservationId + " has no payment attempt"));
+            if (!provider.equals(attempt.provider())
+                    || !providerTradeNo.equals(attempt.tradeNo())
+                    || amountCents != attempt.amountCents()) {
+                throw new IllegalArgumentException(
+                        "callback does not match the stored seckill payment");
+            }
+            if ("SUCCEEDED".equals(attempt.status())) {
+                return resultFor(order);
+            }
+            jdbc.update("UPDATE seckill_payment_attempt SET status = 'SUCCEEDED',"
+                            + " signature_verified = ? WHERE id = ?",
+                    signatureVerified, attempt.attemptId());
+            if ("CLOSED".equals(order.status())) {
+                enqueue(OutboxPublisher.seckillRefundRequired(order.orderId(),
+                        order.reservationId()));
+                return new SeckillPaymentResult("closed", "pending");
+            }
+            if (!"PENDING_PAYMENT".equals(order.status())) {
+                throw new IllegalStateException("reservation " + reservationId
+                        + " is not payable from " + order.status());
+            }
+            int paid = jdbc.update("UPDATE seckill_reservation SET status = 'PAID', paid_at = ?"
+                            + " WHERE order_id = ? AND status = 'PENDING_PAYMENT' AND released = 0",
+                    Timestamp.from(paidAt), order.orderId());
+            if (paid != 1) {
+                throw new IllegalStateException("reservation " + reservationId
+                        + " moved while settling");
+            }
+            int moved = jdbc.update("UPDATE inventory_allocation SET held = held - ?,"
+                            + " sold = sold + ? WHERE id = ? AND held >= ?",
+                    order.quantity(), order.quantity(), order.allocationId(), order.quantity());
+            if (moved != 1) {
+                throw new IllegalStateException("allocation " + order.allocationId()
+                        + " does not hold the paid reservation quantity");
+            }
+            int ledger = jdbc.update("UPDATE inventory_ledger SET"
+                            + " seckill_allocated = seckill_allocated - ?, sold = sold + ?"
+                            + " WHERE sku_id = ? AND seckill_allocated >= ?",
+                    order.quantity(), order.quantity(), order.skuId(), order.quantity());
+            if (ledger != 1) {
+                throw new IllegalStateException("ledger " + order.skuId()
+                        + " cannot move the paid reservation unit");
+            }
+            scheduleFulfillment(order);
+            enqueue(OutboxPublisher.seckillFulfillmentDue(order.orderId(),
+                    order.reservationId()));
+            return new SeckillPaymentResult("paid", "");
+        });
+    }
+
+    @Override
+    public void failPayment(String reservationId, String providerTradeNo,
+            boolean signatureVerified) {
+        jdbc.update("UPDATE seckill_payment_attempt p"
+                        + " JOIN seckill_reservation r ON r.order_id = p.order_id"
+                        + " SET p.status = 'FAILED', p.signature_verified = ?"
+                        + " WHERE r.reservation_id = ? AND p.provider_trade_no = ?"
+                        + " AND p.status = 'PENDING'",
+                signatureVerified, reservationId, providerTradeNo);
+    }
+
+    private Optional<SeckillPaymentOrder> queryPaymentOrder(String reservationId, boolean lock) {
+        List<SeckillPaymentOrder> rows = jdbc.query(
+                "SELECT order_id, reservation_id, tenant_id, allocation_id, sku_id, quantity,"
+                        + " seckill_price_cent, face_value_cent, bonus_cent, item_type, status,"
+                        + " released, created_at, paid_at, closed_reason"
+                        + " FROM seckill_reservation WHERE reservation_id = ?"
+                        + (lock ? " FOR UPDATE" : ""),
+                (rs, rowNum) -> new SeckillPaymentOrder(rs.getLong("order_id"),
+                        rs.getString("reservation_id"), rs.getLong("tenant_id"),
+                        rs.getLong("allocation_id"), rs.getLong("sku_id"),
+                        rs.getLong("quantity"), rs.getLong("seckill_price_cent"),
+                        rs.getLong("face_value_cent"), rs.getLong("bonus_cent"),
+                        rs.getInt("item_type"), rs.getString("status"), rs.getBoolean("released"),
+                        rs.getTimestamp("created_at").toInstant(),
+                        rs.getTimestamp("paid_at") == null ? null
+                                : rs.getTimestamp("paid_at").toInstant(),
+                        rs.getString("closed_reason")),
+                reservationId);
+        return rows.stream().findFirst();
+    }
+
+    private Optional<SeckillPaymentAttempt> lockPaymentAttempt(long orderId) {
+        List<SeckillPaymentAttempt> rows = jdbc.query(
+                "SELECT id, order_id, provider_trade_no, provider, amount_cents, status,"
+                        + " signature_verified FROM seckill_payment_attempt"
+                        + " WHERE order_id = ? FOR UPDATE",
+                (rs, rowNum) -> new SeckillPaymentAttempt(rs.getLong("id"),
+                        rs.getLong("order_id"), rs.getString("provider_trade_no"),
+                        rs.getString("provider"), rs.getLong("amount_cents"),
+                        rs.getString("status"), rs.getBoolean("signature_verified")),
+                orderId);
+        return rows.stream().findFirst();
+    }
+
+    private static void requirePayable(SeckillPaymentOrder order, long tenantId,
+            long amountCents) {
+        if (order.tenantId() != tenantId) {
+            throw new IllegalStateException("reservation " + order.reservationId()
+                    + " does not belong to tenant " + tenantId);
+        }
+        if (!"PENDING_PAYMENT".equals(order.status()) || order.released()) {
+            throw new IllegalStateException(
+                    "reservation " + order.reservationId() + " is no longer awaiting payment");
+        }
+        if (order.payableCents() != amountCents) {
+            throw new IllegalArgumentException("payment amount " + amountCents
+                    + " does not match reservation amount " + order.payableCents());
+        }
+    }
+
+    private static SeckillPaymentResult resultFor(SeckillPaymentOrder order) {
+        return switch (order.status()) {
+            case "PAID" -> new SeckillPaymentResult("paid", "");
+            case "CLOSED" -> new SeckillPaymentResult("closed", "pending");
+            default -> throw new IllegalStateException(
+                    "a succeeded payment is attached to a non-terminal reservation");
+        };
+    }
+
+    private void scheduleFulfillment(SeckillPaymentOrder order) {
+        String kind = order.itemType() == 2 ? "AI_CREDIT" : "PHYSICAL";
+        long amount = order.itemType() == 2
+                ? Math.addExact(order.faceValueCents(), order.bonusCents()) : 0L;
+        long tenant = order.itemType() == 2 ? order.tenantId() : 0L;
+        jdbc.update("INSERT INTO fulfillment_task"
+                        + " (group_id, order_id, line_id, kind, quantity, amount_cents, plan_id,"
+                        + " tenant_id, state, attempts, version)"
+                        + " VALUES (?, ?, 1, ?, ?, ?, 0, ?, 'READY', 0, 0)"
+                        + " ON DUPLICATE KEY UPDATE group_id = VALUES(group_id)",
+                order.orderId(), order.orderId(), kind, order.quantity(), amount, tenant);
+    }
+
+    private void enqueue(OutboxEvent event) {
+        try {
+            jdbc.update("INSERT INTO outbox_event"
+                            + " (event_id, event_type, aggregate_id, payload, status, attempts)"
+                            + " VALUES (?, ?, ?, ?, 'PENDING', 0)",
+                    event.eventId(), event.eventType(), event.aggregateId(), event.payload());
+        } catch (DuplicateKeyException sameEvent) {
+            // The stable event id means this is the same durable intent.
+        }
     }
 
     /** Binds a campaign to an allocation the ledger created. */
@@ -299,6 +537,6 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository, Auto
         return returned == null ? 0 : returned;
     }
 
-    private record ExpiryRow(long allocationId, long quantity, boolean released) {
+    private record ExpiryRow(long allocationId, long quantity, boolean released, String status) {
     }
 }

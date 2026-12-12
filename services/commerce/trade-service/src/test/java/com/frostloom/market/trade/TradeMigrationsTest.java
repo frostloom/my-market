@@ -48,6 +48,7 @@ class TradeMigrationsTest {
         "db/migration/V12__checkout_coupon.sql",
         "db/migration/V13__delivery.sql",
         "db/migration/V14__seckill_item_snapshot.sql",
+        "db/migration/V15__seckill_payment_lifecycle.sql",
     };
 
     @BeforeAll
@@ -74,7 +75,7 @@ class TradeMigrationsTest {
                             "payment_attempt", "payment_deadline_task", "outbox_event", "inbox_event",
                             "fulfillment_task", "fulfillment_execution", "fulfillment_effect",
                             "after_sale_request", "after_sale_budget", "after_sale_refund",
-                            "seckill_reservation", "inventory_movement",
+                            "seckill_reservation", "seckill_payment_attempt", "inventory_movement",
                             "cart", "cart_line", "cart_line_command", "checkout_id_seq",
                             "checkout_reservation", "checkout_coupon", "delivery")),
                     "missing tables: " + tables);
@@ -130,6 +131,27 @@ class TradeMigrationsTest {
         try (Connection connection = open(); Statement statement = connection.createStatement()) {
             assertEquals(1, countColumns(statement, "checkout", "quote_version"),
                     "checkout.quote_version must exist");
+        }
+    }
+
+    /**
+     * Fails if the reservation can become a paid order without the buyer,
+     * state and stock columns the payment transaction writes.
+     */
+    @Test
+    void theSeckillOrderCarriesItsPaymentLifecycle() throws Exception {
+        try (Connection connection = open(); Statement statement = connection.createStatement()) {
+            for (String column : List.of("tenant_id", "status", "paid_at", "closed_at",
+                    "closed_reason")) {
+                assertEquals(1, countColumns(statement, "seckill_reservation", column),
+                        "seckill_reservation." + column + " must exist");
+            }
+            assertEquals(1, countColumns(statement, "inventory_allocation", "sold"),
+                    "inventory_allocation.sold must exist");
+            assertEquals(1, countIndex(statement, "seckill_payment_attempt",
+                    "uk_seckill_payment_order"));
+            assertEquals(1, countIndex(statement, "seckill_payment_attempt",
+                    "uk_seckill_payment_trade"));
         }
     }
 

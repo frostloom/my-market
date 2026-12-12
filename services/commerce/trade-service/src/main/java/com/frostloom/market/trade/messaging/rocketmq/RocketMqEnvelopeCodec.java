@@ -91,7 +91,7 @@ public final class RocketMqEnvelopeCodec {
         String voucher = requiredText(payload, "voucher");
         String payloadEventId = requiredText(payload, "event_id");
         long activityId = requiredPositiveLong(payload, "activity_id");
-        requiredPositiveLong(payload, "tenant_id");
+        long tenantId = requiredPositiveLong(payload, "tenant_id");
         long goodsId = requiredPositiveLong(payload, "goods_id");
         long seckillPrice = requiredPositiveLong(payload, "price_cent");
         long ordinaryPrice = requiredPositiveLong(payload, "ordinary_price_cent");
@@ -117,7 +117,7 @@ public final class RocketMqEnvelopeCodec {
                 || seckillPrice > ordinaryPrice) {
             throw new IllegalArgumentException("seckill reservation identity or frozen snapshot mismatch");
         }
-        return new SeckillReservationCommand(voucher, allocationId,
+        return new SeckillReservationCommand(voucher, tenantId, allocationId,
                 new SeckillReservationSnapshot(activityId, goodsId, seckillPrice, ordinaryPrice,
                         1, startAt, endAt, createdAt, promotionVersion));
     }

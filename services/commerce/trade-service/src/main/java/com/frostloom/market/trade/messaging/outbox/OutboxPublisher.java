@@ -40,4 +40,18 @@ public final class OutboxPublisher {
         return new OutboxEvent(eventId("REFUND_REQUIRED", "trade:" + tradeId),
                 "REFUND_REQUIRED", tradeId, "{\"tradeId\":" + tradeId + "}", "PENDING");
     }
+
+    public static OutboxEvent seckillFulfillmentDue(long orderId, String reservationId) {
+        return new OutboxEvent(eventId("SECKILL_FULFILLMENT_DUE", "seckill:" + reservationId),
+                "SECKILL_FULFILLMENT_DUE", orderId,
+                "{\"orderId\":" + orderId + ",\"reservationId\":\"" + reservationId + "\"}",
+                "PENDING");
+    }
+
+    public static OutboxEvent seckillRefundRequired(long orderId, String reservationId) {
+        return new OutboxEvent(eventId("SECKILL_REFUND_REQUIRED", "seckill:" + reservationId),
+                "SECKILL_REFUND_REQUIRED", orderId,
+                "{\"orderId\":" + orderId + ",\"reservationId\":\"" + reservationId + "\"}",
+                "PENDING");
+    }
 }

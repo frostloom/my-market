@@ -10,6 +10,7 @@ import com.frostloom.market.trade.messaging.rocketmq.SeckillPollingLoop;
 import com.frostloom.market.trade.messaging.rocketmq.SimpleConsumerMessageSource;
 import com.frostloom.market.trade.seckill.JdbcSeckillOrderStore;
 import com.frostloom.market.trade.seckill.SeckillOrderConsumer;
+import com.frostloom.market.trade.seckill.SeckillPaymentService;
 import com.frostloom.market.trade.seckill.TradeSeckillGrpcServer;
 import com.frostloom.market.trade.seckill.TradeSeckillGrpcService;
 import java.time.Clock;
@@ -76,9 +77,14 @@ public class TradeSeckillConfiguration {
     }
 
     @Bean
+    public SeckillPaymentService seckillPaymentService(JdbcSeckillOrderStore store) {
+        return new SeckillPaymentService(store, Clock.systemUTC());
+    }
+
+    @Bean
     public TradeSeckillGrpcService tradeSeckillGrpcService(SeckillOrderConsumer orders,
-            JdbcSeckillOrderStore allocations) {
-        return new TradeSeckillGrpcService(orders, allocations, Clock.systemUTC());
+            JdbcSeckillOrderStore allocations, SeckillPaymentService payments) {
+        return new TradeSeckillGrpcService(orders, allocations, payments, Clock.systemUTC());
     }
 
     /**

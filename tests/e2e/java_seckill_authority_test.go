@@ -36,6 +36,9 @@ func TestGoClientUsesJavaSeckillAuthority(t *testing.T) {
 	activity := uint64(9_800_000 + suffix%1_000_000)
 	voucher := fmt.Sprintf("S%d", suffix)
 	defer func() {
+		_, _ = db.Exec("DELETE FROM fulfillment_task WHERE order_id IN (SELECT order_id FROM seckill_reservation WHERE reservation_id=?)", voucher)
+		_, _ = db.Exec("DELETE FROM seckill_payment_attempt WHERE order_id IN (SELECT order_id FROM seckill_reservation WHERE reservation_id=?)", voucher)
+		_, _ = db.Exec("DELETE FROM outbox_event WHERE aggregate_id IN (SELECT order_id FROM seckill_reservation WHERE reservation_id=?)", voucher)
 		_, _ = db.Exec("DELETE FROM seckill_reservation WHERE reservation_id=?", voucher)
 		_, _ = db.Exec("DELETE FROM inventory_allocation WHERE idem_key=?", fmt.Sprintf("java-grpc-%d", suffix))
 		_, _ = db.Exec("DELETE FROM inventory_ledger WHERE sku_id=?", sku)
@@ -100,13 +103,41 @@ func TestGoClientUsesJavaSeckillAuthority(t *testing.T) {
 	if !state.GetExists() || state.GetKind() != 3 || state.GetStatus() != "created" {
 		t.Fatalf("unexpected state reply: %+v", state)
 	}
+	begin, err := client.BeginPayment(ctx, &mallv1.BeginPaymentReq{
+		TenantId: 7, OrderNo: voucher, Provider: "mock", AmountCent: 1990,
+	})
+	if err != nil || begin.GetTradeNo() == "" || begin.GetReused() {
+		t.Fatalf("unexpected begin payment reply: %+v, %v", begin, err)
+	}
+	beforePayment, err := client.GetOrder(ctx, &mallv1.GetOrderReq{
+		TenantId: 7, OrderNo: voucher,
+	})
+	if err != nil || beforePayment.GetStatus() != "created" || beforePayment.GetAmountCent() != 1990 {
+		t.Fatalf("unexpected pre-payment order: %+v, %v", beforePayment, err)
+	}
+	paid, err := client.MarkPaid(ctx, &mallv1.MarkPaidReq{
+		TenantId: 7, OrderNo: voucher, Provider: "mock",
+		ProviderTradeNo: begin.GetTradeNo(), AmountCent: 1990,
+		Paid: true, SignatureVerified: true,
+	})
+	if err != nil || paid.GetStatus() != "paid" {
+		t.Fatalf("unexpected paid reply: %+v, %v", paid, err)
+	}
+	afterPayment, err := client.GetOrder(ctx, &mallv1.GetOrderReq{
+		TenantId: 7, OrderNo: voucher,
+	})
+	items := afterPayment.GetItems()
+	if err != nil || afterPayment.GetStatus() != "paid" || len(items) != 1 || items[0].GetQty() != 1 {
+		t.Fatalf("unexpected paid order: %+v, %v", afterPayment, err)
+	}
+	var sold int64
+	if err := db.QueryRow(`SELECT sold FROM inventory_allocation WHERE id=?`, allocation).Scan(&sold); err != nil || sold != 1 {
+		t.Fatalf("paid allocation sold=%d err=%v", sold, err)
+	}
 	expiry, err := client.ExpireSeckillOrder(ctx, &mallv1.ExpireSeckillOrderReq{
 		OrderNo: voucher,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if expiry.GetExpired() || expiry.GetStatus() != "created" {
-		t.Fatalf("fresh reservation expired early: %+v", expiry)
+	if err != nil || expiry.GetExpired() || expiry.GetStatus() != "paid" {
+		t.Fatalf("paid reservation changed by expiry: %+v, %v", expiry, err)
 	}
 }

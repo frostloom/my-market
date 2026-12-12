@@ -44,7 +44,9 @@ class SeckillOperationsPersistenceTest {
                 "db/migration/V3__payment_tasks.sql",
                 "db/migration/V4__fulfillment.sql",
                 "db/migration/V6__seckill_reservation.sql",
-                "db/migration/V11__fulfillment_lease.sql")) {
+                "db/migration/V11__fulfillment_lease.sql",
+                "db/migration/V14__seckill_item_snapshot.sql",
+                "db/migration/V15__seckill_payment_lifecycle.sql")) {
             try (Connection connection = open(); Statement statement = connection.createStatement()) {
                 for (String sql : MigrationSql.statements(file)) {
                     statement.execute(sql);

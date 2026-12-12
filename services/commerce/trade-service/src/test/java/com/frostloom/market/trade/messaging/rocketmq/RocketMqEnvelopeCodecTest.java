@@ -65,6 +65,7 @@ class RocketMqEnvelopeCodecTest {
         SeckillReservationCommand command = codec.decodeReservation(raw.getBytes());
 
         assertEquals("S20261206100000000001", command.reservationId());
+        assertEquals(920701, command.tenantId());
         assertEquals(77, command.allocationId());
         assertEquals(9101, command.snapshot().activityId());
         assertEquals(6001, command.snapshot().skuId());
