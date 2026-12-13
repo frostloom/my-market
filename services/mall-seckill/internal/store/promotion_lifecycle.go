@@ -53,6 +53,14 @@ const (
 	returnCensusBudget = censusBudget + 1
 )
 
+// CampaignEndPayload is the durable Go→Trade command that closes one allocated
+// campaign and returns its still-sellable remainder to ordinary stock.
+type CampaignEndPayload struct {
+	ActivityID       uint64 `json:"activity_id"`
+	AllocationID     uint64 `json:"allocation_id"`
+	PromotionVersion uint64 `json:"promotion_version"`
+}
+
 func lockUpdate() clause.Locking { return clause.Locking{Strength: "UPDATE"} }
 
 // prepareIntentID is the frozen durable intent identity of one promotion version.
@@ -447,6 +455,9 @@ func (s *Store) stopLocked(ctx context.Context, tx *gorm.DB, id, expectedVersion
 	if result.RowsAffected != 1 {
 		return nil, fmt.Errorf("%w: goods stop transition not applied", ErrPromotionState)
 	}
+	if err := s.enqueueCampaignEndTx(ctx, tx, activity, &allocation, nextVersion, D); err != nil {
+		return nil, err
+	}
 	return nil, nil
 }
 
@@ -535,7 +546,58 @@ func (s *Store) finishBlockedStop(ctx context.Context, tx *gorm.DB, activity *Ac
 	if result.RowsAffected != 1 {
 		return nil, fmt.Errorf("%w: goods stop transition not applied", ErrPromotionState)
 	}
+	if err := s.enqueueCampaignEndTx(ctx, tx, activity, allocation, activity.PromotionVersion, D); err != nil {
+		return nil, err
+	}
 	return nil, nil
+}
+
+// enqueueCampaignEndTx joins the stop transaction. A failed insert rolls back
+// the local stop; a retry reuses the same stable event identity.
+func (s *Store) enqueueCampaignEndTx(ctx context.Context, tx *gorm.DB, activity *ActivityRow, allocation *AllocationRow, promotionVersion uint64, occurredAtMs int64) error {
+	if tx == nil || activity == nil || allocation == nil || activity.ID == 0 || allocation.ID == 0 ||
+		allocation.ActivityID != activity.ID || promotionVersion == 0 || occurredAtMs <= 0 {
+		return fmt.Errorf("%w: campaign-end identity", ErrPromotionState)
+	}
+	payload, err := json.Marshal(CampaignEndPayload{
+		ActivityID: activity.ID, AllocationID: allocation.ID, PromotionVersion: promotionVersion,
+	})
+	if err != nil {
+		return err
+	}
+	eventID := fmt.Sprintf("%s:%d:%d", seckill.CampaignEndRequestedType, activity.ID, promotionVersion)
+	result := tx.WithContext(ctx).Exec(`INSERT INTO mall_message_outbox
+(event_id,topic,event_type,schema_version,aggregate_id,aggregate_version,occurred_at_ms,payload_raw,payload,deliver_at,next_run_at,status,created_at,updated_at)
+VALUES (?,?,?,2,?,?,?,?,?,0,?,1,?,?)
+ON DUPLICATE KEY UPDATE event_id=event_id`,
+		eventID, seckill.RocketMQTopic, seckill.CampaignEndRequestedType,
+		strconv.FormatUint(activity.ID, 10), promotionVersion, occurredAtMs,
+		string(payload), string(payload), occurredAtMs, occurredAtMs, occurredAtMs)
+	if result.Error != nil {
+		return result.Error
+	}
+	var accepted struct {
+		PayloadRaw                    []byte
+		EventType, Topic, AggregateID string
+		SchemaVersion                 uint32
+		AggregateVersion              uint64
+		DeliverAt                     int64
+	}
+	if err := tx.WithContext(ctx).Table("mall_message_outbox").
+		Select("payload_raw,event_type,topic,aggregate_id,schema_version,aggregate_version,deliver_at").
+		Where("event_id=?", eventID).Take(&accepted).Error; err != nil {
+		return err
+	}
+	if string(accepted.PayloadRaw) != string(payload) ||
+		accepted.EventType != seckill.CampaignEndRequestedType ||
+		accepted.Topic != seckill.RocketMQTopic ||
+		accepted.AggregateID != strconv.FormatUint(activity.ID, 10) ||
+		accepted.SchemaVersion != 2 ||
+		accepted.AggregateVersion != promotionVersion ||
+		accepted.DeliverAt != 0 {
+		return fmt.Errorf("%w: campaign-end immutable intent conflict", ErrPromotionState)
+	}
+	return nil
 }
 
 // verifyStopLedger proves an already-stopped activity's return ledger matches the

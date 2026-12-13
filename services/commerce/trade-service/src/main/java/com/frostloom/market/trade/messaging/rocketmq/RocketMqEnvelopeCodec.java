@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.frostloom.market.trade.messaging.outbox.OutboxEvent;
+import com.frostloom.market.trade.seckill.SeckillCampaignEndCommand;
 import com.frostloom.market.trade.seckill.SeckillReleaseCommand;
 import com.frostloom.market.trade.seckill.SeckillReservationCommand;
 import com.frostloom.market.trade.seckill.SeckillReservationSnapshot;
@@ -29,6 +30,8 @@ public final class RocketMqEnvelopeCodec {
             "discount_deadline_ms", "allocation_id", "promotion_version",
             "start_at_ms", "end_at_ms");
     private static final Set<String> RELEASE_FIELDS = Set.of("reservation_id", "reason");
+    private static final Set<String> CAMPAIGN_END_FIELDS = Set.of(
+            "activity_id", "allocation_id", "promotion_version");
 
     private final ObjectMapper json = JsonMapper.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
@@ -141,6 +144,28 @@ public final class RocketMqEnvelopeCodec {
             throw new IllegalArgumentException("seckill release identity mismatch");
         }
         return new SeckillReleaseCommand(reservationId, reason);
+    }
+
+    /** Converts Go's campaign-end command into Trade's allocation close. */
+    public SeckillCampaignEndCommand decodeCampaignEnd(byte[] raw) {
+        RocketMqEnvelope envelope = decode(raw);
+        if (!"seckill.campaign.end_requested".equals(envelope.eventType())
+                || envelope.schemaVersion() != 2 || envelope.aggregateVersion() <= 0) {
+            throw new IllegalArgumentException("not a policy-2 campaign-end envelope");
+        }
+        JsonNode payload = envelope.payload();
+        requireExactFields(payload, CAMPAIGN_END_FIELDS, "campaign-end payload");
+        long activityId = requiredPositiveLong(payload, "activity_id");
+        long allocationId = requiredPositiveLong(payload, "allocation_id");
+        long promotionVersion = requiredPositiveLong(payload, "promotion_version");
+        String expectedEventId = "seckill.campaign.end_requested:" + activityId + ":"
+                + promotionVersion;
+        if (!expectedEventId.equals(envelope.eventId())
+                || !Long.toString(activityId).equals(envelope.aggregateId())
+                || envelope.aggregateVersion() != promotionVersion) {
+            throw new IllegalArgumentException("campaign-end identity mismatch");
+        }
+        return new SeckillCampaignEndCommand(activityId, allocationId, promotionVersion);
     }
 
     private static void requireObject(JsonNode node, String label) {

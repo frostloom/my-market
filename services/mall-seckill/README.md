@@ -30,7 +30,7 @@ gRPC 业务 RPC（`proto/mall/v1/seckill.proto`，经根 `make proto` 生成到 
 | managed 建单租约 | `SECKILL_MANAGED_TASKS=on` 时启用：`seckill_outbox` 行持 30s 租约，claim 短事务提交后**事务外**调 `CreateSeckillOrder`，finish 独立短事务按 owner/generation/lease 围栏；依赖失败独立退避（不占 legacy 5 次毒预算），确定冲突耐久 failed 保留原文 |
 | managed 同步/超时 | 独立键集游标覆盖 queued/pending_payment（不套 15 分钟龄期）：权威 `GetState`/`Expire` 在 SQL 锁外；`closed(timeout)` 才授权同事务 `ReturnAllocationUnitTx` 并 guarded 递减已受理 `sold_stock`；paid/fulfilled 在 goods→activity 锁下 reserved--/sold++ 恰一次 |
 | pending 重发 | 60s 后最多重发 3 次；`pending_tries` 独立计数；有补偿意图的凭证不重发 |
-| **自然截止（Task9b1）** | `SECKILL_MANAGED_TASKS=on` 且 RocketMQ 时启用，独立 DELAY topic `mall_promotion_deadlines_v1`/group `mall_promotion_worker_v1`：`mall_promotion_deadlines` 在 Configure 事务内以原 EndAt 注册；单条接收（invisibility 30s）、三阶段各 5s，Stop 成功或原文耐久隔离后才 ACK；>24h 保留 SQL，past-due 走 NORMAL 预约 topic 零延迟唤醒；独立键集补扫缺失注册/到期回执 |
+| **自然截止（Task9b1）** | `SECKILL_MANAGED_TASKS=on` 且 RocketMQ 时启用，独立 DELAY topic `mall_promotion_deadlines_v1`/group `mall_promotion_worker_v1`：`mall_promotion_deadlines` 在 Configure 事务内以原 EndAt 注册；单条接收（invisibility 30s）、三阶段各 5s，Stop 成功或原文耐久隔离后才 ACK；>24h 保留 SQL，past-due 走 NORMAL 预约 topic 零延迟唤醒；独立键集补扫缺失注册/到期回执。Stop 的同一 SQL 事务写 `seckill.campaign.end_requested`，relay 重试发布，Java Trade 按 activity+allocation+version 关闭活动桶并归还未售余量 |
 | **冲突补偿** | 只处理 `resolve-conflict` 生成的 kind=3 意图：managed `S` 凭证先在 5s 预算内发布稳定 `ACTIVE_CAMPAIGN` `release_requested`，发布失败/未配置生产者则保持 pending；随后按原 pending 快照 compare-delete 回补 1 件，保留买家标记；restocked Set 作稳定标记保证重启后恰好一次。legacy `M` 保持原本地路径 |
 
 ## 运维 CLI（`cmd/seckillctl`）

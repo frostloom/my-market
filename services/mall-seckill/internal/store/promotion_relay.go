@@ -79,10 +79,10 @@ func promotionBackoff(attempt uint64) int64 {
 	return int64(1<<(attempt-1)) * 1000
 }
 
-// claimPromotionIntent claims at most one due promotion.prepare row for one
-// bounded action. Only NORMAL mall_seckill_orders_v2 promotion.prepare rows are
-// eligible: other topics/types are filtered BEFORE leasing so foreign low IDs
-// never consume this relay's bounded budget.
+// claimPromotionIntent claims at most one due Go→Trade promotion lifecycle row
+// for one bounded action. Only the two owned NORMAL event types are eligible:
+// other topics/types are filtered BEFORE leasing so foreign low IDs never
+// consume this relay's bounded budget.
 func (s *Store) claimPromotionIntent(ctx context.Context, now int64) (*promotionOutboxRow, error) {
 	owner, err := promotionOwner()
 	if err != nil {
@@ -93,7 +93,8 @@ func (s *Store) claimPromotionIntent(ctx context.Context, now int64) (*promotion
 		var row promotionOutboxRow
 		err := tx.Table("mall_message_outbox").
 			Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-			Where("status=1 AND next_run_at<=? AND lease_until<=? AND deliver_at=0 AND topic=? AND event_type=?", now, now, seckill.PromotionTopic, seckill.PromotionPrepareEventType).
+			Where("status=1 AND next_run_at<=? AND lease_until<=? AND deliver_at=0 AND topic=? AND event_type IN ?",
+				now, now, seckill.PromotionTopic, []string{seckill.PromotionPrepareEventType, seckill.CampaignEndRequestedType}).
 			Order("next_run_at, id").Take(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
@@ -156,10 +157,11 @@ func (s *Store) failPromotion(ctx context.Context, row promotionOutboxRow, cause
 	return nil
 }
 
-// RelayPromotionIntents publishes up to limit due promotion.prepare intents. The
-// raw payload is authoritative; the envelope identity/version must match the
-// frozen row. A send error leaves the row retryable (at-least-once); a malformed
-// row is quarantined durably. Other services' rows are never touched.
+// RelayPromotionIntents publishes up to limit due promotion.prepare or campaign
+// end intents. The raw payload is authoritative; the envelope identity/version
+// must match the frozen row. A send error leaves the row retryable
+// (at-least-once); a malformed row is quarantined durably. Other services' rows
+// are never touched.
 func (s *Store) RelayPromotionIntents(ctx context.Context, publisher mallmq.Publisher, now time.Time, limit int) error {
 	if limit < 1 || limit > promotionLimit {
 		return errors.New("seckill promotion: relay limit must be 1..100")
@@ -216,18 +218,39 @@ func (s *Store) RelayPromotionIntents(ctx context.Context, publisher mallmq.Publ
 
 // validatePromotionRow checks the frozen envelope identity and raw payload.
 func validatePromotionRow(row promotionOutboxRow) error {
-	if row.Topic != seckill.PromotionTopic || row.EventType != seckill.PromotionPrepareEventType || row.DeliverAt != 0 || row.SchemaVersion != 1 || row.AggregateVersion == 0 {
+	if row.Topic != seckill.PromotionTopic || row.DeliverAt != 0 || row.AggregateVersion == 0 {
 		return fmt.Errorf("%w: row identity", ErrPromotionEnvelope)
 	}
 	if len(row.PayloadRaw) == 0 || strings.TrimSpace(string(row.PayloadRaw)) == "null" || !json.Valid(row.PayloadRaw) {
 		return fmt.Errorf("%w: payload raw", ErrPromotionEnvelope)
 	}
-	var p PreparePayload
-	if err := json.Unmarshal(row.PayloadRaw, &p); err != nil {
-		return fmt.Errorf("%w: payload: %v", ErrPromotionEnvelope, err)
-	}
-	if p.ActivityID == 0 || strconv.FormatUint(p.ActivityID, 10) != row.AggregateID || p.PromotionVersion != row.AggregateVersion || row.EventID != prepareIntentID(p.ActivityID, p.PromotionVersion) {
-		return fmt.Errorf("%w: aggregate identity", ErrPromotionEnvelope)
+	switch row.EventType {
+	case seckill.PromotionPrepareEventType:
+		if row.SchemaVersion != 1 {
+			return fmt.Errorf("%w: prepare schema", ErrPromotionEnvelope)
+		}
+		var p PreparePayload
+		if err := json.Unmarshal(row.PayloadRaw, &p); err != nil {
+			return fmt.Errorf("%w: payload: %v", ErrPromotionEnvelope, err)
+		}
+		if p.ActivityID == 0 || strconv.FormatUint(p.ActivityID, 10) != row.AggregateID || p.PromotionVersion != row.AggregateVersion || row.EventID != prepareIntentID(p.ActivityID, p.PromotionVersion) {
+			return fmt.Errorf("%w: prepare aggregate identity", ErrPromotionEnvelope)
+		}
+	case seckill.CampaignEndRequestedType:
+		if row.SchemaVersion != 2 {
+			return fmt.Errorf("%w: campaign-end schema", ErrPromotionEnvelope)
+		}
+		var p CampaignEndPayload
+		if err := json.Unmarshal(row.PayloadRaw, &p); err != nil {
+			return fmt.Errorf("%w: campaign-end payload: %v", ErrPromotionEnvelope, err)
+		}
+		expectedID := fmt.Sprintf("%s:%d:%d", seckill.CampaignEndRequestedType, p.ActivityID, p.PromotionVersion)
+		if p.ActivityID == 0 || p.AllocationID == 0 || p.PromotionVersion != row.AggregateVersion ||
+			strconv.FormatUint(p.ActivityID, 10) != row.AggregateID || row.EventID != expectedID {
+			return fmt.Errorf("%w: campaign-end aggregate identity", ErrPromotionEnvelope)
+		}
+	default:
+		return fmt.Errorf("%w: unsupported event type", ErrPromotionEnvelope)
 	}
 	return nil
 }

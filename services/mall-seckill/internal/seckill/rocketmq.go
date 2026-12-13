@@ -27,6 +27,10 @@ const (
 
 	ReleaseReasonActiveCampaign = "ACTIVE_CAMPAIGN"
 	ReleaseReasonCampaignEnded  = "CAMPAIGN_ENDED"
+
+	// CampaignEndRequestedType asks Trade to return the whole unsold allocation
+	// after Go has durably stopped the campaign.
+	CampaignEndRequestedType = "seckill.campaign.end_requested"
 )
 
 type RocketMQProducer struct {

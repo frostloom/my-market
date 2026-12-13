@@ -212,6 +212,94 @@ func TestTask5bStopReturnsUnusedBudgetOnce(t *testing.T) {
 	}
 }
 
+func TestStopPromotionEnqueuesOneCampaignEndCommand(t *testing.T) {
+	s, r, clean := storetest.New(t)
+	defer clean()
+	ctx := context.Background()
+	row := seedPromotion(t, s, 9614, 1, 0, 20, 7)
+	s.SetPromotionRedis(r)
+	if err := s.PreparePromotion(ctx, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	var allocationID uint64
+	if err := s.DB().Table("seckill_activities").Where("id=?", row.ID).Pluck("allocation_id", &allocationID).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Truncate(time.Millisecond)
+	if err := s.StopPromotion(ctx, row.ID, 1, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.StopPromotion(ctx, row.ID, 1, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	var intents []struct {
+		EventID, Topic, EventType, AggregateID string
+		SchemaVersion, AggregateVersion        uint64
+		OccurredAtMs                           int64
+		PayloadRaw                             []byte
+		Status, DeliverAt                      int64
+	}
+	if err := s.DB().Table("mall_message_outbox").
+		Where("event_type=?", "seckill.campaign.end_requested").
+		Find(&intents).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(intents) != 1 {
+		t.Fatalf("campaign-end intents=%d", len(intents))
+	}
+	got := intents[0]
+	if got.EventID != fmt.Sprintf("seckill.campaign.end_requested:%d:2", row.ID) ||
+		got.Topic != seckill.RocketMQTopic ||
+		got.AggregateID != fmt.Sprint(row.ID) ||
+		got.SchemaVersion != 2 ||
+		got.AggregateVersion != 2 ||
+		got.OccurredAtMs != now.UnixMilli() ||
+		got.Status != 1 ||
+		got.DeliverAt != 0 {
+		t.Fatalf("intent=%+v", got)
+	}
+	var payload map[string]uint64
+	if err := json.Unmarshal(got.PayloadRaw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload) != 3 || payload["activity_id"] != row.ID || payload["allocation_id"] != allocationID || payload["promotion_version"] != 2 {
+		t.Fatalf("payload=%v allocation=%d", payload, allocationID)
+	}
+}
+
+func TestStopPromotionRollsBackWhenCampaignEndCannotBeEnqueued(t *testing.T) {
+	s, r, clean := storetest.New(t)
+	defer clean()
+	ctx := context.Background()
+	row := seedPromotion(t, s, 9616, 1, 0, 20, 7)
+	s.SetPromotionRedis(r)
+	if err := s.PreparePromotion(ctx, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	stockBefore := goodsStock(t, s, 9616)
+	if err := s.DB().Exec("CREATE TRIGGER test_campaign_end_fail BEFORE INSERT ON mall_message_outbox FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='owned campaign-end failure'").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.StopPromotion(ctx, row.ID, 1, time.Now()); err == nil {
+		t.Fatal("stop succeeded without its durable campaign-end command")
+	}
+	activity, err := s.GetActivity(ctx, row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if activity.PromotionState != mallsale.StateActive || activity.PromotionVersion != 1 {
+		t.Fatalf("stop was not rolled back: %+v", activity)
+	}
+	if got := goodsStock(t, s, 9616); got != stockBefore {
+		t.Fatalf("rolled-back stop changed stock=%d want=%d", got, stockBefore)
+	}
+	var returns int64
+	if err := s.DB().Table("mall_inventory_returns").Where("kind=2").Count(&returns).Error; err != nil || returns != 0 {
+		t.Fatalf("rolled-back stop returns=%d err=%v", returns, err)
+	}
+}
+
 func TestTask5bStopUnlimitedKeepsLedgerOnly(t *testing.T) {
 	s, r, clean := storetest.New(t)
 	defer clean()
@@ -645,6 +733,97 @@ func TestTask5bRelayPublishesOnlyOwnPromotionIntent(t *testing.T) {
 	}
 }
 
+func TestRelayPublishesCampaignEndCommand(t *testing.T) {
+	s, r, clean := storetest.New(t)
+	defer clean()
+	ctx := context.Background()
+	row := seedPromotion(t, s, 9615, 1, 0, 20, 7)
+	s.SetPromotionRedis(r)
+	if err := s.PreparePromotion(ctx, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB().Table("mall_message_outbox").
+		Where("event_type=?", seckill.PromotionPrepareEventType).
+		Update("status", 2).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Truncate(time.Millisecond)
+	if err := s.StopPromotion(ctx, row.ID, 1, now); err != nil {
+		t.Fatal(err)
+	}
+	pub := &recordingPublisher{}
+	if err := s.RelayPromotionIntents(ctx, pub, now, 10); err != nil {
+		t.Fatal(err)
+	}
+	if len(pub.published) != 1 {
+		t.Fatalf("published=%d", len(pub.published))
+	}
+	got := pub.published[0]
+	var payload store.CampaignEndPayload
+	if err := json.Unmarshal(got.env.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	var allocationID uint64
+	if err := s.DB().Table("seckill_activities").Where("id=?", row.ID).Pluck("allocation_id", &allocationID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.topic != seckill.RocketMQTopic ||
+		got.env.EventType != seckill.CampaignEndRequestedType ||
+		got.env.EventID != fmt.Sprintf("%s:%d:2", seckill.CampaignEndRequestedType, row.ID) ||
+		got.env.SchemaVersion != 2 ||
+		got.env.AggregateID != fmt.Sprint(row.ID) ||
+		got.env.AggregateVersion != 2 ||
+		payload.ActivityID != row.ID ||
+		payload.AllocationID != allocationID ||
+		payload.PromotionVersion != 2 {
+		t.Fatalf("published=%+v payload=%+v", got, payload)
+	}
+}
+
+func TestCampaignEndPublishFailureStaysRetryable(t *testing.T) {
+	s, r, clean := storetest.New(t)
+	defer clean()
+	ctx := context.Background()
+	row := seedPromotion(t, s, 9617, 1, 0, 20, 7)
+	s.SetPromotionRedis(r)
+	if err := s.PreparePromotion(ctx, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB().Table("mall_message_outbox").
+		Where("event_type=?", seckill.PromotionPrepareEventType).
+		Update("status", 2).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Truncate(time.Millisecond)
+	if err := s.StopPromotion(ctx, row.ID, 1, now); err != nil {
+		t.Fatal(err)
+	}
+	failing := &recordingPublisher{err: errors.New("broker unavailable")}
+	if err := s.RelayPromotionIntents(ctx, failing, now, 10); err == nil {
+		t.Fatal("campaign-end publish failure hidden")
+	}
+	var pending struct {
+		Status       int8
+		AttemptCount uint64
+	}
+	if err := s.DB().Table("mall_message_outbox").
+		Select("status,attempt_count").
+		Where("event_type=?", seckill.CampaignEndRequestedType).
+		Take(&pending).Error; err != nil {
+		t.Fatal(err)
+	}
+	if pending.Status != 1 || pending.AttemptCount != 1 {
+		t.Fatalf("pending=%+v", pending)
+	}
+	recovered := &recordingPublisher{}
+	if err := s.RelayPromotionIntents(ctx, recovered, now.Add(2*time.Second), 10); err != nil {
+		t.Fatal(err)
+	}
+	if len(recovered.published) != 1 || recovered.published[0].env.EventType != seckill.CampaignEndRequestedType {
+		t.Fatalf("recovered=%+v", recovered.published)
+	}
+}
+
 func TestTask5bHandlePromotionPrepareRejectsMismatchedEnvelope(t *testing.T) {
 	s, r, clean := storetest.New(t)
 	defer clean()
@@ -860,6 +1039,7 @@ type recordingPublisher struct {
 		topic string
 		env   mallmq.Envelope
 	}
+	err error
 }
 
 func (p *recordingPublisher) Publish(_ context.Context, topic string, env mallmq.Envelope, _ time.Time) error {
@@ -869,7 +1049,7 @@ func (p *recordingPublisher) Publish(_ context.Context, topic string, env mallmq
 		topic string
 		env   mallmq.Envelope
 	}{topic, env})
-	return nil
+	return p.err
 }
 func (p *recordingPublisher) Close() error { return nil }
 

@@ -36,6 +36,14 @@ message ReservationReleaseRequested {
   string reason = 2;
 }
 
+// SeckillCampaignEndRequested 由 Go 在活动已耐久停止后发布。Trade 按活动与
+// allocation 双重身份关闭活动桶，将仍可售的余量归还普通库存；重投幂等。
+message SeckillCampaignEndRequested {
+  uint64 activity_id = 1;
+  uint64 allocation_id = 2;
+  uint64 promotion_version = 3;
+}
+
 // SeckillReservationAccepted 是分析/审计事实。消费者不得据此建单、扣款或发货。
 message SeckillReservationAccepted {
   string reservation_id = 1;

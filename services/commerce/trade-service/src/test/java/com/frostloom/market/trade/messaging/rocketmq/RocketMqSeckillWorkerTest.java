@@ -106,6 +106,32 @@ class RocketMqSeckillWorkerTest {
         assertEquals(1, failures.records.size());
     }
 
+    /** Fails if a stopped Go campaign leaves its Trade allocation open. */
+    @Test
+    void aCampaignEndReturnsTheAllocationRemainder() {
+        allocations.issue(9L, 9113L, 1L);
+
+        RocketMqSeckillWorker.Outcome outcome =
+                worker.handle("msg-end", campaignEndRequested(9L, 1L, 2L));
+
+        assertEquals(RocketMqSeckillWorker.Outcome.APPLIED, outcome);
+        assertEquals(1, allocations.closes);
+        assertTrue(failures.records.isEmpty());
+    }
+
+    /** Fails if a campaign end for another activity is retried forever. */
+    @Test
+    void aCampaignEndForAnotherActivityIsPoison() {
+        allocations.issue(9L, 9113L, 1L);
+
+        RocketMqSeckillWorker.Outcome outcome =
+                worker.handle("msg-end-wrong", campaignEndRequested(9L, 2L, 2L));
+
+        assertEquals(RocketMqSeckillWorker.Outcome.POISON, outcome);
+        assertEquals(0, allocations.closes);
+        assertEquals(1, failures.records.size());
+    }
+
     /**
      * Fails if an infrastructure failure is recorded as poison. A database
      * outage is the world's fault, not the message's; acknowledging it would
@@ -270,6 +296,20 @@ class RocketMqSeckillWorkerTest {
         return json.getBytes();
     }
 
+    static byte[] campaignEndRequested(long allocationId, long activityId, long promotionVersion) {
+        String eventId = "seckill.campaign.end_requested:" + activityId + ":" + promotionVersion;
+        String json = "{\"event_id\":\"" + eventId + "\","
+                + "\"event_type\":\"seckill.campaign.end_requested\","
+                + "\"schema_version\":2,"
+                + "\"aggregate_id\":\"" + activityId + "\","
+                + "\"aggregate_version\":" + promotionVersion + ","
+                + "\"occurred_at_ms\":1795771200123,"
+                + "\"payload\":{\"activity_id\":" + activityId + ","
+                + "\"allocation_id\":" + allocationId + ","
+                + "\"promotion_version\":" + promotionVersion + "}}";
+        return json.getBytes();
+    }
+
     // ---- fakes ----
 
     record Record(String topic, String messageId, String eventId, String payloadSha,
@@ -327,7 +367,7 @@ class RocketMqSeckillWorkerTest {
         final Set<String> released = new HashSet<>();
         RuntimeException failWith;
         String failForReservation;
-        int releases;
+        int releases, closes;
 
         void issue(long allocationId, long skuId, long activityId) {
             allocations.put(allocationId,
@@ -392,6 +432,7 @@ class RocketMqSeckillWorkerTest {
 
         @Override
         public long returnRemainder(long allocationId) {
+            closes++;
             return 0L;
         }
     }

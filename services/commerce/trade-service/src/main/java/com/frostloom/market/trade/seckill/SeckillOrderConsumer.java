@@ -100,7 +100,7 @@ public final class SeckillOrderConsumer {
                 .orElseThrow(() -> new IllegalStateException(
                         "allocation " + allocationId + " was never issued by Trade"));
         if (allocation.activityId() != activityId) {
-            throw new IllegalStateException("allocation " + allocationId
+            throw new SeckillConflictException("allocation " + allocationId
                     + " does not belong to activity " + activityId);
         }
         return orders.returnRemainder(allocationId);

@@ -124,7 +124,10 @@ serves those three RPCs on internal port `9091`, protected by exactly one
    the BFF. Go now also publishes `ACTIVE_CAMPAIGN` before a managed conflict
    compensation returns its local unit; no publisher or publish failure leaves
    the compensation pending. A durable campaign-end bridge for returning the
-   whole unsold allocation remains handover work.
+   whole unsold allocation is now written in the same SQL transaction as a
+   successful stop, relayed with at-least-once delivery, and applied by Java
+   idempotently. Trade must already know the Go allocation id; provisioning that
+   mapping remains part of the prepare-path handover.
 
 Until those exist, the correct state is what the compose now states: Go's
 consumer stays the authority, both managed flags default `off`, and Java's
