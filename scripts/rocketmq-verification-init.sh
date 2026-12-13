@@ -20,6 +20,9 @@ case "$role" in
   ;;
  init)
   admin() { "$JAVA" -Xms256m -Xmx512m -XX:ActiveProcessorCount=2 -cp "$CP" org.apache.rocketmq.tools.command.MQAdminStartup "$@"; }
+  # Proxy's system-message syncer needs this topic before it can become healthy;
+  # broker auto-creation is intentionally disabled.
+  admin updateTopic -n rmq-namesrv:9876 -b rmq-broker:10911 -t mall_verify_task1_heartbeat -r 1 -w 1 -a +message.type=NORMAL
   admin updateTopic -n rmq-namesrv:9876 -b rmq-broker:10911 -t mall_verify_task1_normal -r 1 -w 1 -a +message.type=NORMAL
   admin updateTopic -n rmq-namesrv:9876 -b rmq-broker:10911 -t mall_verify_task1_delay -r 1 -w 1 -a +message.type=DELAY
   admin updateSubGroup -n rmq-namesrv:9876 -b rmq-broker:10911 -g mall_verify_task1_normal
@@ -31,6 +34,9 @@ case "$role" in
   admin() { "$JAVA" -Xms256m -Xmx512m -XX:ActiveProcessorCount=2 -cp "$CP" org.apache.rocketmq.tools.command.MQAdminStartup "$@"; }
   admin updateTopic -n rmq-namesrv:9876 -b rmq-broker:10911 -t mall_seckill_orders_v2 -r 1 -w 1 -a +message.type=NORMAL
   admin updateSubGroup -n rmq-namesrv:9876 -b rmq-broker:10911 -g mall_seckill_persist_v2
+  admin updateSubGroup -n rmq-namesrv:9876 -b rmq-broker:10911 -g trade_seckill_order_v1
+  # Dedicated dark-verification group; never the production or frozen R4 group.
+  admin updateSubGroup -n rmq-namesrv:9876 -b rmq-broker:10911 -g trade_seckill_order_verify_v1
   printf '%s\n' 'RMQ_PRIVATE_SECKILL_INIT_EXIT=0'
   ;;
  init-order)
