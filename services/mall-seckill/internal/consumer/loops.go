@@ -440,6 +440,27 @@ func (h *Handler) ProcessCompensate(ctx context.Context, now time.Time) error {
 				}
 				return err
 			}
+			ev, err := store.DecodeOrderEvent([]byte(intent.PendingEvent))
+			if err != nil {
+				actionErr = err
+				return st.BackoffOutbox(ctx, row, err)
+			}
+			if ev.PolicyVersion == seckill.PolicyPromotionDeadline && seckill.ValidManagedVoucher(intent.Voucher) {
+				if h.releases == nil {
+					actionErr = errors.New("managed compensation requires a release request publisher")
+					return st.BackoffOutbox(ctx, row, actionErr)
+				}
+				publishCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				err = h.releases.PublishReleaseRequested(publishCtx, intent.Voucher, seckill.ReleaseReasonActiveCampaign, now)
+				cancel()
+				if err != nil {
+					actionErr = err
+					if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+						return st.BackoffOutbox(ctx, row, err)
+					}
+					return nil
+				}
+			}
 			applyCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			_, err = seckill.Compensate(applyCtx, h.rdb, intent.ActivityID, intent.TenantID, intent.Voucher, []byte(intent.PendingEvent))
 			cancel()

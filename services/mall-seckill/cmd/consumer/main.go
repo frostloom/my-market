@@ -18,10 +18,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/frostloom/my-market/gen/go/commerce"
 	"github.com/frostloom/my-market/libs/go/servicecall"
 	"github.com/frostloom/my-market/pkg/controlplane"
 	"github.com/frostloom/my-market/pkg/mallmq"
-	"github.com/frostloom/my-market/gen/go/commerce"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/consumer"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/seckill"
 	"github.com/frostloom/my-market/services/mall-seckill/internal/store"
@@ -128,6 +128,9 @@ func run() (result error) {
 	}
 	// Legacy Kafka retains its log audit; RocketMQ isolates raw broker messages in SQL.
 	handler := consumer.NewHandler(st, rdb, slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	if releases, ok := producer.(seckill.ReleaseRequestPublisher); ok {
+		handler.SetReleaseRequestPublisher(releases)
+	}
 	// Managed promotion lifecycle (prepare/stop/return) uses this explicit Redis
 	// dependency only. It is injected for both transports so a stop/census can run
 	// from the operator path; the prepare relay below starts only for RocketMQ.

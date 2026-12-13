@@ -35,6 +35,7 @@ type Handler struct {
 	st          *store.Store
 	rdb         redis.Cmdable
 	log         *slog.Logger
+	releases    seckill.ReleaseRequestPublisher
 	// managedClock returns the current instant for managed create leases/backoff.
 	// nil means time.Now; tests inject a deterministic fake clock.
 	managedClock func() time.Time
@@ -49,6 +50,13 @@ func NewHandler(st *store.Store, rdb redis.Cmdable, log *slog.Logger) *Handler {
 		log = slog.Default()
 	}
 	return &Handler{st: st, rdb: rdb, log: log}
+}
+
+// SetReleaseRequestPublisher installs the managed compensation → Trade release
+// command. A managed compensation without it stays pending instead of returning
+// only the local unit while Trade still holds the allocation.
+func (h *Handler) SetReleaseRequestPublisher(publisher seckill.ReleaseRequestPublisher) {
+	h.releases = publisher
 }
 
 // SetManagedClock injects the managed create-clock (nil restores time.Now). It is

@@ -117,11 +117,14 @@ serves those three RPCs on internal port `9091`, protected by exactly one
    cancelled into one durable refund intent. The worker remains dark until a
    real refund-channel adapter is supplied. Remaining work is that adapter,
    real provider wiring and the old-channel drain proof.
-3. The Java consumer now applies `release_requested` with strict
+3. The Java consumer applies `release_requested` with strict
    `ACTIVE_CAMPAIGN` / `CAMPAIGN_ENDED` reasons. An active release is sellable
-   again; a post-close release moves the held unit to ordinary stock. Go still
-   does not publish this command, so its buyer-cancel and terminal compensation
-   producers remain the handover work before enabling them.
+   again; a post-close release moves the held unit to ordinary stock. Managed
+   buyer cancellation reaches Java's token-protected `CancelOrder` RPC through
+   the BFF. Go now also publishes `ACTIVE_CAMPAIGN` before a managed conflict
+   compensation returns its local unit; no publisher or publish failure leaves
+   the compensation pending. A durable campaign-end bridge for returning the
+   whole unsold allocation remains handover work.
 
 Until those exist, the correct state is what the compose now states: Go's
 consumer stays the authority, both managed flags default `off`, and Java's

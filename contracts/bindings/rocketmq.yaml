@@ -11,10 +11,11 @@ bindings:
     topic: mall_seckill_orders_v2
     producer: mall-seckill
     consumer_group: trade_seckill_order_v1
-    kinds: [seckill.reservation]
+    kinds: [seckill.reservation, seckill.reservation.release_requested]
     enabled_by_default: false
     note: >-
       Independent dark-launch group; never resets or replaces the frozen R4
-      group. Only the seckill.reservation tag is subscribed. Go declares
-      seckill.reservation.release_requested but publishes nothing yet, so a
-      release is recorded as poison and acknowledged rather than guessed.
+      group. Trade subscribes to the topic and dispatches by envelope event_type.
+      Go publishes ACTIVE_CAMPAIGN releases before managed conflict compensation
+      returns the local unit; an omitted or failed release command leaves the
+      compensation pending rather than creating a one-sided stock return.
