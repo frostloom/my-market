@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	mallv1 "github.com/frostloom/my-market/gen/go/commerce"
+	"github.com/gin-gonic/gin"
 	"google.golang.org/grpc"
 )
 
@@ -94,5 +97,88 @@ func TestRoutedOrderClientRoutesManagedRefundToJava(t *testing.T) {
 	})
 	if err != nil || reply.GetStatus() != "refunding" || reply.GetRefundCent() != 100 {
 		t.Fatalf("managed RefundOrder = %+v, %v", reply, err)
+	}
+}
+
+func TestRoutedOrderClientMergesAndPaginatesBothAuthorities(t *testing.T) {
+	legacy := &stubOrder{}
+	java := &stubOrder{}
+	var legacySecond, javaSecond string
+	legacy.listOrdersHook = func(req *mallv1.ListOrdersReq) (*mallv1.ListOrdersReply, error) {
+		if req.GetPage().GetCursor() != "" {
+			legacySecond = req.GetPage().GetCursor()
+			return &mallv1.ListOrdersReply{}, nil
+		}
+		return &mallv1.ListOrdersReply{
+			Items: []*mallv1.OrderReply{
+				listOrder("M20261212100000000001", "2026-12-12T10:00:00Z", "legacy-1"),
+				listOrder("M20261212090000000001", "2026-12-12T09:00:00Z", "legacy-2"),
+			},
+			NextCursor: "legacy-page-2",
+			HasMore:    true,
+		}, nil
+	}
+	java.listOrdersHook = func(req *mallv1.ListOrdersReq) (*mallv1.ListOrdersReply, error) {
+		if req.GetPage().GetCursor() != "" {
+			javaSecond = req.GetPage().GetCursor()
+			return &mallv1.ListOrdersReply{}, nil
+		}
+		return &mallv1.ListOrdersReply{
+			Items: []*mallv1.OrderReply{
+				listOrder("S20261212093000000001", "2026-12-12T09:30:00Z", "java-1"),
+				listOrder("S20261212080000000001", "2026-12-12T08:00:00Z", "java-2"),
+			},
+			NextCursor: "java-page-2",
+			HasMore:    true,
+		}, nil
+	}
+	routed := newRoutedOrderClient(legacy, java)
+
+	first, err := routed.ListOrders(context.Background(), &mallv1.ListOrdersReq{
+		TenantId: 7, Page: &mallv1.PageReq{PageSize: 2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.GetItems()) != 2 || first.GetItems()[0].GetOrderNo() != "M20261212100000000001" ||
+		first.GetItems()[1].GetOrderNo() != "S20261212093000000001" || !first.GetHasMore() {
+		t.Fatalf("first merged page=%+v", first)
+	}
+
+	_, err = routed.ListOrders(context.Background(), &mallv1.ListOrdersReq{
+		TenantId: 7,
+		Page:     &mallv1.PageReq{PageSize: 2, Cursor: first.GetNextCursor()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacySecond != "legacy-1" || javaSecond != "java-1" {
+		t.Fatalf("source cursors legacy=%q java=%q", legacySecond, javaSecond)
+	}
+}
+
+func listOrder(orderNo, createdAt, cursor string) *mallv1.OrderReply {
+	return &mallv1.OrderReply{OrderNo: orderNo, Status: "created", CreatedAt: createdAt,
+		Cursor: cursor}
+}
+
+func TestOrderListEndpointAcceptsHybridCursor(t *testing.T) {
+	cursor, err := encodeHybridOrderCursor(hybridCursor{Legacy: "legacy-1", Seckill: "java-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// parseOrderPageReq is the HTTP boundary that otherwise accepts only the
+	// ordinary mallpage cursor shape.
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest("GET", "/orders?page_size=2&cursor="+url.QueryEscape(cursor), nil)
+
+	page, err := parseOrderPageReq(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.GetCursor() != cursor || page.GetPageSize() != 2 {
+		t.Fatalf("page=%+v", page)
 	}
 }

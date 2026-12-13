@@ -183,4 +183,30 @@ func TestGoClientUsesJavaSeckillAuthority(t *testing.T) {
 		t.Fatalf("cancelled allocation sold=%d returned=%d err=%v",
 			cancelledSold, cancelledReturned, err)
 	}
+	listed, err := client.ListOrders(ctx, &mallv1.ListOrdersReq{
+		TenantId: 7,
+		Page:     &mallv1.PageReq{PageSize: 10},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, item := range listed.GetItems() {
+		seen[item.GetOrderNo()] = true
+	}
+	if !seen[voucher] || !seen[cancelledVoucher] {
+		t.Fatalf("tenant order list omitted managed orders: %+v", listed.GetItems())
+	}
+	foreign, err := client.ListOrders(ctx, &mallv1.ListOrdersReq{
+		TenantId: 8,
+		Page:     &mallv1.PageReq{PageSize: 10},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range foreign.GetItems() {
+		if item.GetOrderNo() == voucher || item.GetOrderNo() == cancelledVoucher {
+			t.Fatalf("foreign tenant saw managed order %s", item.GetOrderNo())
+		}
+	}
 }

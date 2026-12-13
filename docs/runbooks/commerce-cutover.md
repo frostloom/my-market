@@ -107,7 +107,8 @@ serves those three RPCs on internal port `9091`, protected by exactly one
    cross-language create/state/expiry acceptance against `trade-service:9091`
    passed on 2026-12-12.
 2. The Java payment lifecycle now covers `BeginPayment`, `MarkPaid`,
-   `GetOrder`, unpaid cancel, unfulfilled refund and its leased execution core.
+   `GetOrder`, tenant-scoped `ListOrders`, unpaid cancel, unfulfilled refund and
+   its leased execution core.
    A matched success converts the allocation hold to sold and creates one
    fulfilment task; timeout releases an unpaid hold; a READY task can be
    cancelled into one durable refund intent. The worker remains dark until a
@@ -136,8 +137,8 @@ Documented here so the eventual flip is not improvised:
 3. **Hand over.** Start Java's consumer with a **new** group (never
    `mall_seckill_persist_v2` — that is the frozen R4 group), then set
    `SECKILL_MANAGED_TASKS=off` on Go and set `SECKILL_ORDER_ADDR=trade-service:9091`
-   for both the Go authority target and the BFF S-voucher payment split. The two
-   writers must never overlap.
+   for both the Go authority target and the BFF S-voucher payment/list split.
+   The two writers must never overlap.
 4. **Verify.** The reconciliation test
    (`tests/e2e/analytics_reconcile_test.go`, `-tags e2e_analytics`) checks
    ClickHouse facts against MySQL vouchers for a cohort; run it after the

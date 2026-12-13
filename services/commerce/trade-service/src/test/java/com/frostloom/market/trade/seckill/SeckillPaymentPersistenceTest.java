@@ -19,8 +19,10 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import mall.v1.Order;
+import mall.v1.Common;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -387,6 +389,35 @@ class SeckillPaymentPersistenceTest {
         assertEquals(0, ledger.available(order.skuId()));
     }
 
+    @Test
+    void seckillOrdersListByTenantWithStableCursorPagination() {
+        long listTenant = TENANT + 44;
+        SeededOrder oldest = createOrder("S20261212400000000016", 1, 1990, 0, 0, 1, 6416);
+        SeededOrder middle = createOrder("S20261212400000000017", 1, 1990, 0, 0, 1, 6417);
+        SeededOrder newest = createOrder("S20261212400000000018", 1, 1990, 0, 0, 1, 6418);
+        jdbc.update("UPDATE seckill_reservation SET tenant_id = ? WHERE order_id IN (?, ?, ?)",
+                listTenant, oldest.orderId(), middle.orderId(), newest.orderId());
+        jdbc.update("UPDATE seckill_reservation SET created_at = '2026-12-12 04:00:00'"
+                + " WHERE order_id = ?", oldest.orderId());
+        jdbc.update("UPDATE seckill_reservation SET created_at = '2026-12-12 04:01:00'"
+                + " WHERE order_id = ?", middle.orderId());
+        jdbc.update("UPDATE seckill_reservation SET created_at = '2026-12-12 04:02:00'"
+                + " WHERE order_id = ?", newest.orderId());
+
+        Order.ListOrdersReply first = grpcList(listTenant, "", 2);
+        Order.ListOrdersReply second = grpcList(listTenant, first.getNextCursor(), 2);
+        Order.ListOrdersReply foreign = grpcList(listTenant + 1, "", 10);
+
+        assertEquals(List.of(newest.reservationId(), middle.reservationId()),
+                first.getItemsList().stream().map(Order.OrderReply::getOrderNo).toList());
+        assertTrue(first.getHasMore());
+        assertFalse(first.getNextCursor().isBlank());
+        assertEquals(List.of(oldest.reservationId()),
+                second.getItemsList().stream().map(Order.OrderReply::getOrderNo).toList());
+        assertFalse(second.getHasMore());
+        assertTrue(foreign.getItemsList().isEmpty());
+    }
+
     private static SeededOrder createOrder(String reservation, long quantity, long price,
             long faceValue, long bonus, int itemType, long skuSuffix) {
         long sku = 7000L + skuSuffix;
@@ -466,6 +497,17 @@ class SeckillPaymentPersistenceTest {
         AtomicReference<Order.SeckillOrderStateReply> reply = new AtomicReference<>();
         grpc.getSeckillOrderState(Order.GetSeckillOrderStateReq.newBuilder()
                         .setOrderNo(reservationId).build(),
+                observer(reply::set));
+        return reply.get();
+    }
+
+    private static Order.ListOrdersReply grpcList(long tenantId, String cursor, int pageSize) {
+        AtomicReference<Order.ListOrdersReply> reply = new AtomicReference<>();
+        grpc.listOrders(Order.ListOrdersReq.newBuilder()
+                        .setTenantId(tenantId)
+                        .setPage(Common.PageReq.newBuilder()
+                                .setCursor(cursor).setPageSize(pageSize))
+                        .build(),
                 observer(reply::set));
         return reply.get();
     }

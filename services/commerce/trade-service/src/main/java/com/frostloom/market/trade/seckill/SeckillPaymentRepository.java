@@ -12,6 +12,8 @@ public interface SeckillPaymentRepository {
 
     Optional<SeckillRefund> findRefund(String reservationId);
 
+    SeckillOrderPage listOrders(long tenantId, String cursor, int limit);
+
     SeckillPaymentStart beginPayment(String reservationId, long tenantId, String provider,
             long amountCents);
 

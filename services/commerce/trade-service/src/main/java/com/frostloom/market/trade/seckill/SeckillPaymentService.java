@@ -78,6 +78,11 @@ public final class SeckillPaymentService {
         return payments.requestRefund(reservationId, tenantId);
     }
 
+    public SeckillOrderPage listOrders(long tenantId, String cursor, int pageSize) {
+        int limit = pageSize <= 0 ? 20 : Math.min(pageSize, 50);
+        return payments.listOrders(tenantId, cursor, limit);
+    }
+
     private SeckillPaymentOrder requireOrder(String reservationId) {
         Optional<SeckillPaymentOrder> order = payments.findPaymentOrder(reservationId);
         return order.orElseThrow(() -> new IllegalArgumentException(

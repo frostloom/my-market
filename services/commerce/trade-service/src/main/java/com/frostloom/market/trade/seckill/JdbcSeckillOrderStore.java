@@ -7,8 +7,10 @@ import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
+import java.util.Base64;
 import javax.sql.DataSource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -345,6 +347,48 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository,
     }
 
     @Override
+    public SeckillOrderPage listOrders(long tenantId, String cursor, int limit) {
+        CursorPosition position = decodeCursor(cursor);
+        String sql = "SELECT r.order_id, r.reservation_id, r.tenant_id, r.allocation_id, r.sku_id,"
+                + " r.quantity, r.seckill_price_cent, r.face_value_cent, r.bonus_cent,"
+                + " r.item_type, r.status, r.released, r.created_at, r.paid_at,"
+                + " r.closed_reason, f.state AS fulfillment_state, f.updated_at AS fulfilled_at"
+                + " FROM seckill_reservation r"
+                + " LEFT JOIN fulfillment_task f ON f.order_id = r.order_id"
+                + " WHERE r.tenant_id = ?"
+                + (position == null ? "" : " AND (r.created_at < ? OR"
+                        + " (r.created_at = ? AND r.order_id < ?))")
+                + " ORDER BY r.created_at DESC, r.order_id DESC LIMIT ?";
+        Object[] args;
+        if (position == null) {
+            args = new Object[] {tenantId, limit + 1};
+        } else {
+            Timestamp at = Timestamp.from(Instant.ofEpochMilli(position.createdAtMillis()));
+            args = new Object[] {tenantId, at, at, position.orderId(), limit + 1};
+        }
+        List<SeckillPaymentOrder> rows = jdbc.query(sql,
+                (rs, rowNum) -> new SeckillPaymentOrder(rs.getLong("order_id"),
+                        rs.getString("reservation_id"), rs.getLong("tenant_id"),
+                        rs.getLong("allocation_id"), rs.getLong("sku_id"),
+                        rs.getLong("quantity"), rs.getLong("seckill_price_cent"),
+                        rs.getLong("face_value_cent"), rs.getLong("bonus_cent"),
+                        rs.getInt("item_type"), rs.getString("status"), rs.getBoolean("released"),
+                        rs.getTimestamp("created_at").toInstant(),
+                        rs.getTimestamp("paid_at") == null ? null
+                                : rs.getTimestamp("paid_at").toInstant(),
+                        rs.getString("closed_reason"), rs.getString("fulfillment_state"),
+                        rs.getTimestamp("fulfilled_at") == null ? null
+                                : rs.getTimestamp("fulfilled_at").toInstant()),
+                args);
+        boolean hasMore = rows.size() > limit;
+        if (hasMore) {
+            rows = rows.subList(0, limit);
+        }
+        String next = hasMore ? rows.get(rows.size() - 1).cursor() : "";
+        return new SeckillOrderPage(rows, next, hasMore);
+    }
+
+    @Override
     public Optional<SeckillPaymentAttempt> findPaymentAttempt(String reservationId) {
         List<SeckillPaymentAttempt> rows = jdbc.query(
                 "SELECT p.id, p.order_id, p.provider_trade_no, p.provider, p.amount_cents,"
@@ -600,6 +644,27 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository,
         return "SHIPPED".equals(state) || "DELIVERED".equals(state);
     }
 
+    private static CursorPosition decodeCursor(String cursor) {
+        if (cursor == null || cursor.isBlank()) {
+            return null;
+        }
+        try {
+            String raw = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8);
+            String[] parts = raw.split(":", -1);
+            if (parts.length != 2) {
+                throw new IllegalArgumentException("cursor must contain time and order id");
+            }
+            long at = Long.parseLong(parts[0]);
+            long orderId = Long.parseLong(parts[1]);
+            if (at < 0 || orderId <= 0) {
+                throw new IllegalArgumentException("cursor position must be positive");
+            }
+            return new CursorPosition(at, orderId);
+        } catch (RuntimeException malformed) {
+            throw new IllegalArgumentException("invalid seckill order cursor", malformed);
+        }
+    }
+
     private static SeckillPaymentResult resultFor(SeckillPaymentOrder order) {
         return switch (order.status()) {
             case "PAID" -> new SeckillPaymentResult("paid", "");
@@ -657,5 +722,8 @@ public final class JdbcSeckillOrderStore implements SeckillOrderRepository,
     }
 
     private record AllocationEnd(boolean closed, long skuId) {
+    }
+
+    private record CursorPosition(long createdAtMillis, long orderId) {
     }
 }

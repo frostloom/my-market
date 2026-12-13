@@ -207,6 +207,35 @@ public final class TradeSeckillGrpcService extends OrderServiceGrpc.OrderService
     }
 
     @Override
+    public void listOrders(Order.ListOrdersReq request,
+            StreamObserver<Order.ListOrdersReply> response) {
+        if (payments == null) {
+            response.onError(Status.UNAVAILABLE
+                    .withDescription("seckill payment state is not configured").asRuntimeException());
+            return;
+        }
+        if (request.getTenantId() <= 0) {
+            response.onError(Status.INVALID_ARGUMENT
+                    .withDescription("tenant is required").asRuntimeException());
+            return;
+        }
+        try {
+            SeckillOrderPage page = payments.listOrders(request.getTenantId(),
+                    request.getPage().getCursor(), request.getPage().getPageSize());
+            Order.ListOrdersReply.Builder reply = Order.ListOrdersReply.newBuilder()
+                    .setNextCursor(page.nextCursor())
+                    .setHasMore(page.hasMore());
+            for (SeckillPaymentOrder order : page.items()) {
+                reply.addItems(orderReply(order, ""));
+            }
+            response.onNext(reply.build());
+            response.onCompleted();
+        } catch (RuntimeException failure) {
+            response.onError(paymentFailure(failure));
+        }
+    }
+
+    @Override
     public void createSeckillOrder(Order.CreateSeckillOrderReq request,
             StreamObserver<Order.OrderReply> response) {
         String invalid = invalidManagedRequest(request);
@@ -322,7 +351,8 @@ public final class TradeSeckillGrpcService extends OrderServiceGrpc.OrderService
                 })
                 .setAmountCent(order.payableCents())
                 .addItems(item)
-                .setCreatedAt(order.createdAt().toString());
+                .setCreatedAt(order.createdAt().toString())
+                .setCursor(order.cursor());
         if (order.paidAt() != null) {
             reply.setPaidAt(order.paidAt().toString());
         }

@@ -51,6 +51,11 @@
 - The worker is dark by default because no live provider adapter exists. Turning
   on `SECKILL_REFUND_EXECUTION_ENABLED=true` without a channel bean fails
   startup rather than fabricating success.
+- Java `ListOrders` now returns only the caller tenant's S orders with a stable
+  `(created_at, order_id)` cursor. Legacy `mall-order` and Java each attach an
+  opaque source cursor to every item, allowing the BFF to merge both authorities
+  in descending creation order without duplicating or losing rows when a page
+  consumes only part of one source.
 
 ## Verification
 

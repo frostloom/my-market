@@ -25,6 +25,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,8 +33,9 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/status"
 
-	"github.com/frostloom/my-market/pkg/mallerr"
 	"github.com/frostloom/my-market/gen/go/commerce"
+	"github.com/frostloom/my-market/pkg/mallerr"
+	"github.com/frostloom/my-market/pkg/mallpage"
 )
 
 const orderBodyLimit = 16 << 10
@@ -230,7 +232,7 @@ func decodePayParams(s string) *payParamsJSON {
 // handleListOrders GET /orders（游标分页；next_cursor 空 → null 即到底）。
 func handleListOrders(orders OrderClient) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		page, err := parsePageReq(c)
+		page, err := parseOrderPageReq(c)
 		if err != nil {
 			abortWith(c, err)
 			return
@@ -248,6 +250,35 @@ func handleListOrders(orders OrderClient) gin.HandlerFunc {
 		}
 		writePage(c, items, reply.GetNextCursor(), reply.GetHasMore())
 	}
+}
+
+func parseOrderPageReq(c *gin.Context) (*mallv1.PageReq, error) {
+	page := &mallv1.PageReq{}
+	if cur := c.Query("cursor"); cur != "" {
+		if strings.HasPrefix(cur, "h1.") {
+			if _, err := decodeHybridOrderCursor(cur); err != nil {
+				return nil, mallerr.E(mallerr.CodeInvalidParam, false,
+					"cursor 非法（应为分页响应返回的不透明令牌）")
+			}
+		} else if _, _, err := mallpage.DecodeCursor(cur); err != nil {
+			return nil, mallerr.E(mallerr.CodeInvalidParam, false,
+				"cursor 非法（应为分页响应返回的不透明令牌）")
+		}
+		page.Cursor = cur
+	}
+	if q := c.Query("page_size"); q != "" {
+		n, err := strconv.Atoi(q)
+		if err != nil || n < 0 {
+			return nil, mallerr.E(mallerr.CodeInvalidParam, false, "page_size 须为非负整数")
+		}
+		if n > 50 {
+			n = 50
+		}
+		if n > 0 {
+			page.PageSize = int32(n)
+		}
+	}
+	return page, nil
 }
 
 // handleGetOrder GET /orders/{no}（服务端租户重校验：他租户 → MALL_30001 载体还原）。

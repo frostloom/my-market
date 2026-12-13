@@ -1810,8 +1810,11 @@ type OrderReply struct {
 	// pending | manual_review | refunded, or empty. Regular Get/List responses leave
 	// it empty, and order.status is never overloaded with a refund state.
 	CompensationStatus string `protobuf:"bytes,11,opt,name=compensation_status,json=compensationStatus,proto3" json:"compensation_status,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Internal keyset position for this source. User clients must treat it as
+	// opaque; a hybrid BFF list uses it to build a composite cursor.
+	Cursor        string `protobuf:"bytes,12,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *OrderReply) Reset() {
@@ -1917,6 +1920,13 @@ func (x *OrderReply) GetQuote() *OrderQuote {
 func (x *OrderReply) GetCompensationStatus() string {
 	if x != nil {
 		return x.CompensationStatus
+	}
+	return ""
+}
+
+func (x *OrderReply) GetCursor() string {
+	if x != nil {
+		return x.Cursor
 	}
 	return ""
 }
@@ -2520,7 +2530,7 @@ const file_commerce_order_proto_rawDesc = "" +
 	"\vamount_cent\x18\x03 \x01(\x03R\n" +
 	"amountCent\x120\n" +
 	"\x14discount_deadline_ms\x18\x04 \x01(\x03R\x12discountDeadlineMs\x12.\n" +
-	"\x13payment_deadline_ms\x18\x05 \x01(\x03R\x11paymentDeadlineMs\"\x8e\x03\n" +
+	"\x13payment_deadline_ms\x18\x05 \x01(\x03R\x11paymentDeadlineMs\"\xa6\x03\n" +
 	"\n" +
 	"OrderReply\x12\x19\n" +
 	"\border_no\x18\x01 \x01(\tR\aorderNo\x12\x16\n" +
@@ -2536,7 +2546,8 @@ const file_commerce_order_proto_rawDesc = "" +
 	"\x0fpay_params_json\x18\t \x01(\tR\rpayParamsJson\x12)\n" +
 	"\x05quote\x18\n" +
 	" \x01(\v2\x13.mall.v1.OrderQuoteR\x05quote\x12/\n" +
-	"\x13compensation_status\x18\v \x01(\tR\x12compensationStatus\"x\n" +
+	"\x13compensation_status\x18\v \x01(\tR\x12compensationStatus\x12\x16\n" +
+	"\x06cursor\x18\f \x01(\tR\x06cursor\"x\n" +
 	"\x0fListOrdersReply\x12)\n" +
 	"\x05items\x18\x01 \x03(\v2\x13.mall.v1.OrderReplyR\x05items\x12\x1f\n" +
 	"\vnext_cursor\x18\x02 \x01(\tR\n" +

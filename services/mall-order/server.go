@@ -10,8 +10,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/frostloom/my-market/pkg/mallerr"
 	"github.com/frostloom/my-market/gen/go/commerce"
+	"github.com/frostloom/my-market/pkg/mallerr"
+	"github.com/frostloom/my-market/pkg/mallpage"
 )
 
 // orderServer mallv1.OrderService 实现（无状态，全部走 Store）。
@@ -322,6 +323,7 @@ func toProtoOrder(o *Order) *mallv1.OrderReply {
 		PaidAt:       formatRFC3339(o.PaidAt),
 		FulfilledAt:  formatRFC3339(o.FulfilledAt),
 		Quote:        protoQuote(o.Quote),
+		Cursor:       mallpage.EncodeCursor(o.CreatedAt, o.ID),
 	}
 }
 

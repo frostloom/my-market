@@ -291,6 +291,9 @@ message OrderReply {
   // pending | manual_review | refunded, or empty. Regular Get/List responses leave
   // it empty, and order.status is never overloaded with a refund state.
   string compensation_status = 11;
+  // Internal keyset position for this source. User clients must treat it as
+  // opaque; a hybrid BFF list uses it to build a composite cursor.
+  string cursor = 12;
 }
 
 message ListOrdersReply {
