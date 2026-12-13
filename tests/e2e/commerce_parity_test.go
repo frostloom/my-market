@@ -59,8 +59,12 @@ func TestCommerceParity(t *testing.T) {
 		if javaBase == "" {
 			t.Skip("MARKET_E2E_JAVA_BASE_URL is not set: the cutover stack is not up")
 		}
+		javaSession := os.Getenv("MARKET_E2E_JAVA_TOKEN")
+		if javaSession == "" {
+			t.Skip("MARKET_E2E_JAVA_TOKEN is not set: no Keycloak JWT for Java commerce")
+		}
 		session := registerFresh(t, client, base)
-		catalogResp := get(t, client, javaBase+"/api/catalog/products", session)
+		catalogResp := get(t, client, javaBase+"/api/catalog/products", javaSession)
 		if catalogResp.StatusCode != http.StatusOK {
 			t.Fatalf("Java catalogue: got %d, body %s",
 				catalogResp.StatusCode, readBody(catalogResp))
@@ -83,7 +87,7 @@ func TestCommerceParity(t *testing.T) {
 		cartResp := post(t, client, javaBase+"/api/cart/lines", map[string]any{
 			"skuId": product.SkuID, "productId": product.ProductID,
 			"shopId": product.ShopID, "quantity": 1, "operationId": "parity-add-" + run,
-		}, session)
+		}, javaSession)
 		if cartResp.StatusCode != http.StatusOK {
 			t.Fatalf("Java add cart line: got %d, body %s",
 				cartResp.StatusCode, readBody(cartResp))
@@ -92,7 +96,7 @@ func TestCommerceParity(t *testing.T) {
 
 		checkoutResp := post(t, client, javaBase+"/api/checkout", map[string]any{
 			"operationId": "parity-checkout-" + run,
-		}, session)
+		}, javaSession)
 		if checkoutResp.StatusCode != http.StatusCreated {
 			t.Fatalf("Java checkout: got %d, body %s",
 				checkoutResp.StatusCode, readBody(checkoutResp))
@@ -109,7 +113,7 @@ func TestCommerceParity(t *testing.T) {
 			t.Fatalf("Java checkout returned %+v", order)
 		}
 
-		orderResp := get(t, client, fmt.Sprintf("%s/api/orders/%d", javaBase, order.OrderID), session)
+		orderResp := get(t, client, fmt.Sprintf("%s/api/orders/%d", javaBase, order.OrderID), javaSession)
 		if orderResp.StatusCode != http.StatusOK {
 			t.Fatalf("Java order read: got %d, body %s",
 				orderResp.StatusCode, readBody(orderResp))
