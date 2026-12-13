@@ -89,6 +89,17 @@ def b64url(raw):
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
 
+def rebase_action(action, issuer):
+    """Keep Keycloak's form path/query but use the caller-reachable issuer host."""
+    resolved = urllib.parse.urlsplit(
+        urllib.parse.urljoin(issuer.rstrip("/") + "/", action.replace("&amp;", "&"))
+    )
+    origin = urllib.parse.urlsplit(issuer)
+    return urllib.parse.urlunsplit(
+        (origin.scheme, origin.netloc, resolved.path, resolved.query, resolved.fragment)
+    )
+
+
 def main():
     username = os.environ["E2E_USER"]
     password = os.environ["E2E_PASSWORD"]
@@ -113,7 +124,7 @@ def main():
     parser.feed(page)
     if not parser.action:
         sys.exit("authorize returned no login form")
-    action = urllib.parse.urljoin(ISSUER + "/", parser.action.replace("&amp;", "&"))
+    action = rebase_action(parser.action, ISSUER)
     fields = dict(parser.fields)
     fields["username"] = username
     fields["password"] = password

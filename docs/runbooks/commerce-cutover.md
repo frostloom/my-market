@@ -51,12 +51,27 @@ MARKET_E2E_BASE_URL=http://127.0.0.1:18090 go test ./tests/e2e -run TestCommerce
 # after the flip: Java answers the cart, the Go BFF refuses the same path
 MARKET_E2E_BASE_URL=http://127.0.0.1:18090 \
 MARKET_E2E_JAVA_BASE_URL=http://127.0.0.1:18092 \
+MARKET_E2E_KEYCLOAK_ADMIN_PASSWORD=... \
+MARKET_E2E_MYSQL_DSN='.../commerce?...' \
+MARKET_E2E_BILLING_MYSQL_DSN='.../ai_gateway?...' \
+MARKET_E2E_CALLBACK_SECRET=... \
 go test ./tests/e2e -run TestCommerceParity -v
 ```
 
-The subtests that must pass after the flip: `legacyRechargeStillWorks` (recharge
-is billing's, unaffected), `switchedCommerceEntryIsServedByJava` (the Java cart
-answers; the Go BFF answers `503` on the same path), `seckillReservationIsStillServedByGo`.
+The post-cutover subtests are:
+
+- `javaRechargeCreditsAiBalance` — Java CREDIT purchase reaches Go Billing and
+  leaves one `mall-credit` topup;
+- `javaMonthlyCardActivatesBillingSubscription` — Java subscription purchase
+  activates the Billing plan for the buyer's workspace;
+- `javaOrdinaryPurchaseReplacesGoWritePath` — catalogue, cart, checkout and
+  order read stay in Java while the Go BFF returns `503`;
+- `seckillReservationIsStillServedByGo`.
+
+`legacyRechargeStillWorks` remains the pre-cutover baseline and is skipped when
+`MARKET_E2E_JAVA_BASE_URL` is set. The Java tests create and immediately delete
+a temporary customer, then obtain its JWT through the same PKCE browser flow as
+the customer application.
 
 ### Flipping and rolling back
 
