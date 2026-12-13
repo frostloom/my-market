@@ -50,40 +50,79 @@ func TestCommerceParity(t *testing.T) {
 		}
 	})
 
-	t.Run("switchedCommerceEntryIsServedByJava", func(t *testing.T) {
+	t.Run("javaOrdinaryPurchaseReplacesGoWritePath", func(t *testing.T) {
 		// After the cutover the ordinary commerce paths are Java's. This runs
-		// against the Java base URL (MARKET_E2E_JAVA_BASE_URL) with the same
-		// buyer's token: the cart the buyer fills in the new entry must answer
-		// in the new entry's shape, and the Go BFF must not still be serving
-		// the same path.
+		// against the Java base URL with a fresh buyer: catalogue, cart,
+		// checkout and order read must all stay on one authority, while the Go
+		// BFF refuses the corresponding old write path.
 		javaBase := os.Getenv("MARKET_E2E_JAVA_BASE_URL")
 		if javaBase == "" {
 			t.Skip("MARKET_E2E_JAVA_BASE_URL is not set: the cutover stack is not up")
 		}
 		session := registerFresh(t, client, base)
-		resp := get(t, client, javaBase+"/api/cart", session)
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("Java cart: got %d, body %s", resp.StatusCode, readBody(resp))
+		catalogResp := get(t, client, javaBase+"/api/catalog/products", session)
+		if catalogResp.StatusCode != http.StatusOK {
+			t.Fatalf("Java catalogue: got %d, body %s",
+				catalogResp.StatusCode, readBody(catalogResp))
 		}
-		defer resp.Body.Close()
-		var cart struct {
-			CartID      string `json:"cartId"`
-			PayableCent int64  `json:"payableCents"`
+		defer catalogResp.Body.Close()
+		var catalog []struct {
+			ProductID int64  `json:"productId"`
+			SkuID     int64  `json:"skuId"`
+			ShopID    int64  `json:"shopId"`
+			Name      string `json:"name"`
 		}
-		if err := json.NewDecoder(resp.Body).Decode(&cart); err != nil {
-			t.Fatalf("decode Java cart: %v", err)
+		if err := json.NewDecoder(catalogResp.Body).Decode(&catalog); err != nil {
+			t.Fatalf("decode Java catalogue: %v", err)
 		}
-		if cart.CartID == "" {
-			t.Fatalf("Java cart has no cartId: %+v", cart)
+		if len(catalog) == 0 {
+			t.Fatal("Java catalogue is empty; parity needs at least one published product")
 		}
+		product := catalog[0]
+		run := fmt.Sprintf("%d", time.Now().UnixNano())
+		cartResp := post(t, client, javaBase+"/api/cart/lines", map[string]any{
+			"skuId": product.SkuID, "productId": product.ProductID,
+			"shopId": product.ShopID, "quantity": 1, "operationId": "parity-add-" + run,
+		}, session)
+		if cartResp.StatusCode != http.StatusOK {
+			t.Fatalf("Java add cart line: got %d, body %s",
+				cartResp.StatusCode, readBody(cartResp))
+		}
+		readBody(cartResp)
+
+		checkoutResp := post(t, client, javaBase+"/api/checkout", map[string]any{
+			"operationId": "parity-checkout-" + run,
+		}, session)
+		if checkoutResp.StatusCode != http.StatusCreated {
+			t.Fatalf("Java checkout: got %d, body %s",
+				checkoutResp.StatusCode, readBody(checkoutResp))
+		}
+		defer checkoutResp.Body.Close()
+		var order struct {
+			OrderID int64  `json:"orderId"`
+			Status  string `json:"status"`
+		}
+		if err := json.NewDecoder(checkoutResp.Body).Decode(&order); err != nil {
+			t.Fatalf("decode Java checkout: %v", err)
+		}
+		if order.OrderID == 0 || order.Status != "PENDING_PAYMENT" {
+			t.Fatalf("Java checkout returned %+v", order)
+		}
+
+		orderResp := get(t, client, fmt.Sprintf("%s/api/orders/%d", javaBase, order.OrderID), session)
+		if orderResp.StatusCode != http.StatusOK {
+			t.Fatalf("Java order read: got %d, body %s",
+				orderResp.StatusCode, readBody(orderResp))
+		}
+		readBody(orderResp)
 
 		// The Go BFF must refuse the same path once COMMERCE_ENTRY=java: two
 		// implementations serving one path is the double-write the cutover
 		// removes.
-		refused := get(t, client, base+"/api/v1/cart", session)
+		refused := get(t, client, base+"/api/v1/goods", session)
 		defer refused.Body.Close()
 		if refused.StatusCode != http.StatusServiceUnavailable {
-			t.Fatalf("Go cart after the cutover: got %d, want 503 (body %s)",
+			t.Fatalf("Go goods after the cutover: got %d, want 503 (body %s)",
 				refused.StatusCode, readBody(refused))
 		}
 	})
