@@ -8,6 +8,7 @@ import com.frostloom.market.trade.messaging.rocketmq.SeckillConsumerConfigured;
 import com.frostloom.market.trade.messaging.rocketmq.SeckillMessageSource;
 import com.frostloom.market.trade.messaging.rocketmq.SeckillPollingLoop;
 import com.frostloom.market.trade.messaging.rocketmq.SimpleConsumerMessageSource;
+import com.frostloom.market.trade.seckill.JdbcSeckillAllocationCatalog;
 import com.frostloom.market.trade.seckill.JdbcSeckillOrderStore;
 import com.frostloom.market.trade.seckill.JdbcSeckillRefundStore;
 import com.frostloom.market.trade.seckill.SeckillOrderConsumer;
@@ -76,8 +77,14 @@ public class TradeSeckillConfiguration {
     }
 
     @Bean
-    public SeckillOrderConsumer seckillOrderConsumer(JdbcSeckillOrderStore store) {
-        return new SeckillOrderConsumer(store);
+    public JdbcSeckillAllocationCatalog seckillAllocationCatalog(DataSource dataSource) {
+        return new JdbcSeckillAllocationCatalog(dataSource);
+    }
+
+    @Bean
+    public SeckillOrderConsumer seckillOrderConsumer(JdbcSeckillOrderStore store,
+            JdbcSeckillAllocationCatalog allocations) {
+        return new SeckillOrderConsumer(store, allocations);
     }
 
     @Bean

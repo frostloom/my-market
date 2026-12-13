@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 /**
  * The seckill boundary against a real MySQL.
@@ -106,6 +107,33 @@ class SeckillPersistenceTest {
 
         assertEquals(first, replay);
         assertEquals(1, store.held(allocation));
+    }
+
+    /**
+     * Fails if prepare provisions a second allocation on replay or if Trade
+     * uses Go's external allocation id directly.
+     */
+    @Test
+    void promotionPrepareBindsOneExternalAllocationIdempotently() {
+        long sku = 6801L;
+        long activity = 9801L;
+        long external = 7301L;
+        ledger.stockIn(sku, 7, "catalog-seed", "catalog-seed-1");
+        JdbcSeckillAllocationCatalog catalog = new JdbcSeckillAllocationCatalog(
+                ledger, new DriverManagerDataSource(
+                        MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()));
+        SeckillPromotionPrepareCommand command =
+                new SeckillPromotionPrepareCommand(activity, external, sku, 7, 1);
+
+        long first = catalog.prepare(command);
+        long replay = catalog.prepare(command);
+
+        assertEquals(first, replay);
+        assertEquals(first, catalog.resolve(activity, external));
+        assertEquals(activity, store.findAllocation(first).orElseThrow().activityId());
+        assertEquals(7, ledger.allocated(sku));
+        assertThrows(SeckillConflictException.class,
+                () -> catalog.resolve(activity + 1, external));
     }
 
     /**

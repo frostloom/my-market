@@ -126,8 +126,10 @@ serves those three RPCs on internal port `9091`, protected by exactly one
    the compensation pending. A durable campaign-end bridge for returning the
    whole unsold allocation is now written in the same SQL transaction as a
    successful stop, relayed with at-least-once delivery, and applied by Java
-   idempotently. Trade must already know the Go allocation id; provisioning that
-   mapping remains part of the prepare-path handover.
+   idempotently. Java also consumes `promotion.prepare`, allocates the Trade
+   inventory once, and binds Go's external allocation id to its own allocation
+   through the existing unique `idem_key`; create and campaign-end resolve that
+   mapping before touching stock.
 
 Until those exist, the correct state is what the compose now states: Go's
 consumer stays the authority, both managed flags default `off`, and Java's

@@ -24,9 +24,23 @@ import java.util.Optional;
 public final class SeckillOrderConsumer {
 
     private final SeckillOrderRepository orders;
+    private final SeckillAllocationCatalog allocationCatalog;
 
     public SeckillOrderConsumer(SeckillOrderRepository orders) {
+        this(orders, null);
+    }
+
+    public SeckillOrderConsumer(SeckillOrderRepository orders,
+            SeckillAllocationCatalog allocationCatalog) {
         this.orders = orders;
+        this.allocationCatalog = allocationCatalog;
+    }
+
+    /** Allocates Trade stock for one frozen Go campaign prepare. */
+    public void provision(SeckillPromotionPrepareCommand command) {
+        if (allocationCatalog != null) {
+            allocationCatalog.prepare(command);
+        }
     }
 
     /**
@@ -35,20 +49,23 @@ public final class SeckillOrderConsumer {
      */
     public long createOrder(SeckillReservationCommand command) {
         SeckillReservationSnapshot snapshot = command.snapshot();
-        SeckillOrderRepository.Allocation allocation = orders.findAllocation(command.allocationId())
-                .orElseThrow(() -> new SeckillConflictException(
-                        "allocation " + command.allocationId() + " was never issued by Trade"));
-        if (allocation.activityId() != snapshot.activityId()
-                || allocation.skuId() != snapshot.skuId()) {
-            throw new SeckillConflictException("allocation " + command.allocationId()
-                    + " does not belong to activity " + snapshot.activityId()
-                    + " and sku " + snapshot.skuId());
-        }
         Optional<Long> existing = orders.findOrder(command.reservationId());
         if (existing.isPresent()) {
             // The transport is at-least-once: the redelivery is the same order,
-            // and no stock moves a second time.
+            // and no stock moves a second time. This lookup precedes the
+            // external mapping so an already-created order still replays if the
+            // prepare row later becomes unavailable.
             return existing.get();
+        }
+        long allocationId = resolveAllocation(snapshot.activityId(), command.allocationId());
+        SeckillOrderRepository.Allocation allocation = orders.findAllocation(allocationId)
+                .orElseThrow(() -> new SeckillConflictException(
+                        "allocation " + allocationId + " was never issued by Trade"));
+        if (allocation.activityId() != snapshot.activityId()
+                || allocation.skuId() != snapshot.skuId()) {
+            throw new SeckillConflictException("allocation " + allocationId
+                    + " does not belong to activity " + snapshot.activityId()
+                    + " and sku " + snapshot.skuId());
         }
         if (snapshot.acceptedAfterWindowClose()) {
             throw new SeckillConflictException("reservation " + command.reservationId()
@@ -60,7 +77,7 @@ public final class SeckillOrderConsumer {
         // transaction leaks a held unit when the loser's insert is a
         // duplicate. The store rolls the loser's reserve back with its insert.
         return orders.reserveAndInsert(command.reservationId(), command.tenantId(),
-                command.allocationId(), snapshot);
+                allocationId, snapshot);
     }
 
     /**
@@ -80,7 +97,7 @@ public final class SeckillOrderConsumer {
         SeckillOrderRepository.Allocation allocation = allocationFor(reservationId);
         long quantity = quantityFor(reservationId);
         if ("CAMPAIGN_ENDED".equals(reason)) {
-            closeCampaign(allocation.allocationId(), allocation.activityId());
+            closeResolved(allocation.allocationId(), allocation.activityId());
         } else if (!"ACTIVE_CAMPAIGN".equals(reason)) {
             throw new IllegalArgumentException("unknown seckill release reason: " + reason);
         }
@@ -92,10 +109,19 @@ public final class SeckillOrderConsumer {
      * stock.
      *
      * <p>Returns the quantity that went back. A campaign whose allocation no
-     * longer exists is refused rather than silently skipped, because the caller
-     * asked to close a specific allocation.
+     * longer exists is refused rather than silently skipped. This entry point is
+     * for Trade-internal callers such as the operator endpoint.
      */
     public long closeCampaign(long allocationId, long activityId) {
+        return closeResolved(allocationId, activityId);
+    }
+
+    /** Closes a campaign named by Go's external allocation id. */
+    public long closeCampaignByExternalAllocation(long externalAllocationId, long activityId) {
+        return closeResolved(resolveAllocation(activityId, externalAllocationId), activityId);
+    }
+
+    private long closeResolved(long allocationId, long activityId) {
         SeckillOrderRepository.Allocation allocation = orders.findAllocation(allocationId)
                 .orElseThrow(() -> new IllegalStateException(
                         "allocation " + allocationId + " was never issued by Trade"));
@@ -104,6 +130,13 @@ public final class SeckillOrderConsumer {
                     + " does not belong to activity " + activityId);
         }
         return orders.returnRemainder(allocationId);
+    }
+
+    private long resolveAllocation(long activityId, long externalAllocationId) {
+        if (allocationCatalog == null) {
+            return externalAllocationId;
+        }
+        return allocationCatalog.resolve(activityId, externalAllocationId);
     }
 
     private SeckillOrderRepository.Allocation allocationFor(String reservationId) {

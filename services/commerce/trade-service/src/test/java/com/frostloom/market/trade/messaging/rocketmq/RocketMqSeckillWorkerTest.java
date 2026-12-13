@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.frostloom.market.trade.seckill.SeckillOrderConsumer;
 import com.frostloom.market.trade.seckill.SeckillOrderRepository;
+import com.frostloom.market.trade.seckill.SeckillAllocationCatalog;
+import com.frostloom.market.trade.seckill.SeckillPromotionPrepareCommand;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -60,6 +62,50 @@ class RocketMqSeckillWorkerTest {
         assertEquals(RocketMqSeckillWorker.Outcome.APPLIED, second);
         assertEquals(1, allocations.reservations.size(), "one reservation, not two");
         assertEquals(1L, allocations.held.get(9L), "one unit held, not two");
+    }
+
+    /** Fails if Go's allocation id is used without the prepare mapping. */
+    @Test
+    void aPromotionPrepareProvisionsTheTradeAllocation() {
+        allocations.issue(99L, 9113L, 1L);
+        RecordingAllocationCatalog catalog = new RecordingAllocationCatalog();
+        RocketMqSeckillWorker mapped = new RocketMqSeckillWorker(
+                new RocketMqEnvelopeCodec(),
+                new SeckillOrderConsumer(allocations, catalog), failures,
+                "mall_seckill_orders_v2");
+
+        RocketMqSeckillWorker.Outcome prepared =
+                mapped.handle("msg-prepare", promotionPrepareRequested(9L, 1L, 1L));
+        RocketMqSeckillWorker.Outcome reserved =
+                mapped.handle("msg-reserve", reservation("V1", 9L));
+
+        assertEquals(RocketMqSeckillWorker.Outcome.APPLIED, prepared);
+        assertEquals(RocketMqSeckillWorker.Outcome.APPLIED, reserved);
+        assertEquals(1, catalog.prepares);
+        assertEquals(1L, allocations.held.get(99L), "Trade's internal allocation holds the unit");
+        assertEquals(0L, allocations.held.getOrDefault(9L, 0L));
+        catalog.mappingReady = false;
+        assertEquals(RocketMqSeckillWorker.Outcome.APPLIED, mapped.handle("msg-replay",
+                reservation("V1", 9L)), "an existing order replays without the mapping");
+    }
+
+    /** Fails if a reservation that arrives before prepare is dropped as poison. */
+    @Test
+    void aReservationWithoutItsPrepareMappingIsRetried() {
+        allocations.issue(9L, 9113L, 1L);
+        RecordingAllocationCatalog catalog = new RecordingAllocationCatalog();
+        catalog.mappingReady = false;
+        RocketMqSeckillWorker mapped = new RocketMqSeckillWorker(
+                new RocketMqEnvelopeCodec(),
+                new SeckillOrderConsumer(allocations, catalog), failures,
+                "mall_seckill_orders_v2");
+
+        RocketMqSeckillWorker.Outcome outcome =
+                mapped.handle("msg-before-prepare", reservation("V1", 9L));
+
+        assertEquals(RocketMqSeckillWorker.Outcome.RETRY, outcome);
+        assertEquals(0, allocations.reservations.size());
+        assertTrue(failures.records.isEmpty(), "an ordering delay is not poison");
     }
 
     /**
@@ -310,6 +356,34 @@ class RocketMqSeckillWorkerTest {
         return json.getBytes();
     }
 
+    static byte[] promotionPrepareRequested(long externalAllocationId, long activityId,
+            long promotionVersion) {
+        String eventId = "promotion.prepare:" + activityId + ":" + promotionVersion;
+        String json = "{\"event_id\":\"" + eventId + "\","
+                + "\"event_type\":\"promotion.prepare\","
+                + "\"schema_version\":1,"
+                + "\"aggregate_id\":\"" + activityId + "\","
+                + "\"aggregate_version\":" + promotionVersion + ","
+                + "\"occurred_at_ms\":1795771200123,"
+                + "\"payload\":{\"schema_version\":1,"
+                + "\"activity_id\":" + activityId + ","
+                + "\"goods_id\":9113,"
+                + "\"allocation_id\":" + externalAllocationId + ","
+                + "\"allocation_source\":\"finite_goods\","
+                + "\"quantity\":1,"
+                + "\"ordinary_price_cent\":200,"
+                + "\"seckill_price_cent\":100,"
+                + "\"start_at_ms\":1795770000123,"
+                + "\"end_at_ms\":1795774800123,"
+                + "\"effective_deadline_ms\":1795774800123,"
+                + "\"promotion_version\":" + promotionVersion + ","
+                + "\"item_type\":1,"
+                + "\"face_cent\":0,"
+                + "\"bonus_cent\":0,"
+                + "\"operator\":\"merchant\"}}";
+        return json.getBytes();
+    }
+
     // ---- fakes ----
 
     record Record(String topic, String messageId, String eventId, String payloadSha,
@@ -323,6 +397,26 @@ class RocketMqSeckillWorkerTest {
         public void record(String topic, String messageId, String eventId, String payloadSha,
                 int payloadLen, String reason) {
             records.add(new Record(topic, messageId, eventId, payloadSha, payloadLen, reason));
+        }
+    }
+
+    static final class RecordingAllocationCatalog implements SeckillAllocationCatalog {
+        int prepares;
+        long internalAllocationId = 99L;
+        boolean mappingReady = true;
+
+        @Override
+        public long prepare(SeckillPromotionPrepareCommand command) {
+            prepares++;
+            return internalAllocationId;
+        }
+
+        @Override
+        public long resolve(long activityId, long externalAllocationId) {
+            if (!mappingReady) {
+                throw new IllegalStateException("mapping is not ready");
+            }
+            return internalAllocationId;
         }
     }
 

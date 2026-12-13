@@ -33,6 +33,7 @@ public final class RocketMqSeckillWorker {
     /** Go's release command. */
     static final String RELEASE_REQUESTED = "seckill.reservation.release_requested";
     static final String CAMPAIGN_END_REQUESTED = "seckill.campaign.end_requested";
+    static final String PROMOTION_PREPARE = "promotion.prepare";
 
     private final RocketMqEnvelopeCodec codec;
     private final SeckillOrderConsumer orders;
@@ -68,6 +69,12 @@ public final class RocketMqSeckillWorker {
         String eventId = null;
         try {
             String eventType = peekEventType(body);
+            if (PROMOTION_PREPARE.equals(eventType)) {
+                var prepare = codec.decodePromotionPrepare(body);
+                eventId = Long.toString(prepare.activityId());
+                orders.provision(prepare);
+                return Outcome.APPLIED;
+            }
             if (RELEASE_REQUESTED.equals(eventType)) {
                 var release = codec.decodeRelease(body);
                 eventId = release.reservationId();
@@ -77,7 +84,7 @@ public final class RocketMqSeckillWorker {
             if (CAMPAIGN_END_REQUESTED.equals(eventType)) {
                 var end = codec.decodeCampaignEnd(body);
                 eventId = Long.toString(end.activityId());
-                orders.closeCampaign(end.allocationId(), end.activityId());
+                orders.closeCampaignByExternalAllocation(end.allocationId(), end.activityId());
                 return Outcome.APPLIED;
             }
             SeckillReservationCommand command = codec.decodeReservation(body);

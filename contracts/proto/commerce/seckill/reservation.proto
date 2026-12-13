@@ -44,6 +44,28 @@ message SeckillCampaignEndRequested {
   uint64 promotion_version = 3;
 }
 
+// SeckillPromotionPrepareRequested 由 Go 在活动配置后发布。Trade 以
+// (activity_id, allocation_id) 的稳定 idem key 幂等分配库存，并把 Go 的
+// allocation_id 绑定到 Trade 自己的 inventory_allocation。
+message SeckillPromotionPrepareRequested {
+  uint64 schema_version = 1;
+  uint64 activity_id = 2;
+  uint64 goods_id = 3;
+  uint64 allocation_id = 4;
+  string allocation_source = 5;
+  int32 quantity = 6;
+  int64 ordinary_price_cent = 7;
+  int64 seckill_price_cent = 8;
+  int64 start_at_ms = 9;
+  int64 end_at_ms = 10;
+  int64 effective_deadline_ms = 11;
+  uint64 promotion_version = 12;
+  int32 item_type = 13;
+  int64 face_cent = 14;
+  int64 bonus_cent = 15;
+  string operator = 16;
+}
+
 // SeckillReservationAccepted 是分析/审计事实。消费者不得据此建单、扣款或发货。
 message SeckillReservationAccepted {
   string reservation_id = 1;

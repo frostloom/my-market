@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.frostloom.market.trade.messaging.outbox.OutboxEvent;
 import com.frostloom.market.trade.seckill.SeckillCampaignEndCommand;
+import com.frostloom.market.trade.seckill.SeckillPromotionPrepareCommand;
 import com.frostloom.market.trade.seckill.SeckillReleaseCommand;
 import com.frostloom.market.trade.seckill.SeckillReservationCommand;
 import com.frostloom.market.trade.seckill.SeckillReservationSnapshot;
@@ -32,6 +33,11 @@ public final class RocketMqEnvelopeCodec {
     private static final Set<String> RELEASE_FIELDS = Set.of("reservation_id", "reason");
     private static final Set<String> CAMPAIGN_END_FIELDS = Set.of(
             "activity_id", "allocation_id", "promotion_version");
+    private static final Set<String> PREPARE_FIELDS = Set.of(
+            "schema_version", "activity_id", "goods_id", "allocation_id",
+            "allocation_source", "quantity", "ordinary_price_cent", "seckill_price_cent",
+            "start_at_ms", "end_at_ms", "effective_deadline_ms", "promotion_version",
+            "item_type", "face_cent", "bonus_cent", "operator");
 
     private final ObjectMapper json = JsonMapper.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
@@ -166,6 +172,46 @@ public final class RocketMqEnvelopeCodec {
             throw new IllegalArgumentException("campaign-end identity mismatch");
         }
         return new SeckillCampaignEndCommand(activityId, allocationId, promotionVersion);
+    }
+
+    /** Converts Go's frozen campaign prepare into one Trade allocation. */
+    public SeckillPromotionPrepareCommand decodePromotionPrepare(byte[] raw) {
+        RocketMqEnvelope envelope = decode(raw);
+        if (!"promotion.prepare".equals(envelope.eventType())
+                || envelope.schemaVersion() != 1 || envelope.aggregateVersion() <= 0) {
+            throw new IllegalArgumentException("not a promotion-prepare envelope");
+        }
+        JsonNode payload = envelope.payload();
+        requireExactFields(payload, PREPARE_FIELDS, "promotion-prepare payload");
+        long schemaVersion = requiredPositiveLong(payload, "schema_version");
+        long activityId = requiredPositiveLong(payload, "activity_id");
+        long skuId = requiredPositiveLong(payload, "goods_id");
+        long externalAllocationId = requiredPositiveLong(payload, "allocation_id");
+        String source = requiredText(payload, "allocation_source");
+        long quantity = requiredPositiveLong(payload, "quantity");
+        long ordinaryPrice = requiredNonNegativeLong(payload, "ordinary_price_cent");
+        long seckillPrice = requiredNonNegativeLong(payload, "seckill_price_cent");
+        long startAt = requiredPositiveLong(payload, "start_at_ms");
+        long endAt = requiredPositiveLong(payload, "end_at_ms");
+        long deadline = requiredPositiveLong(payload, "effective_deadline_ms");
+        long promotionVersion = requiredPositiveLong(payload, "promotion_version");
+        long itemType = requiredPositiveLong(payload, "item_type");
+        requiredNonNegativeLong(payload, "face_cent");
+        requiredNonNegativeLong(payload, "bonus_cent");
+        requiredText(payload, "operator");
+        String expectedEventId = "promotion.prepare:" + activityId + ":" + promotionVersion;
+        if (schemaVersion != 1 || quantity > Integer.MAX_VALUE
+                || !(("finite_goods".equals(source) || "unlimited".equals(source)))
+                || (itemType != 1 && itemType != 2) || endAt <= startAt
+                || deadline <= startAt || deadline > endAt
+                || seckillPrice > ordinaryPrice
+                || !expectedEventId.equals(envelope.eventId())
+                || !Long.toString(activityId).equals(envelope.aggregateId())
+                || envelope.aggregateVersion() != promotionVersion) {
+            throw new IllegalArgumentException("promotion-prepare identity or frozen facts mismatch");
+        }
+        return new SeckillPromotionPrepareCommand(activityId, externalAllocationId, skuId,
+                quantity, promotionVersion);
     }
 
     private static void requireObject(JsonNode node, String label) {

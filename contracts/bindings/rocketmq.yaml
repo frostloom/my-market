@@ -15,6 +15,7 @@ bindings:
       - seckill.reservation
       - seckill.reservation.release_requested
       - seckill.campaign.end_requested
+      - promotion.prepare
     enabled_by_default: false
     note: >-
       Independent dark-launch group; never resets or replaces the frozen R4
@@ -23,4 +24,6 @@ bindings:
       returns the local unit; an omitted or failed release command leaves the
       compensation pending rather than creating a one-sided stock return. Go also
       durably publishes campaign-end after a stopped activity so Trade returns
-      the allocation's unsold remainder.
+      the allocation's unsold remainder. promotion.prepare provisions Trade
+      inventory once and records the stable Go-allocation to Trade-allocation
+      binding used by later create and close commands.

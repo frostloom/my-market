@@ -210,6 +210,173 @@ func (x *SeckillCampaignEndRequested) GetPromotionVersion() uint64 {
 	return 0
 }
 
+// SeckillPromotionPrepareRequested 由 Go 在活动配置后发布。Trade 以
+// (activity_id, allocation_id) 的稳定 idem key 幂等分配库存，并把 Go 的
+// allocation_id 绑定到 Trade 自己的 inventory_allocation。
+type SeckillPromotionPrepareRequested struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	SchemaVersion       uint64                 `protobuf:"varint,1,opt,name=schema_version,json=schemaVersion,proto3" json:"schema_version,omitempty"`
+	ActivityId          uint64                 `protobuf:"varint,2,opt,name=activity_id,json=activityId,proto3" json:"activity_id,omitempty"`
+	GoodsId             uint64                 `protobuf:"varint,3,opt,name=goods_id,json=goodsId,proto3" json:"goods_id,omitempty"`
+	AllocationId        uint64                 `protobuf:"varint,4,opt,name=allocation_id,json=allocationId,proto3" json:"allocation_id,omitempty"`
+	AllocationSource    string                 `protobuf:"bytes,5,opt,name=allocation_source,json=allocationSource,proto3" json:"allocation_source,omitempty"`
+	Quantity            int32                  `protobuf:"varint,6,opt,name=quantity,proto3" json:"quantity,omitempty"`
+	OrdinaryPriceCent   int64                  `protobuf:"varint,7,opt,name=ordinary_price_cent,json=ordinaryPriceCent,proto3" json:"ordinary_price_cent,omitempty"`
+	SeckillPriceCent    int64                  `protobuf:"varint,8,opt,name=seckill_price_cent,json=seckillPriceCent,proto3" json:"seckill_price_cent,omitempty"`
+	StartAtMs           int64                  `protobuf:"varint,9,opt,name=start_at_ms,json=startAtMs,proto3" json:"start_at_ms,omitempty"`
+	EndAtMs             int64                  `protobuf:"varint,10,opt,name=end_at_ms,json=endAtMs,proto3" json:"end_at_ms,omitempty"`
+	EffectiveDeadlineMs int64                  `protobuf:"varint,11,opt,name=effective_deadline_ms,json=effectiveDeadlineMs,proto3" json:"effective_deadline_ms,omitempty"`
+	PromotionVersion    uint64                 `protobuf:"varint,12,opt,name=promotion_version,json=promotionVersion,proto3" json:"promotion_version,omitempty"`
+	ItemType            int32                  `protobuf:"varint,13,opt,name=item_type,json=itemType,proto3" json:"item_type,omitempty"`
+	FaceCent            int64                  `protobuf:"varint,14,opt,name=face_cent,json=faceCent,proto3" json:"face_cent,omitempty"`
+	BonusCent           int64                  `protobuf:"varint,15,opt,name=bonus_cent,json=bonusCent,proto3" json:"bonus_cent,omitempty"`
+	Operator            string                 `protobuf:"bytes,16,opt,name=operator,proto3" json:"operator,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *SeckillPromotionPrepareRequested) Reset() {
+	*x = SeckillPromotionPrepareRequested{}
+	mi := &file_commerce_seckill_reservation_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SeckillPromotionPrepareRequested) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SeckillPromotionPrepareRequested) ProtoMessage() {}
+
+func (x *SeckillPromotionPrepareRequested) ProtoReflect() protoreflect.Message {
+	mi := &file_commerce_seckill_reservation_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SeckillPromotionPrepareRequested.ProtoReflect.Descriptor instead.
+func (*SeckillPromotionPrepareRequested) Descriptor() ([]byte, []int) {
+	return file_commerce_seckill_reservation_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *SeckillPromotionPrepareRequested) GetSchemaVersion() uint64 {
+	if x != nil {
+		return x.SchemaVersion
+	}
+	return 0
+}
+
+func (x *SeckillPromotionPrepareRequested) GetActivityId() uint64 {
+	if x != nil {
+		return x.ActivityId
+	}
+	return 0
+}
+
+func (x *SeckillPromotionPrepareRequested) GetGoodsId() uint64 {
+	if x != nil {
+		return x.GoodsId
+	}
+	return 0
+}
+
+func (x *SeckillPromotionPrepareRequested) GetAllocationId() uint64 {
+	if x != nil {
+		return x.AllocationId
+	}
+	return 0
+}
+
+func (x *SeckillPromotionPrepareRequested) GetAllocationSource() string {
+	if x != nil {
+		return x.AllocationSource
+	}
+	return ""
+}
+
+func (x *SeckillPromotionPrepareRequested) GetQuantity() int32 {
+	if x != nil {
+		return x.Quantity
+	}
+	return 0
+}
+
+func (x *SeckillPromotionPrepareRequested) GetOrdinaryPriceCent() int64 {
+	if x != nil {
+		return x.OrdinaryPriceCent
+	}
+	return 0
+}
+
+func (x *SeckillPromotionPrepareRequested) GetSeckillPriceCent() int64 {
+	if x != nil {
+		return x.SeckillPriceCent
+	}
+	return 0
+}
+
+func (x *SeckillPromotionPrepareRequested) GetStartAtMs() int64 {
+	if x != nil {
+		return x.StartAtMs
+	}
+	return 0
+}
+
+func (x *SeckillPromotionPrepareRequested) GetEndAtMs() int64 {
+	if x != nil {
+		return x.EndAtMs
+	}
+	return 0
+}
+
+func (x *SeckillPromotionPrepareRequested) GetEffectiveDeadlineMs() int64 {
+	if x != nil {
+		return x.EffectiveDeadlineMs
+	}
+	return 0
+}
+
+func (x *SeckillPromotionPrepareRequested) GetPromotionVersion() uint64 {
+	if x != nil {
+		return x.PromotionVersion
+	}
+	return 0
+}
+
+func (x *SeckillPromotionPrepareRequested) GetItemType() int32 {
+	if x != nil {
+		return x.ItemType
+	}
+	return 0
+}
+
+func (x *SeckillPromotionPrepareRequested) GetFaceCent() int64 {
+	if x != nil {
+		return x.FaceCent
+	}
+	return 0
+}
+
+func (x *SeckillPromotionPrepareRequested) GetBonusCent() int64 {
+	if x != nil {
+		return x.BonusCent
+	}
+	return 0
+}
+
+func (x *SeckillPromotionPrepareRequested) GetOperator() string {
+	if x != nil {
+		return x.Operator
+	}
+	return ""
+}
+
 // SeckillReservationAccepted 是分析/审计事实。消费者不得据此建单、扣款或发货。
 type SeckillReservationAccepted struct {
 	state         protoimpl.MessageState      `protogen:"open.v1"`
@@ -223,7 +390,7 @@ type SeckillReservationAccepted struct {
 
 func (x *SeckillReservationAccepted) Reset() {
 	*x = SeckillReservationAccepted{}
-	mi := &file_commerce_seckill_reservation_proto_msgTypes[3]
+	mi := &file_commerce_seckill_reservation_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -235,7 +402,7 @@ func (x *SeckillReservationAccepted) String() string {
 func (*SeckillReservationAccepted) ProtoMessage() {}
 
 func (x *SeckillReservationAccepted) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_seckill_reservation_proto_msgTypes[3]
+	mi := &file_commerce_seckill_reservation_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -248,7 +415,7 @@ func (x *SeckillReservationAccepted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SeckillReservationAccepted.ProtoReflect.Descriptor instead.
 func (*SeckillReservationAccepted) Descriptor() ([]byte, []int) {
-	return file_commerce_seckill_reservation_proto_rawDescGZIP(), []int{3}
+	return file_commerce_seckill_reservation_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *SeckillReservationAccepted) GetReservationId() string {
@@ -301,7 +468,7 @@ type SeckillReservationSnapshot struct {
 
 func (x *SeckillReservationSnapshot) Reset() {
 	*x = SeckillReservationSnapshot{}
-	mi := &file_commerce_seckill_reservation_proto_msgTypes[4]
+	mi := &file_commerce_seckill_reservation_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -313,7 +480,7 @@ func (x *SeckillReservationSnapshot) String() string {
 func (*SeckillReservationSnapshot) ProtoMessage() {}
 
 func (x *SeckillReservationSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_seckill_reservation_proto_msgTypes[4]
+	mi := &file_commerce_seckill_reservation_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -326,7 +493,7 @@ func (x *SeckillReservationSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SeckillReservationSnapshot.ProtoReflect.Descriptor instead.
 func (*SeckillReservationSnapshot) Descriptor() ([]byte, []int) {
-	return file_commerce_seckill_reservation_proto_rawDescGZIP(), []int{4}
+	return file_commerce_seckill_reservation_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *SeckillReservationSnapshot) GetActivityId() uint64 {
@@ -409,7 +576,27 @@ const file_commerce_seckill_reservation_proto_rawDesc = "" +
 	"\vactivity_id\x18\x01 \x01(\x04R\n" +
 	"activityId\x12#\n" +
 	"\rallocation_id\x18\x02 \x01(\x04R\fallocationId\x12+\n" +
-	"\x11promotion_version\x18\x03 \x01(\x04R\x10promotionVersion\"\xd2\x01\n" +
+	"\x11promotion_version\x18\x03 \x01(\x04R\x10promotionVersion\"\xe3\x04\n" +
+	" SeckillPromotionPrepareRequested\x12%\n" +
+	"\x0eschema_version\x18\x01 \x01(\x04R\rschemaVersion\x12\x1f\n" +
+	"\vactivity_id\x18\x02 \x01(\x04R\n" +
+	"activityId\x12\x19\n" +
+	"\bgoods_id\x18\x03 \x01(\x04R\agoodsId\x12#\n" +
+	"\rallocation_id\x18\x04 \x01(\x04R\fallocationId\x12+\n" +
+	"\x11allocation_source\x18\x05 \x01(\tR\x10allocationSource\x12\x1a\n" +
+	"\bquantity\x18\x06 \x01(\x05R\bquantity\x12.\n" +
+	"\x13ordinary_price_cent\x18\a \x01(\x03R\x11ordinaryPriceCent\x12,\n" +
+	"\x12seckill_price_cent\x18\b \x01(\x03R\x10seckillPriceCent\x12\x1e\n" +
+	"\vstart_at_ms\x18\t \x01(\x03R\tstartAtMs\x12\x1a\n" +
+	"\tend_at_ms\x18\n" +
+	" \x01(\x03R\aendAtMs\x122\n" +
+	"\x15effective_deadline_ms\x18\v \x01(\x03R\x13effectiveDeadlineMs\x12+\n" +
+	"\x11promotion_version\x18\f \x01(\x04R\x10promotionVersion\x12\x1b\n" +
+	"\titem_type\x18\r \x01(\x05R\bitemType\x12\x1b\n" +
+	"\tface_cent\x18\x0e \x01(\x03R\bfaceCent\x12\x1d\n" +
+	"\n" +
+	"bonus_cent\x18\x0f \x01(\x03R\tbonusCent\x12\x1a\n" +
+	"\boperator\x18\x10 \x01(\tR\boperator\"\xd2\x01\n" +
 	"\x1aSeckillReservationAccepted\x12%\n" +
 	"\x0ereservation_id\x18\x01 \x01(\tR\rreservationId\x12#\n" +
 	"\rallocation_id\x18\x02 \x01(\x04R\fallocationId\x12K\n" +
@@ -439,17 +626,18 @@ func file_commerce_seckill_reservation_proto_rawDescGZIP() []byte {
 	return file_commerce_seckill_reservation_proto_rawDescData
 }
 
-var file_commerce_seckill_reservation_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_commerce_seckill_reservation_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_commerce_seckill_reservation_proto_goTypes = []any{
 	(*CreateOrderForSeckillReservation)(nil), // 0: commerce.seckill.v1.CreateOrderForSeckillReservation
 	(*ReservationReleaseRequested)(nil),      // 1: commerce.seckill.v1.ReservationReleaseRequested
 	(*SeckillCampaignEndRequested)(nil),      // 2: commerce.seckill.v1.SeckillCampaignEndRequested
-	(*SeckillReservationAccepted)(nil),       // 3: commerce.seckill.v1.SeckillReservationAccepted
-	(*SeckillReservationSnapshot)(nil),       // 4: commerce.seckill.v1.SeckillReservationSnapshot
+	(*SeckillPromotionPrepareRequested)(nil), // 3: commerce.seckill.v1.SeckillPromotionPrepareRequested
+	(*SeckillReservationAccepted)(nil),       // 4: commerce.seckill.v1.SeckillReservationAccepted
+	(*SeckillReservationSnapshot)(nil),       // 5: commerce.seckill.v1.SeckillReservationSnapshot
 }
 var file_commerce_seckill_reservation_proto_depIdxs = []int32{
-	4, // 0: commerce.seckill.v1.CreateOrderForSeckillReservation.snapshot:type_name -> commerce.seckill.v1.SeckillReservationSnapshot
-	4, // 1: commerce.seckill.v1.SeckillReservationAccepted.snapshot:type_name -> commerce.seckill.v1.SeckillReservationSnapshot
+	5, // 0: commerce.seckill.v1.CreateOrderForSeckillReservation.snapshot:type_name -> commerce.seckill.v1.SeckillReservationSnapshot
+	5, // 1: commerce.seckill.v1.SeckillReservationAccepted.snapshot:type_name -> commerce.seckill.v1.SeckillReservationSnapshot
 	2, // [2:2] is the sub-list for method output_type
 	2, // [2:2] is the sub-list for method input_type
 	2, // [2:2] is the sub-list for extension type_name
@@ -468,7 +656,7 @@ func file_commerce_seckill_reservation_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_commerce_seckill_reservation_proto_rawDesc), len(file_commerce_seckill_reservation_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
