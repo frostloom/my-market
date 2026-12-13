@@ -86,6 +86,26 @@ func TestCommerceParity(t *testing.T) {
 		if !waitForBillingCredit(t, billingDSN, orderID, 60*time.Second) {
 			t.Fatalf("Billing did not record a topup for Java checkout %d", orderID)
 		}
+		lineID := javaOrderLineID(t, client, javaBase, javaSession, orderID)
+		afterSaleResp := post(t, client,
+			fmt.Sprintf("%s/api/orders/lines/%d/after-sales", javaBase, lineID),
+			map[string]any{"quantity": 1, "reason": "parity refund intake",
+				"operationId": "parity-refund-" + strconv.FormatInt(orderID, 10)}, javaSession)
+		if afterSaleResp.StatusCode != http.StatusCreated {
+			t.Fatalf("Java after-sale request: got %d, body %s",
+				afterSaleResp.StatusCode, readBody(afterSaleResp))
+		}
+		defer afterSaleResp.Body.Close()
+		var afterSale struct {
+			RequestID int64  `json:"requestId"`
+			Status    string `json:"status"`
+		}
+		if err := json.NewDecoder(afterSaleResp.Body).Decode(&afterSale); err != nil {
+			t.Fatalf("decode Java after-sale: %v", err)
+		}
+		if afterSale.RequestID == 0 || afterSale.Status != "REQUESTED" {
+			t.Fatalf("Java after-sale returned %+v", afterSale)
+		}
 	})
 
 	t.Run("javaMonthlyCardActivatesBillingSubscription", func(t *testing.T) {
@@ -505,6 +525,27 @@ WHERE ref_type='mall-credit' AND ref_id LIKE ?`, fmt.Sprintf("%d:%%", orderID)).
 		time.Sleep(500 * time.Millisecond)
 	}
 	return false
+}
+
+func javaOrderLineID(t *testing.T, client *http.Client, base, session string, orderID int64) int64 {
+	t.Helper()
+	resp := get(t, client, fmt.Sprintf("%s/api/orders/%d", base, orderID), session)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("Java paid order read: got %d, body %s", resp.StatusCode, readBody(resp))
+	}
+	defer resp.Body.Close()
+	var order struct {
+		Lines []struct {
+			LineID int64 `json:"lineId"`
+		} `json:"lines"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&order); err != nil {
+		t.Fatalf("decode Java paid order: %v", err)
+	}
+	if len(order.Lines) != 1 || order.Lines[0].LineID == 0 {
+		t.Fatalf("Java paid order lines=%+v", order.Lines)
+	}
+	return order.Lines[0].LineID
 }
 
 type goods struct {

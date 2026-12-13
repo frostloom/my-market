@@ -61,7 +61,8 @@ go test ./tests/e2e -run TestCommerceParity -v
 The post-cutover subtests are:
 
 - `javaRechargeCreditsAiBalance` — Java CREDIT purchase reaches Go Billing and
-  leaves one `mall-credit` topup;
+  leaves one `mall-credit` topup; the paid line also accepts a buyer after-sale
+  request and stops at `REQUESTED` because no refund channel is configured;
 - `javaMonthlyCardActivatesBillingSubscription` — Java subscription purchase
   activates the Billing plan for the buyer's workspace;
 - `javaOrdinaryPurchaseReplacesGoWritePath` — catalogue, cart, checkout and
