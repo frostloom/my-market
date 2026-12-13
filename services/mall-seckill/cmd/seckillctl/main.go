@@ -43,6 +43,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	var code int
 	switch {
+	case isManagedDrainCommand(os.Args[1:]):
+		code = runManagedDrainCLI(ctx, os.Args[2:], os.Getenv, openManagedDrainConfigured, os.Stdout, os.Stderr)
 	case isCutoverCommand(os.Args[1:]):
 		code = runCutoverCLI(ctx, os.Args[1:], os.Getenv, openCutoverConfigured, os.Stdout, os.Stderr)
 	case isNormalizeCommand(os.Args[1:]):

@@ -35,8 +35,9 @@ gRPC 业务 RPC（`proto/mall/v1/seckill.proto`，经根 `make proto` 生成到 
 
 ## 运维 CLI（`cmd/seckillctl`）
 
-同一 API 的 `MARKET_MYSQL_DSN`/`REDIS_ADDR`/`REDIS_PASSWORD`；不连 Kafka/RPC。
+原有运维命令沿用 API 的 `MARKET_MYSQL_DSN`/`REDIS_ADDR`/`REDIS_PASSWORD`；均不连 Kafka/RPC。`managed-drain` 只打开 `MARKET_MYSQL_DSN`，不需要 Redis。
 
+- `managed-drain`：managed → Java authority 的只读切流门禁。仅当 `SECKILL_MANAGED_INGRESS` 归一化后为 `off`、policy2 create outbox（`kind=1 AND status IN (1,3)`）为 0、`S` ticket（`queued|pending_payment`）为 0 时输出 `"ready":true` 并 exit 0；否则 exit 1。配置/SQL/关闭失败 exit 2 且 stdout 为空。两个计数由一条 SQL 的同一快照读取；legacy/restock/done outbox、`M`/paid/fulfilled ticket 不阻塞。完整切流顺序见 [`docs/runbooks/commerce-cutover.md`](../../docs/runbooks/commerce-cutover.md)。
 - `warmup|end|status -activity=<id>`：预热、结束、只读状态。Warmup、End 和消费者落库共享数据库活动行锁；End 先关闭入场、检查 pending，再在同一事务中检查活票据和未完成 outbox，SQL ended 提交后才清理。Redis close_owner/incarnation 比较校验拒绝延迟旧关闭或重开；SQL失败保留恢复键并安全关门，重试End收敛，永久closed标记不清除。
 - 建单、回补、补偿三类 outbox 执行均在意图行锁下重读最新状态，6秒预算覆盖等锁、外部动作和状态更新。失败动作的退避提交后再返回错误，SQL失败回滚，终态候选在动作前跳过；不能任意将failed改为done。数据库连接丢失后释放锁的时机取决于服务端检测，重放依赖原有外部幂等，不是跨系统原子事务。
 - `reconcile [-json]`：**只读**对账，差异 exit 1、错误 exit 2；不自动修复。`SECKILL_RECONCILE_STALE` 默认 `5m` 且必须为正。覆盖 `create_pending`、`compensate_pending`、`restock_pending`、`stale_pending`、`draft_snapshot`（预热 SQL 失败留下的 draft+Redis 快照）、`stock_mismatch` 等类别。`status` 的库存/pending 缺键为 JSON null，`outbox_counts` 按 create_order/restock/compensate × 状态 1/2/3 分布。

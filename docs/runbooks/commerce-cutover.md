@@ -103,9 +103,12 @@ serves those three RPCs on internal port `9091`, protected by exactly one
 
 **What the handover still needs:**
 
-1. Old-channel drain evidence and rollback proof. The generated Go client's
+1. Old-channel drain execution and rollback proof. The generated Go client's
    cross-language create/state/expiry acceptance against `trade-service:9091`
-   passed on 2026-12-12.
+   passed on 2026-12-12. `seckillctl managed-drain` now supplies the read-only
+   handover gate; its first run against the local `market` schema returned
+   `ready=true` with both counts at zero on 2026-12-13. A real managed cohort
+   still has to be drained and recorded before the authority moves.
 2. The Java payment lifecycle now covers `BeginPayment`, `MarkPaid`,
    `GetOrder`, tenant-scoped `ListOrders`, unpaid cancel, unfulfilled refund and
    its leased execution core.
@@ -130,10 +133,25 @@ Documented here so the eventual flip is not improvised:
 
 1. **Drain.** Set `SECKILL_MANAGED_INGRESS=off` on the API. New buys go back to
    `M` vouchers (legacy Kafka path); no new `S` reservations are minted.
-2. **Wait for zero.** The managed outbox and the ticket scan must both reach
-   zero pending policy2 rows before the authority moves. Read
-   `CountUnfinishedOutbox` (the consumer's own readiness uses it) and the managed
-   ticket scan; do not move while either is non-zero.
+2. **Prove the drain.** Run the read-only gate against the exact `market` schema:
+
+   ```bash
+   SECKILL_MANAGED_INGRESS=off \
+   MARKET_MYSQL_DSN='...' \
+   seckillctl managed-drain
+   ```
+
+   It counts only unfinished **policy2 create** outbox rows (`kind=1`,
+   `status IN (1,3)`) and `S` tickets still in `queued` or `pending_payment`.
+   Legacy/restock outbox rows, done policy2 intents, `M` tickets, paid tickets
+   and fulfilled tickets do not block the gate. The two counts come from one
+   SQL statement snapshot.
+
+   Exit `0` and `"ready":true` are the only authorization to continue. Exit `1`
+   means ingress is still enabled or a count is non-zero. Exit `2` means the
+   ingress value, MySQL configuration/read, or resource close failed; stdout is
+   empty, so there is no partial success count to misread. Do not move while
+   either non-zero count is visible.
 3. **Hand over.** Start Java's consumer with a **new** group (never
    `mall_seckill_persist_v2` — that is the frozen R4 group), then set
    `SECKILL_MANAGED_TASKS=off` on Go and set `SECKILL_ORDER_ADDR=trade-service:9091`
