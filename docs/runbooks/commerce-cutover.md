@@ -104,7 +104,22 @@ authority writes at a time.
 | `SECKILL_MANAGED_TASKS` | `mall-seckill-consumer` | `off` | the Go consumer writes policy2 orders into `market.seckill_orders` |
 | `ROCKETMQ_SECKILL_CONSUMER_ENABLED` | `trade-service` | `false` | the Java consumer writes reservations into `commerce.seckill_reservation` |
 | `SECKILL_ORDER_ADDR` | `mall-seckill-consumer`; `mall-bff` | consumer `mall-order:9112`; BFF empty | consumer uses it as its full authority target; when set, BFF routes only S-voucher query/payment to Java and leaves ordinary orders on legacy |
-| `COMMERCE_REFUND_CHANNEL` | `trade-service` | `none` | `none` refuses every refund; `mock` is a local idempotent channel for E2E only and never moves real money |
+| `COMMERCE_REFUND_CHANNEL` | `trade-service` | `none` | `none` refuses every refund; `mock` is local E2E only; `http` calls an explicitly configured signed provider adapter |
+
+The `http` channel also requires:
+
+| Variable | Meaning |
+|---|---|
+| `COMMERCE_REFUND_HTTP_ENDPOINT` | absolute `http(s)` refund URL |
+| `COMMERCE_REFUND_HTTP_SECRET` | HMAC-SHA256 secret for the exact JSON body |
+| `COMMERCE_REFUND_HTTP_TIMEOUT_SECONDS` | provider call timeout, default 5s, maximum 30s |
+
+The request is exact JSON
+`{"requestId":…,"amountCents":…,"refundRef":"…"}` with
+`Idempotency-Key: <refundRef>` and `X-Refund-Signature: <hex HMAC>`. A 2xx
+response must contain `{"status":"SUCCEEDED","refundedCents":…}`; a 4xx is an
+explicit refusal; timeouts, 5xx and malformed success bodies are unknown
+outcomes and never mark the refund succeeded.
 
 All switches are declared explicitly in `deploy/compose/docker-compose.yml`;
 `deploy/compose/seckill_authority_test.go` pins the conservative defaults and the

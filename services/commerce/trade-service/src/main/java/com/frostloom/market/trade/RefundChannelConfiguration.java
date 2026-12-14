@@ -1,8 +1,12 @@
 package com.frostloom.market.trade;
 
 import com.frostloom.market.trade.aftersale.ChannelRefusalException;
+import com.frostloom.market.trade.aftersale.HttpRefundChannel;
 import com.frostloom.market.trade.aftersale.RefundChannel;
+import java.net.URI;
+import java.time.Duration;
 import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -29,6 +33,16 @@ public class RefundChannelConfiguration {
     @ConditionalOnProperty(prefix = "commerce.refund", name = "channel", havingValue = "mock")
     public RefundChannel mockRefundChannel() {
         return new MockRefundChannel();
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "commerce.refund", name = "channel", havingValue = "http")
+    public RefundChannel httpRefundChannel(
+            @Value("${commerce.refund.http.endpoint:}") String endpoint,
+            @Value("${commerce.refund.http.secret:}") String secret,
+            @Value("${commerce.refund.http.timeout-seconds:5}") long timeoutSeconds) {
+        return new HttpRefundChannel(URI.create(endpoint), secret,
+                Duration.ofSeconds(timeoutSeconds));
     }
 
     /** Process-local adapter with the same stable-reference idempotency as a real channel. */

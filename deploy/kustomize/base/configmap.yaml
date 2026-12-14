@@ -39,3 +39,5 @@ data:
   FULFILLMENT_LEASE_SECONDS: "30"
   FULFILLMENT_BACKOFF_SECONDS: "30"
   FULFILLMENT_MAX_ATTEMPTS: "8"
+  # Refund execution is dark unless an overlay explicitly selects a channel.
+  COMMERCE_REFUND_CHANNEL: "none"

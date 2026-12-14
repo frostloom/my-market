@@ -45,6 +45,10 @@ commerce:
   refund:
     # none keeps refund execution fail-closed. mock is local verification only.
     channel: ${COMMERCE_REFUND_CHANNEL:none}
+    http:
+      endpoint: ${COMMERCE_REFUND_HTTP_ENDPOINT:}
+      secret: ${COMMERCE_REFUND_HTTP_SECRET:}
+      timeout-seconds: ${COMMERCE_REFUND_HTTP_TIMEOUT_SECONDS:5}
   billing:
     # Billing 的控制面是 token 门禁的。target 与 token 必须成对出现：
     # 只有 target 时客户端每个调用都被 UNAUTHENTICATED 拒绝，而那个状态与

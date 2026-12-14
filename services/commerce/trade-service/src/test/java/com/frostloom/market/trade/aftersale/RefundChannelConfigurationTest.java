@@ -2,6 +2,8 @@ package com.frostloom.market.trade.aftersale;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import com.frostloom.market.trade.RefundChannelConfiguration;
 import org.junit.jupiter.api.Test;
@@ -37,5 +39,22 @@ class RefundChannelConfigurationTest {
     void unknownChannelDoesNotFallBack() {
         context.withPropertyValues("commerce.refund.channel=real-provider-guess").run(app ->
                 assertEquals(0, app.getBeansOfType(RefundChannel.class).size()));
+    }
+
+    @Test
+    void httpChannelWithoutEndpointFailsClosed() {
+        context.withPropertyValues("commerce.refund.channel=http").run(app ->
+                assertNotNull(app.getStartupFailure()));
+    }
+
+    @Test
+    void explicitHttpChannelBuildsTheSignedAdapter() {
+        context.withPropertyValues(
+                        "commerce.refund.channel=http",
+                        "commerce.refund.http.endpoint=http://127.0.0.1:1/refund",
+                        "commerce.refund.http.secret=refund-secret",
+                        "commerce.refund.http.timeout-seconds=2")
+                .run(app -> assertInstanceOf(HttpRefundChannel.class,
+                        app.getBean(RefundChannel.class)));
     }
 }

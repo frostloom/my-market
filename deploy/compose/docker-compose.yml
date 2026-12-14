@@ -771,6 +771,9 @@ services:
       FULFILLMENT_BACKOFF_SECONDS: ${FULFILLMENT_BACKOFF_SECONDS:-30}
       FULFILLMENT_MAX_ATTEMPTS: ${FULFILLMENT_MAX_ATTEMPTS:-8}
       COMMERCE_REFUND_CHANNEL: ${COMMERCE_REFUND_CHANNEL:-none}
+      COMMERCE_REFUND_HTTP_ENDPOINT: ${COMMERCE_REFUND_HTTP_ENDPOINT:-}
+      COMMERCE_REFUND_HTTP_SECRET: ${COMMERCE_REFUND_HTTP_SECRET:-}
+      COMMERCE_REFUND_HTTP_TIMEOUT_SECONDS: ${COMMERCE_REFUND_HTTP_TIMEOUT_SECONDS:-5}
       # The refund sweep is ready. The default channel (none) refuses every
       # refund; mock is local E2E only. A real adapter must replace it before
       # production refund execution is enabled.
