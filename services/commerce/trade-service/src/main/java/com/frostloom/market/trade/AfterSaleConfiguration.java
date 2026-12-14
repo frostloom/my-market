@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 
 /**
  * Wires after-sale, and Billing only when a target is configured.
@@ -25,6 +26,7 @@ import org.springframework.context.annotation.Configuration;
  */
 @Configuration
 @ConditionalOnProperty(prefix = "spring.datasource", name = "url")
+@Import(RefundChannelConfiguration.class)
 public class AfterSaleConfiguration {
 
     @Bean
@@ -36,24 +38,6 @@ public class AfterSaleConfiguration {
     @Bean
     public JdbcAfterSaleQueue afterSaleQueue(javax.sql.DataSource dataSource) {
         return new JdbcAfterSaleQueue(dataSource);
-    }
-
-    /**
-     * The refund channel.
-     *
-     * <p>There is no payment-provider integration in this release. A channel
-     * that silently succeeded would mark refunds SUCCEEDED without returning
-     * money, so this one refuses every call: an approved refund stays
-     * {@code REFUNDING} and is visible to an operator. Wiring the provider
-     * replaces this bean, and the per-request reference already makes the
-     * replacement's retries safe.
-     */
-    @Bean
-    public RefundChannel refundChannel() {
-        return (requestId, amountCents, refundRef) -> {
-            throw new com.frostloom.market.trade.aftersale.ChannelRefusalException(
-                    "no refund channel is configured; refund " + refundRef + " was not submitted");
-        };
     }
 
     @Bean
