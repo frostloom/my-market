@@ -106,6 +106,37 @@ func TestCommerceParity(t *testing.T) {
 		if afterSale.RequestID == 0 || afterSale.Status != "REQUESTED" {
 			t.Fatalf("Java after-sale returned %+v", afterSale)
 		}
+		if os.Getenv("MARKET_E2E_REFUND_EXECUTION") == "1" {
+			decisionResp := post(t, client,
+				fmt.Sprintf("%s/api/after-sales/%d/decision", javaBase, afterSale.RequestID),
+				map[string]any{"decision": "APPROVE", "expectedVersion": 0}, javaSession)
+			if decisionResp.StatusCode != http.StatusOK {
+				t.Fatalf("Java after-sale decision: got %d, body %s",
+					decisionResp.StatusCode, readBody(decisionResp))
+			}
+			readBody(decisionResp)
+			operatorToken := os.Getenv("MARKET_E2E_OPERATOR_TOKEN")
+			if operatorToken == "" {
+				operatorToken = operatorTokenFor(t)
+			}
+			refundResp := post(t, client,
+				fmt.Sprintf("%s/api/after-sales/%d/refund", javaBase, afterSale.RequestID),
+				map[string]any{"generation": 1}, operatorToken)
+			if refundResp.StatusCode != http.StatusOK {
+				t.Fatalf("Java refund execution: got %d, body %s",
+					refundResp.StatusCode, readBody(refundResp))
+			}
+			defer refundResp.Body.Close()
+			var refunded struct {
+				Status string `json:"status"`
+			}
+			if err := json.NewDecoder(refundResp.Body).Decode(&refunded); err != nil {
+				t.Fatalf("decode Java refund: %v", err)
+			}
+			if refunded.Status != "SUCCEEDED" {
+				t.Fatalf("Java refund returned %+v", refunded)
+			}
+		}
 	})
 
 	t.Run("javaMonthlyCardActivatesBillingSubscription", func(t *testing.T) {
@@ -303,6 +334,10 @@ VALUES (?,1,500)`, offer.SkuID); err != nil {
 	if _, err := db.Exec(`INSERT INTO inventory_ledger
 (sku_id,ordinary_available,traceable_total,version) VALUES (?,10,10,1)`, offer.SkuID); err != nil {
 		t.Fatalf("seed credit inventory: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO shop_membership (subject_id,shop_id,role)
+VALUES (?,7,'OWNER') ON DUPLICATE KEY UPDATE role='OWNER'`, subject); err != nil {
+		t.Fatalf("seed parity shop owner: %v", err)
 	}
 	return offer
 }
@@ -616,6 +651,31 @@ func javaTokenFor(t *testing.T) string {
 	}
 	if len(raw) == 0 {
 		t.Fatal("PKCE returned an empty Java buyer token")
+	}
+	return string(raw)
+}
+
+func operatorTokenFor(t *testing.T) string {
+	t.Helper()
+	adminPassword := os.Getenv("MARKET_E2E_KEYCLOAK_ADMIN_PASSWORD")
+	if adminPassword == "" {
+		t.Skip("MARKET_E2E_KEYCLOAK_ADMIN_PASSWORD is not set: no temporary operator token can be minted")
+	}
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("resolve repository root: %v", err)
+	}
+	cmd := exec.Command("python3",
+		filepath.Join(root, "scripts", "dev", "oidc", "temporary_service_operator_token.py"))
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(),
+		"E2E_ADMIN_PASSWORD="+adminPassword,
+		"E2E_KEYCLOAK_URL="+envOr("MARKET_E2E_KEYCLOAK_URL", "http://127.0.0.1:8080"),
+		"E2E_REALM="+envOr("MARKET_E2E_KEYCLOAK_REALM", "my-market"),
+	)
+	raw, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("mint temporary operator token: %v: %s", err, string(raw))
 	}
 	return string(raw)
 }

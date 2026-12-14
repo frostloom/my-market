@@ -32,8 +32,8 @@ go test ./tests/e2e -run '^TestCommerceParity$' -count=1 -v
 ## Result
 
 ```text
-PASS TestCommerceParity 10.57s
-PASS javaRechargeCreditsAiBalance                5.34s
+PASS TestCommerceParity 6.73s
+PASS javaRechargeCreditsAiBalance                1.47s
 PASS javaMonthlyCardActivatesBillingSubscription 4.83s
 PASS javaOrdinaryPurchaseReplacesGoWritePath     0.33s
 PASS seckillReservationIsStillServedByGo         0.06s
@@ -46,8 +46,9 @@ recharge/subscription subtests exercise the replacement paths. The run proved:
 - Java catalogue → cart → checkout → order read;
 - Go BFF rejects `/api/v1/goods` with `503` after cutover;
 - Java CREDIT purchase creates a real Go Billing topup;
-- the paid AI line accepts a buyer after-sale request as `REQUESTED`; refund
-  execution remains fail-closed because no real channel is configured;
+- with `COMMERCE_REFUND_CHANNEL=mock`, the paid AI line accepts a buyer
+  after-sale request, a merchant approves it, the operator executes it, Billing
+  reverses the credit, and the request reaches `SUCCEEDED`;
 - Java monthly purchase creates a real active Billing subscription;
 - Go seckill listing remains reachable.
 

@@ -104,6 +104,7 @@ authority writes at a time.
 | `SECKILL_MANAGED_TASKS` | `mall-seckill-consumer` | `off` | the Go consumer writes policy2 orders into `market.seckill_orders` |
 | `ROCKETMQ_SECKILL_CONSUMER_ENABLED` | `trade-service` | `false` | the Java consumer writes reservations into `commerce.seckill_reservation` |
 | `SECKILL_ORDER_ADDR` | `mall-seckill-consumer`; `mall-bff` | consumer `mall-order:9112`; BFF empty | consumer uses it as its full authority target; when set, BFF routes only S-voucher query/payment to Java and leaves ordinary orders on legacy |
+| `COMMERCE_REFUND_CHANNEL` | `trade-service` | `none` | `none` refuses every refund; `mock` is a local idempotent channel for E2E only and never moves real money |
 
 All switches are declared explicitly in `deploy/compose/docker-compose.yml`;
 `deploy/compose/seckill_authority_test.go` pins the conservative defaults and the
