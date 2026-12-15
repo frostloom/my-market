@@ -13,7 +13,7 @@ one: every line names the evidence file or the command that produced it.
 | 2 — behavior collector | done | `services/analytics/behavior-collector/collector_test.go` |
 | 3 — Kafka Connect → ClickHouse raw facts | done | `analytics/connectors/sink_integration_test.go`; `sink_config_test.go` pins that only shared-envelope topics go to `raw_fact` and `seckill.orders` goes to `raw_seckill`; chaos: ClickHouse pause |
 | 4 — ClickHouse semantic models + query API | done | `services/analytics/query-api/golden_test.go` |
-| 5 — AI commerce tools + confirmation | done | `services/agent/agent/commerce_tools_test.go`, `commerce_reader_http_test.go`, `commerce_after_sale_test.go`; cross-language `TestAgentCommerceToolsDriveTrade`. The chat loop does not call the tools yet — see the review ruling below |
+| 5 — AI commerce tools + confirmation | done | `services/agent/agent/commerce_tools_test.go`, `commerce_reader_http_test.go`, `commerce_after_sale_test.go`; cross-language `TestAgentCommerceToolsDriveTrade` and the live `/portal/chat` tool loop in `docs/evidence/compose-full-chain-e2e-2026-12-15.md` |
 | 6 — Langfuse extension and evaluation | done | `pkg/observability/*_test.go`, `tools/verify/langfuse-eval.py` |
 | 7 — Customer/Operations web extraction | **done for the routes the server exposes** | `pnpm -r test` → 29 unit tests in 2 apps + 5 in the shared `packages/web`; `apps/browser-e2e` → 8 browser tests in real Chrome. The route inventory is narrower than the plan lists — no server route exists for auth, after-sale, review, messaging, AI chat, fulfillment or promotions; see the review ruling below |
 | 8 — K8s deployability, resilience, security | **done** | `kind-smoke.md`: every workload runs in a real Kind cluster; PDB, HPA, NetworkPolicy and the canary split observed live |
@@ -25,7 +25,7 @@ one: every line names the evidence file or the command that produced it.
 |---|---|
 | Responsibilities of Go AI, Go Seckill, Java Commerce, Keycloak, Kafka, RocketMQ, Redis, MySQL, ClickHouse, Langfuse match the design | **met for the online path**; the private verification compose still has no Keycloak wiring, so its Go containers are probed as binaries rather than booted (known limit 9 in the freeze manifest) |
 | Customer Web and Operations Web core E2E | **met for the flows the server exposes**: a Playwright suite (`apps/browser-e2e`, 8 tests) drives both apps in real Chrome against the live stack — cart, add, preview on the customer side; application submission, the rendered application row, the operator-gated approval refusal, and analytics on the operations side. Unit suites (24 tests) and both builds pass. The suite's first run found a real defect: the edge answered submission with a bare id while the console decoded an object, so a successful application rendered an em dash. That is fixed, the previously unmapped `approve` endpoint is implemented (operator-gated, version-checked, and it mints the applicant's `OWNER` membership), and `task9-step6-gaps.md` records both. The approval *success* path is not clicked in a browser — the realm requires OTP for `platform-operator`, so a throwaway password-grant user cannot hold the role; it is covered over HTTP instead |
-| AI recommend → confirm → cart, AI after-sale, AI product fulfilment via cross-language E2E | **met for all three**: fulfilment via `TestCommerceAsyncGrantsAnAiCredit`; cart-confirmation and after-sale via `TestAgentCommerceToolsDriveTrade -tags e2e_agent_commerce`, which drives the real trade-service with a real Keycloak buyer token (Preview→Confirm adds the line, a token replay is refused, after-sale files a `REQUESTED` request, not a refund). The chat loop does not yet call these tools — `task9-step6-gaps.md` records that |
+| AI recommend → confirm → cart, AI after-sale, AI product fulfilment via cross-language E2E | **met for all three**: fulfilment via `TestCommerceAsyncGrantsAnAiCredit`; cart-confirmation and after-sale via `TestAgentCommerceToolsDriveTrade -tags e2e_agent_commerce`, which drives the real trade-service with a real Keycloak buyer token (Preview→Confirm adds the line, a token replay is refused, after-sale files a `REQUESTED` request, not a refund); `/portal/chat` reaches the real trade tool through `X-Buyer-Authorization` and returns the tool result, see `docs/evidence/compose-full-chain-e2e-2026-12-15.md` |
 | Recovery evidence for duplicate messages, broker restart, DB timeout, unknown downstream outcome, pod restart | **met**: `docs/evidence/plan4/chaos/{pod-kill,broker-restart,network-delay}.md` plus the store-level lease tests; ClickHouse pause and Redis stop are also recorded |
 | ClickHouse metrics reconcile with MySQL authority within tolerance | **met for `seckill.orders` and ordinary commerce facts**: `TestSeckillFactsReconcileWithMySQL -tags e2e_analytics` covers `market.seckill_orders`; `TestCommerceFactsReconcileWithMySQL` and `TestCouponFactsReconcileWithMySQL -tags e2e_analytics` drive the real Java checkout, payment, AI fulfilment, review, refund and coupon flow, then require matching counts, unique event ids and amounts/quantities for `CheckoutConfirmed`, `PaymentSucceeded`, `FulfillmentCompleted`, `RefundSucceeded`, `ReviewSubmitted`, `CouponClaimed` and `CouponRedeemed`. Evidence: `docs/evidence/commerce-analytics-reconcile-2026-12-15.md`, `docs/evidence/commerce-fact-producers-2026-12-15.md`, `docs/evidence/commerce-fulfillment-fact-2026-12-15.md` |
 | K8s probes, HPA, PDB, NetworkPolicy, Secret, backup/restore and alerts tested, with single-node/HA boundaries stated accurately | **met at single-node scope**: `kind-smoke.md` records a live Kind cluster where every workload is Ready, readiness fails closed on a stopped MySQL, HPA scales 2→6 and back to 2 on real metrics, the PDB refuses an eviction at its floor, NetworkPolicy is verified from both sides by probes, and the canary split measures 10% / 50% / 0% at the ingress. Single-node boundaries and what is not proven are stated there. Backup/restore has a real drill (restore-drill.md) and alerts/runbooks have a coverage test |
@@ -157,7 +157,9 @@ running one.
   Billing endpoint and shared control-plane token so CREDIT and subscription
   fulfilment reach Billing. See
   `docs/evidence/commerce-default-cutover-2026-12-15.md`. The live Compose
-  parity run was not repeated in this change.
+  parity, Java API, async outbox, agent tool, chat loop and mock
+  payment/shipping rerun is recorded in
+  `docs/evidence/compose-full-chain-e2e-2026-12-15.md`.
 - **Commerce fact producers are implemented** for the catalog-defined trade,
   marketing and review events; see
   `docs/evidence/commerce-fact-producers-2026-12-15.md`. Live
@@ -412,7 +414,9 @@ pass's.
   `ConfirmationToken` in `pendingAction`, and keeps preview/confirm state shared
   across requests. `HTTPCommerceReader.Coupons` reads trade `/api/me/coupons`.
   See `docs/evidence/agent-commerce-chat-2026-12-15.md`. The cross-language live
-  stack E2E still requires the Compose stack to run.
+  stack E2E now runs through `/portal/chat`: gateway forwards both headers,
+  agent calls trade with the buyer JWT, and the coupon tool result returns in
+  the reply; see `docs/evidence/compose-full-chain-e2e-2026-12-15.md`.
 - **Commerce fact producers**: implemented on 2026-12-15 for
   `commerce.trade.facts.v1` (`CheckoutConfirmed`, `PaymentSucceeded`,
   `RefundSucceeded`), `commerce.marketing.facts.v1` (`CouponClaimed`,
