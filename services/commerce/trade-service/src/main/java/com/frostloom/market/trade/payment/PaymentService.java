@@ -145,6 +145,39 @@ public final class PaymentService {
     }
 
     /**
+     * Cancels an unpaid order on the buyer's request.
+     *
+     * <p>The close, the stock release and the coupon release commit together,
+     * exactly as they do on the deadline path. A late success callback after
+     * the close is recorded and hands the buyer a refund instead of reviving
+     * the order. Cancelling an already closed order is a no-op; a paid order
+     * cannot be cancelled here.
+     */
+    public void cancelUnpaid(long checkoutId, String subjectId) {
+        String owner = checkouts.ownerSubjectId(checkoutId);
+        if (owner == null) {
+            throw new java.util.NoSuchElementException("no order " + checkoutId);
+        }
+        if (!owner.equals(subjectId)) {
+            throw new ForbiddenCheckoutException("order " + checkoutId + " does not belong to "
+                    + subjectId);
+        }
+        String status = checkouts.checkoutStatus(checkoutId);
+        if ("CLOSED".equals(status)) {
+            return;
+        }
+        if (!"PENDING_PAYMENT".equals(status) && !"PAYMENT_CHECKING".equals(status)) {
+            throw new IllegalStateException("order " + checkoutId + " is " + status
+                    + "; only an unpaid order can be cancelled");
+        }
+        transactions.inTransaction(() -> {
+            checkouts.markClosed(checkoutId);
+            checkouts.releaseStock(checkoutId);
+            coupons.onClosed(checkoutId, checkouts.confirmOperation(checkoutId));
+        });
+    }
+
+    /**
      * Applies a provider callback.
      *
      * <p>Settlement and the checkout's paid state are written together: a

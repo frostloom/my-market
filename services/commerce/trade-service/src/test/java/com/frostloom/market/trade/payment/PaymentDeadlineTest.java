@@ -116,6 +116,35 @@ class PaymentDeadlineTest {
         assertEquals(2, calls.size());
     }
 
+    @Test
+    void cancellingAnUnpaidOrderClosesItAndReleasesStockAndCoupons() {
+        service.beginPayment(CHECKOUT, "subject-1", new Money(PAYABLE), QUOTE_VERSION, "pay-1");
+
+        service.cancelUnpaid(CHECKOUT, "subject-1");
+
+        assertEquals("CLOSED", checkouts.checkoutStatus(CHECKOUT));
+        assertTrue(checkouts.stockReleased, "the stock hold was not released");
+        assertEquals(List.of("release:" + CHECKOUT + ":confirm-1"), checkouts.couponCommands);
+
+        service.cancelUnpaid(CHECKOUT, "subject-1");
+        assertEquals(1, checkouts.couponCommands.size(),
+                "a repeated cancel must not release the coupons twice");
+    }
+
+    @Test
+    void onlyTheOwnerCanCancelAnUnpaidOrder() {
+        long tradeId = service.beginPayment(CHECKOUT, "subject-1", new Money(PAYABLE),
+                QUOTE_VERSION, "pay-1");
+
+        assertThrows(ForbiddenCheckoutException.class,
+                () -> service.cancelUnpaid(CHECKOUT, "stranger-1"));
+        assertEquals("PENDING_PAYMENT", checkouts.checkoutStatus(CHECKOUT));
+
+        service.handleCallback("mock", tradeId, new Money(PAYABLE), "SUCCESS");
+        assertThrows(IllegalStateException.class,
+                () -> service.cancelUnpaid(CHECKOUT, "subject-1"));
+    }
+
     /**
      * Fails if a settled payment leaves the checkout's coupons locked. The
      * order paid with them, so the ledger must redeem the lock under the same
@@ -446,6 +475,7 @@ class PaymentDeadlineTest {
         private final long payable;
         private String status = "PENDING_PAYMENT";
         boolean failScheduling;
+        boolean stockReleased;
         private final String ownerSubjectId;
         private final String buyerSubjectId;
 
@@ -514,6 +544,7 @@ class PaymentDeadlineTest {
 
         @Override
         public void releaseStock(long checkoutId) {
+            stockReleased = true;
         }
 
         @Override
