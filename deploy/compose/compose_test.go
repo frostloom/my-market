@@ -157,6 +157,31 @@ func TestConnectorInitUsesOnlyToolsTheInitImageHas(t *testing.T) {
 	}
 }
 
+// TestKafkaInitKeepsTheTopicLoopVariableForTheShell guards the same `$$`
+// escaping in kafka-init. A single `$t` is consumed by compose before bash
+// sees it, so the script creates a bogus topic named after the next flag and
+// every real topic the connectors expect is missing; the DLQ topic then fails
+// connector initialization with a timeout.
+func TestKafkaInitKeepsTheTopicLoopVariableForTheShell(t *testing.T) {
+	block := section(t, compose(t), "kafka-init")
+	if !strings.Contains(block, "--topic $$t ") {
+		t.Fatal("kafka-init must pass $$t to kafka-topics.sh so compose does not interpolate the loop variable away")
+	}
+	for _, topic := range []string{
+		"commerce.behavior.v1",
+		"commerce.messaging.behavior.v1",
+		"commerce.trade.facts.v1",
+		"commerce.marketing.facts.v1",
+		"commerce.review.facts.v1",
+		"analytics.facts.dlq",
+		"analytics.behavior.dlq",
+	} {
+		if !strings.Contains(block, topic) {
+			t.Errorf("kafka-init does not create topic %s", topic)
+		}
+	}
+}
+
 // TestConnectorInitKeepsShellVariablesForTheShell guards the `$$` escaping.
 // A single `$` is consumed by compose, leaving the shell a loop over an empty
 // word — no connector registered, exit code 0, and no signal anywhere.

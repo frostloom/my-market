@@ -1,0 +1,52 @@
+# 普通商城分析事实真实链路对账：2026-12-15
+
+本次在本地 Compose 分析栈上启动 MySQL、Redis、Kafka、Keycloak、AI 服务、Java
+commerce、ClickHouse 与 Kafka Connect，跑通普通商城事实经 Kafka → Connect →
+ClickHouse 的真实链路，并与 MySQL 权威表核对。
+
+## 启动缺陷修复
+
+- 真实启动暴露 `kafka-init` 命令中的 `$t` 被 Docker Compose 提前展开为空串，导致
+  只创建了一个名为 `--partitions` 的错误 topic，connector 的 DLQ topic 缺失后任务
+  初始化失败。
+- `deploy/compose/docker-compose.yml` 改为 `$$t` 传给 shell；新增
+  `TestKafkaInitKeepsTheTopicLoopVariableForTheShell` 断言 `$$t` 与所有必需 topic
+  都在初始化列表中。
+- 重跑 `kafka-init` 与 `analytics-connect-init` 后，`analytics-facts-sink` 与
+  `analytics-behavior-sink` 每个 connector 的 2 个 task 均为 `RUNNING`。
+
+## 新增真实对账测试
+
+`tests/e2e/commerce_analytics_reconcile_test.go`（`-tags e2e_analytics`）：
+
+- `TestCommerceFactsReconcileWithMySQL`：
+  - 使用临时 Keycloak 买家通过 Java Trade 完成加购、结账、支付回调、AI 额度履约、
+    提交评价与 mock 退款执行；
+  - 对比 MySQL 权威与 ClickHouse `analytics.raw_fact`：
+    `CheckoutConfirmed`（按商户单与 `lines[].paid_amount_rmb_minor` 汇总）、
+    `PaymentSucceeded`（`paid_amount_rmb_minor`）、
+    `FulfillmentCompleted`（按商户单 `delivered_lines[].quantity` 汇总）、
+    `RefundSucceeded`（`refund_rmb_minor`）、
+    `ReviewSubmitted`（`review_id`、`lineNo`）；
+  - 断言事实行数、`event_id` 唯一性和金额/数量一致。
+- `TestCouponFactsReconcileWithMySQL`：
+  - 创建优惠券模板，经 HTTP 领券，带券预览/确认并支付；
+  - 对比 `CouponClaimed` 与 `CouponRedeemed`（含 `discount_rmb_minor`）和
+    `coupon_instance.status = REDEEMED`。
+
+真实运行结果：
+
+```text
+=== RUN   TestCommerceFactsReconcileWithMySQL
+    reconciled checkout=1 payment=1 fulfillment=1 refund=1 review=1 for checkout 12
+--- PASS: TestCommerceFactsReconcileWithMySQL (9.04s)
+=== RUN   TestCouponFactsReconcileWithMySQL
+    reconciled coupon claim=1 redeem=1 coupon=1 checkout=19
+--- PASS: TestCouponFactsReconcileWithMySQL (3.69s)
+```
+
+## 边界
+
+- 行为流（页面点击/浏览/消息行为经 `commerce.behavior.v1` 与
+  `commerce.messaging.behavior.v1` 到 `raw_behavior`）在对话分析任务中单独验证。
+- 本地分析栈为单节点、单 broker、单 ClickHouse，不代表 HA 结论。
