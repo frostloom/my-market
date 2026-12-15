@@ -1,0 +1,19 @@
+{
+  "url": "http://trade-service:8080/api/checkout",
+  "method": "POST",
+  "concurrency": 2,
+  "planned_requests": 6035,
+  "completed_requests": 6035,
+  "duration_ms": 60015,
+  "qps": 100.55726318744237,
+  "status_counts": {
+    "201": 6035
+  },
+  "transport_errors": 0,
+  "successes": 6035,
+  "failures": 0,
+  "p50_ms": 17.807,
+  "p95_ms": 31.985,
+  "p99_ms": 43.942,
+  "max_ms": 102.026
+}

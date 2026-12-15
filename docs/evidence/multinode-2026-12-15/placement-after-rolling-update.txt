@@ -1,0 +1,7 @@
+NAME                             READY   STATUS    RESTARTS   AGE   IP            NODE                         NOMINATED NODE   READINESS GATES
+trade-service-5667c4d896-5r49z   1/1     Running   0          79s   10.244.0.64   my-market-ha-control-plane   <none>           <none>
+trade-service-5667c4d896-kwmm8   1/1     Running   0          68s   10.244.2.26   my-market-ha-worker2         <none>           <none>
+trade-service-5667c4d896-mlxn9   1/1     Running   0          79s   10.244.1.23   my-market-ha-worker          <none>           <none>
+trade-service-5667c4d896-r6bf9   1/1     Running   0          79s   10.244.2.25   my-market-ha-worker2         <none>           <none>
+trade-service-5667c4d896-vjt2t   1/1     Running   0          68s   10.244.0.65   my-market-ha-control-plane   <none>           <none>
+trade-service-5667c4d896-z2jtk   1/1     Running   0          68s   10.244.1.24   my-market-ha-worker          <none>           <none>

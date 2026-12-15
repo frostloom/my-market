@@ -44,4 +44,4 @@ WORKDIR /app
 COPY --from=build /out/app.jar /app/app.jar
 # 端口由 kustomize 的 Deployment 声明；这里只做文档化，不绑定。
 EXPOSE 8080
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/app.jar"]
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-jar", "/app/app.jar"]

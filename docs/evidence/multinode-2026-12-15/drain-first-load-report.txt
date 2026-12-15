@@ -1,0 +1,20 @@
+requests=834688 qps=11129.1 p50=0.6ms p95=2.3ms p99=4.3ms max=316.4ms failures=0 errors=0 statuses=map[200:834688]
+{
+  "url": "http://trade-service:8080/api/catalog/products",
+  "method": "GET",
+  "concurrency": 10,
+  "planned_requests": 834688,
+  "completed_requests": 834688,
+  "duration_ms": 75000,
+  "qps": 11129.112748669351,
+  "status_counts": {
+    "200": 834688
+  },
+  "transport_errors": 0,
+  "successes": 834688,
+  "failures": 0,
+  "p50_ms": 0.581,
+  "p95_ms": 2.268,
+  "p99_ms": 4.327,
+  "max_ms": 316.39
+}

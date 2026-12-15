@@ -1,0 +1,32 @@
+node/my-market-ha-worker cordoned
+Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-vwxnk, kube-system/kube-proxy-46s2v
+evicting pod my-market-smoke/trade-service-b976ff778-2wjd4
+evicting pod my-market-smoke/agent-84cd89d546-wt9ch
+evicting pod my-market-smoke/gateway-766cc84c8b-zwsnq
+evicting pod my-market-smoke/billing-69865df6d4-k72b5
+evicting pod my-market-smoke/commerce-core-5d78cf9fd8-4p28k
+evicting pod my-market-smoke/mall-order-55cd597d79-fpfdx
+evicting pod my-market-smoke/commerce-edge-9b95f9dc6-cz8k4
+evicting pod my-market-smoke/mall-goods-7c854b4bf4-q6k64
+evicting pod kube-system/metrics-server-7c544f8996-wr2hf
+evicting pod my-market-smoke/router-887fb9b86-7bntw
+evicting pod my-market-smoke/mall-bff-6f58f7cc56-dsp55
+evicting pod my-market-smoke/query-api-795d86c4b7-x5j7g
+evicting pod my-market-smoke/behavior-collector-68f9ddb457-s22pm
+evicting pod cert-manager/cert-manager-cainjector-b7d8cdb95-s7xth
+pod/mall-order-55cd597d79-fpfdx evicted
+pod/commerce-edge-9b95f9dc6-cz8k4 evicted
+pod/commerce-core-5d78cf9fd8-4p28k evicted
+I1215 21:46:45.340243   49211 request.go:752] "Waited before sending request" delay="1.093843625s" reason="client-side throttling, not priority and fairness" verb="GET" URL="https://127.0.0.1:53195/api/v1/namespaces/my-market-smoke/pods/gateway-766cc84c8b-zwsnq"
+pod/gateway-766cc84c8b-zwsnq evicted
+pod/mall-goods-7c854b4bf4-q6k64 evicted
+pod/agent-84cd89d546-wt9ch evicted
+pod/billing-69865df6d4-k72b5 evicted
+pod/query-api-795d86c4b7-x5j7g evicted
+pod/router-887fb9b86-7bntw evicted
+pod/metrics-server-7c544f8996-wr2hf evicted
+pod/behavior-collector-68f9ddb457-s22pm evicted
+pod/cert-manager-cainjector-b7d8cdb95-s7xth evicted
+pod/mall-bff-6f58f7cc56-dsp55 evicted
+pod/trade-service-b976ff778-2wjd4 evicted
+node/my-market-ha-worker drained

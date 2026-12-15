@@ -1,0 +1,9 @@
+ok  	github.com/frostloom/my-market/deploy/kustomize/base	4.069s
+ok  	github.com/frostloom/my-market/deploy/kustomize/components/mtls	0.742s
+ok  	github.com/frostloom/my-market/tools/commerce-loadtest	1.460s
+
+# 2026-12-15 rerun after trade memory / RocketMQ backoff / init retry fixes
+ok  	github.com/frostloom/my-market/deploy/kustomize/base	4.408s
+ok  	github.com/frostloom/my-market/deploy/kustomize/components/mtls	0.790s
+ok  	github.com/frostloom/my-market/tools/commerce-loadtest	1.769s
+BUILD SUCCESSFUL in 3m 41s

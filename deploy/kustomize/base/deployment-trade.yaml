@@ -100,15 +100,23 @@ spec:
           # 容器启动后立刻以 FileSystemException 退出——Kind 冒烟里每个 Pod
           # 都是这样 CrashLoopBackOff 的。emptyDir 只活到 Pod 结束，不放任何
           # 持久数据，所以它不削弱只读根文件系统的意义。
+          #
+          # RocketMQ 5.x 客户端把日志写到 ${user.home}/logs/rocketmq；只读根
+          # 文件系统下该目录必须可写，否则每次 producer 建连都会因日志初始化
+          # 失败，在 outbox 重试下反复重建客户端放大内存。
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: logs
+              mountPath: /home/app/logs
           resources:
             requests:
               cpu: 100m
               memory: 256Mi
             limits:
-              memory: 512Mi
+              memory: 768Mi
       volumes:
         - name: tmp
+          emptyDir: {}
+        - name: logs
           emptyDir: {}

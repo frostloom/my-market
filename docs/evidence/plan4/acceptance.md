@@ -28,7 +28,7 @@ one: every line names the evidence file or the command that produced it.
 | AI recommend → confirm → cart, AI after-sale, AI product fulfilment via cross-language E2E | **met for all three**: fulfilment via `TestCommerceAsyncGrantsAnAiCredit`; cart-confirmation and after-sale via `TestAgentCommerceToolsDriveTrade -tags e2e_agent_commerce`, which drives the real trade-service with a real Keycloak buyer token (Preview→Confirm adds the line, a token replay is refused, after-sale files a `REQUESTED` request, not a refund); `/portal/chat` reaches the real trade tool through `X-Buyer-Authorization` and returns the tool result, see `docs/evidence/compose-full-chain-e2e-2026-12-15.md` |
 | Recovery evidence for duplicate messages, broker restart, DB timeout, unknown downstream outcome, pod restart | **met**: `docs/evidence/plan4/chaos/{pod-kill,broker-restart,network-delay}.md` plus the store-level lease tests; ClickHouse pause and Redis stop are also recorded |
 | ClickHouse metrics reconcile with MySQL authority within tolerance | **met for `seckill.orders` and ordinary commerce facts**: `TestSeckillFactsReconcileWithMySQL -tags e2e_analytics` covers `market.seckill_orders`; `TestCommerceFactsReconcileWithMySQL` and `TestCouponFactsReconcileWithMySQL -tags e2e_analytics` drive the real Java checkout, payment, AI fulfilment, review, refund and coupon flow, then require matching counts, unique event ids and amounts/quantities for `CheckoutConfirmed`, `PaymentSucceeded`, `FulfillmentCompleted`, `RefundSucceeded`, `ReviewSubmitted`, `CouponClaimed` and `CouponRedeemed`. Evidence: `docs/evidence/commerce-analytics-reconcile-2026-12-15.md`, `docs/evidence/commerce-fact-producers-2026-12-15.md`, `docs/evidence/commerce-fulfillment-fact-2026-12-15.md` |
-| K8s probes, HPA, PDB, NetworkPolicy, Secret, backup/restore and alerts tested, with single-node/HA boundaries stated accurately | **met at single-node scope**: `kind-smoke.md` records a live Kind cluster where every workload is Ready, readiness fails closed on a stopped MySQL, HPA scales 2→6 and back to 2 on real metrics, the PDB refuses an eviction at its floor, NetworkPolicy is verified from both sides by probes, and the canary split measures 10% / 50% / 0% at the ingress. `docs/evidence/mtls-kind-2026-12-15.md` records cert-manager-issued service certificates, live mTLS handshake and rejection on `mall-bff -> mall-goods`, and certificate rotation with zero failed handshakes and no pod restart. Single-node boundaries and what is not proven are stated there. Backup/restore has a real drill (restore-drill.md) and alerts/runbooks have a coverage test |
+| K8s probes, HPA, PDB, NetworkPolicy, Secret, backup/restore and alerts tested, with single-node/HA boundaries stated accurately | **met at local Kind scope**: `kind-smoke.md` records a live Kind cluster where every workload is Ready, readiness fails closed on a stopped MySQL, HPA scales 2→6 and back to 2 on real metrics, the PDB refuses an eviction at its floor, NetworkPolicy is verified from both sides by probes, and the canary split measures 10% / 50% / 0% at the ingress. `docs/evidence/mtls-kind-2026-12-15.md` records cert-manager-issued service certificates, live mTLS handshake and rejection on `mall-bff -> mall-goods`, and certificate rotation with zero failed handshakes and no pod restart. `docs/evidence/multinode-perf-2026-12-15.md` adds a three-node Kind cluster (1 control-plane + 2 workers): anti-affinity placement, worker drain with 0 failed requests, HPA 2→4→6→2, 10-minute 8.08M-request product-list load at p99 2.67 ms, checkout at p99 43.9 ms, and rolling restart with 0 failed requests. All nodes share one host, and the statement of boundaries is in that document. Backup/restore has a real drill (restore-drill.md) and alerts/runbooks have a coverage test |
 | All branches reviewed before asking for commit/push/merge authorisation | **the independent review ran** (2026-12-09, fresh-context reviewer over the Plan-4 surface). Its Critical/Important findings are fixed and pinned by tests; the rulings and deferred minors are listed below. Nothing is pushed or merged by this pass |
 
 ## Task 8 — what exists and what does not
@@ -132,9 +132,7 @@ running one.
 
 ## Exceptions claimed
 
-1. **Single-node cluster only.** Task 8 Step 6 was run on a one-node Kind
-   cluster (`kind-smoke.md`). mTLS and multi-node behaviour remain unobserved;
-   the probes, PDB, HPA, NetworkPolicy and canary behaviour are live.
+1. **Kind 节点共享同一台宿主机。** Task 8 Step 6 最初在单节点 Kind 上运行（`kind-smoke.md`），随后在三节点 Kind 上补充了反亲和、节点 drain、HPA 往返、持续负载与滚动更新验证（`docs/evidence/multinode-perf-2026-12-15.md`）。三个节点都在同一台宿主机 Docker 网络中，跨物理机网络延迟与磁盘独立性仍不在已证明范围内；probes、PDB、HPA、NetworkPolicy、canary、mTLS 与多节点调度行为均为实测。
 2. **Browser E2E is scoped to the flows the server exposes.** `apps/browser-e2e`
    drives both apps in real Chrome (8 tests). Approval is exercised to the
    server's 403; its success path and the product draft→submit→review steps are
@@ -464,3 +462,12 @@ pass's.
   and platform plan gate pass; `r4_verify_suite.py` exits 1 only from its
   shared-schema launcher input in `mall-order`, recorded in the manifest
   `known_limits`. See `docs/evidence/r4-freeze/RESULTS.md`.
+- **多节点与性能门槛**: 三节点 Kind（1 control-plane + 2 worker）完成 12 个应用
+  Deployment 与 9 个依赖 Deployment 的调度，所有多副本 Deployment 带 hostname
+  反亲和并有渲染测试固定；节点 drain 期间 75 秒列表负载 834,688 请求 0 失败；
+  10 分钟商品列表负载 8,084,512 请求 0 失败、p99 2.67 ms，HPA 按 2→4→6→2
+  往返；下单 60 秒 6,035 请求 0 失败、p99 43.9 ms；滚动重启 trade-service 期间
+  670,687 请求 0 失败。本轮还修复了 Trade 下单压测暴露的 JVM 堆比例、RocketMQ
+  只读日志目录、producer 构建退避与 Kind RocketMQ 初始化竞争。详见
+  `docs/evidence/multinode-perf-2026-12-15.md` 与
+  `docs/evidence/multinode-2026-12-15/`。

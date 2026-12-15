@@ -1,0 +1,101 @@
+# captured 2026-12-15T13:58:52Z
+## nodes
+NAME                         STATUS   ROLES           AGE   VERSION   INTERNAL-IP   EXTERNAL-IP   OS-IMAGE                       KERNEL-VERSION            CONTAINER-RUNTIME
+my-market-ha-control-plane   Ready    control-plane   18m   v1.37.0   172.20.0.4    <none>        Debian GNU/Linux 13 (trixie)   7.0.14-linuxkit (arm64)   containerd://2.3.4
+my-market-ha-worker          Ready    <none>          18m   v1.37.0   172.20.0.3    <none>        Debian GNU/Linux 13 (trixie)   7.0.14-linuxkit (arm64)   containerd://2.3.4
+my-market-ha-worker2         Ready    <none>          18m   v1.37.0   172.20.0.2    <none>        Debian GNU/Linux 13 (trixie)   7.0.14-linuxkit (arm64)   containerd://2.3.4
+## pods
+NAME                                  READY   STATUS      RESTARTS      AGE     IP            NODE                         NOMINATED NODE   READINESS GATES
+agent-84cd89d546-pwdms                1/1     Running     0             12m     10.244.0.51   my-market-ha-control-plane   <none>           <none>
+agent-84cd89d546-z8bl8                1/1     Running     0             14m     10.244.2.7    my-market-ha-worker2         <none>           <none>
+behavior-collector-68f9ddb457-bdgnl   1/1     Running     0             14m     10.244.2.8    my-market-ha-worker2         <none>           <none>
+behavior-collector-68f9ddb457-xd78p   1/1     Running     0             12m     10.244.0.54   my-market-ha-control-plane   <none>           <none>
+billing-69865df6d4-bqcvm              1/1     Running     0             12m     10.244.0.47   my-market-ha-control-plane   <none>           <none>
+billing-69865df6d4-tsvj5              1/1     Running     0             14m     10.244.2.10   my-market-ha-worker2         <none>           <none>
+clickhouse-84bb79d4d9-shlqt           1/1     Running     0             15m     10.244.0.13   my-market-ha-control-plane   <none>           <none>
+commerce-core-5d78cf9fd8-sdx96        1/1     Running     0             14m     10.244.2.4    my-market-ha-worker2         <none>           <none>
+commerce-core-5d78cf9fd8-sjmvm        1/1     Running     0             12m     10.244.0.46   my-market-ha-control-plane   <none>           <none>
+commerce-edge-9b95f9dc6-2zxmm         1/1     Running     0             12m     10.244.0.48   my-market-ha-control-plane   <none>           <none>
+commerce-edge-9b95f9dc6-78wb9         1/1     Running     0             14m     10.244.2.15   my-market-ha-worker2         <none>           <none>
+commerce-migrate-p579q                0/1     Completed   0             14m     10.244.0.42   my-market-ha-control-plane   <none>           <none>
+gateway-766cc84c8b-56r8s              1/1     Running     0             14m     10.244.2.6    my-market-ha-worker2         <none>           <none>
+gateway-766cc84c8b-d2km2              1/1     Running     0             12m     10.244.0.52   my-market-ha-control-plane   <none>           <none>
+kafka-848b857784-kmz82                1/1     Running     0             15m     10.244.0.22   my-market-ha-control-plane   <none>           <none>
+keycloak-6649896676-dq5pb             1/1     Running     0             15m     10.244.0.23   my-market-ha-control-plane   <none>           <none>
+loadgen                               1/1     Running     0             12m     10.244.0.43   my-market-ha-control-plane   <none>           <none>
+mailpit-75cbfb59df-976v4              1/1     Running     0             15m     10.244.0.24   my-market-ha-control-plane   <none>           <none>
+mall-bff-6f58f7cc56-tnz27             1/1     Running     0             14m     10.244.2.14   my-market-ha-worker2         <none>           <none>
+mall-bff-6f58f7cc56-w6jwv             1/1     Running     0             12m     10.244.0.55   my-market-ha-control-plane   <none>           <none>
+mall-goods-7c854b4bf4-bntdv           1/1     Running     0             14m     10.244.2.12   my-market-ha-worker2         <none>           <none>
+mall-goods-7c854b4bf4-np9kd           1/1     Running     0             12m     10.244.0.49   my-market-ha-control-plane   <none>           <none>
+mall-order-55cd597d79-fn4jz           1/1     Running     0             14m     10.244.2.13   my-market-ha-worker2         <none>           <none>
+mall-order-55cd597d79-xvnqg           1/1     Running     0             12m     10.244.0.45   my-market-ha-control-plane   <none>           <none>
+market-schema-m2mmd                   0/1     Completed   0             15m     10.244.0.17   my-market-ha-control-plane   <none>           <none>
+mysql-5fdf99d595-mt7nc                1/1     Running     0             15m     10.244.0.31   my-market-ha-control-plane   <none>           <none>
+query-api-795d86c4b7-4vqc4            1/1     Running     0             12m     10.244.0.50   my-market-ha-control-plane   <none>           <none>
+query-api-795d86c4b7-9lh9q            1/1     Running     0             14m     10.244.2.9    my-market-ha-worker2         <none>           <none>
+redis-5c976877b5-h8ps9                1/1     Running     0             15m     10.244.0.34   my-market-ha-control-plane   <none>           <none>
+rocketmq-broker-5ffc4b78b4-tsv4s      1/1     Running     0             15m     10.244.0.35   my-market-ha-control-plane   <none>           <none>
+rocketmq-init-fz9gx                   0/1     Completed   0             15m     10.244.0.18   my-market-ha-control-plane   <none>           <none>
+rocketmq-namesrv-6d5c8949bd-wjk6c     1/1     Running     0             15m     10.244.0.36   my-market-ha-control-plane   <none>           <none>
+rocketmq-proxy-56478d875f-5mwps       1/1     Running     2 (15m ago)   15m     10.244.0.38   my-market-ha-control-plane   <none>           <none>
+router-887fb9b86-5269j                1/1     Running     0             12m     10.244.0.53   my-market-ha-control-plane   <none>           <none>
+router-887fb9b86-htzzs                1/1     Running     0             14m     10.244.2.11   my-market-ha-worker2         <none>           <none>
+smoke-databases-f8jrz                 0/1     Completed   0             15m     10.244.0.19   my-market-ha-control-plane   <none>           <none>
+trade-service-b976ff778-b847g         1/1     Running     0             4m47s   10.244.0.59   my-market-ha-control-plane   <none>           <none>
+trade-service-b976ff778-jbkhw         1/1     Running     0             4m47s   10.244.1.17   my-market-ha-worker          <none>           <none>
+trade-service-b976ff778-kpgxk         1/1     Running     0             14m     10.244.2.5    my-market-ha-worker2         <none>           <none>
+trade-service-b976ff778-n2x2x         1/1     Running     0             5m2s    10.244.1.16   my-market-ha-worker          <none>           <none>
+trade-service-b976ff778-rbcbp         1/1     Running     0             11m     10.244.2.20   my-market-ha-worker2         <none>           <none>
+trade-service-b976ff778-sr2kl         1/1     Running     0             5m2s    10.244.0.58   my-market-ha-control-plane   <none>           <none>
+## deployments
+NAME                 READY   DESIRED   NODES
+agent                2       2         map[podAntiAffinity:map[preferredDuringSchedulingIgnoredDuringExecution:[map[podAffinityTerm:map[labelSelector:map[matchLabels:map[app.kubernetes.io/name:agent]] topologyKey:kubernetes.io/hostname] weight:100]]]]
+behavior-collector   2       2         map[podAntiAffinity:map[preferredDuringSchedulingIgnoredDuringExecution:[map[podAffinityTerm:map[labelSelector:map[matchLabels:map[app.kubernetes.io/name:behavior-collector]] topologyKey:kubernetes.io/hostname] weight:100]]]]
+billing              2       2         map[podAntiAffinity:map[preferredDuringSchedulingIgnoredDuringExecution:[map[podAffinityTerm:map[labelSelector:map[matchLabels:map[app.kubernetes.io/name:billing]] topologyKey:kubernetes.io/hostname] weight:100]]]]
+clickhouse           1       1         <none>
+commerce-core        2       2         map[podAntiAffinity:map[preferredDuringSchedulingIgnoredDuringExecution:[map[podAffinityTerm:map[labelSelector:map[matchLabels:map[app.kubernetes.io/name:commerce-core]] topologyKey:kubernetes.io/hostname] weight:100]]]]
+commerce-edge        2       2         map[podAntiAffinity:map[preferredDuringSchedulingIgnoredDuringExecution:[map[podAffinityTerm:map[labelSelector:map[matchLabels:map[app.kubernetes.io/name:commerce-edge]] topologyKey:kubernetes.io/hostname] weight:100]]]]
+gateway              2       2         map[podAntiAffinity:map[preferredDuringSchedulingIgnoredDuringExecution:[map[podAffinityTerm:map[labelSelector:map[matchLabels:map[app.kubernetes.io/name:gateway]] topologyKey:kubernetes.io/hostname] weight:100]]]]
+kafka                1       1         <none>
+keycloak             1       1         <none>
+mailpit              1       1         <none>
+mall-bff             2       2         map[podAntiAffinity:map[preferredDuringSchedulingIgnoredDuringExecution:[map[podAffinityTerm:map[labelSelector:map[matchLabels:map[app.kubernetes.io/name:mall-bff]] topologyKey:kubernetes.io/hostname] weight:100]]]]
+mall-goods           2       2         map[podAntiAffinity:map[preferredDuringSchedulingIgnoredDuringExecution:[map[podAffinityTerm:map[labelSelector:map[matchLabels:map[app.kubernetes.io/name:mall-goods]] topologyKey:kubernetes.io/hostname] weight:100]]]]
+mall-order           2       2         map[podAntiAffinity:map[preferredDuringSchedulingIgnoredDuringExecution:[map[podAffinityTerm:map[labelSelector:map[matchLabels:map[app.kubernetes.io/name:mall-order]] topologyKey:kubernetes.io/hostname] weight:100]]]]
+mysql                1       1         <none>
+query-api            2       2         map[podAntiAffinity:map[preferredDuringSchedulingIgnoredDuringExecution:[map[podAffinityTerm:map[labelSelector:map[matchLabels:map[app.kubernetes.io/name:query-api]] topologyKey:kubernetes.io/hostname] weight:100]]]]
+redis                1       1         <none>
+rocketmq-broker      1       1         <none>
+rocketmq-namesrv     1       1         <none>
+rocketmq-proxy       1       1         <none>
+router               2       2         map[podAntiAffinity:map[preferredDuringSchedulingIgnoredDuringExecution:[map[podAffinityTerm:map[labelSelector:map[matchLabels:map[app.kubernetes.io/name:router]] topologyKey:kubernetes.io/hostname] weight:100]]]]
+trade-service        6       6         map[podAntiAffinity:map[preferredDuringSchedulingIgnoredDuringExecution:[map[podAffinityTerm:map[labelSelector:map[matchLabels:map[app.kubernetes.io/name:trade-service]] topologyKey:kubernetes.io/hostname] weight:100]]]]
+## hpa
+NAME                 REFERENCE                       TARGETS              MINPODS   MAXPODS   REPLICAS   AGE
+agent                Deployment/agent                cpu: 1%/70%          2         8         2          15m
+behavior-collector   Deployment/behavior-collector   cpu: 1%/70%          2         8         2          15m
+billing              Deployment/billing              cpu: 1%/70%          2         8         2          15m
+commerce-core        Deployment/commerce-core        cpu: 2%/70%          2         6         2          15m
+commerce-edge        Deployment/commerce-edge        cpu: <unknown>/70%   2         6         2          15m
+gateway              Deployment/gateway              cpu: 1%/70%          2         8         2          15m
+mall-bff             Deployment/mall-bff             cpu: 0%/70%          2         8         2          15m
+mall-goods           Deployment/mall-goods           cpu: 1%/70%          2         6         2          15m
+mall-order           Deployment/mall-order           cpu: 0%/70%          2         6         2          15m
+query-api            Deployment/query-api            cpu: 2%/70%          2         4         2          15m
+router               Deployment/router               cpu: 1%/70%          2         6         2          15m
+trade-service        Deployment/trade-service        cpu: 872%/70%        2         6         6          15m
+## pdb
+NAME                 MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+agent                1               N/A               1                     15m
+behavior-collector   1               N/A               1                     15m
+billing              1               N/A               1                     15m
+commerce-core        1               N/A               1                     15m
+commerce-edge        1               N/A               2                     15m
+gateway              1               N/A               1                     15m
+mall-bff             1               N/A               1                     15m
+mall-goods           1               N/A               1                     15m
+mall-order           1               N/A               1                     15m
+query-api            1               N/A               1                     15m
+router               1               N/A               1                     15m
+trade-service        1               N/A               5                     15m

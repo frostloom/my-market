@@ -1,0 +1,19 @@
+{
+  "url": "http://trade-service:8080/api/catalog/products",
+  "method": "GET",
+  "concurrency": 10,
+  "planned_requests": 670687,
+  "completed_requests": 670687,
+  "duration_ms": 75000,
+  "qps": 8942.424909713358,
+  "status_counts": {
+    "200": 670687
+  },
+  "transport_errors": 0,
+  "successes": 670687,
+  "failures": 0,
+  "p50_ms": 0.696,
+  "p95_ms": 2.647,
+  "p99_ms": 6.174,
+  "max_ms": 155.879
+}

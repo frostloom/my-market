@@ -1,0 +1,27 @@
+{
+  "url": "http://trade-service:8080/api/checkout",
+  "method": "POST",
+  "concurrency": 2,
+  "planned_requests": 3839,
+  "completed_requests": 3839,
+  "duration_ms": 60030,
+  "qps": 63.95088351564592,
+  "status_counts": {
+    "201": 3833
+  },
+  "transport_errors": 6,
+  "successes": 3833,
+  "failures": 6,
+  "p50_ms": 28.378,
+  "p95_ms": 51.228,
+  "p99_ms": 78.282,
+  "max_ms": 224.251,
+  "error_samples": [
+    "Post \"http://trade-service:8080/api/checkout\": EOF",
+    "Post \"http://trade-service:8080/api/checkout\": EOF",
+    "Post \"http://trade-service:8080/api/checkout\": EOF",
+    "Post \"http://trade-service:8080/api/checkout\": EOF",
+    "Post \"http://trade-service:8080/api/checkout\": EOF",
+    "Post \"http://trade-service:8080/api/checkout\": EOF"
+  ]
+}
