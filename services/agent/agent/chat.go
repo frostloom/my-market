@@ -26,11 +26,12 @@ const sessionTTL = 30 * time.Minute
 
 // pendingAction 写操作待确认状态：算好预览后挂起，等用户「确认/取消」。
 type pendingAction struct {
-	Tool     string         `json:"tool"`
-	Args     map[string]any `json:"args"`
-	Preview  string         `json:"preview"`
-	IdemKey  string         `json:"idem_key"` // 幂等锚点：重试同一次确认不重复入账
-	TenantID uint64         `json:"tenant_id"`
+	Tool          string         `json:"tool"`
+	Args          map[string]any `json:"args"`
+	Preview       string         `json:"preview"`
+	IdemKey       string         `json:"idem_key"` // 幂等锚点：重试同一次确认不重复入账
+	TenantID      uint64         `json:"tenant_id"`
+	CommerceToken string         `json:"commerce_token,omitempty"` // 商城写操作的一次性确认令牌
 }
 
 type session struct {
@@ -87,10 +88,19 @@ type Handler struct {
 	defaultTenant uint64 // ADMIN_DEFAULT_TENANT：管理员未指定租户时的默认作用域
 
 	customerServiceRevision uint64
+
+	// commerceBaseURL is the trade-service base URL for buyer commerce tools.
+	// Empty disables the tools even when a buyer header is present.
+	commerceBaseURL string
 }
 
 // SetObserver installs an independent optional telemetry sink before serving requests.
 func (h *Handler) SetObserver(observer *observability.Observer) { h.observer = observer }
+
+// SetCommerceBaseURL 配置商城工具调用的 trade-service 地址（空 = 关闭商城工具）。
+func (h *Handler) SetCommerceBaseURL(baseURL string) {
+	h.commerceBaseURL = strings.TrimSpace(baseURL)
+}
 
 // SetAdminAccess 配置管理面板代操作能力（internalToken 为空 = 关闭该路径）。
 func (h *Handler) SetAdminAccess(internalToken string, defaultTenant uint64) {
@@ -144,6 +154,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	tenantID, apiKeyID, ok := h.resolveIdentity(w, r, req.TenantID)
 	if !ok {
 		return
+	}
+
+	if h.commerceBaseURL != "" {
+		if buyerToken, hasBuyer := BuyerTokenFromRequest(r); hasBuyer {
+			runtime, err := NewCommerceRuntime(h.commerceBaseURL, buyerToken)
+			if err != nil {
+				h.log.Error("commerce runtime", "err", err)
+			} else {
+				ctx = WithCommerceRuntime(ctx, runtime)
+			}
+		}
 	}
 
 	req.Message = strings.TrimSpace(req.Message)
@@ -298,12 +319,33 @@ func (h *Handler) process(ctx context.Context, sessionID string, tenantID uint64
 			pa := ses.PendingAction
 			ses.PendingAction = nil
 			started := time.Now()
-			result, err := h.runTimedTool(ctx, pa.Tool, pa.Args, pa.TenantID, pa.IdemKey)
+			var result string
+			var err error
+			if isCommerceWriteTool(pa.Tool) {
+				runtime := commerceRuntimeFrom(ctx)
+				if runtime == nil {
+					err = errCommerceUnavailable
+				} else {
+					result, err = confirmCommerceWrite(ctx, runtime, pa)
+				}
+			} else {
+				result, err = h.runTimedTool(ctx, pa.Tool, pa.Args, pa.TenantID, pa.IdemKey)
+			}
 			outcome := "success"
 			reply := result
 			if err != nil {
-				ses.PendingAction = pa
-				reply = "执行失败：" + err.Error() + "账户已恢复到未处理状态。"
+				if isCommerceWriteTool(pa.Tool) {
+					if errors.Is(err, ErrConfirmationTokenExpired) || errors.Is(err, ErrConfirmationTokenUsed) ||
+						errors.Is(err, ErrConfirmationTokenMismatch) || errors.Is(err, ErrCartVersionChanged) {
+						reply = commerceErrorReply(err)
+					} else {
+						ses.PendingAction = pa
+						reply = "执行失败：" + commerceErrorReply(err)
+					}
+				} else {
+					ses.PendingAction = pa
+					reply = "执行失败：" + err.Error() + "账户已恢复到未处理状态。"
+				}
 				outcome = "failure"
 			}
 			reply = sanitizeReply(reply)
@@ -387,7 +429,7 @@ func isGearToolLine(t string) bool {
 	if !strings.HasPrefix(t, "⚙") {
 		return false
 	}
-	for _, n := range []string{"get_balance", "get_consumption", "get_recent_bills", "list_models", "list_plans", "get_my_subscription", "recharge", "refund", "subscribe_plan", "change_plan", "cancel_subscription"} {
+	for _, n := range []string{"get_balance", "get_consumption", "get_recent_bills", "list_models", "list_plans", "get_my_subscription", "recharge", "refund", "subscribe_plan", "change_plan", "cancel_subscription", "search_products", "compare_products", "get_order", "get_after_sale", "get_coupons", "add_to_cart", "request_after_sale"} {
 		if strings.Contains(t, n) {
 			return true
 		}
@@ -409,6 +451,9 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 
 	for iter := 0; iter < 5; iter++ {
 		messages := buildMessages(ses, pending, v, h.effectiveSystemPrompt())
+		if commercePrompt := h.commercePrompt(ctx); commercePrompt != "" {
+			messages[0].Content += "\n\n" + commercePrompt
+		}
 		if repair != "" {
 			messages[0].Content += "\n【纠正】" + repair
 		}
@@ -416,7 +461,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 		// 计时：多轮 loop 的耗时排查全靠这个（"总耗时 300s 但上游每次只要 2s"，
 		// 没有每轮计时就只能猜）。
 		t0 := time.Now()
-		msg, err := h.llm.Chat(ctx, messages, h.tb.All())
+		msg, err := h.llm.Chat(ctx, messages, h.availableTools(ctx))
 		elapsed := time.Since(t0)
 		if elapsed > 10*time.Second || err != nil {
 			h.log.Info("llm turn", "sid", sessionID, "iter", iter,
@@ -492,6 +537,38 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 				args = map[string]any{}
 			}
 
+			if isCommerceReadTool(name) {
+				readKey := name + ":" + jsonString(args)
+				if result, repeated := readResults[readKey]; repeated {
+					if readReuses[readKey] == 0 {
+						readReuses[readKey]++
+						toolResults = append(toolResults, Message{Role: "tool", ToolCallID: tc.ID, Content: result})
+						continue
+					}
+					reply := sanitizeReply(result)
+					ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
+					return reply, trace, nil
+				}
+				started := time.Now()
+				var result string
+				var err error
+				if runtime := commerceRuntimeFrom(ctx); runtime == nil {
+					err = errCommerceUnavailable
+				} else {
+					result, err = runCommerceRead(ctx, runtime, name, args)
+				}
+				outcome := "success"
+				if err != nil {
+					result = "错误：" + commerceErrorReply(err)
+					outcome = "failure"
+				}
+				h.audit(sessionID, tenantID, name, args, false, "", result)
+				trace = append(trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Confirmed: false, Result: result, Phase: "read", Outcome: outcome, DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
+				readResults[readKey] = result
+				toolResults = append(toolResults, Message{Role: "tool", ToolCallID: tc.ID, Content: result})
+				continue
+			}
+
 			if _, read := readTools[name]; read {
 				readKey := name + ":" + jsonString(args)
 				if result, repeated := readResults[readKey]; repeated {
@@ -537,9 +614,25 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 				return clarification, trace, nil
 			}
 			started := time.Now()
-			preview, err := h.previewTimedTool(ctx, name, args, tenantID)
+			var preview string
+			var commerceToken string
+			var resolvedArgs = args
+			var err error
+			if isCommerceWriteTool(name) {
+				runtime := commerceRuntimeFrom(ctx)
+				if runtime == nil {
+					err = errCommerceUnavailable
+				} else {
+					resolvedArgs, preview, commerceToken, err = previewCommerceWrite(ctx, runtime, name, args)
+				}
+			} else {
+				preview, err = h.previewTimedTool(ctx, name, args, tenantID)
+			}
 			if err != nil {
 				result := "操作不可执行：" + err.Error()
+				if isCommerceWriteTool(name) {
+					result = "操作不可执行：" + commerceErrorReply(err)
+				}
 				h.audit(sessionID, tenantID, name, args, false, "", result)
 				trace = append(trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Confirmed: false, Preview: preview, Result: result, Phase: "preview", Outcome: "failure", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
 				toolResults = append(toolResults, Message{Role: "tool", ToolCallID: tc.ID, Content: result})
@@ -562,9 +655,10 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 				}
 			}
 			pa := &pendingAction{
-				Tool: name, Args: args, Preview: preview,
-				IdemKey:  newIdemKey(name),
-				TenantID: tenantID,
+				Tool: name, Args: resolvedArgs, Preview: preview,
+				IdemKey:       newIdemKey(name),
+				TenantID:      tenantID,
+				CommerceToken: commerceToken,
 			}
 			ses.PendingAction = pa
 			h.audit(sessionID, tenantID, name, args, false, preview, "pending_confirmation")

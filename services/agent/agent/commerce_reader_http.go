@@ -255,11 +255,25 @@ func (r *HTTPCommerceReader) Order(ctx context.Context, _ string, orderID string
 	return CommerceOrder{ID: strconv.FormatInt(view.OrderID, 10), Status: view.Status}, nil
 }
 
-// Coupons is not served by trade-service in this release; the coupon tables are
-// the edge's. The tool layer treats an error as "not available", which is the
-// honest answer until the edge exposes the read.
-func (r *HTTPCommerceReader) Coupons(context.Context, string) ([]CommerceCoupon, error) {
-	return nil, fmt.Errorf("commerce reader: coupons are served by commerce-edge, not trade-service")
+// Coupons reads the buyer's coupon instances from trade's welfare endpoint.
+// Trade answers {coupons:[{couponId,status,title}],offers:[...]}; the tool layer
+// only reports held coupons, so offers are ignored.
+func (r *HTTPCommerceReader) Coupons(ctx context.Context, subjectID string) ([]CommerceCoupon, error) {
+	var view struct {
+		Coupons []struct {
+			CouponID int64  `json:"couponId"`
+			Status   string `json:"status"`
+			Title    string `json:"title"`
+		} `json:"coupons"`
+	}
+	if err := r.do(ctx, http.MethodGet, "/api/me/coupons", nil, &view); err != nil {
+		return nil, err
+	}
+	out := make([]CommerceCoupon, 0, len(view.Coupons))
+	for _, coupon := range view.Coupons {
+		out = append(out, CommerceCoupon{ID: coupon.CouponID, SubjectID: subjectID, Status: coupon.Status, Title: coupon.Title})
+	}
+	return out, nil
 }
 
 // AfterSales reads the after-sale state of one order.

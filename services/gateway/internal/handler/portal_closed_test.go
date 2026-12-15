@@ -58,3 +58,27 @@ func TestPortalRedemptionBindsTenantAndRejectsNull(t *testing.T) {
 		t.Fatalf("forwarded calls %d", calls)
 	}
 }
+
+func TestPortalChatForwardsBuyerTokenOnItsOwnHeader(t *testing.T) {
+	var gotAuth, gotBuyer string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotBuyer = r.Header.Get("X-Buyer-Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"reply":"ok"}`))
+	}))
+	defer upstream.Close()
+	router := gin.New()
+	RegisterPortal(router.Group("/portal"), upstream.URL, upstream.URL, slog.Default())
+	req := httptest.NewRequest("POST", "/portal/chat", strings.NewReader(`{"message":"hi"}`))
+	req.Header.Set("Authorization", "Bearer sk-tenant")
+	req.Header.Set("X-Buyer-Authorization", "Bearer buyer-jwt")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d", w.Code)
+	}
+	if gotAuth != "Bearer sk-tenant" || gotBuyer != "Bearer buyer-jwt" {
+		t.Fatalf("authorization=%q buyer=%q", gotAuth, gotBuyer)
+	}
+}

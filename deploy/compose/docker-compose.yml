@@ -275,6 +275,8 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-}
       ADMIN_DEFAULT_TENANT: ${ADMIN_DEFAULT_TENANT:-1}
+      # 商城买家工具调用的 trade-service 地址；留空则商城工具保持关闭
+      COMMERCE_TRADE_URL: ${COMMERCE_TRADE_URL:-}
     ports:
       - "9105:9105"
     depends_on:

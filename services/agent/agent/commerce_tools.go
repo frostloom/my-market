@@ -69,6 +69,14 @@ type CommerceCoupon struct {
 	ID        int64  `json:"id"`
 	SubjectID string `json:"subjectId"`
 	Status    string `json:"status"`
+	Title     string `json:"title,omitempty"`
+}
+
+// CatalogReader is the optional catalog read surface. Trade serves the
+// published catalog to any authenticated caller; adapters that do not implement
+// it leave the product search tools unavailable rather than guessing products.
+type CatalogReader interface {
+	Catalog(ctx context.Context) ([]CommerceProduct, error)
 }
 
 // CommerceAfterSale is the after-sale state of one order.
@@ -113,6 +121,19 @@ type ConfirmationToken struct {
 	ObjectVersion string    `json:"objectVersion"`
 }
 
+// TokenUsage tracks redeemed confirmation tokens. The chat handler builds a
+// fresh tools instance per request, so single-use must be shared across
+// requests within the process.
+type TokenUsage struct {
+	mu   sync.Mutex
+	used map[string]time.Time
+}
+
+// NewTokenUsage returns an empty redemption store.
+func NewTokenUsage() *TokenUsage {
+	return &TokenUsage{used: map[string]time.Time{}}
+}
+
 // CommerceConfig wires the tools.
 type CommerceConfig struct {
 	Reader CommerceReader
@@ -123,6 +144,9 @@ type CommerceConfig struct {
 	// Secret keys the token MAC. Empty uses a process-local random secret, which
 	// means tokens do not survive a restart — the safe direction.
 	Secret []byte
+	// Usage shares redeemed token ids across tools instances. Nil means a
+	// private store, which is enough for a single long-lived instance.
+	Usage *TokenUsage
 }
 
 // CommerceTools is the tool layer for the agent.
@@ -132,8 +156,7 @@ type CommerceTools struct {
 	nonces func() string
 	secret []byte
 
-	mu   sync.Mutex
-	used map[string]time.Time // token id → expiry, for single use
+	usage *TokenUsage
 }
 
 // NewCommerceTools builds the tool layer. It fails closed without a reader.
@@ -153,11 +176,60 @@ func NewCommerceTools(cfg CommerceConfig) (*CommerceTools, error) {
 	if len(secret) == 0 {
 		secret = randomSecret()
 	}
-	return &CommerceTools{reader: cfg.Reader, now: now, nonces: nonces, secret: secret, used: map[string]time.Time{}}, nil
+	usage := cfg.Usage
+	if usage == nil {
+		usage = NewTokenUsage()
+	}
+	return &CommerceTools{reader: cfg.Reader, now: now, nonces: nonces, secret: secret, usage: usage}, nil
 }
 
 // Reader exposes the reader for wiring; it is not a tool.
 func (t *CommerceTools) Reader() CommerceReader { return t.reader }
+
+// SearchProducts is a read tool over the published catalog. An empty query
+// lists the catalog; otherwise names are matched case-insensitively.
+func (t *CommerceTools) SearchProducts(ctx context.Context, _ authcontext.Principal, query string) ([]CommerceProduct, error) {
+	catalog, ok := t.reader.(CatalogReader)
+	if !ok {
+		return nil, errors.New("commerce: this deployment has no product catalog")
+	}
+	products, err := catalog.Catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	needle := strings.ToLower(strings.TrimSpace(query))
+	out := make([]CommerceProduct, 0, len(products))
+	for _, product := range products {
+		if needle == "" || strings.Contains(strings.ToLower(product.Name), needle) {
+			out = append(out, product)
+		}
+	}
+	return out, nil
+}
+
+// CompareProducts is a read tool that fetches the requested catalog products in
+// the order asked. Unknown ids are reported by omission; the caller decides.
+func (t *CommerceTools) CompareProducts(ctx context.Context, principal authcontext.Principal, productIDs []int64) ([]CommerceProduct, error) {
+	catalog, ok := t.reader.(CatalogReader)
+	if !ok {
+		return nil, errors.New("commerce: this deployment has no product catalog")
+	}
+	products, err := catalog.Catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]CommerceProduct, len(products))
+	for _, product := range products {
+		byID[product.ID] = product
+	}
+	out := make([]CommerceProduct, 0, len(productIDs))
+	for _, id := range productIDs {
+		if product, ok := byID[id]; ok {
+			out = append(out, product)
+		}
+	}
+	return out, nil
+}
 
 // GetOrder is a read tool. The principal is the buyer; orderID is a lookup.
 func (t *CommerceTools) GetOrder(ctx context.Context, principal authcontext.Principal, orderID string) (CommerceOrder, error) {
@@ -340,17 +412,17 @@ func (t *CommerceTools) redeemAny(subject, tool string, cmd any, token string) e
 	if t.now().After(parts.expires) {
 		return ErrConfirmationTokenExpired
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if _, used := t.used[parts.nonce]; used {
+	t.usage.mu.Lock()
+	defer t.usage.mu.Unlock()
+	if _, used := t.usage.used[parts.nonce]; used {
 		return ErrConfirmationTokenUsed
 	}
-	t.used[parts.nonce] = parts.expires
+	t.usage.used[parts.nonce] = parts.expires
 	// Expired entries are pruned lazily: the map is bounded by the number of
 	// previews in one TTL window, which is small.
-	for nonce, expiry := range t.used {
+	for nonce, expiry := range t.usage.used {
 		if t.now().After(expiry) {
-			delete(t.used, nonce)
+			delete(t.usage.used, nonce)
 		}
 	}
 	return nil

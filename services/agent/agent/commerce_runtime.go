@@ -8,15 +8,10 @@
 //     另一个自然人的购物车。因此只有当请求同时带一个可被 trade 验证的
 //     bearer 时，commerce 工具才启用；否则工具集保持关闭，答复说明原因。
 //
-// 当前状态（必须如实）：本文件提供的是工具层的运行时装配，并已由
-// `TestAgentCommerceToolsDriveTrade` 跨语言验证；但**对话循环尚未调用它**。
-// `chat.go` 的 /chat 只把租户 API key 当作 bearer 转发，没有独立通道承载
-// 买家自己的 Keycloak 令牌，因此把工具直接接进 llmLoop 会把租户 key 当成买家
-// 令牌发给 trade（必然 401），而把买家的写操作挂进与充值共用的 pendingAction
-// 还需要扩展会话状态以保存 ConfirmationToken。这两件事都不在本计划 Task 5 的
-// 绑定范围内（Task 5 绑定的是工具契约与跨语言 E2E），所以这里不虚构一个
-// `AGENT_COMMERCE_TOOLS` 开关：开关不存在时声称它存在，会让读者以为默认关闭
-// 就等于已接线。接线记录在 docs/evidence/plan4/task9-step6-gaps.md。
+// 通道：买家令牌走独立的 `X-Buyer-Authorization: Bearer <token>` 请求头，
+// 与 chat 入口的租户 API key（Authorization）分离。部署通过 COMMERCE_TRADE_URL
+// 指定 trade-service 地址；只有两者同时存在时，本轮对话才向模型开放商城工具，
+// 否则工具集保持关闭，模型会说明需要买家登录。
 package agent
 
 import (
@@ -27,11 +22,15 @@ import (
 	"strings"
 )
 
-// BuyerTokenFromRequest extracts the caller's own bearer. It is deliberately
-// the same header the chat endpoint already reads for the tenant API key: a
-// caller who only holds a workspace key has no buyer identity here.
+// BuyerAuthorizationHeader carries the buyer's Keycloak bearer independently of
+// the tenant API key in Authorization. A workspace key never doubles as a buyer
+// identity, so the two credentials stay on separate headers.
+const BuyerAuthorizationHeader = "X-Buyer-Authorization"
+
+// BuyerTokenFromRequest extracts the buyer's own bearer from the dedicated
+// buyer header. It never reads Authorization (the tenant API key).
 func BuyerTokenFromRequest(r *http.Request) (string, bool) {
-	value := strings.TrimSpace(r.Header.Get("Authorization"))
+	value := strings.TrimSpace(r.Header.Get(BuyerAuthorizationHeader))
 	if len(value) < len("Bearer ") || !strings.EqualFold(value[:len("Bearer ")], "Bearer ") {
 		return "", false
 	}
@@ -62,11 +61,36 @@ func NewCommerceRuntime(baseURL, token string) (*CommerceRuntime, error) {
 		return nil, errors.New("commerce runtime: the caller's bearer is required")
 	}
 	reader := NewHTTPCommerceReader(baseURL, func(context.Context) (string, error) { return token, nil })
-	tools, err := NewCommerceTools(CommerceConfig{Reader: reader})
+	tools, err := NewCommerceTools(CommerceConfig{
+		Reader: reader,
+		// Secret and usage are process-wide so a preview issued on one chat
+		// request is redeemable once on the confirmation request.
+		Secret: commerceTokenSecret,
+		Usage:  commerceTokenUsage,
+	})
 	if err != nil {
 		return nil, err
 	}
 	return &CommerceRuntime{tools: tools, token: token}, nil
+}
+
+var (
+	commerceTokenSecret = randomSecret()
+	commerceTokenUsage  = NewTokenUsage()
+)
+
+type commerceRuntimeKey struct{}
+
+// WithCommerceRuntime attaches the per-request commerce capability to ctx.
+func WithCommerceRuntime(ctx context.Context, runtime *CommerceRuntime) context.Context {
+	return context.WithValue(ctx, commerceRuntimeKey{}, runtime)
+}
+
+// commerceRuntimeFrom returns the request's commerce capability, or nil when
+// the request carried no buyer token or the deployment disabled commerce.
+func commerceRuntimeFrom(ctx context.Context) *CommerceRuntime {
+	runtime, _ := ctx.Value(commerceRuntimeKey{}).(*CommerceRuntime)
+	return runtime
 }
 
 // Tools exposes the tool layer to the dialogue loop.
@@ -90,10 +114,16 @@ func commerceErrorReply(err error) string {
 	if err == nil {
 		return ""
 	}
+	if errors.Is(err, errCommerceUnavailable) {
+		return commerceUnavailable()
+	}
 	if errors.Is(err, ErrConfirmationTokenRequired) || errors.Is(err, ErrConfirmationTokenMismatch) ||
 		errors.Is(err, ErrConfirmationTokenForeign) || errors.Is(err, ErrConfirmationTokenExpired) ||
 		errors.Is(err, ErrConfirmationTokenUsed) {
 		return "这次确认已失效或不匹配当前操作，请重新预览后再确认。"
+	}
+	if errors.Is(err, ErrCartVersionChanged) {
+		return "购物车已变化，请重新预览后再确认。"
 	}
 	return fmt.Sprintf("操作没有完成：%s", err.Error())
 }

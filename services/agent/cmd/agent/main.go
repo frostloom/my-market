@@ -111,6 +111,12 @@ func main() {
 	}
 	llm := agent.NewLLMClient(llmBase, llmKey, llmModel)
 	h := agent.NewHandler(bc, tb, llm, st, rdb, log)
+	if tradeURL := config.Getenv("COMMERCE_TRADE_URL", ""); tradeURL != "" {
+		h.SetCommerceBaseURL(tradeURL)
+		log.Info("commerce tools enabled", "trade_url", tradeURL)
+	} else {
+		log.Info("COMMERCE_TRADE_URL 未配置：AI 客服的商城工具保持关闭")
+	}
 	routingMode := config.Getenv("AGENT_ROUTING_MODE", string(agent.RoutingJevSelective))
 	fastPathEnabled := config.Getenv("JEV_FAST_PATH", "0") == "1"
 	fastPathMin := config.GetenvFloat("JEV_FAST_PATH_MIN", 0.90)

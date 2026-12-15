@@ -127,6 +127,11 @@ func RegisterPortal(g *gin.RouterGroup, billingAdminBase, agentBase string, log 
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", c.GetHeader("Authorization"))
+		// 买家 Keycloak 令牌走独立请求头透传给 agent：租户 API key 只代表 workspace，
+		// 不能当作商城买家身份。只转发调用方自己携带的买家令牌。
+		if buyer := c.GetHeader("X-Buyer-Authorization"); buyer != "" {
+			req.Header.Set("X-Buyer-Authorization", buyer)
+		}
 		resp, err := chatHTTP.Do(req)
 		if err != nil {
 			log.Error("portal chat", "err", err)
