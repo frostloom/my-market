@@ -150,6 +150,49 @@ class AnalyticsEnvelopeTest {
     }
 
     @Test
+    void couponReleasedAndReviewModeratedMatchTheCatalogPayloads() throws Exception {
+        AnalyticsFact released = CommerceFacts.couponReleased(12L, "buyer-1", 501L, 5L, 0L,
+                "EXPIRED", AT);
+        assertEquals("commerce.marketing.facts.v1", released.topic());
+        assertEquals("12", released.partitionKey());
+        JsonNode releasedEnvelope = JSON.readTree(AnalyticsEnvelopeCodec.encode(released));
+        assertEquals("CouponReleased", releasedEnvelope.get("type").asText());
+        assertEquals("commerce/marketing", releasedEnvelope.get("domain_owner").asText());
+        assertEquals("CouponReleased:12:501", releasedEnvelope.get("event_id").asText());
+        assertEquals("coupon-released:12:501",
+                releasedEnvelope.get("idempotency_key").asText());
+        assertEquals("buyer-1", releasedEnvelope.get("context").get("subject_id").asText());
+        JsonNode releasedPayload = releasedEnvelope.get("payload");
+        assertEquals("buyer-1", releasedPayload.get("subject_id").asText());
+        assertEquals("buyer-1", releasedPayload.get("actor_key").asText());
+        assertEquals("12", releasedPayload.get("coupon_instance_id").asText());
+        assertEquals("501", releasedPayload.get("checkout_id").asText());
+        assertEquals("5", releasedPayload.get("coupon_template_id").asText());
+        assertEquals("0", releasedPayload.get("shop_id").asText());
+        assertEquals("EXPIRED", releasedPayload.get("released_status").asText());
+
+        AnalyticsFact moderated = CommerceFacts.reviewModerated(70L, "review:70:status:2",
+                "PUBLISHED", 2L, AT);
+        assertEquals("commerce.review.facts.v1", moderated.topic());
+        assertEquals("70", moderated.partitionKey());
+        String moderatedJson = AnalyticsEnvelopeCodec.encode(moderated);
+        JsonNode moderatedEnvelope = JSON.readTree(moderatedJson);
+        assertEquals("ReviewModerated", moderatedEnvelope.get("type").asText());
+        assertEquals("commerce/review", moderatedEnvelope.get("domain_owner").asText());
+        assertEquals("ReviewModerated:70:2", moderatedEnvelope.get("event_id").asText());
+        assertEquals("review:70:status:2", moderatedEnvelope.get("idempotency_key").asText());
+        assertEquals("2", moderatedEnvelope.get("aggregate_version").asText());
+        assertFalse(moderatedEnvelope.has("context"));
+        JsonNode moderatedPayload = moderatedEnvelope.get("payload");
+        assertEquals("70", moderatedPayload.get("review_id").asText());
+        assertEquals("review:70:status:2", moderatedPayload.get("decision_id").asText());
+        assertEquals("PUBLISHED", moderatedPayload.get("status").asText());
+        assertEquals(2L, moderatedPayload.get("version").asLong());
+        assertFalse(moderatedPayload.has("text"));
+        assertFalse(moderatedJson.contains("review text"));
+    }
+
+    @Test
     void messagingFactsCarryOnlyConversationMetadataOnFactsTopic() throws Exception {
         AnalyticsFact draft = CommerceFacts.conversationDraftCreated(9001L, 8L, "buyer-1", AT);
         AnalyticsFact initiated = CommerceFacts.conversationInitiated(9001L, "buyer-1", 8L, 2L, AT);

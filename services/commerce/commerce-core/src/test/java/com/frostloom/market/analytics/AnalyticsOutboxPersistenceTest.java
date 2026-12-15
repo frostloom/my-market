@@ -160,6 +160,146 @@ class AnalyticsOutboxPersistenceTest {
     }
 
     @Test
+    void couponReleaseEmitsCouponReleasedWithResultingStatusAndReplayIsIgnored()
+            throws Exception {
+        JdbcCouponStore writer = new JdbcCouponStore(dataSource);
+        long templateId = writer.insertTemplate("release-" + System.nanoTime(), 300L, 1, 5,
+                Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2027-01-01T00:00:00Z"),
+                false);
+        String subject = "release-buyer-" + System.nanoTime();
+        long availableId = writer.insert(subject, templateId, "release-claim-a");
+        assertTrue(writer.lock(availableId, 9301L, "lock-a"));
+        JdbcCouponStore coupons = new JdbcCouponStore(dataSource,
+                new JdbcAnalyticsFactOutbox(dataSource),
+                Clock.fixed(Instant.parse("2026-12-15T12:00:00Z"), ZoneOffset.UTC));
+
+        coupons.release(availableId, 9301L, false);
+        coupons.release(availableId, 9301L, false);
+
+        String releasedEventId = "CouponReleased:" + availableId + ":9301";
+        assertEquals(1, count("event_id = ?", releasedEventId));
+        assertEquals("AVAILABLE", jdbc.queryForObject(
+                "SELECT status FROM coupon_instance WHERE id = ?", String.class, availableId));
+        JsonNode releasedEnvelope = JSON.readTree(envelopeOf(releasedEventId));
+        assertEquals("CouponReleased", releasedEnvelope.get("type").asText());
+        assertEquals("2026-12-15T12:00:00Z", releasedEnvelope.get("occurred_at").asText());
+        JsonNode releasedPayload = releasedEnvelope.get("payload");
+        assertEquals("AVAILABLE", releasedPayload.get("released_status").asText());
+        assertEquals("9301", releasedPayload.get("checkout_id").asText());
+        assertEquals(Long.toString(templateId),
+                releasedPayload.get("coupon_template_id").asText());
+        assertEquals("0", releasedPayload.get("shop_id").asText());
+        assertEquals(subject, releasedPayload.get("subject_id").asText());
+        assertEquals(subject, releasedPayload.get("actor_key").asText());
+
+        long expiredId = writer.insert("release-buyer-" + System.nanoTime(), templateId,
+                "release-claim-b");
+        assertTrue(writer.lock(expiredId, 9302L, "lock-b"));
+        coupons.release(expiredId, 9302L, true);
+        String expiredEventId = "CouponReleased:" + expiredId + ":9302";
+        assertEquals(1, count("event_id = ?", expiredEventId));
+        assertEquals("EXPIRED", jdbc.queryForObject(
+                "SELECT status FROM coupon_instance WHERE id = ?", String.class, expiredId));
+        assertEquals("EXPIRED", JSON.readTree(envelopeOf(expiredEventId)).get("payload")
+                .get("released_status").asText());
+    }
+
+    @Test
+    void reviewModerationEmitsOneFactPerConditionalVersionTransition() throws Exception {
+        JdbcReviewStore reviews = new JdbcReviewStore(dataSource,
+                new JdbcAnalyticsFactOutbox(dataSource),
+                Clock.fixed(Instant.parse("2026-12-15T12:10:00Z"), ZoneOffset.UTC));
+        String subject = "mod-buyer-" + System.nanoTime();
+        long publishedId = reviews.insert(new Review(0L, subject, 7301L, 41L, 11L, 5,
+                "private moderated text must not leak", true, Review.PENDING_MODERATION, null,
+                1L, "mod-cmd-" + System.nanoTime()));
+        assertTrue(reviews.moveStatus(publishedId, Review.PENDING_MODERATION,
+                Review.PUBLISHED, 1L));
+        assertTrue(reviews.moveStatus(publishedId, Review.PUBLISHED, Review.HIDDEN, 2L));
+        assertFalse(reviews.moveStatus(publishedId, Review.PUBLISHED, Review.HIDDEN, 2L));
+
+        String firstEventId = "ReviewModerated:" + publishedId + ":2";
+        String secondEventId = "ReviewModerated:" + publishedId + ":3";
+        assertEquals(1, count("event_id = ?", firstEventId));
+        assertEquals(1, count("event_id = ?", secondEventId));
+        String firstJson = envelopeOf(firstEventId);
+        assertFalse(firstJson.contains("private moderated text"));
+        JsonNode firstEnvelope = JSON.readTree(firstJson);
+        assertEquals("ReviewModerated", firstEnvelope.get("type").asText());
+        assertEquals("commerce/review", firstEnvelope.get("domain_owner").asText());
+        assertEquals("review:" + publishedId + ":status:2",
+                firstEnvelope.get("idempotency_key").asText());
+        assertEquals("2", firstEnvelope.get("aggregate_version").asText());
+        assertEquals("2026-12-15T12:10:00Z", firstEnvelope.get("occurred_at").asText());
+        JsonNode firstPayload = firstEnvelope.get("payload");
+        assertEquals(Long.toString(publishedId), firstPayload.get("review_id").asText());
+        assertEquals("review:" + publishedId + ":status:2",
+                firstPayload.get("decision_id").asText());
+        assertEquals("PUBLISHED", firstPayload.get("status").asText());
+        assertEquals(2L, firstPayload.get("version").asLong());
+        JsonNode secondPayload = JSON.readTree(envelopeOf(secondEventId)).get("payload");
+        assertEquals("HIDDEN", secondPayload.get("status").asText());
+        assertEquals(3L, secondPayload.get("version").asLong());
+
+        long rejectedId = reviews.insert(new Review(0L, subject, 7301L, 42L, 11L, 4,
+                "second review text", true, Review.PENDING_MODERATION, null, 1L,
+                "mod-cmd-" + System.nanoTime()));
+        assertTrue(reviews.moveStatus(rejectedId, Review.PENDING_MODERATION, Review.REJECTED,
+                1L));
+        assertEquals("REJECTED", JSON.readTree(
+                envelopeOf("ReviewModerated:" + rejectedId + ":2")).get("payload")
+                .get("status").asText());
+
+        long removedId = reviews.insert(new Review(0L, subject, 7301L, 43L, 11L, 3,
+                "third review text", true, Review.PENDING_MODERATION, null, 1L,
+                "mod-cmd-" + System.nanoTime()));
+        assertTrue(reviews.moveStatus(removedId, Review.PENDING_MODERATION, Review.REMOVED,
+                1L));
+        assertEquals("REMOVED", JSON.readTree(
+                envelopeOf("ReviewModerated:" + removedId + ":2")).get("payload")
+                .get("status").asText());
+    }
+
+    @Test
+    void aFailedAnalyticsWriteRollsBackCouponReleaseAndReviewModeration() {
+        JdbcCouponStore writer = new JdbcCouponStore(dataSource);
+        long templateId = writer.insertTemplate("rollback-" + System.nanoTime(), 200L, 1, 5,
+                Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2027-01-01T00:00:00Z"),
+                false);
+        long instanceId = writer.insert("rollback-buyer-" + System.nanoTime(), templateId,
+                "rollback-claim");
+        assertTrue(writer.lock(instanceId, 9401L, "lock-rollback"));
+        JdbcCouponStore brokenCoupons = new JdbcCouponStore(dataSource, fact -> {
+            throw new IllegalStateException("analytics outbox unavailable");
+        });
+        assertThrows(IllegalStateException.class,
+                () -> brokenCoupons.release(instanceId, 9401L, false));
+        assertEquals("LOCKED", jdbc.queryForObject(
+                "SELECT status FROM coupon_instance WHERE id = ?", String.class, instanceId));
+        assertEquals(9401L, jdbc.queryForObject(
+                "SELECT checkout_id FROM coupon_instance WHERE id = ?", Long.class, instanceId));
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM coupon_ledger WHERE instance_id = ?"
+                        + " AND event IN ('RELEASED', 'EXPIRED')",
+                Integer.class, instanceId));
+
+        JdbcReviewStore goodReviews = new JdbcReviewStore(dataSource,
+                new JdbcAnalyticsFactOutbox(dataSource));
+        long reviewId = goodReviews.insert(new Review(0L,
+                "mod-rollback-" + System.nanoTime(), 7302L, 51L, 11L, 5, "rollback text", true,
+                Review.PENDING_MODERATION, null, 1L, "mod-rollback-" + System.nanoTime()));
+        JdbcReviewStore brokenReviews = new JdbcReviewStore(dataSource, fact -> {
+            throw new IllegalStateException("analytics outbox unavailable");
+        });
+        assertThrows(IllegalStateException.class, () -> brokenReviews.moveStatus(reviewId,
+                Review.PENDING_MODERATION, Review.PUBLISHED, 1L));
+        Review unchanged = goodReviews.find(reviewId).orElseThrow();
+        assertEquals(Review.PENDING_MODERATION, unchanged.status());
+        assertEquals(1L, unchanged.version());
+        assertEquals(0, count("event_id = ?", "ReviewModerated:" + reviewId + ":2"));
+    }
+
+    @Test
     void conversationDraftAndOpenEmitOneFactEachAndReplayWithoutDuplicates() throws Exception {
         Instant at = Instant.parse("2026-12-15T11:00:00Z");
         JdbcMessagingStore messaging = new JdbcMessagingStore(dataSource,

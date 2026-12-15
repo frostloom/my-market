@@ -477,3 +477,9 @@ pass's.
   回滚；behavior-collector 接受仅含元数据的 `ConversationMessageSent` 并按
   `conversation_id` 分区，正文等额外字段被拒绝。详见
   `docs/evidence/conversation-analytics-2026-12-15.md`。
+- **优惠券释放与评价审核事实**: `analytics/contracts/event-catalog.yaml` 与质量
+  规则补齐 `CouponReleased`、`ReviewModerated`；`JdbcCouponStore.release` 在释放
+  事务内写 `CouponReleased`（`AVAILABLE`/`EXPIRED`），`JdbcReviewStore.moveStatus`
+  在版本条件更新事务内写 `ReviewModerated`（`PUBLISHED`/`HIDDEN`/`REJECTED`/
+  `REMOVED`），重放与过期版本不写事实，Outbox 失败回滚业务状态。详见
+  `docs/evidence/coupon-review-moderation-facts-2026-12-15.md`。

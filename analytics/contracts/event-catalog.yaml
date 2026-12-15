@@ -673,6 +673,45 @@
       ]
     },
     {
+      "name": "CouponReleased",
+      "version": "v1",
+      "category": "commerce-business-fact",
+      "kind": "fact",
+      "domain_owner": "commerce/marketing",
+      "producer": "Commerce Core Marketing transaction Outbox",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.coupon_instance_id",
+        "payload.checkout_id"
+      ],
+      "minimal_fields": [
+        "payload.subject_id",
+        "payload.actor_key",
+        "payload.coupon_instance_id",
+        "payload.checkout_id",
+        "payload.coupon_template_id",
+        "payload.shop_id",
+        "payload.released_status"
+      ],
+      "emission": {
+        "authority": "Coupon",
+        "command": "ReleaseCoupon",
+        "next_states": [
+          "AVAILABLE",
+          "EXPIRED"
+        ],
+        "evidence": "A matching checkout lock was released; released_status distinguishes a spendable coupon from one whose validity closed while held. Replays are deduplicated by the operation that created the lock."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id",
+        "payload.merchant_id"
+      ]
+    },
+    {
       "name": "ReviewSubmitted",
       "version": "v1",
       "category": "commerce-business-fact",
@@ -699,6 +738,44 @@
           "PENDING_MODERATION"
         ],
         "evidence": "Valid purchased/delivered line eligibility and no duplicate review; this metric measures submitted reviews, not published content. Hidden/removed do not erase historical submission or eligibility dedup; no review text."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id",
+        "payload.merchant_id"
+      ]
+    },
+    {
+      "name": "ReviewModerated",
+      "version": "v1",
+      "category": "commerce-business-fact",
+      "kind": "fact",
+      "domain_owner": "commerce/review",
+      "producer": "Commerce Core Review transaction Outbox",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.review_id",
+        "payload.decision_id"
+      ],
+      "minimal_fields": [
+        "payload.review_id",
+        "payload.decision_id",
+        "payload.status",
+        "payload.version"
+      ],
+      "emission": {
+        "authority": "Review",
+        "command": "ModerateReview",
+        "next_states": [
+          "PUBLISHED",
+          "HIDDEN",
+          "REJECTED",
+          "REMOVED"
+        ],
+        "evidence": "One immutable decision per conditional review version transition; review text is never copied into the fact."
       },
       "optional_fields": [
         "context.subject_id",

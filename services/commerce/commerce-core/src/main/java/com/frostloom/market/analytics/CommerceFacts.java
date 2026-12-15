@@ -184,6 +184,26 @@ public final class CommerceFacts {
                 MARKETING_TOPIC, Long.toString(couponInstanceId));
     }
 
+    public static AnalyticsFact couponReleased(long couponInstanceId, String subjectId,
+            long checkoutId, long couponTemplateId, long shopId, String releasedStatus,
+            Instant occurredAt) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("subject_id", subjectId);
+        payload.put("actor_key", subjectId);
+        payload.put("coupon_instance_id", Long.toString(couponInstanceId));
+        payload.put("checkout_id", Long.toString(checkoutId));
+        payload.put("coupon_template_id", Long.toString(couponTemplateId));
+        payload.put("shop_id", Long.toString(shopId));
+        payload.put("released_status", releasedStatus);
+        return new AnalyticsFact(
+                "CouponReleased:" + couponInstanceId + ":" + checkoutId,
+                Long.toString(couponInstanceId),
+                "coupon-released:" + couponInstanceId + ":" + checkoutId,
+                "commerce/marketing", "CouponReleased", occurredAt, PRODUCER_CORE,
+                Long.toString(couponInstanceId), VERSION, subjectId, payload,
+                MARKETING_TOPIC, Long.toString(couponInstanceId));
+    }
+
     public static AnalyticsFact reviewSubmitted(long reviewId, long merchantOrderId, int lineNo,
             String subjectId, long shopId, long productId, String eligibilityReference,
             Instant occurredAt) {
@@ -201,6 +221,22 @@ public final class CommerceFacts {
                 "review:" + reviewId,
                 "commerce/review", "ReviewSubmitted", occurredAt, PRODUCER_CORE,
                 Long.toString(reviewId), VERSION, subjectId, payload,
+                REVIEW_TOPIC, Long.toString(reviewId));
+    }
+
+    public static AnalyticsFact reviewModerated(long reviewId, String decisionId, String status,
+            long version, Instant occurredAt) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("review_id", Long.toString(reviewId));
+        payload.put("decision_id", decisionId);
+        payload.put("status", status);
+        payload.put("version", version);
+        return new AnalyticsFact(
+                "ReviewModerated:" + reviewId + ":" + version,
+                Long.toString(reviewId),
+                "review:" + reviewId + ":status:" + version,
+                "commerce/review", "ReviewModerated", occurredAt, PRODUCER_CORE,
+                Long.toString(reviewId), Long.toString(version), null, payload,
                 REVIEW_TOPIC, Long.toString(reviewId));
     }
 

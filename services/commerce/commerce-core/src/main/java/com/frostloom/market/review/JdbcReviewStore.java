@@ -197,10 +197,22 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
 
     @Override
     public boolean moveStatus(long reviewId, String from, String to, long expectedVersion) {
-        return jdbc.update(
-                "UPDATE review SET status = ?, version = version + 1"
-                        + " WHERE id = ? AND status = ? AND version = ?",
-                to, reviewId, from, expectedVersion) > 0;
+        Boolean moved = transaction.execute(status -> {
+            int updated = jdbc.update(
+                    "UPDATE review SET status = ?, version = version + 1"
+                            + " WHERE id = ? AND status = ? AND version = ?",
+                    to, reviewId, from, expectedVersion);
+            if (updated == 0) {
+                return false;
+            }
+            Review changed = find(reviewId).orElseThrow(() -> new IllegalStateException(
+                    "moderated review " + reviewId + " disappeared"));
+            String decisionId = "review:" + reviewId + ":status:" + changed.version();
+            facts.record(CommerceFacts.reviewModerated(reviewId, decisionId, changed.status(),
+                    changed.version(), clock.instant()));
+            return true;
+        });
+        return Boolean.TRUE.equals(moved);
     }
 
     @Override

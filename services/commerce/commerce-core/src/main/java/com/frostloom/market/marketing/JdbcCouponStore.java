@@ -221,6 +221,12 @@ public final class JdbcCouponStore implements CouponRepository, AutoCloseable {
             if (moved > 0) {
                 appendLedger(instanceId, expired ? "EXPIRED" : "RELEASED", checkoutId,
                         "release:" + checkoutId, null);
+                Instance released = find(instanceId)
+                        .orElseThrow(() -> new IllegalStateException(
+                                "released coupon " + instanceId + " disappeared"));
+                facts.record(CommerceFacts.couponReleased(instanceId, released.subjectId(),
+                        checkoutId, released.templateId(), 0L,
+                        expired ? "EXPIRED" : "AVAILABLE", clock.instant()));
             }
         });
     }
