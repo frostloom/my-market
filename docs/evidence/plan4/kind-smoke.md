@@ -1,5 +1,11 @@
 # Kind smoke: the manifests run in a real cluster
 
+**Update 2026-12-15**: the full normal-chain rerun on a fresh cluster covers the
+12 application Deployments and 9 dependency Deployments, initialization Jobs,
+readiness/OIDC/dependency probes, NetworkPolicy and HPA metrics; see
+`docs/evidence/kind-full-smoke-2026-12-15.md`. The original Java-only Task 8
+Step 6 evidence follows.
+
 **What this covers**: Plan 4 Task 8 Step 6. The manifest-level tests were green
 while no cluster existed; this records what happened when the manifests were
 applied to a real single-node Kind cluster, and what the cluster proved that the

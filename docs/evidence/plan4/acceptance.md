@@ -435,3 +435,12 @@ pass's.
   `RefundSucceeded`, `ReviewSubmitted`, `CouponClaimed` and `CouponRedeemed`
   against MySQL through Kafka Connect and ClickHouse. See
   `docs/evidence/commerce-analytics-reconcile-2026-12-15.md`.
+- **Compose full-chain E2E**: the live Compose stack reran parity, Java commerce
+  API, async outbox/AI credit, agent commerce tools, `/portal/chat` commerce tool
+  loop, and mock payment/shipping/refund channels against the Java default entry.
+  See `docs/evidence/compose-full-chain-e2e-2026-12-15.md`.
+- **Full Kind smoke**: a fresh single-node Kind cluster ran all 12 normal-chain
+  application Deployments plus 9 dependency Deployments; every workload became
+  Ready, all four initialization Jobs completed, live readiness/OIDC/dependency
+  connectivity checks passed, and all 12 HPAs reported real CPU metrics. See
+  `docs/evidence/kind-full-smoke-2026-12-15.md`.

@@ -67,13 +67,11 @@ kubectl kustomize deploy/kustomize/overlays/kind
 
 ## 边界
 
-- 本次只验证清单渲染与静态契约，没有在真实 Kind 集群重新部署；现有
-  `kind-smoke.md` 记录的仍是 Java-only 冒烟。运行完整冒烟前仍需按脚本从
-  `deploy/keycloak/realm/my-market-realm.json`、`scripts/rocketmq-local-init.sh`
-  与 `docs/spec/db-schema.sql` 创建 `keycloak-realm`、`rocketmq-local-init`、
-  `market-schema` ConfigMap，并注入与 Keycloak `commerce-edge-service` 客户端
-  一致的 `gateway-tokens/market-service-client-secret`。
+- 清单已在全新单节点 Kind 集群实际部署并验证 12 个应用工作负载 Ready、依赖
+  就绪、初始化 Job 完成、运行态探针和关键连通性通过；证据见
+  `docs/evidence/kind-full-smoke-2026-12-15.md`。本次运行仍为单节点冒烟，
+  多节点调度、节点 drain 与跨节点 HPA 容量留待后续任务验证。
 - 秒杀工作负载（mall-seckill / mall-seckill-consumer / mall-order-worker）按用户
   安排暂缓，未纳入本次清单。
-- gateway 的外部 LLM 与 billing/router/agent 的真实连通性需要集群依赖就绪后验证；
-  agent 的 LLM API key 在 overlay 中是占位值。
+- gateway 的外部 LLM 与 billing/router/agent 的真实连通性需要真实密钥与集群
+  外网络；agent 的 LLM API key 在 overlay 中是占位值。
