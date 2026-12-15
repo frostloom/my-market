@@ -42,6 +42,13 @@ rocketmq:
 # trade 是库存与订单的唯一写入方：没有数据库就不能接单，没有 Broker 就不能
 # 可靠投递，没有身份提供方就不能验签。三者缺一 readiness 保持 DOWN。
 commerce:
+  shipping:
+    # none keeps physical fulfilment READY. mock is local verification only.
+    channel: ${COMMERCE_SHIPPING_CHANNEL:none}
+    http:
+      endpoint: ${COMMERCE_SHIPPING_HTTP_ENDPOINT:}
+      secret: ${COMMERCE_SHIPPING_HTTP_SECRET:}
+      timeout-seconds: ${COMMERCE_SHIPPING_HTTP_TIMEOUT_SECONDS:5}
   refund:
     # none keeps refund execution fail-closed. mock is local verification only.
     channel: ${COMMERCE_REFUND_CHANNEL:none}

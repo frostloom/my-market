@@ -104,6 +104,7 @@ authority writes at a time.
 | `SECKILL_MANAGED_TASKS` | `mall-seckill-consumer` | `off` | the Go consumer writes policy2 orders into `market.seckill_orders` |
 | `ROCKETMQ_SECKILL_CONSUMER_ENABLED` | `trade-service` | `false` | the Java consumer writes reservations into `commerce.seckill_reservation` |
 | `SECKILL_ORDER_ADDR` | `mall-seckill-consumer`; `mall-bff` | consumer `mall-order:9112`; BFF empty | consumer uses it as its full authority target; when set, BFF routes only S-voucher query/payment to Java and leaves ordinary orders on legacy |
+| `COMMERCE_SHIPPING_CHANNEL` | `trade-service` | `none` | `none` leaves physical fulfilment `READY`; `mock` is local verification only; `http` calls an explicitly configured signed carrier adapter |
 | `COMMERCE_REFUND_CHANNEL` | `trade-service` | `none` | `none` refuses every refund; `mock` is local E2E only; `http` calls an explicitly configured signed provider adapter |
 
 The `http` channel also requires:
@@ -120,6 +121,24 @@ The request is exact JSON
 response must contain `{"status":"SUCCEEDED","refundedCents":…}`; a 4xx is an
 explicit refusal; timeouts, 5xx and malformed success bodies are unknown
 outcomes and never mark the refund succeeded.
+
+The `http` carrier channel requires:
+
+| Variable | Meaning |
+|---|---|
+| `COMMERCE_SHIPPING_HTTP_ENDPOINT` | absolute `http(s)` shipment URL |
+| `COMMERCE_SHIPPING_HTTP_SECRET` | HMAC-SHA256 secret for the exact JSON body |
+| `COMMERCE_SHIPPING_HTTP_TIMEOUT_SECONDS` | carrier call timeout, default 5s, maximum 30s |
+
+The request is exact JSON
+`{"orderId":…,"lineId":…,"quantity":…,"shipmentRef":"…"}` with
+`Idempotency-Key: <shipmentRef>` and `X-Shipment-Signature: <hex HMAC>`. A 2xx
+response must contain `{"status":"ACCEPTED","trackingRef":"…"}`. A non-empty
+tracking reference records `SHIPPED`; a 4xx refuses the shipment and leaves it
+`READY`; timeouts, 5xx, malformed responses and successful responses without a
+tracking reference record an unknown outcome and retry with the same reference.
+The deployment must provide a carrier-specific network route before the
+default-deny egress policy can reach an external endpoint.
 
 All switches are declared explicitly in `deploy/compose/docker-compose.yml`;
 `deploy/compose/seckill_authority_test.go` pins the conservative defaults and the

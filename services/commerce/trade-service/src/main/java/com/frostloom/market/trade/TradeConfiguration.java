@@ -13,6 +13,7 @@ import com.frostloom.market.trade.payment.PaymentService;
 import java.time.Clock;
 import java.time.Duration;
 import javax.sql.DataSource;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -140,11 +141,14 @@ public class TradeConfiguration {
     @Bean
     @org.springframework.context.annotation.Conditional(BillingControlPlaneConfigured.class)
     public FulfillmentWorker fulfillmentWorker(JdbcFulfillmentStore store, BillingPort billing,
+            ObjectProvider<PhysicalShipPort> shippingPort,
             @Value("${commerce.fulfillment.lease-seconds:30}") long leaseSeconds,
             @Value("${commerce.fulfillment.backoff-seconds:30}") long backoffSeconds,
             @Value("${commerce.fulfillment.max-attempts:8}") int maxAttempts) {
+        PhysicalShipPort shipments =
+                shippingPort.getIfAvailable(PhysicalShipPort::unconfigured);
         FulfillmentExecutor executor =
-                new FulfillmentExecutor(store, billing, PhysicalShipPort.unconfigured());
+                new FulfillmentExecutor(store, billing, shipments);
         return new FulfillmentWorker(store, executor, workerId(), Duration.ofSeconds(leaseSeconds),
                 Duration.ofSeconds(backoffSeconds), maxAttempts, Clock.systemUTC());
     }
