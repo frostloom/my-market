@@ -15,7 +15,7 @@ one: every line names the evidence file or the command that produced it.
 | 4 — ClickHouse semantic models + query API | done | `services/analytics/query-api/golden_test.go` |
 | 5 — AI commerce tools + confirmation | done | `services/agent/agent/commerce_tools_test.go`, `commerce_reader_http_test.go`, `commerce_after_sale_test.go`; cross-language `TestAgentCommerceToolsDriveTrade` and the live `/portal/chat` tool loop in `docs/evidence/compose-full-chain-e2e-2026-12-15.md` |
 | 6 — Langfuse extension and evaluation | done | `pkg/observability/*_test.go`, `tools/verify/langfuse-eval.py` |
-| 7 — Customer/Operations web extraction | **done for the routes the server exposes** | `pnpm -r test` → 29 unit tests in 2 apps + 5 in the shared `packages/web`; `apps/browser-e2e` → 8 browser tests in real Chrome. The route inventory is narrower than the plan lists — no server route exists for auth, after-sale, review, messaging, AI chat, fulfillment or promotions; see the review ruling below |
+| 7 — Customer/Operations web extraction | **done for the server routes; backend route inventory completed 2026-12-15** | `pnpm -r test` → 29 unit tests in 2 apps + 5 in the shared `packages/web`; `apps/browser-e2e` → 8 browser tests in real Chrome. Backend routes now cover auth, after-sale, review, messaging, AI chat, fulfillment and seckill/promotions; a 2026-12-15 follow-up added buyer and merchant after-sale history list/detail routes and tests (`docs/evidence/after-sale-history-routes-2026-12-15.md`). Frontend pages for the expanded backend routes stay outside this backend-only follow-up; see the review ruling below |
 | 8 — K8s deployability, resilience, security | **done** | `kind-smoke.md`: every workload runs in a real Kind cluster; PDB, HPA, NetworkPolicy and the canary split observed live; mTLS handshake, rejection and certificate rotation verified in `docs/evidence/mtls-kind-2026-12-15.md` |
 | 9 — observability, HA and DR drills | **partial** | see below |
 
@@ -292,15 +292,17 @@ says otherwise.
   cross-language E2E, not the chat transport; the runtime's package comment
   and `task9-step6-gaps.md` say so. Cost if wrong: the AI cart/after-sale
   flows are reachable only through the tool API, not through a chat message.
-- **Task 7's route inventory is partial.** The apps render the verticals the
-  server exposes today (customer checkout + welfare; operations onboarding +
-  product + analytics). No controller exists for auth, after-sale, review,
-  messaging, AI chat, fulfillment or promotions — the Java suites cover those
-  domains but expose no HTTP route for a page to call. Building pages against
-  routes that do not exist would produce screens that cannot pass a browser
-  test; the plan's Step 4 is met "for every backend domain with a server
-  route", and `acceptance.md`'s Task 7 row says so. Cost if wrong: the web
-  extraction is narrower than the plan's route list.
+- **Task 7's route inventory was partial at the 2026-12-09 review; backend
+  routes completed 2026-12-15.** At review time the apps rendered the verticals
+  the server exposed (customer checkout + welfare; operations onboarding +
+  product + analytics), and auth, after-sale, review, messaging, AI chat,
+  fulfillment and promotions had suites without HTTP routes, so the plan's Step
+  4 was met "for every backend domain with a server route" and the Task 7 row
+  said so. Backend controllers now cover those domains; the 2026-12-15
+  follow-up added buyer `/api/me/after-sales` and merchant
+  `/api/shops/{shopId}/after-sales` list/detail routes with subject/shop
+  scoping, membership checks and MySQL persistence tests. Frontend pages for
+  these expanded backend routes stay outside this backend-only follow-up.
 - **The materialized Plan-4 ledger no longer passes its own gate.** It was
   valid at its own commit (`8a30fcac`, checked in a detached worktree) and is
   bound to the freeze `bfebf821`. Product commits after it changed R4-owned
@@ -483,3 +485,11 @@ pass's.
   在版本条件更新事务内写 `ReviewModerated`（`PUBLISHED`/`HIDDEN`/`REJECTED`/
   `REMOVED`），重放与过期版本不写事实，Outbox 失败回滚业务状态。详见
   `docs/evidence/coupon-review-moderation-facts-2026-12-15.md`。
+- **售后历史后端路由**: 补齐 `GET /api/me/after-sales`、
+  `GET /api/me/after-sales/{requestId}`、`GET /api/shops/{shopId}/after-sales`、
+  `GET /api/shops/{shopId}/after-sales/{requestId}`。买家按已验证 subject 读取，
+  商家按 `ShopPermission.VIEW_ORDERS` 校验成员身份；列表返回全部状态、按创建时间
+  倒序并限制 1..500 行，越权或不存在返回 404，商品名通过 `commerce.product`
+  只读关联获取。Controller、MockMvc 路由与真实 MySQL 持久化测试通过；前端页面
+  不在此次后端路由范围。详见
+  `docs/evidence/after-sale-history-routes-2026-12-15.md`。

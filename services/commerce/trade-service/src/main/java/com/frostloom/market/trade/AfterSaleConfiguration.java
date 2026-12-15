@@ -1,6 +1,7 @@
 package com.frostloom.market.trade;
 
 import com.frostloom.market.trade.aftersale.AfterSaleService;
+import com.frostloom.market.trade.aftersale.JdbcAfterSaleHistory;
 import com.frostloom.market.trade.aftersale.JdbcAfterSaleQueue;
 import com.frostloom.market.trade.aftersale.JdbcAfterSaleStore;
 import com.frostloom.market.trade.aftersale.RefundChannel;
@@ -38,6 +39,12 @@ public class AfterSaleConfiguration {
     @Bean
     public JdbcAfterSaleQueue afterSaleQueue(javax.sql.DataSource dataSource) {
         return new JdbcAfterSaleQueue(dataSource);
+    }
+
+    /** The buyer and shop reads of after-sale history, including finished requests. */
+    @Bean
+    public JdbcAfterSaleHistory afterSaleHistory(javax.sql.DataSource dataSource) {
+        return new JdbcAfterSaleHistory(dataSource);
     }
 
     @Bean
