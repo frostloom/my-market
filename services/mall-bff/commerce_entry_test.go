@@ -12,13 +12,22 @@ import (
 	"testing"
 )
 
-// TestCommerceEntrySwitch 覆盖入口开关的两个方向。
+// TestCommerceEntrySwitch 覆盖已切换后的默认值和显式回滚方向。
 func TestCommerceEntrySwitch(t *testing.T) {
-	t.Run("offByDefaultTheGoCommerceRoutesServe", func(t *testing.T) {
-		fx := newTestApp(t, nil)
+	t.Run("javaIsTheDefaultCommerceEntry", func(t *testing.T) {
+		fx := newTestApp(t, func(cfg *Config) { cfg.CommerceEntry = "" })
+		tok := fx.gw.issue(t, 1)
+		if rec := doReq(t, fx.app.Handler(), "GET", "/api/v1/cart", tok, "", nil); rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("GET /api/v1/cart = %d, want default Java entry to refuse Go: %s",
+				rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("explicitGoIsTheRollbackEntry", func(t *testing.T) {
+		fx := newTestApp(t, func(cfg *Config) { cfg.CommerceEntry = "go" })
 		tok := fx.gw.issue(t, 1)
 		if rec := doReq(t, fx.app.Handler(), "GET", "/api/v1/cart", tok, "", nil); rec.Code != 200 {
-			t.Fatalf("GET /api/v1/cart = %d, want 200 while Java is not the entry: %s",
+			t.Fatalf("GET /api/v1/cart = %d, want 200 for explicit Go rollback: %s",
 				rec.Code, rec.Body.String())
 		}
 	})
@@ -26,7 +35,6 @@ func TestCommerceEntrySwitch(t *testing.T) {
 	t.Run("switchedCommerceRoutesAreRefusedByGo", func(t *testing.T) {
 		fx := newTestApp(t, func(cfg *Config) { cfg.CommerceEntry = "java" })
 		tok := fx.gw.issue(t, 1)
-
 		// The ordinary commerce paths must not be served by Go once Java is the
 		// entry: serving them here would be the second writer the cutover exists
 		// to remove.
@@ -54,4 +62,32 @@ func TestCommerceEntrySwitch(t *testing.T) {
 			t.Fatalf("logout was switched away from Go: %d %s", rec.Code, rec.Body.String())
 		}
 	})
+}
+
+func TestParseCommerceEntry(t *testing.T) {
+	tests := []struct {
+		raw     string
+		want    string
+		wantErr bool
+	}{
+		{raw: "", want: "java"},
+		{raw: " java ", want: "java"},
+		{raw: "go", want: "go"},
+		{raw: "GO", wantErr: true},
+		{raw: "legacy", wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.raw, func(t *testing.T) {
+			got, err := parseCommerceEntry(tc.raw)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("parseCommerceEntry(%q) accepted invalid entry as %q", tc.raw, got)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("parseCommerceEntry(%q) = %q, %v, want %q", tc.raw, got, err, tc.want)
+			}
+		})
+	}
 }

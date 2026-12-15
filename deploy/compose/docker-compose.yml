@@ -608,10 +608,10 @@ services:
       SECKILL_ORDER_ADDR: ${SECKILL_ORDER_ADDR:-}
       SECKILL_ADDR: mall-seckill:9113
       GATEWAY_ADDR: http://gateway:18080
-      # 普通商城入口：go（默认）由本服务提供；java 时商品/购物车/订单/支付
-      # 这组路径一律 503，由 Java trade-service 提供。这个开关只有 mall-bff
+      # 普通商城入口：默认 Java；Go 仅作为显式回滚。Java 是普通商城唯一入口时，
+      # 本服务对商品/购物车/订单/支付这组路径一律 503。这个开关只有 mall-bff
       # 读，所以必须传给 mall-bff——只传给 worker（它不读）等于没切。
-      COMMERCE_ENTRY: ${COMMERCE_ENTRY:-go}
+      COMMERCE_ENTRY: ${COMMERCE_ENTRY:-java}
       # 与 ai 组共用同一 Redis 实例（compose 无密码启动）；mall-bff 现行代码
       # 只读 REDIS_ADDR 不读 REDIS_PASSWORD（本地未设密码，与 ai 侧同变量名预留，
       # 若后续给 redis 设密码需先补 bff 的 go-redis Password 透传）
@@ -768,10 +768,10 @@ services:
       ROCKETMQ_SECKILL_GROUP: ${ROCKETMQ_SECKILL_GROUP:-trade_seckill_order_v1}
       # 暗启：入口切换前 Java 不与旧 consumer 同时执行业务。
       ROCKETMQ_SECKILL_CONSUMER_ENABLED: ${ROCKETMQ_SECKILL_CONSUMER_ENABLED:-false}
-      # Billing 控制面 target 与 token 必须成对；缺一不装配 client，AI 履约
-      # 不执行（PHYSICAL 不受影响）。token 只来自环境，不写进仓库。
-      BILLING_TARGET: ${BILLING_TARGET:-}
-      BILLING_CONTROL_TOKEN: ${BILLING_CONTROL_TOKEN:-}
+      # Billing 控制面 target 与 token 必须成对。本地默认接同栈 Billing，
+      # 否则 Java 订单可以支付成功，但 CREDIT/月卡永远不履约。
+      BILLING_TARGET: ${BILLING_TARGET:-billing:9101}
+      BILLING_CONTROL_TOKEN: ${BILLING_CONTROL_TOKEN:-${CONTROL_PLANE_TOKEN}}
       FULFILLMENT_LEASE_SECONDS: ${FULFILLMENT_LEASE_SECONDS:-30}
       FULFILLMENT_BACKOFF_SECONDS: ${FULFILLMENT_BACKOFF_SECONDS:-30}
       FULFILLMENT_MAX_ATTEMPTS: ${FULFILLMENT_MAX_ATTEMPTS:-8}

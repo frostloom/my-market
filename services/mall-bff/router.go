@@ -40,8 +40,9 @@ type Config struct {
 	// ControlPlaneToken 是出站 /admin/auth/me 的机器凭据（X-Control-Token），
 	// 与人类管理员会话（X-Admin-Token）角色独立；缺失时管理接口 503。
 	ControlPlaneToken string
-	// CommerceEntry 是普通商城（商品/购物车/订单/支付）的入口："go"（默认）
-	// 由本服务提供；"java" 时这些路径改为 503，由 Java trade-service 提供。
+	// CommerceEntry 是普通商城（商品/购物车/订单/支付）的入口：空值或 "java"
+	// 由 Java trade-service 提供，本服务将这些路径改为 503；只有显式 "go"
+	// 才启用旧实现作为回滚。
 	// 切换是显式配置，不是探测：两个实现同时服务同一组路径，就是切换要消除的
 	// 双写。秒杀、充值、会话、管理端不受此开关影响。
 	CommerceEntry string
@@ -49,7 +50,7 @@ type Config struct {
 
 // commerceEntryIsJava 报告普通商城是否已交给 Java。
 func (a *App) commerceEntryIsJava() bool {
-	return a.cfg.CommerceEntry == "java"
+	return a.cfg.CommerceEntry == commerceEntryJava
 }
 
 // switchedAway 是切换后普通商城路径的统一拒绝。
@@ -105,6 +106,7 @@ func NewAppWithAdmin(cfg Config, goods GoodsClient, orders OrderClient, billing 
 // optionalSeckill preserves pre-R4 callers; omitted or nil returns shaped 503.
 func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingClient, topups TopupsSource, rdb *redis.Client, optionalSeckill ...SeckillClient) *App {
 	log := slog.Default()
+	cfg.CommerceEntry = normalizeCommerceEntry(cfg.CommerceEntry)
 	if cfg.RateLimitPerMin <= 0 {
 		cfg.RateLimitPerMin = 120
 	}

@@ -143,6 +143,21 @@ running one.
    old limit until the next clean collected re-freeze. See
    [policy2 resolution](../r4-freeze/policy2-resolution-2026-12-12.md).
 
+## 2026-12-15 updates
+
+- **Java is the default ordinary-commerce entry.** Compose now defaults
+  `mall-bff`'s `COMMERCE_ENTRY` to `java`; an empty value also selects Java,
+  explicit `go` is the rollback, and unknown values stop startup. Trade's
+  `BILLING_TARGET` / `BILLING_CONTROL_TOKEN` now default to the same-stack
+  Billing endpoint and shared control-plane token so CREDIT and subscription
+  fulfilment reach Billing. See
+  `docs/evidence/commerce-default-cutover-2026-12-15.md`. The live Compose
+  parity run was not repeated in this change.
+- **Commerce fact producers are implemented** for the catalog-defined trade,
+  marketing and review events; see
+  `docs/evidence/commerce-fact-producers-2026-12-15.md`. Live
+  ClickHouse↔MySQL reconciliation for those topics remains unverified.
+
 ## Merging with PR #3 — what the merge changed
 
 This branch was built alongside `worktree-analytics-connect-fix` (PR #3, the

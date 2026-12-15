@@ -29,19 +29,19 @@ func TestCommerceEntryReachesTheServiceThatReadsIt(t *testing.T) {
 	}
 }
 
-// Fails if the default is anything but the pre-cutover entry.
+// Fails if a fresh Compose stack silently rolls back to the retired entry.
 //
 // The switch is a deployment decision with two implementations behind it. A
-// default of `java` would flip every environment on its next pull: the Go BFF
-// would start refusing cart and order paths before the Java side had been
-// verified against that environment's data.
-func TestCommerceEntryDefaultsToTheGoEntry(t *testing.T) {
+// default of `go` would make ordinary commerce write through the legacy path
+// on every environment that does not set the value. Java is the verified
+// authority; Go is the explicit rollback.
+func TestCommerceEntryDefaultsToTheJavaEntry(t *testing.T) {
 	raw, err := os.ReadFile("docker-compose.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	bff := section(t, string(raw), "mall-bff")
-	if !strings.Contains(bff, "COMMERCE_ENTRY: ${COMMERCE_ENTRY:-go}") {
-		t.Error("mall-bff must default COMMERCE_ENTRY to go; the cutover is opt-in, not a default change")
+	if !strings.Contains(bff, "COMMERCE_ENTRY: ${COMMERCE_ENTRY:-java}") {
+		t.Error("mall-bff must default COMMERCE_ENTRY to java; Go is explicit rollback only")
 	}
 }

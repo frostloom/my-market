@@ -48,6 +48,10 @@ func main() {
 	if secret == "" {
 		log.Fatal("PAY_CALLBACK_SECRET 未设置（回调验签与 mock 签名共用密钥，形如 openssl rand -hex 32 输出）")
 	}
+	commerceEntry, err := parseCommerceEntry(os.Getenv("COMMERCE_ENTRY"))
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	cfg := Config{
 		Addr:              envOr("BFF_ADDR", ":18090"),
@@ -62,9 +66,9 @@ func main() {
 		AdminCSRFSecret:   []byte(os.Getenv("MALL_ADMIN_CSRF_SECRET")),
 		BillingAdminBase:  envOr("BILLING_ADMIN_ADDR", "http://127.0.0.1:9103"),
 		ControlPlaneToken: os.Getenv("CONTROL_PLANE_TOKEN"),
-		// 普通商城入口：默认 go（本服务）；"java" 时由 Java trade-service 提供，
-		// 本服务对这些路径 503。切换是部署决定，不是运行时探测。
-		CommerceEntry: os.Getenv("COMMERCE_ENTRY"),
+		// 普通商城入口：默认 Java；只有显式 go 才启用旧实现作为回滚。
+		// 切换是部署决定，不是运行时探测。
+		CommerceEntry: commerceEntry,
 	}
 
 	// 下游要求服务身份。缺少 OIDC 配置时 BFF 仍然起服（旧 API Key 路径不受影响），

@@ -285,6 +285,9 @@ func newTestApp(t *testing.T, mutate func(*Config)) *appFixture {
 		RateLimitPerMin:   120,
 		AuthCacheTTL:      30 * time.Second,
 		CallbackDelay:     200 * time.Millisecond,
+		// Most route tests exercise the explicit rollback entry. The cutover
+		// test overrides this with the empty production input.
+		CommerceEntry: "go",
 	}
 	if mutate != nil {
 		mutate(&cfg)

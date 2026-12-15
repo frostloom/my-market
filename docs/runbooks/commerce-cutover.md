@@ -23,8 +23,8 @@ orders written for one purchase. Which one answers is a single deployment value.
 
 | Value | `mall-bff` | `trade-service` |
 |---|---|---|
-| `COMMERCE_ENTRY=go` (default) | serves `/api/v1/{categories,goods,cart,orders,payments}` | not the entry |
-| `COMMERCE_ENTRY=java` | answers those paths `503`, naming Java | serves `/api/{cart,checkout,orders,payments,...}` |
+| `COMMERCE_ENTRY=java` (default or empty) | answers `/api/v1/{categories,goods,cart,orders,payments}` `503`, naming Java | serves `/api/{cart,checkout,orders,payments,...}` |
+| `COMMERCE_ENTRY=go` (explicit rollback) | serves `/api/v1/{categories,goods,cart,orders,payments}` | not the entry |
 
 The switch is read in exactly one place — `services/mall-bff/router.go`
 (`commerceEntryIsJava`, and the `switchedAway` middleware on the commerce
@@ -36,7 +36,8 @@ service.
 > changed nothing that served a request, while Java was already answering the
 > same paths — the exact double-write the switch exists to prevent.
 > `deploy/compose/cutover_test.go` now pins that the reader receives it and that
-> the default stays `go`.
+> the default is `java`. An unknown value fails `mall-bff` startup; an explicit
+> `go` remains the one-variable rollback.
 
 ### What is verified before flipping
 
@@ -45,10 +46,7 @@ Run it against the **pre-cutover** stack to pin the baseline, then against the
 **post-cutover** stack:
 
 ```bash
-# baseline (COMMERCE_ENTRY=go)
-MARKET_E2E_BASE_URL=http://127.0.0.1:18090 go test ./tests/e2e -run TestCommerceParity -v
-
-# after the flip: Java answers the cart, the Go BFF refuses the same path
+# default Java entry: Java answers the cart, the Go BFF refuses the same path
 MARKET_E2E_BASE_URL=http://127.0.0.1:18090 \
 MARKET_E2E_JAVA_BASE_URL=http://127.0.0.1:18092 \
 MARKET_E2E_KEYCLOAK_ADMIN_PASSWORD=... \
@@ -57,6 +55,11 @@ MARKET_E2E_BILLING_MYSQL_DSN='.../ai_gateway?...' \
 MARKET_E2E_CALLBACK_SECRET=... \
 go test ./tests/e2e -run TestCommerceParity -v
 ```
+
+`deploy/compose/docker-compose.yml` also defaults Trade's `BILLING_TARGET` to
+`billing:9101` and `BILLING_CONTROL_TOKEN` to the shared control-plane token,
+so CREDIT and subscription fulfillment reach Billing without extra environment
+wiring.
 
 The post-cutover subtests are:
 
@@ -77,10 +80,10 @@ the customer application.
 ### Flipping and rolling back
 
 ```bash
-# cut over
-COMMERCE_ENTRY=java docker compose --profile mall --profile commerce up -d mall-bff
+# default state (Java is the entry)
+docker compose --profile mall --profile commerce up -d mall-bff
 
-# roll back (Go was never stopped, only refused; this is the whole revert)
+# roll back to the legacy Go entry (one variable, one recreate)
 COMMERCE_ENTRY=go docker compose --profile mall --profile commerce up -d mall-bff
 ```
 

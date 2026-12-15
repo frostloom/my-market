@@ -375,7 +375,7 @@ func TestCombinedRouterDispatchAuthWarmupAndNoDoubleCount(t *testing.T) {
 	goods := &stubGoods{listCategories: func(context.Context, *emptypb.Empty, ...grpc.CallOption) (*mallv1.ListCategoriesReply, error) {
 		return &mallv1.ListCategoriesReply{}, nil
 	}}
-	a := NewApp(Config{GatewayBase: fg.srv.URL}, goods, nil, nil, nil, r, &stubSeckill{})
+	a := NewApp(Config{GatewayBase: fg.srv.URL, CommerceEntry: "go"}, goods, nil, nil, nil, r, &stubSeckill{})
 	token := fg.issue(t, 920901)
 	// Category auth warmup still increments only the existing basic bucket.
 	if w := seckillRequest(a, "GET", "/api/v1/categories", token); w.Code != 200 {
