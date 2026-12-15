@@ -8,11 +8,12 @@ import (
 	"time"
 )
 
-// HTTPHandler serves GET /v1/metrics/{metric}?from=RFC3339&to=RFC3339.
+// HTTPHandler serves GET /v1/metrics/{metric}?from=RFC3339&to=RFC3339&dimensions=a,b.
 //
 // The metric is a path segment looked up in the catalogue, so a name carrying
-// SQL is simply not found. `from` and `to` are parsed as RFC3339 instants, never
-// interpolated as text.
+// SQL is simply not found. `from` and `to` are parsed as RFC3339 instants;
+// each dimension is validated against the metric's declared set and the SQL is
+// generated only from that catalogue projection.
 func HTTPHandler(api *API) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -51,9 +52,9 @@ func HTTPHandler(api *API) http.Handler {
 		case isUnknownDimension(err):
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "undeclared dimension"})
 		case errors.Is(err, ErrDimensionsNotSupported):
-			// A declared dimension this release cannot group: 501 is the honest
-			// status — the request is valid, the capability is absent.
-			writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "dimensioned queries are not implemented"})
+			// Fail-closed guard for a metric definition without a grouped
+			// projection: the request is valid, the projection is absent.
+			writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "dimensioned queries are not implemented for this metric"})
 		case isInvalidRange(err):
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the window must be a non-empty range"})
 		default:

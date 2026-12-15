@@ -371,3 +371,22 @@ implements.
 outside the freeze, followed by a collected re-freeze that records the chosen
 behaviour and its tests together. That is the next freeze's job, not this
 pass's.
+
+
+## Addendum 2026-12-15 — closed gaps
+
+- **Task 4 dimensioned queries**: `services/analytics/query-api` now groups
+  every declared dimension and returns `groups`; the former 501 refusal is
+  covered by `TestDimensionedQueryGroupsByRequestedDimensions`,
+  `TestEveryDeclaredDimensionHasAGroupedProjection`, and
+  `TestHandlerAnswersDimensionedQuery`. See
+  `docs/evidence/query-api-dimensions-2026-12-15.md`.
+- **Task 5 chat loop**: `/chat` now wires the commerce tools through a separate
+  `X-Buyer-Authorization` buyer-token header, stores the one-time
+  `ConfirmationToken` in `pendingAction`, and keeps preview/confirm state shared
+  across requests. `HTTPCommerceReader.Coupons` reads trade `/api/me/coupons`.
+  See `docs/evidence/agent-commerce-chat-2026-12-15.md`. The cross-language live
+  stack E2E still requires the Compose stack to run.
+- **Commerce fact producers**: still absent; `commerce.trade.facts.v1`,
+  `commerce.marketing.facts.v1`, and `commerce.review.facts.v1` have no writer,
+  so reconciliation remains limited to `seckill.orders`.

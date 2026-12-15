@@ -289,3 +289,15 @@ than left to the stronger claim:
 - **`NewCommerceRuntime` still has no caller.** The chat loop is not wired to
   the commerce tools; the reasons and the cost are recorded in
   `acceptance.md` under "Rulings".
+
+
+## Addendum 2026-12-15
+
+- The chat loop gap in section 2 is closed: buyer tokens use
+  `X-Buyer-Authorization`, `pendingAction` carries the `ConfirmationToken`, and
+  `/chat` executes the read tools and preview/confirm write tools. Coupons are
+  read from trade `/api/me/coupons`. See
+  `docs/evidence/agent-commerce-chat-2026-12-15.md`.
+- Dimensioned Query API queries are implemented for all catalogue metrics; see
+  `docs/evidence/query-api-dimensions-2026-12-15.md`.
+- Section 1's commerce fact topic producer gap remains open.

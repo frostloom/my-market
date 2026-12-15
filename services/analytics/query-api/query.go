@@ -24,15 +24,10 @@ var (
 	ErrUnknownMetric    = errors.New("query api: the metric is not in the approved catalogue")
 	ErrUnknownDimension = errors.New("query api: the dimension is not declared for this metric")
 	ErrInvalidRange     = errors.New("query api: the window must be a non-empty range")
-	// ErrDimensionsNotSupported is returned for a dimensioned query this release
-	// cannot group.
-	//
-	// Dimensions are validated against the catalogue, but each metric's SQL
-	// projects its own columns, so grouping needs a per-metric projection that
-	// does not exist yet. Answering with one ungrouped scalar labelled with the
-	// dimension names would be a lie the console renders as a one-bar chart; a
-	// named refusal is the honest answer until grouping is implemented.
-	ErrDimensionsNotSupported = errors.New("query api: dimensioned queries are not implemented in this release")
+	// ErrDimensionsNotSupported is returned when a metric has no grouped query
+	// projection for its declared dimensions. Every catalogue metric defines
+	// one; this stays as a fail-closed guard if a future metric omits it.
+	ErrDimensionsNotSupported = errors.New("query api: dimensioned queries are not implemented for this metric")
 )
 
 // Runner executes one SQL statement and returns rows of strings.
@@ -69,10 +64,17 @@ type Request struct {
 	Dimensions []string
 }
 
+// Group is one bucket of a dimensioned query.
+type Group struct {
+	Dimensions map[string]string `json:"dimensions"`
+	Value      *float64          `json:"value"`
+}
+
 // Result is the answer, with the window it measured.
 //
 // Value is a pointer so an empty cohort can be null rather than zero: zero
-// says "nobody converted", null says "nobody was measured".
+// says "nobody converted", null says "nobody was measured". A dimensioned
+// query leaves Value nil and reports one Group per dimension tuple.
 type Result struct {
 	Metric     string   `json:"metric"`
 	Kind       string   `json:"kind"`
@@ -80,6 +82,7 @@ type Result struct {
 	To         string   `json:"to"`
 	Value      *float64 `json:"value"`
 	Dimensions []string `json:"dimensions,omitempty"`
+	Groups     []Group  `json:"groups,omitempty"`
 }
 
 // Definition is one metric's executable form.
@@ -427,16 +430,11 @@ func (a *API) Query(ctx context.Context, request Request) (Result, error) {
 	if !request.To.After(request.From) {
 		return Result{}, ErrInvalidRange
 	}
-	for _, dimension := range request.Dimensions {
+	dimensions := uniqueDimensions(request.Dimensions)
+	for _, dimension := range dimensions {
 		if !def.hasDimension(dimension) {
 			return Result{}, fmt.Errorf("%w: %q", ErrUnknownDimension, dimension)
 		}
-	}
-	// A declared dimension is not the same as a groupable one: no metric's SQL
-	// projects its dimensions yet, so a dimensioned request would return one
-	// ungrouped scalar wearing the dimension's name. Refuse it by name.
-	if len(request.Dimensions) > 0 {
-		return Result{}, ErrDimensionsNotSupported
 	}
 
 	// occurred_at is the RFC3339Nano text Go marshals time.Time to. Comparing
@@ -446,10 +444,6 @@ func (a *API) Query(ctx context.Context, request Request) (Result, error) {
 	// excluded. Formatting with RFC3339Nano keeps the comparison exact.
 	window := fmt.Sprintf("occurred_at >= '%s' AND occurred_at < '%s'",
 		request.From.UTC().Format(time.RFC3339Nano), request.To.UTC().Format(time.RFC3339Nano))
-	rows, err := a.runner.Query(ctx, def.Query(window))
-	if err != nil {
-		return Result{}, fmt.Errorf("query api: %w", err)
-	}
 
 	result := Result{
 		Metric: def.Name,
@@ -457,10 +451,68 @@ func (a *API) Query(ctx context.Context, request Request) (Result, error) {
 		From:   request.From.UTC().Format(time.RFC3339),
 		To:     request.To.UTC().Format(time.RFC3339),
 	}
+	if len(dimensions) > 0 {
+		builder := groupedQueries[def.Name]
+		if builder == nil {
+			return Result{}, ErrDimensionsNotSupported
+		}
+		rows, err := a.runner.Query(ctx, builder(window, dimensions))
+		if err != nil {
+			return Result{}, fmt.Errorf("query api: %w", err)
+		}
+		result.Dimensions = dimensions
+		result.Groups = groupedValues(rows, dimensions)
+		return result, nil
+	}
+
+	rows, err := a.runner.Query(ctx, def.Query(window))
+	if err != nil {
+		return Result{}, fmt.Errorf("query api: %w", err)
+	}
 	if value, ok := firstValue(rows); ok {
 		result.Value = &value
 	}
 	return result, nil
+}
+
+func uniqueDimensions(dimensions []string) []string {
+	if len(dimensions) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(dimensions))
+	out := make([]string, 0, len(dimensions))
+	for _, dimension := range dimensions {
+		if seen[dimension] {
+			continue
+		}
+		seen[dimension] = true
+		out = append(out, dimension)
+	}
+	return out
+}
+
+// groupedValues decodes rows shaped [dimension values..., value]. A NULL
+// aggregate stays nil, the same contract as a scalar rate with no cohort.
+func groupedValues(rows [][]string, dimensions []string) []Group {
+	groups := make([]Group, 0, len(rows))
+	for _, row := range rows {
+		if len(row) < len(dimensions)+1 {
+			continue
+		}
+		bucket := make(map[string]string, len(dimensions))
+		for i, dimension := range dimensions {
+			bucket[dimension] = row[i]
+		}
+		var value *float64
+		if text := strings.TrimSpace(row[len(dimensions)]); text != "" {
+			var parsed float64
+			if _, err := fmt.Sscanf(text, "%g", &parsed); err == nil {
+				value = &parsed
+			}
+		}
+		groups = append(groups, Group{Dimensions: bucket, Value: value})
+	}
+	return groups
 }
 
 func firstValue(rows [][]string) (float64, bool) {
@@ -486,4 +538,296 @@ func sortedNames() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// ---------- dimensioned projections ----------
+//
+// Every metric declares dimensions in the reviewed catalogue. A grouped query
+// projects those dimensions from the metric's own cohort table (the left side
+// of its join), then applies the same numerator/denominator expression as the
+// scalar query. Declared names are the only dimension text that can appear in
+// SQL; missing values fall into the explicit "unknown" bucket.
+
+const unknownDimensionValue = "'unknown'"
+
+func columnDim(alias, dimension string) string {
+	col := func(name string) string {
+		if alias == "" {
+			return name
+		}
+		return alias + "." + name
+	}
+	payload := col("payload")
+	nonEmptyPayload := func(field string) string {
+		return "nullIf(JSONExtractString(" + payload + ", '" + field + "'), '')"
+	}
+	switch dimension {
+	case "subject_id":
+		return "coalesce(nullIf(" + col("subject_id") + ", ''), " + nonEmptyPayload("buyer_subject_id") + ", " +
+			nonEmptyPayload("subject_id") + ", " + unknownDimensionValue + ")"
+	case "workspace_id":
+		return "coalesce(nullIf(" + col("workspace_id") + ", ''), " + nonEmptyPayload("workspace_id") + ", " + unknownDimensionValue + ")"
+	case "session_id":
+		return "coalesce(nullIf(" + col("session_id") + ", ''), " + nonEmptyPayload("session_id") + ", " + unknownDimensionValue + ")"
+	case "product_id", "merchant_id", "shop_id", "model_id", "provider_id", "recommendation_id",
+		"coupon_template_id", "activity_id":
+		return "coalesce(" + nonEmptyPayload(dimension) + ", " + unknownDimensionValue + ")"
+	default:
+		// Unreachable: Query validates every dimension against the definition
+		// before a builder is called. Keep the value inert if it ever changes.
+		return unknownDimensionValue
+	}
+}
+
+func lineProductDim(lineAlias, payloadExpr string) string {
+	return "coalesce(nullIf(JSONExtractString(" + lineAlias + ", 'product_id'), ''), " +
+		"nullIf(JSONExtractString(" + payloadExpr + ", 'product_id'), ''), " + unknownDimensionValue + ")"
+}
+
+func hasDimension(dimensions []string, wanted string) bool {
+	for _, dimension := range dimensions {
+		if dimension == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+func subDimColumns(dimensions []string, expr func(string) string) string {
+	parts := make([]string, len(dimensions))
+	for i, dimension := range dimensions {
+		parts[i] = fmt.Sprintf("%s AS dim%d", expr(dimension), i)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func outerDimColumns(alias string, count int) string {
+	parts := make([]string, count)
+	for i := range parts {
+		parts[i] = fmt.Sprintf("%s.dim%d", alias, i)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func dimAliases(count int) string {
+	parts := make([]string, count)
+	for i := range parts {
+		parts[i] = fmt.Sprintf("dim%d", i)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func groupedAggregateSQL(dimensions []string, selectDims, groupDims, valueExpr, fromWhere string) string {
+	return fmt.Sprintf("SELECT %s, %s FROM %s GROUP BY %s ORDER BY %s",
+		selectDims, valueExpr, fromWhere, groupDims, groupDims)
+}
+
+func groupedRateSimple(numerator, denominator, source, filter, window string, dimensions []string) string {
+	value := fmt.Sprintf("if(%[2]s = 0, NULL, toFloat64(%[1]s) / %[2]s)", numerator, denominator)
+	return groupedAggregateSQL(dimensions,
+		subDimColumns(dimensions, func(d string) string { return columnDim("", d) }),
+		dimAliases(len(dimensions)), value,
+		fmt.Sprintf("%s WHERE %s AND %s", source, filter, window))
+}
+
+func groupedSumSimple(expression, source, filter, window string, dimensions []string) string {
+	return groupedAggregateSQL(dimensions,
+		subDimColumns(dimensions, func(d string) string { return columnDim("", d) }),
+		dimAliases(len(dimensions)), expression,
+		fmt.Sprintf("%s WHERE %s AND %s", source, filter, window))
+}
+
+func groupedJoinRate(leftAlias string, dimensions []string, valueExpr, from string) string {
+	return groupedAggregateSQL(dimensions,
+		outerDimColumns(leftAlias, len(dimensions)),
+		outerDimColumns(leftAlias, len(dimensions)), valueExpr, from)
+}
+
+// groupedQueries maps each reviewed metric to its grouped SQL builder. The
+// map is keyed by metric name so a typo cannot attach a projection to the
+// wrong definition.
+var groupedQueries = map[string]func(window string, dimensions []string) string{
+	"ai_request_success_rate": func(window string, dimensions []string) string {
+		return groupedRateSimple(
+			"uniqExactIf(JSONExtractString(payload, 'request_id'), JSONExtractString(payload, 'outcome') = 'success')",
+			"uniqExact(JSONExtractString(payload, 'request_id'))",
+			"analytics.raw_fact FINAL", "type = 'AIRequestCompleted'", window, dimensions)
+	},
+	"provider_p99_ms": func(window string, dimensions []string) string {
+		return groupedSumSimple("quantileExact(0.99)(JSONExtractFloat(payload, 'latency_ms'))",
+			"analytics.raw_fact FINAL", "type = 'ProviderAttemptCompleted'", window, dimensions)
+	},
+	"ai_tokens": func(window string, dimensions []string) string {
+		return groupedSumSimple("sum(JSONExtractInt(payload, 'input_tokens') + JSONExtractInt(payload, 'output_tokens'))",
+			"analytics.raw_fact FINAL", "type = 'AIUsageSettled'", window, dimensions)
+	},
+	"ai_cost_rmb_minor": func(window string, dimensions []string) string {
+		return groupedSumSimple("sum(JSONExtractInt(payload, 'cost_rmb_minor'))",
+			"analytics.raw_fact FINAL", "type = 'AIUsageSettled'", window, dimensions)
+	},
+	"product_exposure_click_rate": func(window string, dimensions []string) string {
+		left := "(SELECT JSONExtractString(payload, 'exposure_id') AS join_exposure_id, coalesce(subject_id, '') AS join_subject_id, " +
+			subDimColumns(dimensions, func(d string) string { return columnDim("", d) }) +
+			" FROM analytics.raw_behavior FINAL WHERE type = 'ProductExposed' AND " + window + ") b"
+		right := "(SELECT JSONExtractString(payload, 'exposure_id') AS join_exposure_id, " +
+			"JSONExtractString(payload, 'click_id') AS join_click_id, coalesce(subject_id, '') AS join_subject_id " +
+			"FROM analytics.raw_behavior FINAL WHERE type = 'ProductClicked' AND " + window + ") c"
+		value := "if(uniqExact(b.join_exposure_id) = 0, NULL, toFloat64(uniqExactIf(b.join_exposure_id, c.join_click_id != '')) / uniqExact(b.join_exposure_id))"
+		from := left + " LEFT JOIN " + right + " ON b.join_exposure_id = c.join_exposure_id AND b.join_subject_id = c.join_subject_id"
+		return groupedJoinRate("b", dimensions, value, from)
+	},
+	"add_to_cart_rate": func(window string, dimensions []string) string {
+		left := "(SELECT JSONExtractString(payload, 'click_id') AS join_click_id, coalesce(subject_id, '') AS join_subject_id, " +
+			subDimColumns(dimensions, func(d string) string { return columnDim("", d) }) +
+			" FROM analytics.raw_behavior FINAL WHERE type = 'ProductClicked' AND " + window + ") cl"
+		right := "(SELECT JSONExtractString(payload, 'click_id') AS join_click_id, " +
+			"JSONExtractString(payload, 'cart_mutation_id') AS join_cart_mutation_id, coalesce(subject_id, '') AS join_subject_id " +
+			"FROM analytics.raw_fact FINAL WHERE type = 'CartAdded' AND " + window + ") ca"
+		value := "if(uniqExact(cl.join_click_id) = 0, NULL, toFloat64(uniqExactIf(cl.join_click_id, ca.join_cart_mutation_id != '')) / uniqExact(cl.join_click_id))"
+		from := left + " LEFT JOIN " + right + " ON cl.join_click_id = ca.join_click_id AND cl.join_subject_id = ca.join_subject_id"
+		return groupedJoinRate("cl", dimensions, value, from)
+	},
+	"payment_conversion_rate": func(window string, dimensions []string) string {
+		productSplit := hasDimension(dimensions, "product_id")
+		innerCols := "payload, subject_id, workspace_id, session_id"
+		arrayJoin := ""
+		if productSplit {
+			innerCols += ", line"
+			arrayJoin = " ARRAY JOIN if(length(JSONExtractArrayRaw(payload, 'lines')) = 0, [payload], JSONExtractArrayRaw(payload, 'lines')) AS line"
+		}
+		inner := "(SELECT " + innerCols + " FROM analytics.raw_fact FINAL" + arrayJoin +
+			" WHERE type = 'CheckoutConfirmed' AND " + window + ") cc"
+		dims := subDimColumns(dimensions, func(d string) string {
+			if d == "product_id" {
+				return lineProductDim("cc.line", "cc.payload")
+			}
+			return columnDim("cc", d)
+		})
+		left := "(SELECT JSONExtractString(cc.payload, 'checkout_id') AS join_checkout_id, coalesce(cc.subject_id, '') AS join_subject_id, " +
+			dims + " FROM " + inner + ") cc"
+		right := "(SELECT business_id, coalesce(subject_id, '') AS join_subject_id FROM analytics.raw_fact FINAL " +
+			"WHERE type = 'PaymentSucceeded' AND " + window + ") ps"
+		value := "if(uniqExact(cc.join_checkout_id) = 0, NULL, toFloat64(uniqExactIf(cc.join_checkout_id, ps.business_id != '')) / uniqExact(cc.join_checkout_id))"
+		from := left + " LEFT JOIN " + right + " ON cc.join_checkout_id = ps.business_id AND cc.join_subject_id = ps.join_subject_id"
+		return groupedJoinRate("cc", dimensions, value, from)
+	},
+	"refund_quantity_rate": func(window string, dimensions []string) string {
+		productSplit := hasDimension(dimensions, "product_id")
+		refundDims := subDimColumns(dimensions, func(d string) string {
+			if d == "product_id" {
+				return lineProductDim("payload", "payload")
+			}
+			return columnDim("", d)
+		})
+		refund := "SELECT " + refundDims + ", JSONExtractInt(payload, 'refunded_quantity') AS units, 'refund' AS side " +
+			"FROM analytics.raw_fact FINAL WHERE type = 'RefundSucceeded' AND " + window
+
+		innerCols := "payload, subject_id, workspace_id, session_id"
+		arrayJoin := ""
+		if productSplit {
+			innerCols += ", line"
+			arrayJoin = " ARRAY JOIN if(length(JSONExtractArrayRaw(payload, 'lines')) = 0, [payload], JSONExtractArrayRaw(payload, 'lines')) AS line"
+		}
+		inner := "(SELECT " + innerCols + " FROM analytics.raw_fact FINAL" + arrayJoin +
+			" WHERE type = 'CheckoutConfirmed' AND " + window + ") cc"
+		paidDims := subDimColumns(dimensions, func(d string) string {
+			if d == "product_id" {
+				return lineProductDim("cc.line", "cc.payload")
+			}
+			return columnDim("cc", d)
+		})
+		paidUnits := "JSONExtractInt(cc.payload, 'paid_quantity')"
+		if productSplit {
+			paidUnits = "if(length(JSONExtractArrayRaw(cc.payload, 'lines')) = 0, JSONExtractInt(cc.payload, 'paid_quantity'), JSONExtractInt(cc.line, 'quantity'))"
+		}
+		paid := "SELECT " + paidDims + ", " + paidUnits + " AS units, 'paid' AS side FROM " + inner +
+			" INNER JOIN (SELECT business_id, coalesce(subject_id, '') AS join_subject_id FROM analytics.raw_fact FINAL " +
+			"WHERE type = 'PaymentSucceeded' AND " + window + ") ps " +
+			"ON JSONExtractString(cc.payload, 'checkout_id') = ps.business_id AND coalesce(cc.subject_id, '') = ps.join_subject_id"
+		value := "if(sumIf(units, side = 'paid') = 0, NULL, toFloat64(sumIf(units, side = 'refund')) / sumIf(units, side = 'paid'))"
+		aliases := dimAliases(len(dimensions))
+		return fmt.Sprintf("SELECT %s, %s FROM (%s UNION ALL %s) GROUP BY %s ORDER BY %s",
+			aliases, value, refund, paid, aliases, aliases)
+	},
+	"review_rate": func(window string, dimensions []string) string {
+		productSplit := hasDimension(dimensions, "product_id")
+		arrayJoin := ""
+		if productSplit {
+			arrayJoin = " ARRAY JOIN if(length(JSONExtractArrayRaw(payload, 'delivered_lines')) = 0, [payload], JSONExtractArrayRaw(payload, 'delivered_lines')) AS delivered_line"
+		}
+		fcDims := subDimColumns(dimensions, func(d string) string {
+			if d == "product_id" {
+				return lineProductDim("delivered_line", "payload")
+			}
+			return columnDim("", d)
+		})
+		left := "(SELECT business_id, coalesce(subject_id, '') AS join_subject_id, " + fcDims +
+			" FROM analytics.raw_fact FINAL" + arrayJoin +
+			" WHERE type = 'FulfillmentCompleted' AND " + window + ") fc"
+		right := "(SELECT business_id, coalesce(subject_id, '') AS join_subject_id FROM analytics.raw_fact FINAL " +
+			"WHERE type = 'ReviewSubmitted' AND " + window + ") rs"
+		value := "if(uniqExact(fc.business_id) = 0, NULL, toFloat64(uniqExactIf(fc.business_id, rs.business_id != '')) / uniqExact(fc.business_id))"
+		from := left + " LEFT JOIN " + right + " ON fc.business_id = rs.business_id AND fc.join_subject_id = rs.join_subject_id"
+		return groupedJoinRate("fc", dimensions, value, from)
+	},
+	"chat_initiated_purchase_rate": func(window string, dimensions []string) string {
+		left := "(SELECT business_id, coalesce(subject_id, '') AS join_subject_id, " +
+			subDimColumns(dimensions, func(d string) string { return columnDim("", d) }) +
+			" FROM analytics.raw_fact FINAL WHERE type = 'ConversationInitiated' AND " + window + ") ci"
+		cc := "(SELECT JSONExtractString(payload, 'checkout_id') AS join_checkout_id, " +
+			"JSONExtractString(payload, 'conversation_id') AS join_conversation_id, coalesce(subject_id, '') AS join_subject_id " +
+			"FROM analytics.raw_fact FINAL WHERE type = 'CheckoutConfirmed' AND " + window + ") cc"
+		ps := "(SELECT business_id, coalesce(subject_id, '') AS join_subject_id FROM analytics.raw_fact FINAL " +
+			"WHERE type = 'PaymentSucceeded' AND " + window + ") ps"
+		value := "if(uniqExact(ci.business_id) = 0, NULL, toFloat64(uniqExactIf(ci.business_id, ps.business_id != '')) / uniqExact(ci.business_id))"
+		from := left + " LEFT JOIN " + cc + " ON cc.join_conversation_id = ci.business_id AND cc.join_subject_id = ci.join_subject_id" +
+			" LEFT JOIN " + ps + " ON ps.business_id = cc.join_checkout_id AND ps.join_subject_id = cc.join_subject_id"
+		return groupedJoinRate("ci", dimensions, value, from)
+	},
+	"coupon_claim_rate": func(window string, dimensions []string) string {
+		left := "(SELECT JSONExtractString(payload, 'exposure_id') AS join_exposure_id, coalesce(subject_id, '') AS join_subject_id, " +
+			subDimColumns(dimensions, func(d string) string { return columnDim("", d) }) +
+			" FROM analytics.raw_behavior FINAL WHERE type = 'CouponOfferExposed' AND " + window + ") co"
+		right := "(SELECT JSONExtractString(payload, 'exposure_id') AS join_exposure_id, " +
+			"JSONExtractString(payload, 'coupon_instance_id') AS join_coupon_instance_id, coalesce(subject_id, '') AS join_subject_id " +
+			"FROM analytics.raw_fact FINAL WHERE type = 'CouponClaimed' AND " + window + ") cr"
+		value := "if(uniqExact(co.join_exposure_id) = 0, NULL, toFloat64(uniqExactIf(co.join_exposure_id, cr.join_coupon_instance_id != '')) / uniqExact(co.join_exposure_id))"
+		from := left + " LEFT JOIN " + right + " ON co.join_exposure_id = cr.join_exposure_id AND co.join_subject_id = cr.join_subject_id"
+		return groupedJoinRate("co", dimensions, value, from)
+	},
+	"coupon_redemption_rate": func(window string, dimensions []string) string {
+		left := "(SELECT JSONExtractString(payload, 'coupon_instance_id') AS join_coupon_instance_id, coalesce(subject_id, '') AS join_subject_id, " +
+			subDimColumns(dimensions, func(d string) string { return columnDim("", d) }) +
+			" FROM analytics.raw_fact FINAL WHERE type = 'CouponClaimed' AND " + window + ") cr"
+		right := "(SELECT JSONExtractString(payload, 'coupon_instance_id') AS join_coupon_instance_id, coalesce(subject_id, '') AS join_subject_id " +
+			"FROM analytics.raw_fact FINAL WHERE type = 'CouponRedeemed' AND " + window + ") cd"
+		value := "if(uniqExact(cr.join_coupon_instance_id) = 0, NULL, toFloat64(uniqExactIf(cr.join_coupon_instance_id, cd.join_coupon_instance_id != '')) / uniqExact(cr.join_coupon_instance_id))"
+		from := left + " LEFT JOIN " + right + " ON cr.join_coupon_instance_id = cd.join_coupon_instance_id AND cr.join_subject_id = cd.join_subject_id"
+		return groupedJoinRate("cr", dimensions, value, from)
+	},
+	"seckill_success_rate": func(window string, dimensions []string) string {
+		left := "(SELECT JSONExtractString(payload, 'seckill_attempt_id') AS join_attempt_id, coalesce(subject_id, '') AS join_subject_id, " +
+			subDimColumns(dimensions, func(d string) string { return columnDim("", d) }) +
+			" FROM analytics.raw_fact FINAL WHERE type = 'SeckillAttemptRecorded' AND " + window + ") sa"
+		right := "(SELECT JSONExtractString(payload, 'seckill_attempt_id') AS join_attempt_id, " +
+			"JSONExtractString(payload, 'reservation_id') AS join_reservation_id, coalesce(subject_id, '') AS join_subject_id " +
+			"FROM analytics.raw_fact FINAL WHERE type = 'SeckillReservationAccepted' AND " + window + ") sr"
+		value := "if(uniqExact(sa.join_attempt_id) = 0, NULL, toFloat64(uniqExactIf(sa.join_attempt_id, sr.join_reservation_id != '')) / uniqExact(sa.join_attempt_id))"
+		from := left + " LEFT JOIN " + right + " ON sa.join_attempt_id = sr.join_attempt_id AND sa.join_subject_id = sr.join_subject_id"
+		return groupedJoinRate("sa", dimensions, value, from)
+	},
+	"ai_recommendation_conversion_rate": func(window string, dimensions []string) string {
+		left := "(SELECT nullIf(JSONExtractString(payload, 'recommendation_id'), '') AS join_recommendation_id, coalesce(subject_id, '') AS join_subject_id, " +
+			subDimColumns(dimensions, func(d string) string { return columnDim("", d) }) +
+			" FROM analytics.raw_behavior FINAL WHERE type = 'ProductExposed' AND JSONHas(payload, 'recommendation_id') AND " + window + ") pe"
+		cc := "(SELECT JSONExtractString(payload, 'checkout_id') AS join_checkout_id, " +
+			"JSONExtractString(payload, 'recommendation_id') AS join_recommendation_id, coalesce(subject_id, '') AS join_subject_id " +
+			"FROM analytics.raw_fact FINAL WHERE type = 'CheckoutConfirmed' AND " + window + ") cc"
+		ps := "(SELECT business_id, coalesce(subject_id, '') AS join_subject_id FROM analytics.raw_fact FINAL " +
+			"WHERE type = 'PaymentSucceeded' AND " + window + ") ps"
+		value := "if(uniqExact(pe.join_recommendation_id) = 0, NULL, toFloat64(uniqExactIf(pe.join_recommendation_id, ps.business_id != '')) / uniqExact(pe.join_recommendation_id))"
+		from := left + " LEFT JOIN " + cc + " ON cc.join_recommendation_id = pe.join_recommendation_id AND cc.join_subject_id = pe.join_subject_id" +
+			" LEFT JOIN " + ps + " ON ps.business_id = cc.join_checkout_id AND ps.join_subject_id = cc.join_subject_id"
+		return groupedJoinRate("pe", dimensions, value, from)
+	},
 }

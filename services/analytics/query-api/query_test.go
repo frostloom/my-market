@@ -279,28 +279,98 @@ func day() time.Time {
 	return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 }
 
-// Fails if a dimensioned query returns one ungrouped scalar tagged with the
-// dimension names.
-//
-// The API validates dimensions against the catalogue, then used to echo them
-// back over a single ungrouped number: a caller asking for a shop_id breakdown
-// got one value labelled "dimensions":["shop_id"], which the console renders as
-// a chart of one bar. Grouping needs a per-metric dimension projection, which
-// this release does not have, so the honest answer is a named refusal — not a
-// number that pretends to be a breakdown.
-func TestADimensionedQueryIsRefusedUntilGroupingExists(t *testing.T) {
-	runner := &recordingRunner{rows: [][]string{{"0.5"}}}
+// Fails if a dimensioned query returns one ungrouped scalar instead of one
+// bucket per dimension value, or drops the requested dimension names.
+func TestDimensionedQueryGroupsByRequestedDimensions(t *testing.T) {
+	runner := &recordingRunner{rows: [][]string{{"shop-1", "0.5"}, {"shop-2", "1"}, {"unknown", ""}}}
 	api := newAPI(t, runner)
 
-	_, err := api.Query(context.Background(), queryapi.Request{
+	result, err := api.Query(context.Background(), queryapi.Request{
 		Metric: "product_exposure_click_rate", From: day(), To: day().Add(24 * time.Hour),
 		Dimensions: []string{"shop_id"},
 	})
-	if !errors.Is(err, queryapi.ErrDimensionsNotSupported) {
-		t.Fatalf("a dimensioned query was answered with an ungrouped scalar: %v", err)
+	if err != nil {
+		t.Fatalf("dimensioned Query: %v", err)
 	}
-	if len(runner.statements()) != 0 {
-		t.Fatalf("a refused dimensioned query still reached ClickHouse: %v", runner.statements())
+	if result.Value != nil {
+		t.Fatalf("grouped result also carried a scalar value: %v", *result.Value)
+	}
+	if len(result.Dimensions) != 1 || result.Dimensions[0] != "shop_id" {
+		t.Fatalf("dimensions = %v, want [shop_id]", result.Dimensions)
+	}
+	if len(result.Groups) != 3 {
+		t.Fatalf("groups = %+v, want 3 buckets", result.Groups)
+	}
+	if result.Groups[0].Dimensions["shop_id"] != "shop-1" || result.Groups[0].Value == nil || *result.Groups[0].Value != 0.5 {
+		t.Fatalf("first group = %+v", result.Groups[0])
+	}
+	if result.Groups[2].Dimensions["shop_id"] != "unknown" || result.Groups[2].Value != nil {
+		t.Fatalf("empty aggregate bucket = %+v, want null value", result.Groups[2])
+	}
+	statements := runner.statements()
+	if len(statements) != 1 {
+		t.Fatalf("sent %d statements, want 1", len(statements))
+	}
+	for _, want := range []string{"GROUP BY", "ProductExposed", "occurred_at >= '2026-12-01T00:00:00Z'"} {
+		if !strings.Contains(statements[0], want) {
+			t.Fatalf("grouped statement missing %q: %s", want, statements[0])
+		}
+	}
+	if strings.Contains(statements[0], ";") {
+		t.Fatalf("grouped statement carries a second statement: %s", statements[0])
+	}
+}
+
+// Fails if any reviewed metric declares a dimension without a grouped
+// projection, or if a grouped statement loses its GROUP BY.
+func TestEveryDeclaredDimensionHasAGroupedProjection(t *testing.T) {
+	api := newAPI(t, &recordingRunner{rows: [][]string{}})
+	for name, definition := range queryapi.Catalog() {
+		if len(definition.Dimensions) == 0 {
+			t.Fatalf("%s declares no dimensions", name)
+		}
+		for _, dimensions := range [][]string{definition.Dimensions, definition.Dimensions[:1]} {
+			runner := &recordingRunner{rows: [][]string{}}
+			api := newAPI(t, runner)
+			result, err := api.Query(context.Background(), queryapi.Request{
+				Metric: name, From: day(), To: day().Add(24 * time.Hour), Dimensions: dimensions,
+			})
+			if err != nil {
+				t.Fatalf("%s dimensions %v: %v", name, dimensions, err)
+			}
+			if len(result.Dimensions) != len(dimensions) {
+				t.Fatalf("%s dimensions = %v, want %v", name, result.Dimensions, dimensions)
+			}
+			if len(result.Groups) != 0 {
+				t.Fatalf("%s empty rows produced groups %+v", name, result.Groups)
+			}
+			statements := runner.statements()
+			if len(statements) != 1 || !strings.Contains(statements[0], "GROUP BY") {
+				t.Fatalf("%s dimensions %v did not build a grouped query: %v", name, dimensions, statements)
+			}
+		}
+	}
+	_ = api
+}
+
+// Fails if the HTTP surface still rejects a valid dimensioned query or omits
+// the requested dimension list from the response.
+func TestHandlerAnswersDimensionedQuery(t *testing.T) {
+	runner := &recordingRunner{rows: [][]string{{"shop-1", "0.5"}}}
+	api := newAPI(t, runner)
+	handler := queryapi.HTTPHandler(api)
+	req := httptest.NewRequest(http.MethodGet,
+		"/v1/metrics/product_exposure_click_rate?from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z&dimensions=shop_id", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dimensioned request = %d: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`"dimensions":["shop_id"]`, `"groups":[`, `"shop_id":"shop-1"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("response missing %s: %s", want, body)
+		}
 	}
 }
 
