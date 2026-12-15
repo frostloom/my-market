@@ -249,3 +249,58 @@ Still not green, unchanged in kind:
   cannot boot; the probes run the binaries directly.
 - The performance gate is still not claimed, and the deployment is still single
   broker, arm64, plaintext proxy.
+
+## Re-freeze at 2281bf55 (2026-12-15)
+
+Commits after `cb710efa` changed R4-owned files (order and reservation protos,
+Flyway V7/V14-V18 migrations, mTLS library and Kustomize component wiring), so
+the `69bf9e9f` manifest no longer covered the census. `tools/freeze-r4` was run
+from a clean tree at `2281bf55`; the evidence and observed results are committed
+first, then the manifest records that evidence commit as `git_sha`.
+
+| File under `refreeze-2281bf55/` | What it is | Where it ran |
+|---|---|---|
+| `freeze-r4-tests.log` | `go test ./tools/freeze-r4 -count=1` — exit 0 | 2281bf55 |
+| `build.log` | `CGO_ENABLED=0 go build ./...` — exit 0 (empty) | 2281bf55 |
+| `go-tests.log` | bff/goods/seckill-app/libs/pkg — exit 0, includes `libs/go/mtls` | 2281bf55 |
+| `order-tests-20261215-211329.jsonlog`, `order-tests.log` | `scripts/run-order-tests.sh` (`CI_SCHEMA_DOCKER=1`) on owned schema — exit 0, schema dropped | 2281bf55 |
+| `seckill-suite.log` | `go test ./services/mall-seckill/...` — exit 0, all seven packages pass | 2281bf55 |
+| `r4-verify-suite.log` | `scripts/r4_verify_suite.py` — exit 1 (see below) | 2281bf55 |
+| `rocketmq-bridge-init.log`, `rocketmq-bridge-probe.jsonlog`, `rocketmq-bridge.log` | `scripts/r4_verify_rocketmq_bridge.py 2281bf55c` — exit 0 | 2281bf55 |
+| `order-worker-*` | `scripts/r4_verify_order_worker.py 2281bf55d` — exit 0, ACK index 2/2 | 2281bf55 |
+| `verify-platform-plans.log` | `make verify-platform-plans` — 151 tests, 26 documents | 2281bf55 |
+| `image-digests.txt`, `kafka-topics.txt`, `rocketmq-topics-raw.txt` | fresh private image digests (`2281bf55-refreeze`) and observed broker topics | private stack |
+
+What changed from the `cb710efa` re-freeze, and why:
+
+1. **The seckill suite is green again.** All seven packages pass on private
+   MySQL with owned per-test schemas; `internal/store` took 385.548s and
+   `internal/consumer` 52.057s. The seven policy2/legacy tests no longer fail.
+2. **The owned-schema order suite passes** on disposable schema
+   `market_rmq_order_46ed5a08456f3f6589bcae93293f308c` and drops it after the
+   run; the fresh `2281bf55-refreeze` images cover all nine private services.
+3. **The RocketMQ bridge ran fresh at this HEAD** after recreating the private
+   RocketMQ volumes and init roles. The reused broker volume carried a stale
+   unacked diagnostic retry message that made the first two attempts fail; fresh
+   volumes cleared it and `2281bf55c` passed with policy1 diagnostic-only
+   boundaries intact.
+4. **The order-worker probe ran fresh at this HEAD** and passed with two
+   matched ACK-index entries, zero pending/failed outbox rows, and preserved
+   schema `market_rmq_worker_59e6ecaa8874ed8712b6d02883f38308`.
+5. **`r4_verify_suite.py` remains exit 1 for launcher input.** It points
+   `MARKET_MYSQL_DSN` at shared `market`, so `mall-order` records 154
+   owned-schema guard failures (99 TaskX fixtures plus 55 new task guards) and
+   2 shared-seed cart assertions because goods 113 is already marked seckill.
+   Every `mall-seckill` package, plus `mall-bff`, `tools/seckill-loadtest`,
+   `tools/internal/r4verify` and `pkg/importguard`, passes. The owned-schema
+   order suite is the order verdict.
+
+Still not green, unchanged in kind:
+
+- The performance gate is still not claimed, and the multi-node/HPA
+  verification is tracked in Part 6.
+- The private compose still has no Keycloak wiring, so its Go app containers
+  cannot boot; the MQ probes run the binaries directly while the Compose
+  full-chain and Kind suites cover full application boot.
+- The private deployment remains single broker, arm64 and plaintext proxy; the
+  order-worker probe uses a fake funds authority.

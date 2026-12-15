@@ -1,0 +1,8 @@
+ok  	github.com/frostloom/my-market/services/mall-seckill	1.651s
+ok  	github.com/frostloom/my-market/services/mall-seckill/cmd/consumer	1.240s
+ok  	github.com/frostloom/my-market/services/mall-seckill/cmd/seckillctl	5.151s
+ok  	github.com/frostloom/my-market/services/mall-seckill/internal/app	5.255s
+ok  	github.com/frostloom/my-market/services/mall-seckill/internal/consumer	52.057s
+ok  	github.com/frostloom/my-market/services/mall-seckill/internal/seckill	14.701s
+ok  	github.com/frostloom/my-market/services/mall-seckill/internal/store	385.548s
+?   	github.com/frostloom/my-market/services/mall-seckill/internal/store/storetest	[no test files]

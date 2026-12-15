@@ -1,0 +1,10 @@
+[1797341166205] ABSENCE_CHECK group=mall_order_worker_verify_59e6ecaa8874ed8712b6d02883f38308 present=False reason=
+[1797341166207] ABSENCE_CONFIRMED group=mall_order_worker_verify_59e6ecaa8874ed8712b6d02883f38308 getConsumerConfig=empty globalList=absent consumerConnection=no
+[1797341194981] INIT_EXIT group=mall_order_worker_verify_59e6ecaa8874ed8712b6d02883f38308 rc=0 log=task-431-real-verify-init-2281bf55d.log
+[1797341194985] INIT_TIMESTAMP group=mall_order_worker_verify_59e6ecaa8874ed8712b6d02883f38308 ms=1797341187000
+[1797341202250] INIT_OFFSETS {"mall_order_deadlines_v1/0": {"broker": "rmq-broker", "broker_offset": 0, "consumer_offset": 0, "queue": 0, "topic": "mall_order_deadlines_v1"}, "mall_order_work_v1/0": {"broker": "rmq-broker", "broker_offset": 0, "consumer_offset": 0, "queue": 0, "topic": "mall_order_work_v1"}}
+[1797341314806] PROBE_WINDOW start=1797341205602 end=1797341314806
+[1797341314807] PROBE_EXIT rc=0 log=task-42-real-probe-2281bf55d.jsonlog
+[1797341322086] POSTRUN_OFFSETS at=1797341322086 {"mall_order_deadlines_v1/0": {"broker": "rmq-broker", "broker_offset": 1, "consumer_offset": 1, "queue": 0, "topic": "mall_order_deadlines_v1"}, "mall_order_work_v1/0": {"broker": "rmq-broker", "broker_offset": 9, "consumer_offset": 8, "queue": 0, "topic": "mall_order_work_v1"}}
+[1797341322395] ACK_INDEX {"entries": 2, "matched": 2, "probe_end_ms": 1797341314806, "probe_start_ms": 1797341205602, "proven": true, "reason": "", "source": "ack_index"}
+[1797341322396] MANIFEST_SUMMARY outbox_pending=0 outbox_failed=0 future_pending=True visible_ack=proven pending_ack=True

@@ -1,0 +1,293 @@
+{
+ "deadline_tasks": [
+  {
+   "due_at": 1797343010761,
+   "generation": 0,
+   "id": 1,
+   "order_no": "M20261215212650285423",
+   "status": 1
+  },
+  {
+   "due_at": 1797343014675,
+   "generation": 0,
+   "id": 2,
+   "order_no": "M20261215212654016299",
+   "status": 1
+  },
+  {
+   "due_at": 1797343038331,
+   "generation": 0,
+   "id": 3,
+   "order_no": "M20261215212718579590",
+   "status": 1
+  },
+  {
+   "due_at": 1797343038364,
+   "generation": 0,
+   "id": 4,
+   "order_no": "M20261215212718876472",
+   "status": 1
+  },
+  {
+   "due_at": 1797341268825,
+   "generation": 1,
+   "id": 5,
+   "order_no": "M20261215212740445423",
+   "status": 2
+  },
+  {
+   "due_at": 1797341215687,
+   "generation": 1,
+   "id": 6,
+   "order_no": "M20261215212755262474",
+   "status": 2
+  }
+ ],
+ "drain_not_after": 1797346638364,
+ "drain_not_before": 1797343010761,
+ "evidence_log": "task-431-verify-evidence-2281bf55d.log",
+ "fulfillment_tasks": [
+  {
+   "generation": 1,
+   "has_payload": true,
+   "id": 1,
+   "next_run_at_ms": 1797370010799,
+   "order_no": "M20261215212650285423",
+   "status": 2
+  },
+  {
+   "generation": 2,
+   "has_payload": true,
+   "id": 2,
+   "next_run_at_ms": 1797370014711,
+   "order_no": "M20261215212654016299",
+   "status": 2
+  },
+  {
+   "generation": 0,
+   "has_payload": false,
+   "id": 3,
+   "next_run_at_ms": 1797373614737,
+   "order_no": "M20261215212654095526",
+   "status": 1
+  },
+  {
+   "generation": 1,
+   "has_payload": true,
+   "id": 4,
+   "next_run_at_ms": 1797370038348,
+   "order_no": "M20261215212718579590",
+   "status": 2
+  },
+  {
+   "generation": 1,
+   "has_payload": true,
+   "id": 5,
+   "next_run_at_ms": 1797370038379,
+   "order_no": "M20261215212718876472",
+   "status": 2
+  }
+ ],
+ "future_deadlines": [
+  {
+   "due_at": 1797343010761,
+   "generation": 0,
+   "id": 1,
+   "order_no": "M20261215212650285423",
+   "status": 1
+  },
+  {
+   "due_at": 1797343014675,
+   "generation": 0,
+   "id": 2,
+   "order_no": "M20261215212654016299",
+   "status": 1
+  },
+  {
+   "due_at": 1797343038331,
+   "generation": 0,
+   "id": 3,
+   "order_no": "M20261215212718579590",
+   "status": 1
+  },
+  {
+   "due_at": 1797343038364,
+   "generation": 0,
+   "id": 4,
+   "order_no": "M20261215212718876472",
+   "status": 1
+  }
+ ],
+ "future_pending": true,
+ "group": "mall_order_worker_verify_59e6ecaa8874ed8712b6d02883f38308",
+ "group_timestamp_ms": 1797341187000,
+ "init_offsets": {
+  "mall_order_deadlines_v1/0": {
+   "broker": "rmq-broker",
+   "broker_offset": 0,
+   "consumer_offset": 0,
+   "queue": 0,
+   "topic": "mall_order_deadlines_v1"
+  },
+  "mall_order_work_v1/0": {
+   "broker": "rmq-broker",
+   "broker_offset": 0,
+   "consumer_offset": 0,
+   "queue": 0,
+   "topic": "mall_order_work_v1"
+  }
+ },
+ "orders": {
+  "M20261215212650285423": {
+   "created_at": "2026-12-15 21:26:50.761",
+   "kind": 2,
+   "paid_at": "2026-12-15 21:26:50.799",
+   "status": 3
+  },
+  "M20261215212654016299": {
+   "created_at": "2026-12-15 21:26:54.675",
+   "kind": 2,
+   "paid_at": "2026-12-15 21:26:54.689",
+   "status": 3
+  },
+  "M20261215212654095526": {
+   "created_at": "2026-12-15 21:26:54.717",
+   "kind": 1,
+   "paid_at": "2026-12-15 21:26:54.733",
+   "status": 2
+  },
+  "M20261215212718579590": {
+   "created_at": "2026-12-15 21:27:18.331",
+   "kind": 1,
+   "paid_at": "2026-12-15 21:27:18.348",
+   "status": 3
+  },
+  "M20261215212718876472": {
+   "created_at": "2026-12-15 21:27:18.364",
+   "kind": 2,
+   "paid_at": "2026-12-15 21:27:18.379",
+   "status": 3
+  },
+  "M20261215212740445423": {
+   "created_at": "2026-12-15 20:57:48.825",
+   "kind": 2,
+   "paid_at": "NULL",
+   "status": 5
+  },
+  "M20261215212755262474": {
+   "created_at": "2026-12-15 20:56:55.687",
+   "kind": 2,
+   "paid_at": "NULL",
+   "status": 5
+  }
+ },
+ "outbox_delivered": 11,
+ "outbox_events": [
+  {
+   "deliver_at": 1797343010761,
+   "event_id": "order.deadline:1:0",
+   "status": 2,
+   "topic": "mall_order_deadlines_v1"
+  },
+  {
+   "deliver_at": 0,
+   "event_id": "order.fulfillment:1:0",
+   "status": 2,
+   "topic": "mall_order_work_v1"
+  },
+  {
+   "deliver_at": 1797343014675,
+   "event_id": "order.deadline:2:0",
+   "status": 2,
+   "topic": "mall_order_deadlines_v1"
+  },
+  {
+   "deliver_at": 0,
+   "event_id": "order.fulfillment:2:0",
+   "status": 2,
+   "topic": "mall_order_work_v1"
+  },
+  {
+   "deliver_at": 0,
+   "event_id": "order.fulfillment:2:1",
+   "status": 2,
+   "topic": "mall_order_work_v1"
+  },
+  {
+   "deliver_at": 1797343038331,
+   "event_id": "order.deadline:3:0",
+   "status": 2,
+   "topic": "mall_order_deadlines_v1"
+  },
+  {
+   "deliver_at": 0,
+   "event_id": "order.fulfillment:4:0",
+   "status": 2,
+   "topic": "mall_order_work_v1"
+  },
+  {
+   "deliver_at": 1797343038364,
+   "event_id": "order.deadline:4:0",
+   "status": 2,
+   "topic": "mall_order_deadlines_v1"
+  },
+  {
+   "deliver_at": 0,
+   "event_id": "order.fulfillment:5:0",
+   "status": 2,
+   "topic": "mall_order_work_v1"
+  },
+  {
+   "deliver_at": 1797341268825,
+   "event_id": "order.deadline:5:0",
+   "status": 2,
+   "topic": "mall_order_deadlines_v1"
+  },
+  {
+   "deliver_at": 1797341215687,
+   "event_id": "order.deadline:6:0",
+   "status": 2,
+   "topic": "mall_order_deadlines_v1"
+  }
+ ],
+ "outbox_failed": 0,
+ "outbox_pending": 0,
+ "owner": "task9-020a775-r4-seckill",
+ "pending_ack": true,
+ "postrun_offsets": {
+  "mall_order_deadlines_v1/0": {
+   "broker": "rmq-broker",
+   "broker_offset": 1,
+   "consumer_offset": 1,
+   "queue": 0,
+   "topic": "mall_order_deadlines_v1"
+  },
+  "mall_order_work_v1/0": {
+   "broker": "rmq-broker",
+   "broker_offset": 9,
+   "consumer_offset": 8,
+   "queue": 0,
+   "topic": "mall_order_work_v1"
+  }
+ },
+ "postrun_offsets_at_ms": 1797341322086,
+ "probe_end_ms": 1797341314806,
+ "probe_exit": 0,
+ "probe_start_ms": 1797341205602,
+ "project": "my-market-r4-verify",
+ "run_id": "59e6ecaa8874ed8712b6d02883f38308",
+ "schema": "market_rmq_worker_59e6ecaa8874ed8712b6d02883f38308",
+ "schema_marker": true,
+ "status": "success",
+ "task": "4b",
+ "visible_ack": "proven",
+ "visible_ack_evidence": {
+  "entries": 2,
+  "matched": 2,
+  "probe_end_ms": 1797341314806,
+  "probe_start_ms": 1797341205602,
+  "proven": true,
+  "reason": "",
+  "source": "ack_index"
+ }
+}

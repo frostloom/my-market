@@ -457,3 +457,10 @@ pass's.
   missing or expired / untrusted certificates, continued application-layer token
   and audience enforcement, and live certificate rotation with zero failed
   handshakes and no pod restart. See `docs/evidence/mtls-kind-2026-12-15.md`.
+- **R4 clean-tree re-freeze**: `tools/freeze-r4` regenerated the manifest from
+  clean HEAD `2281bf55` and fresh private verification evidence under
+  `docs/evidence/r4-freeze/refreeze-2281bf55/`. The owned order suite, seckill
+  suite, Go tests, private image builds, RocketMQ bridge, order-worker ACK probe
+  and platform plan gate pass; `r4_verify_suite.py` exits 1 only from its
+  shared-schema launcher input in `mall-order`, recorded in the manifest
+  `known_limits`. See `docs/evidence/r4-freeze/RESULTS.md`.

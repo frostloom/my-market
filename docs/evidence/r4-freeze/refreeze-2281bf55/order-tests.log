@@ -1,0 +1,11 @@
+[....] MySQL 可达（127.0.0.1:3307）
+[....] 目标 schema: market_rmq_order_46ed5a08456f3f6589bcae93293f308c
+[....] DDL 完成：22 张表
+[....] ai_gateway.plans 种子就绪
+[....] goods 种子就绪：44 条
+[....] 已写入 $GITHUB_ENV（schema=market_rmq_order_46ed5a08456f3f6589bcae93293f308c）
+[PASS] owned schema ready: market_rmq_order_46ed5a08456f3f6589bcae93293f308c
+[....] schema=market_rmq_order_46ed5a08456f3f6589bcae93293f308c TZ=Asia/Shanghai CGO_ENABLED=0
+[....] 日志：/Users/bytedance/项目/my-market/docs/evidence/r4-freeze/refreeze-2281bf55/order-tests-20261215-211329.jsonlog
+TASK_ORDER_TEST_EXIT=0
+[....] 已清理专属 schema market_rmq_order_46ed5a08456f3f6589bcae93293f308c
