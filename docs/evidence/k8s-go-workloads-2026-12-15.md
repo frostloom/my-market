@@ -36,6 +36,9 @@ router、agent、behavior-collector、mall-goods、mall-order、mall-bff 只在 
   `commerce-analytics/actor-salt`，以及 `gateway-tokens` 的
   `market-service-client-secret`、`agent-llm-api-key` 占位值；kind overlay 同步
   镜像 tag。
+- kind overlay 补充 Redis、Kafka（KRaft）、ClickHouse 依赖与对应默认拒绝入站
+  策略，增加 `smoke-databases` 与 `market-schema` 初始化 Job，并为已有 MySQL /
+  Keycloak 策略放行新增 Go 工作负载。
 
 ## 测试
 
@@ -65,8 +68,11 @@ kubectl kustomize deploy/kustomize/overlays/kind
 ## 边界
 
 - 本次只验证清单渲染与静态契约，没有在真实 Kind 集群重新部署；现有
-  `kind-smoke.md` 记录的仍是 Java-only 冒烟，kind overlay 的依赖也尚未补齐
-  Redis/Kafka/ClickHouse 与 market schema 初始化 Job。
+  `kind-smoke.md` 记录的仍是 Java-only 冒烟。运行完整冒烟前仍需按脚本从
+  `deploy/keycloak/realm/my-market-realm.json`、`scripts/rocketmq-local-init.sh`
+  与 `docs/spec/db-schema.sql` 创建 `keycloak-realm`、`rocketmq-local-init`、
+  `market-schema` ConfigMap，并注入与 Keycloak `commerce-edge-service` 客户端
+  一致的 `gateway-tokens/market-service-client-secret`。
 - 秒杀工作负载（mall-seckill / mall-seckill-consumer / mall-order-worker）按用户
   安排暂缓，未纳入本次清单。
 - gateway 的外部 LLM 与 billing/router/agent 的真实连通性需要集群依赖就绪后验证；

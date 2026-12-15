@@ -27,7 +27,8 @@ func TestTheSmokeOverlayAddsDependenciesWithoutPatchingWorkloads(t *testing.T) {
 	// Every workload the base defines is still present, unchanged in kind.
 	for _, expected := range []string{
 		"name: commerce-core", "name: commerce-edge", "name: trade-service",
-		"name: commerce-migrate",
+		"name: commerce-migrate", "name: billing", "name: agent", "name: mall-bff",
+		"name: behavior-collector",
 	} {
 		if !strings.Contains(rendered, expected) {
 			t.Errorf("the kind overlay dropped %q; the smoke must verify the base's workloads", expected)
@@ -65,7 +66,10 @@ func TestEverySmokeDependencyIsSelectedByADenyByDefaultPolicy(t *testing.T) {
 		t.Fatalf("the kind overlay does not render: %v", err)
 	}
 	// The dependency workloads the smoke runs, by pod label.
-	dependencies := []string{"mysql", "keycloak", "mailpit", "rocketmq-namesrv", "rocketmq-broker", "rocketmq-proxy"}
+	dependencies := []string{
+		"mysql", "keycloak", "mailpit", "rocketmq-namesrv", "rocketmq-broker", "rocketmq-proxy",
+		"redis", "kafka", "clickhouse",
+	}
 	var policies []string
 	for _, document := range documents(t, rendered) {
 		if strings.Contains(document, "kind: NetworkPolicy") {
@@ -171,7 +175,10 @@ func TestTheSmokeOverlayProvidesTheNamesTheBaseResolves(t *testing.T) {
 	}
 	// The dependency names the base names, and the DB host the overlay's Secret
 	// carries. Each must be a Service in this same render.
-	for _, service := range []string{"mysql", "keycloak", "rocketmq-proxy", "rocketmq-namesrv", "rocketmq-broker"} {
+	for _, service := range []string{
+		"mysql", "keycloak", "rocketmq-proxy", "rocketmq-namesrv", "rocketmq-broker",
+		"redis", "kafka", "clickhouse",
+	} {
 		found := false
 		for _, document := range documents(t, rendered) {
 			if strings.Contains(document, "kind: Service") &&
