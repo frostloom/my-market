@@ -471,3 +471,9 @@ pass's.
   只读日志目录、producer 构建退避与 Kind RocketMQ 初始化竞争。详见
   `docs/evidence/multinode-perf-2026-12-15.md` 与
   `docs/evidence/multinode-2026-12-15/`。
+- **对话分析事件入口**: 新增 `commerce.messaging.facts.v1` 契约、ClickHouse
+  facts sink 路由与 compose topic；`JdbcMessagingStore` 在草稿创建与开启事务内
+  写入 `ConversationDraftCreated`/`ConversationInitiated`，回放不重复、失败一起
+  回滚；behavior-collector 接受仅含元数据的 `ConversationMessageSent` 并按
+  `conversation_id` 分区，正文等额外字段被拒绝。详见
+  `docs/evidence/conversation-analytics-2026-12-15.md`。

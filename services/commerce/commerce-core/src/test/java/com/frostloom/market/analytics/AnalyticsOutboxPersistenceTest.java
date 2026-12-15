@@ -2,11 +2,14 @@ package com.frostloom.market.analytics;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.frostloom.market.marketing.JdbcCouponStore;
+import com.frostloom.market.messaging.Conversation;
+import com.frostloom.market.messaging.JdbcMessagingStore;
 import com.frostloom.market.review.JdbcReviewStore;
 import com.frostloom.market.review.Review;
 import com.frostloom.market.review.ReviewEligibility;
@@ -17,7 +20,9 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
@@ -154,10 +159,95 @@ class AnalyticsOutboxPersistenceTest {
         assertEquals("delivered-line:7201:31", payload.get("eligibility_reference").asText());
     }
 
+    @Test
+    void conversationDraftAndOpenEmitOneFactEachAndReplayWithoutDuplicates() throws Exception {
+        Instant at = Instant.parse("2026-12-15T11:00:00Z");
+        JdbcMessagingStore messaging = new JdbcMessagingStore(dataSource,
+                new JdbcAnalyticsFactOutbox(dataSource), Clock.fixed(at, ZoneOffset.UTC));
+        String subject = "msg-buyer-" + System.nanoTime();
+        Conversation draft = new Conversation(0L, subject, "ORDER", 8201L, 21L,
+                Conversation.DRAFT, List.of(subject), null, null, 1L,
+                "msg-cmd-" + System.nanoTime());
+
+        long conversationId = messaging.insert(draft);
+        assertEquals(conversationId, messaging.insert(draft));
+
+        String draftEventId = "ConversationDraftCreated:" + conversationId;
+        assertEquals(1, count("event_id = ?", draftEventId));
+        assertEquals("commerce.messaging.facts.v1", jdbc.queryForObject(
+                "SELECT topic FROM analytics_outbox WHERE event_id = ?", String.class,
+                draftEventId));
+        assertEquals(Long.toString(conversationId), jdbc.queryForObject(
+                "SELECT partition_key FROM analytics_outbox WHERE event_id = ?", String.class,
+                draftEventId));
+        JsonNode draftEnvelope = JSON.readTree(envelopeOf(draftEventId));
+        assertEquals("commerce/messaging", draftEnvelope.get("domain_owner").asText());
+        assertEquals("ConversationDraftCreated", draftEnvelope.get("type").asText());
+        assertEquals("conversation:" + conversationId + ":draft",
+                draftEnvelope.get("idempotency_key").asText());
+        assertEquals("2026-12-15T11:00:00Z", draftEnvelope.get("occurred_at").asText());
+        assertEquals(subject, draftEnvelope.get("context").get("subject_id").asText());
+        JsonNode draftPayload = draftEnvelope.get("payload");
+        assertEquals(Long.toString(conversationId), draftPayload.get("conversation_id").asText());
+        assertEquals("21", draftPayload.get("shop_id").asText());
+
+        assertTrue(messaging.open(conversationId, List.of(subject, "merchant-" + conversationId), 1L));
+        assertFalse(messaging.open(conversationId, List.of(subject, "merchant-" + conversationId), 1L));
+
+        String initiatedEventId = "ConversationInitiated:" + conversationId;
+        assertEquals(1, count("event_id = ?", initiatedEventId));
+        String initiatedJson = envelopeOf(initiatedEventId);
+        JsonNode initiatedEnvelope = JSON.readTree(initiatedJson);
+        assertEquals("commerce/messaging", initiatedEnvelope.get("domain_owner").asText());
+        assertEquals("ConversationInitiated", initiatedEnvelope.get("type").asText());
+        assertEquals("conversation:" + conversationId + ":initiated",
+                initiatedEnvelope.get("idempotency_key").asText());
+        assertEquals("2", initiatedEnvelope.get("aggregate_version").asText());
+        assertEquals("2026-12-15T11:00:00Z", initiatedEnvelope.get("occurred_at").asText());
+        assertEquals(subject, initiatedEnvelope.get("context").get("subject_id").asText());
+        JsonNode initiatedPayload = initiatedEnvelope.get("payload");
+        assertEquals(Long.toString(conversationId),
+                initiatedPayload.get("conversation_id").asText());
+        assertEquals(subject, initiatedPayload.get("buyer_subject_id").asText());
+        assertEquals("21", initiatedPayload.get("shop_id").asText());
+        assertFalse(initiatedJson.contains("merchant-" + conversationId));
+    }
+
+    @Test
+    void aConversationFactFailureRollsBackTheDraftAndOpen() {
+        JdbcMessagingStore good = new JdbcMessagingStore(dataSource,
+                new JdbcAnalyticsFactOutbox(dataSource));
+        JdbcMessagingStore broken = new JdbcMessagingStore(dataSource, fact -> {
+            throw new IllegalStateException("analytics outbox unavailable");
+        });
+        String subject = "msg-rollback-" + System.nanoTime();
+        Conversation draft = new Conversation(0L, subject, "ORDER", 8202L, 21L,
+                Conversation.DRAFT, List.of(subject), null, null, 1L,
+                "msg-rollback-cmd-" + System.nanoTime());
+
+        assertThrows(IllegalStateException.class, () -> broken.insert(draft));
+        assertTrue(good.findDraftKey(subject, "ORDER", 8202L, draft.commandKey()).isEmpty());
+
+        long conversationId = good.insert(draft);
+        assertThrows(IllegalStateException.class, () -> broken.open(conversationId,
+                List.of(subject, "merchant-" + conversationId), 1L));
+        Conversation afterFailedOpen = good.find(conversationId).orElseThrow();
+        assertEquals(Conversation.DRAFT, afterFailedOpen.status());
+        assertEquals(1L, afterFailedOpen.version());
+        assertEquals(List.of(subject), afterFailedOpen.participants());
+        assertEquals(0, count("event_id = ?", "ConversationInitiated:" + conversationId));
+    }
+
     private static List<String> envelopes(String type) {
         return jdbc.query("SELECT envelope_json FROM analytics_outbox WHERE event_type = ?"
                         + " ORDER BY created_at, event_id",
                 (rs, rowNum) -> rs.getString(1), type);
+    }
+
+    private static String envelopeOf(String eventId) {
+        return jdbc.queryForObject(
+                "SELECT envelope_json FROM analytics_outbox WHERE event_id = ?", String.class,
+                eventId);
     }
 
     private static int count(String where, Object... args) {

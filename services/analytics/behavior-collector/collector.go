@@ -317,8 +317,16 @@ func (c *Collector) actorKey(subjectID string) string {
 // more than the cross-conversation order.
 func partitionKey(encoded []byte, subjectID string) string {
 	event, err := analytics.Decode(encoded)
-	if err == nil && event.Context != nil && event.Context.SessionID != "" {
-		return event.Context.SessionID
+	if err == nil {
+		var payload struct {
+			ConversationID string `json:"conversation_id"`
+		}
+		if json.Unmarshal(event.Payload, &payload) == nil && payload.ConversationID != "" {
+			return payload.ConversationID
+		}
+		if event.Context != nil && event.Context.SessionID != "" {
+			return event.Context.SessionID
+		}
 	}
 	return subjectID
 }

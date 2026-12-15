@@ -4,7 +4,7 @@
 
 | Connector | Topics | 目标表 |
 |---|---|---|
-| `analytics-facts-sink` | `commerce.trade.facts.v1`、`commerce.marketing.facts.v1`、`commerce.review.facts.v1`、`seckill.orders` | `analytics.raw_fact` |
+| `analytics-facts-sink` | `commerce.trade.facts.v1`、`commerce.marketing.facts.v1`、`commerce.review.facts.v1`、`commerce.messaging.facts.v1`、`seckill.orders` | `analytics.raw_fact` |
 | `analytics-behavior-sink` | `commerce.behavior.v1`、`commerce.messaging.behavior.v1` | `analytics.raw_behavior` |
 
 ## 版本

@@ -221,6 +221,93 @@ func TestCollectorRejectsAMissingDeclaredField(t *testing.T) {
 	}
 }
 
+func conversationMessageSent(observationID, conversationID string) analytics.Envelope {
+	payload, _ := json.Marshal(map[string]any{
+		"message_observation_id": observationID,
+		"conversation_id":        conversationID,
+		"actor_key":              "client-supplied",
+		"consent":                true,
+		"bot":                    false,
+	})
+	return analytics.Envelope{
+		EventID:          "evt-" + observationID,
+		BusinessID:       observationID,
+		IdempotencyKey:   observationID,
+		DomainOwner:      analytics.OwnerCommerceMessaging,
+		Kind:             analytics.KindBehavior,
+		Type:             "ConversationMessageSent",
+		Version:          "v1",
+		OccurredAt:       pinnedNow.Add(-time.Minute),
+		Producer:         "behavior-collector",
+		AggregateID:      conversationID,
+		AggregateVersion: "1",
+		Payload:          payload,
+	}
+}
+
+// Fails if message-sent observations lose their conversation partition, or if
+// a payload field outside the metadata allowlist is accepted. Message bodies
+// stay in MySQL; the analytics stream carries only the observation metadata.
+func TestConversationMessageSentIsMetadataOnlyAndPartitionedByConversation(t *testing.T) {
+	publisher := &recordingPublisher{}
+	collector := newCollector(t, publisher)
+
+	event := conversationMessageSent("msg-obs-1", "conv-1")
+	event.Context = &analytics.Context{SessionID: "session-1"}
+	accepted, err := collector.Collect(context.Background(), "subject-1",
+		[]analytics.Envelope{event})
+	if err != nil {
+		t.Fatalf("Collect metadata observation: %v", err)
+	}
+	if accepted.Accepted != 1 {
+		t.Fatalf("accepted = %+v, want one", accepted)
+	}
+	records := publisher.published()
+	if len(records) != 1 {
+		t.Fatalf("published %d records, want 1", len(records))
+	}
+	if records[0].Key != "conv-1" {
+		t.Fatalf("partition key = %q, want conversation id", records[0].Key)
+	}
+	envelope, err := analytics.Decode(records[0].Value)
+	if err != nil {
+		t.Fatalf("decode published envelope: %v", err)
+	}
+	if envelope.Type != "ConversationMessageSent" ||
+		envelope.DomainOwner != analytics.OwnerCommerceMessaging {
+		t.Fatalf("envelope type/owner = %s/%s", envelope.Type, envelope.DomainOwner)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(envelope.Payload, &payload); err != nil {
+		t.Fatalf("payload: %v", err)
+	}
+	if payload["message_observation_id"] != "msg-obs-1" || payload["conversation_id"] != "conv-1" {
+		t.Fatalf("payload anchors changed: %v", payload)
+	}
+	for _, forbidden := range []string{"body", "text", "message_text", "attachment_url"} {
+		if _, ok := payload[forbidden]; ok {
+			t.Fatalf("payload carries content field %q", forbidden)
+		}
+	}
+
+	withBody := conversationMessageSent("msg-obs-2", "conv-2")
+	withBody.Payload = mustPayload(t, map[string]any{
+		"message_observation_id": "msg-obs-2",
+		"conversation_id":        "conv-2",
+		"actor_key":              "x",
+		"consent":                true,
+		"bot":                    false,
+		"body":                   "private message text",
+	})
+	if _, err := collector.Collect(context.Background(), "subject-1",
+		[]analytics.Envelope{withBody}); !errors.Is(err, behaviorcollector.ErrForbiddenField) {
+		t.Fatalf("message body was accepted: %v", err)
+	}
+	if got := publisher.published(); len(got) != 1 {
+		t.Fatalf("a message body reached Kafka: %d records", len(got))
+	}
+}
+
 // Fails if a bot event is published. Machine traffic is not behaviour; it
 // inflates every funnel metric it touches and cannot be removed later.
 func TestCollectorDropsABotEvent(t *testing.T) {

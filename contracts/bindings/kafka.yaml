@@ -81,6 +81,19 @@ bindings:
     note: Review text is not in the fact; only the verified-purchase relationship and the rating.
 
   - owner: commerce/messaging
+    topic: commerce.messaging.facts.v1
+    producer: trade-service outbox relay
+    consumer_group: analytics-sink
+    kind: fact
+    event_type: [ConversationDraftCreated, ConversationInitiated]
+    dedup: event_id
+    partition_key: conversation_id
+    note: >-
+      Written in the same transaction as the conversation draft or initiator
+      snapshot. Metadata only: message bodies, participant lists and
+      attachments never enter this topic.
+
+  - owner: commerce/messaging
     topic: commerce.messaging.behavior.v1
     producer: behavior collector
     consumer_group: analytics-sink
@@ -90,8 +103,8 @@ bindings:
     partition_key: conversation_id
     note: >-
       Behaviour, never content: message bodies stay in MySQL and are not
-      copied to Kafka. A conversation draft is a fact (commerce/trade), not a
-      behaviour.
+      copied to Kafka. Conversation drafts and initiation are facts on
+      commerce.messaging.facts.v1, not behaviours.
 
   - owner: commerce/trade
     topic: commerce.behavior.v1

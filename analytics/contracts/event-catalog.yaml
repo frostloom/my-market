@@ -361,6 +361,40 @@
       ]
     },
     {
+      "name": "ConversationMessageSent",
+      "version": "v1",
+      "category": "commerce-behavior",
+      "kind": "behavior",
+      "domain_owner": "commerce/messaging",
+      "producer": "authenticated server/services/analytics/behavior-collector",
+      "data_classification": "personal-pseudonymous",
+      "dedup_key": [
+        "payload.message_observation_id"
+      ],
+      "minimal_fields": [
+        "payload.message_observation_id",
+        "payload.conversation_id",
+        "payload.actor_key",
+        "payload.consent",
+        "payload.bot"
+      ],
+      "emission": {
+        "authority": "Validated Collector observation",
+        "command": "CollectConversationMessageSent",
+        "next_states": [
+          "OBSERVED"
+        ],
+        "evidence": "Metadata-only message-sent behavior validated by the authenticated collector; message body, attachments and participant lists stay in MySQL and never enter the topic."
+      },
+      "optional_fields": [
+        "context.subject_id",
+        "context.workspace_id",
+        "context.session_id",
+        "context.traceparent",
+        "context.request_id"
+      ]
+    },
+    {
       "name": "CartAdded",
       "version": "v1",
       "category": "commerce-business-fact",

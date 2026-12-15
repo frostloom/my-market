@@ -1,7 +1,10 @@
 package com.frostloom.market.messaging;
 
+import com.frostloom.market.analytics.AnalyticsFactOutbox;
+import com.frostloom.market.analytics.CommerceFacts;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -30,14 +33,26 @@ public final class JdbcMessagingStore implements ConversationRepository, Message
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
+    private final AnalyticsFactOutbox facts;
+    private final Clock clock;
 
     public JdbcMessagingStore(String url, String username, String password) {
         this(dataSource(url, username, password));
     }
 
     public JdbcMessagingStore(DataSource dataSource) {
+        this(dataSource, AnalyticsFactOutbox.none(), Clock.systemUTC());
+    }
+
+    public JdbcMessagingStore(DataSource dataSource, AnalyticsFactOutbox facts) {
+        this(dataSource, facts, Clock.systemUTC());
+    }
+
+    public JdbcMessagingStore(DataSource dataSource, AnalyticsFactOutbox facts, Clock clock) {
         this.jdbc = new JdbcTemplate(dataSource);
         this.transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        this.facts = facts;
+        this.clock = clock;
     }
 
     @Override
@@ -59,36 +74,42 @@ public final class JdbcMessagingStore implements ConversationRepository, Message
 
     @Override
     public long insert(Conversation conversation) {
-        KeyHolder keys = new GeneratedKeyHolder();
         try {
-            jdbc.update(connection -> {
-                PreparedStatement statement = connection.prepareStatement(
-                        "INSERT INTO conversation (initiator_subject_id, context_kind, context_ref,"
-                                + " shop_id, status, blocked_by, workspace_id, command_key, version)"
-                                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        Statement.RETURN_GENERATED_KEYS);
-                statement.setString(1, conversation.initiatorSubjectId());
-                statement.setString(2, conversation.contextKind());
-                statement.setLong(3, conversation.contextRef());
-                statement.setLong(4, conversation.shopId());
-                statement.setString(5, conversation.status());
-                statement.setString(6, conversation.blockedBy());
-                statement.setString(7, conversation.workspaceId());
-                statement.setString(8, conversation.commandKey());
-                statement.setLong(9, conversation.version());
-                return statement;
-            }, keys);
+            Long inserted = transaction.execute(status -> {
+                KeyHolder keys = new GeneratedKeyHolder();
+                jdbc.update(connection -> {
+                    PreparedStatement statement = connection.prepareStatement(
+                            "INSERT INTO conversation (initiator_subject_id, context_kind, context_ref,"
+                                    + " shop_id, status, blocked_by, workspace_id, command_key, version)"
+                                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            Statement.RETURN_GENERATED_KEYS);
+                    statement.setString(1, conversation.initiatorSubjectId());
+                    statement.setString(2, conversation.contextKind());
+                    statement.setLong(3, conversation.contextRef());
+                    statement.setLong(4, conversation.shopId());
+                    statement.setString(5, conversation.status());
+                    statement.setString(6, conversation.blockedBy());
+                    statement.setString(7, conversation.workspaceId());
+                    statement.setString(8, conversation.commandKey());
+                    statement.setLong(9, conversation.version());
+                    return statement;
+                }, keys);
+                long conversationId = keys.getKey().longValue();
+                for (String participant : conversation.participants()) {
+                    addParticipant(conversationId, participant);
+                }
+                facts.record(CommerceFacts.conversationDraftCreated(conversationId,
+                        conversation.shopId(), conversation.initiatorSubjectId(),
+                        clock.instant()));
+                return conversationId;
+            });
+            return inserted == null ? 0L : inserted;
         } catch (DuplicateKeyException replay) {
             return findDraftKey(conversation.initiatorSubjectId(), conversation.contextKind(),
                     conversation.contextRef(), conversation.commandKey())
                     .orElseThrow(() -> new IllegalStateException(
                             "a duplicate draft with no original row", replay));
         }
-        long conversationId = keys.getKey().longValue();
-        for (String participant : conversation.participants()) {
-            addParticipant(conversationId, participant);
-        }
-        return conversationId;
     }
 
     @Override
@@ -144,17 +165,26 @@ public final class JdbcMessagingStore implements ConversationRepository, Message
     }
 
     @Override
-    public boolean open(long conversationId, List<String> participants, long expectedVersion) {        int moved = jdbc.update(
-                "UPDATE conversation SET status = 'ACTIVE', version = version + 1"
-                        + " WHERE id = ? AND status = 'DRAFT' AND version = ?",
-                conversationId, expectedVersion);
-        if (moved == 0) {
-            return false;
-        }
-        for (String participant : participants) {
-            addParticipant(conversationId, participant);
-        }
-        return true;
+    public boolean open(long conversationId, List<String> participants, long expectedVersion) {
+        Boolean moved = transaction.execute(status -> {
+            int updated = jdbc.update(
+                    "UPDATE conversation SET status = 'ACTIVE', version = version + 1"
+                            + " WHERE id = ? AND status = 'DRAFT' AND version = ?",
+                    conversationId, expectedVersion);
+            if (updated == 0) {
+                return false;
+            }
+            for (String participant : participants) {
+                addParticipant(conversationId, participant);
+            }
+            Conversation opened = find(conversationId).orElseThrow(() ->
+                    new IllegalStateException("opened conversation " + conversationId + " disappeared"));
+            facts.record(CommerceFacts.conversationInitiated(conversationId,
+                    opened.initiatorSubjectId(), opened.shopId(), opened.version(),
+                    clock.instant()));
+            return true;
+        });
+        return Boolean.TRUE.equals(moved);
     }
 
     @Override

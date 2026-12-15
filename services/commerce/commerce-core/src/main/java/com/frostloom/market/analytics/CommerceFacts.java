@@ -20,6 +20,7 @@ public final class CommerceFacts {
     public static final String TRADE_TOPIC = "commerce.trade.facts.v1";
     public static final String MARKETING_TOPIC = "commerce.marketing.facts.v1";
     public static final String REVIEW_TOPIC = "commerce.review.facts.v1";
+    public static final String MESSAGING_TOPIC = "commerce.messaging.facts.v1";
     public static final String PRODUCER_TRADE = "trade-service";
     public static final String PRODUCER_CORE = "commerce-core";
     public static final String VERSION = "v1";
@@ -201,5 +202,34 @@ public final class CommerceFacts {
                 "commerce/review", "ReviewSubmitted", occurredAt, PRODUCER_CORE,
                 Long.toString(reviewId), VERSION, subjectId, payload,
                 REVIEW_TOPIC, Long.toString(reviewId));
+    }
+
+    public static AnalyticsFact conversationDraftCreated(long conversationId, long shopId,
+            String initiatorSubjectId, Instant occurredAt) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("conversation_id", Long.toString(conversationId));
+        payload.put("shop_id", Long.toString(shopId));
+        return new AnalyticsFact(
+                "ConversationDraftCreated:" + conversationId,
+                Long.toString(conversationId),
+                "conversation:" + conversationId + ":draft",
+                "commerce/messaging", "ConversationDraftCreated", occurredAt, PRODUCER_CORE,
+                Long.toString(conversationId), "1", initiatorSubjectId, payload,
+                MESSAGING_TOPIC, Long.toString(conversationId));
+    }
+
+    public static AnalyticsFact conversationInitiated(long conversationId, String buyerSubjectId,
+            long shopId, long version, Instant occurredAt) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("conversation_id", Long.toString(conversationId));
+        payload.put("buyer_subject_id", buyerSubjectId);
+        payload.put("shop_id", Long.toString(shopId));
+        return new AnalyticsFact(
+                "ConversationInitiated:" + conversationId,
+                Long.toString(conversationId),
+                "conversation:" + conversationId + ":initiated",
+                "commerce/messaging", "ConversationInitiated", occurredAt, PRODUCER_CORE,
+                Long.toString(conversationId), Long.toString(version), buyerSubjectId, payload,
+                MESSAGING_TOPIC, Long.toString(conversationId));
     }
 }

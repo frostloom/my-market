@@ -149,6 +149,41 @@ class AnalyticsEnvelopeTest {
         assertFalse(encoded.contains("secret review text"));
     }
 
+    @Test
+    void messagingFactsCarryOnlyConversationMetadataOnFactsTopic() throws Exception {
+        AnalyticsFact draft = CommerceFacts.conversationDraftCreated(9001L, 8L, "buyer-1", AT);
+        AnalyticsFact initiated = CommerceFacts.conversationInitiated(9001L, "buyer-1", 8L, 2L, AT);
+
+        assertEquals("commerce.messaging.facts.v1", draft.topic());
+        assertEquals("9001", draft.partitionKey());
+        assertEquals("9001", initiated.partitionKey());
+
+        JsonNode draftEnvelope = JSON.readTree(AnalyticsEnvelopeCodec.encode(draft));
+        assertEquals("commerce/messaging", draftEnvelope.get("domain_owner").asText());
+        assertEquals("ConversationDraftCreated", draftEnvelope.get("type").asText());
+        assertEquals("conversation:9001:draft", draftEnvelope.get("idempotency_key").asText());
+        assertEquals("1", draftEnvelope.get("aggregate_version").asText());
+        assertEquals("buyer-1", draftEnvelope.get("context").get("subject_id").asText());
+        JsonNode draftPayload = draftEnvelope.get("payload");
+        assertEquals("9001", draftPayload.get("conversation_id").asText());
+        assertEquals("8", draftPayload.get("shop_id").asText());
+        assertFalse(draftPayload.has("body"));
+        assertFalse(draftPayload.has("participants"));
+
+        JsonNode initiatedEnvelope = JSON.readTree(AnalyticsEnvelopeCodec.encode(initiated));
+        assertEquals("ConversationInitiated", initiatedEnvelope.get("type").asText());
+        assertEquals("conversation:9001:initiated",
+                initiatedEnvelope.get("idempotency_key").asText());
+        assertEquals("2", initiatedEnvelope.get("aggregate_version").asText());
+        assertEquals("buyer-1", initiatedEnvelope.get("context").get("subject_id").asText());
+        JsonNode initiatedPayload = initiatedEnvelope.get("payload");
+        assertEquals("9001", initiatedPayload.get("conversation_id").asText());
+        assertEquals("buyer-1", initiatedPayload.get("buyer_subject_id").asText());
+        assertEquals("8", initiatedPayload.get("shop_id").asText());
+        assertFalse(initiatedPayload.has("body"));
+        assertFalse(initiatedPayload.has("participants"));
+    }
+
     private static Set<String> fieldNames(JsonNode node) {
         java.util.Set<String> names = new java.util.HashSet<>();
         node.fieldNames().forEachRemaining(names::add);

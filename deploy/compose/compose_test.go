@@ -170,6 +170,7 @@ func TestKafkaInitKeepsTheTopicLoopVariableForTheShell(t *testing.T) {
 	for _, topic := range []string{
 		"commerce.behavior.v1",
 		"commerce.messaging.behavior.v1",
+		"commerce.messaging.facts.v1",
 		"commerce.trade.facts.v1",
 		"commerce.marketing.facts.v1",
 		"commerce.review.facts.v1",

@@ -2,6 +2,7 @@ package com.frostloom.market.edge.messaging;
 
 import com.frostloom.market.governance.AuditTrail;
 import com.frostloom.market.governance.JdbcReportStore;
+import com.frostloom.market.analytics.JdbcAnalyticsFactOutbox;
 import com.frostloom.market.messaging.AttachmentScope;
 import com.frostloom.market.messaging.ConversationContextPort;
 import com.frostloom.market.messaging.ConversationRepository;
@@ -43,7 +44,7 @@ public class MessagingConfiguration implements WebSocketConfigurer {
     @Bean
     @ConditionalOnBean(DataSource.class)
     public JdbcMessagingStore messagingStore(DataSource dataSource) {
-        return new JdbcMessagingStore(dataSource);
+        return new JdbcMessagingStore(dataSource, new JdbcAnalyticsFactOutbox(dataSource));
     }
 
     @Bean

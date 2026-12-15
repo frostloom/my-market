@@ -37,4 +37,8 @@ var catalog = map[string]declaration{
 		owner:    analytics.OwnerCommerceMessaging,
 		required: []string{"open_observation_id", "conversation_id"},
 	},
+	"ConversationMessageSent": {
+		owner:    analytics.OwnerCommerceMessaging,
+		required: []string{"message_observation_id", "conversation_id"},
+	},
 }
