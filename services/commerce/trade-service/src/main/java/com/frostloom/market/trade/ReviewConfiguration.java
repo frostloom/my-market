@@ -42,8 +42,9 @@ public class ReviewConfiguration {
 
     /** Records a buyer's receipt, which is what makes a line reviewable. */
     @Bean
-    public JdbcDeliveryStore deliveryStore(DataSource dataSource) {
-        return new JdbcDeliveryStore(dataSource);
+    public JdbcDeliveryStore deliveryStore(DataSource dataSource,
+            com.frostloom.market.trade.analytics.TradeFactRecorder tradeFacts) {
+        return new JdbcDeliveryStore(dataSource, tradeFacts);
     }
 
     /**

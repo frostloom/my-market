@@ -88,6 +88,33 @@ class AnalyticsEnvelopeTest {
     }
 
     @Test
+    void fulfillmentCompletedCarriesDeliveredLinesAndMerchantOrderAnchor() throws Exception {
+        AnalyticsFact fact = CommerceFacts.fulfillmentCompleted(77L, 501L, 901L, "buyer-1", 7L,
+                3L, "PHYSICAL",
+                List.of(new CommerceFacts.DeliveredLine(1, 42L, 2, true),
+                        new CommerceFacts.DeliveredLine(2, 43L, 1, false)), AT);
+        JsonNode envelope = JSON.readTree(AnalyticsEnvelopeCodec.encode(fact));
+        JsonNode payload = envelope.get("payload");
+
+        assertEquals("commerce.trade.facts.v1", fact.topic());
+        assertEquals("501", fact.partitionKey());
+        assertEquals("901", envelope.get("business_id").asText());
+        assertEquals("FulfillmentCompleted", envelope.get("type").asText());
+        assertEquals("77", payload.get("fulfillment_group_id").asText());
+        assertEquals("901", payload.get("merchant_order_id").asText());
+        assertEquals("buyer-1", payload.get("buyer_subject_id").asText());
+        assertEquals("7", payload.get("shop_id").asText());
+        assertEquals("3", payload.get("merchant_id").asText());
+        assertEquals("PHYSICAL", payload.get("fulfillment_kind").asText());
+        JsonNode line = payload.get("delivered_lines").get(0);
+        assertEquals(1, line.get("line_no").asInt());
+        assertEquals("42", line.get("product_id").asText());
+        assertEquals(2, line.get("quantity").asInt());
+        assertTrue(line.get("review_eligible").asBoolean());
+        assertFalse(payload.get("delivered_lines").get(1).get("review_eligible").asBoolean());
+    }
+
+    @Test
     void marketingFactsGoToTheMarketingTopicWithCouponPartitionKey() {
         AnalyticsFact claimed = CommerceFacts.couponClaimed(12L, "buyer-1", 5L, 0L, AT);
         AnalyticsFact redeemed = CommerceFacts.couponRedeemed(12L, "buyer-1", 501L, 5L, 0L,

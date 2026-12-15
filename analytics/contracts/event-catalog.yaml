@@ -492,7 +492,8 @@
       "producer": "Trade Fulfillment transaction Outbox",
       "data_classification": "personal-pseudonymous",
       "dedup_key": [
-        "payload.fulfillment_group_id"
+        "payload.fulfillment_group_id",
+        "payload.merchant_order_id"
       ],
       "minimal_fields": [
         "payload.fulfillment_group_id",

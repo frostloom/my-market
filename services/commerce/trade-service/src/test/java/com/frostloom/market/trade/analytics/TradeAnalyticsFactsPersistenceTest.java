@@ -34,6 +34,8 @@ import com.frostloom.market.trade.checkout.OfferReader;
 import com.frostloom.market.trade.checkout.ShippingSelection;
 import com.frostloom.market.trade.fulfillment.BillingPort;
 import com.frostloom.market.trade.fulfillment.FulfillmentRef;
+import com.frostloom.market.trade.fulfillment.JdbcFulfillmentStore;
+import com.frostloom.market.trade.review.JdbcDeliveryStore;
 import com.frostloom.market.trade.order.Checkout;
 import com.frostloom.market.trade.payment.JdbcPaymentStore;
 import com.frostloom.market.trade.payment.PaymentChannel;
@@ -98,6 +100,7 @@ class TradeAnalyticsFactsPersistenceTest {
                 "db/migration/V9__cart.sql",
                 "db/migration/V10__checkout_reservation.sql",
                 "db/migration/V12__checkout_coupon.sql",
+                "db/migration/V13__delivery.sql",
                 "db/migration/V1__account_merchant.sql",
                 "db/migration/V7__analytics_outbox.sql"}) {
             apply(migration);
@@ -189,6 +192,10 @@ class TradeAnalyticsFactsPersistenceTest {
                             long checkoutId, String subjectId, long shopId, long productId,
                             int refundedQuantity, long refundMinor, String refundKind,
                             Instant occurredAt) {
+                    }
+
+                    @Override
+                    public void fulfillmentCompleted(long taskId, Instant occurredAt) {
                     }
                 }, transactions());
 
@@ -321,6 +328,162 @@ class TradeAnalyticsFactsPersistenceTest {
     }
 
     @Test
+    void fulfillmentCompletedIsWrittenForEachMerchantOrderWhenGroupDelivers() throws Exception {
+        jdbc.update("INSERT IGNORE INTO shop (id, merchant_id, name, status, version)"
+                + " VALUES (8, 5, '测试二号店铺', 'ACTIVE', 1)");
+        String subject = "fulfil-buyer-" + System.nanoTime();
+        long checkoutId = NEXT_ID.getAndIncrement();
+        long groupId = NEXT_ID.getAndIncrement();
+        long merchantOrder1 = NEXT_ID.getAndIncrement();
+        long merchantOrder2 = NEXT_ID.getAndIncrement();
+        seedFulfillmentCheckout(checkoutId, groupId, subject, "AI_CREDIT");
+        jdbc.update("INSERT INTO merchant_order (id, checkout_id, shop_id, payable_cents, status)"
+                + " VALUES (?, ?, 7, 1000, 'PAID')", merchantOrder1, checkoutId);
+        jdbc.update("INSERT INTO merchant_order (id, checkout_id, shop_id, payable_cents, status)"
+                + " VALUES (?, ?, 8, 2000, 'PAID')", merchantOrder2, checkoutId);
+        long line1 = seedFulfillmentLine(checkoutId, merchantOrder1, 7, 11, 2, groupId);
+        long line2 = seedFulfillmentLine(checkoutId, merchantOrder2, 8, 12, 3, groupId);
+        JdbcFulfillmentStore store = new JdbcFulfillmentStore(dataSource, recorder, CLOCK);
+        store.schedule(groupId, checkoutId, line1, "AI_CREDIT", 2, 1000, 0, 42);
+        store.schedule(groupId, checkoutId, line2, "AI_CREDIT", 3, 2000, 0, 42);
+        long task1 = store.findByGroupAndLine(groupId, line1);
+        long task2 = store.findByGroupAndLine(groupId, line2);
+
+        store.completeDelivered(task1, 0, 1000);
+        assertEquals(0, fulfillmentFacts(groupId).size(), "one unit is still open");
+
+        store.completeDelivered(task2, 0, 2000);
+        List<FulfillmentFactRow> rows = fulfillmentFacts(groupId);
+        assertEquals(2, rows.size(), "one event per merchant order in the group");
+        Map<String, FulfillmentFactRow> byMerchant = new java.util.HashMap<>();
+        for (FulfillmentFactRow row : rows) {
+            byMerchant.put(row.payload().get("merchant_order_id").asText(), row);
+        }
+        FulfillmentFactRow first = byMerchant.get(Long.toString(merchantOrder1));
+        JsonNode firstLine = first.payload().get("delivered_lines").get(0);
+        assertEquals("FulfillmentCompleted", first.type());
+        assertEquals(Long.toString(merchantOrder1), first.businessId());
+        assertEquals("commerce.trade.facts.v1", first.topic());
+        assertEquals(Long.toString(checkoutId), first.partitionKey());
+        assertEquals(Long.toString(groupId), first.payload().get("fulfillment_group_id").asText());
+        assertEquals(subject, first.payload().get("buyer_subject_id").asText());
+        assertEquals("7", first.payload().get("shop_id").asText());
+        assertEquals("5", first.payload().get("merchant_id").asText());
+        assertEquals("AI_CREDIT", first.payload().get("fulfillment_kind").asText());
+        assertEquals(1, firstLine.get("line_no").asInt());
+        assertEquals("11", firstLine.get("product_id").asText());
+        assertEquals(2, firstLine.get("quantity").asInt());
+        assertTrue(firstLine.get("review_eligible").asBoolean());
+
+        FulfillmentFactRow second = byMerchant.get(Long.toString(merchantOrder2));
+        JsonNode secondLine = second.payload().get("delivered_lines").get(0);
+        assertEquals("8", second.payload().get("shop_id").asText());
+        assertEquals("12", secondLine.get("product_id").asText());
+        assertEquals(3, secondLine.get("quantity").asInt());
+        assertEquals("DELIVERED", jdbc.queryForObject(
+                "SELECT status FROM fulfillment_group WHERE id = ?", String.class, groupId));
+    }
+
+    @Test
+    void fulfillmentCompletedExcludesCancelledUnitsAndWaitsForPhysicalReceipt() throws Exception {
+        String subject = "fulfil-exclude-" + System.nanoTime();
+        long checkoutId = NEXT_ID.getAndIncrement();
+        long groupId = NEXT_ID.getAndIncrement();
+        long merchantOrder = NEXT_ID.getAndIncrement();
+        seedFulfillmentCheckout(checkoutId, groupId, subject, "AI_CREDIT");
+        jdbc.update("INSERT INTO merchant_order (id, checkout_id, shop_id, payable_cents, status)"
+                + " VALUES (?, ?, 7, 3000, 'PAID')", merchantOrder, checkoutId);
+        long cancelledLine = seedFulfillmentLine(checkoutId, merchantOrder, 7, 21, 1, groupId);
+        long deliveredLine = seedFulfillmentLine(checkoutId, merchantOrder, 7, 22, 2, groupId);
+        JdbcFulfillmentStore store = new JdbcFulfillmentStore(dataSource, recorder, CLOCK);
+        store.schedule(groupId, checkoutId, cancelledLine, "AI_CREDIT", 1, 1000, 0, 42);
+        store.schedule(groupId, checkoutId, deliveredLine, "AI_CREDIT", 2, 2000, 0, 42);
+        long cancelledTask = store.findByGroupAndLine(groupId, cancelledLine);
+        long deliveredTask = store.findByGroupAndLine(groupId, deliveredLine);
+        jdbc.update("UPDATE fulfillment_task SET state = 'CANCELLED' WHERE id = ?", cancelledTask);
+
+        store.completeDelivered(deliveredTask, 0, 2000);
+
+        List<FulfillmentFactRow> factRows = fulfillmentFacts(groupId);
+        assertEquals(1, factRows.size());
+        JsonNode lines = factRows.get(0).payload().get("delivered_lines");
+        assertEquals(1, lines.size(), "cancelled units never become delivered lines");
+        assertEquals("22", lines.get(0).get("product_id").asText());
+        assertEquals(2, lines.get(0).get("line_no").asInt());
+
+        long physicalCheckout = NEXT_ID.getAndIncrement();
+        long physicalGroup = NEXT_ID.getAndIncrement();
+        long physicalMerchantOrder = NEXT_ID.getAndIncrement();
+        seedFulfillmentCheckout(physicalCheckout, physicalGroup, subject, "PHYSICAL");
+        jdbc.update("INSERT INTO merchant_order (id, checkout_id, shop_id, payable_cents, status)"
+                + " VALUES (?, ?, 7, 1000, 'PAID')", physicalMerchantOrder, physicalCheckout);
+        long physicalLine = seedFulfillmentLine(physicalCheckout, physicalMerchantOrder, 7, 31, 1,
+                physicalGroup);
+        store.schedule(physicalGroup, physicalCheckout, physicalLine, "PHYSICAL", 1, 0, 0, 0);
+        long physicalTask = store.findByGroupAndLine(physicalGroup, physicalLine);
+        jdbc.update("UPDATE fulfillment_task SET state = 'SHIPPED' WHERE id = ?", physicalTask);
+        recorder.fulfillmentCompleted(physicalTask, NOW);
+        assertEquals(0, fulfillmentFacts(physicalGroup).size(),
+                "a shipped parcel is not a completed delivery");
+
+        JdbcDeliveryStore deliveries = new JdbcDeliveryStore(dataSource, recorder, CLOCK);
+        deliveries.confirm(subject, physicalCheckout, physicalLine, "receipt-1");
+
+        List<FulfillmentFactRow> physicalFacts = fulfillmentFacts(physicalGroup);
+        assertEquals(1, physicalFacts.size());
+        assertEquals("PHYSICAL", physicalFacts.get(0).payload().get("fulfillment_kind").asText());
+        assertEquals("DELIVERED", jdbc.queryForObject(
+                "SELECT status FROM fulfillment_group WHERE id = ?", String.class, physicalGroup));
+    }
+
+    @Test
+    void aFailedFulfillmentFactWriteRollsBackTheDeliveryState() throws Exception {
+        String subject = "fulfil-rollback-" + System.nanoTime();
+        long checkoutId = NEXT_ID.getAndIncrement();
+        long groupId = NEXT_ID.getAndIncrement();
+        long merchantOrder = NEXT_ID.getAndIncrement();
+        seedFulfillmentCheckout(checkoutId, groupId, subject, "AI_CREDIT");
+        jdbc.update("INSERT INTO merchant_order (id, checkout_id, shop_id, payable_cents, status)"
+                + " VALUES (?, ?, 7, 1000, 'PAID')", merchantOrder, checkoutId);
+        long lineId = seedFulfillmentLine(checkoutId, merchantOrder, 7, 41, 1, groupId);
+        TradeFactRecorder failing = new TradeFactRecorder() {
+            @Override
+            public void checkoutConfirmed(Checkout checkout, String buyerSubjectId,
+                    Instant occurredAt, Instant paymentDeadline) {
+            }
+
+            @Override
+            public void paymentSucceeded(long checkoutId, long paymentAttemptId,
+                    String buyerSubjectId, long paidAmountMinor, String currency,
+                    boolean validCheckoutPayment, Instant occurredAt) {
+            }
+
+            @Override
+            public void refundSucceeded(long refundId, long merchantOrderId, int lineNo,
+                    long checkoutId, String buyerSubjectId, long shopId, long productId,
+                    int refundedQuantity, long refundMinor, String refundKind,
+                    Instant occurredAt) {
+            }
+
+            @Override
+            public void fulfillmentCompleted(long taskId, Instant occurredAt) {
+                throw new IllegalStateException("analytics writer is down");
+            }
+        };
+        JdbcFulfillmentStore store = new JdbcFulfillmentStore(dataSource, failing, CLOCK);
+        store.schedule(groupId, checkoutId, lineId, "AI_CREDIT", 1, 1000, 0, 42);
+        long taskId = store.findByGroupAndLine(groupId, lineId);
+
+        assertThrows(IllegalStateException.class, () -> store.completeDelivered(taskId, 0, 1000));
+
+        assertEquals("READY", jdbc.queryForObject(
+                "SELECT state FROM fulfillment_task WHERE id = ?", String.class, taskId));
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM fulfillment_effect WHERE task_id = ?", Integer.class, taskId));
+        assertEquals(0, fulfillmentFacts(groupId).size());
+    }
+
+    @Test
     void theRelayRetriesAnUnknownSendAndRetiresOnlyAnAcknowledgedRow() {
         jdbc.update("DELETE FROM analytics_outbox");
         AnalyticsFact fact = CommerceFacts.couponClaimed(555L, "buyer-1", 3L, 0L, NOW);
@@ -347,6 +510,49 @@ class TradeAnalyticsFactsPersistenceTest {
         assertTrue(sent.stream().anyMatch(row -> row.eventId().equals(fact.eventId())
                 && row.topic().equals("commerce.marketing.facts.v1")
                 && row.partitionKey().equals("555")));
+    }
+
+    private void seedFulfillmentCheckout(long checkoutId, long groupId, String subject,
+            String kind) {
+        jdbc.update("INSERT INTO checkout (id, subject_id, idem_key, payable_cents,"
+                        + " shipping_method, shipping_fee_cents, status, quote_version,"
+                        + " discount_cents) VALUES (?, ?, ?, 3000, 'flat', 0, 'PAID', 1, 0)",
+                checkoutId, subject, "idem-" + checkoutId);
+        jdbc.update("INSERT INTO fulfillment_group (id, checkout_id, kind) VALUES (?, ?, ?)",
+                groupId, checkoutId, kind);
+    }
+
+    private long seedFulfillmentLine(long checkoutId, long merchantOrderId, long shopId,
+            long productId, int quantity, long groupId) {
+        long lineId = NEXT_ID.getAndIncrement();
+        jdbc.update("INSERT INTO order_line (id, checkout_id, merchant_order_id, sku_id, product_id,"
+                        + " shop_id, quantity, unit_price_cents, allocated_cents)"
+                        + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                lineId, checkoutId, merchantOrderId, productId, productId, shopId, quantity,
+                500, 500 * quantity);
+        jdbc.update("INSERT INTO fulfillment_group_line (group_id, line_id) VALUES (?, ?)",
+                groupId, lineId);
+        return lineId;
+    }
+
+    private List<FulfillmentFactRow> fulfillmentFacts(long groupId) {
+        return jdbc.query("SELECT event_type, envelope_json, topic, partition_key"
+                        + " FROM analytics_outbox WHERE event_type = 'FulfillmentCompleted'"
+                        + " AND JSON_UNQUOTE(JSON_EXTRACT(envelope_json, '$.payload.fulfillment_group_id')) = ?",
+                (rs, rowNum) -> {
+                    try {
+                        JsonNode envelope = JSON.readTree(rs.getString("envelope_json"));
+                        return new FulfillmentFactRow(rs.getString("event_type"),
+                                envelope.get("business_id").asText(), envelope.get("payload"),
+                                rs.getString("topic"), rs.getString("partition_key"));
+                    } catch (Exception failure) {
+                        throw new IllegalStateException(failure);
+                    }
+                }, Long.toString(groupId));
+    }
+
+    private record FulfillmentFactRow(String type, String businessId, JsonNode payload,
+            String topic, String partitionKey) {
     }
 
     private static String status(String eventId) {

@@ -24,6 +24,12 @@ public interface TradeFactRecorder {
             String buyerSubjectId, long shopId, long productId, int refundedQuantity,
             long refundMinor, String refundKind, Instant occurredAt);
 
+    /**
+     * Records FulfillmentCompleted for every merchant order in the finished
+     * group once all its units are delivered or excluded (cancelled/failed).
+     */
+    void fulfillmentCompleted(long taskId, Instant occurredAt);
+
     static TradeFactRecorder none() {
         return new TradeFactRecorder() {
             @Override
@@ -42,6 +48,10 @@ public interface TradeFactRecorder {
                     long checkoutId, String buyerSubjectId, long shopId, long productId,
                     int refundedQuantity, long refundMinor, String refundKind,
                     Instant occurredAt) {
+            }
+
+            @Override
+            public void fulfillmentCompleted(long taskId, Instant occurredAt) {
             }
         };
     }

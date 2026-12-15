@@ -49,7 +49,7 @@ bindings:
     producer: trade-service outbox relay
     consumer_group: analytics-sink
     kind: fact
-    event_type: [CheckoutConfirmed, PaymentSucceeded, RefundSucceeded]
+    event_type: [CheckoutConfirmed, PaymentSucceeded, FulfillmentCompleted, RefundSucceeded]
     dedup: event_id
     partition_key: checkout_id
     note: >-

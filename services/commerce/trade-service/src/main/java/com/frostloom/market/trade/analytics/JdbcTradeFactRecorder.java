@@ -87,6 +87,72 @@ public final class JdbcTradeFactRecorder implements TradeFactRecorder {
                 occurredAt));
     }
 
+    @Override
+    public void fulfillmentCompleted(long taskId, Instant occurredAt) {
+        List<Group> groups = jdbc.query(
+                "SELECT g.id, g.kind, g.checkout_id, c.subject_id AS buyer_subject_id"
+                        + " FROM fulfillment_task t"
+                        + " JOIN fulfillment_group g ON g.id = t.group_id"
+                        + " JOIN checkout c ON c.id = g.checkout_id"
+                        + " WHERE t.id = ?",
+                (rs, rowNum) -> new Group(rs.getLong("id"), rs.getString("kind"),
+                        rs.getLong("checkout_id"), rs.getString("buyer_subject_id")),
+                taskId);
+        if (groups.isEmpty()) {
+            return;
+        }
+        Group group = groups.get(0);
+        Integer pending = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM fulfillment_task WHERE group_id = ?"
+                        + " AND state NOT IN ('DELIVERED', 'CANCELLED', 'FAILED')",
+                Integer.class, group.groupId());
+        if (pending != null && pending > 0) {
+            return;
+        }
+        List<DeliveredRow> rows = jdbc.query(
+                "SELECT l.id, l.merchant_order_id, l.shop_id, l.product_id, l.quantity,"
+                        + " (SELECT COUNT(*) FROM order_line l2"
+                        + "   WHERE l2.merchant_order_id = l.merchant_order_id"
+                        + "     AND l2.id <= l.id) AS line_no"
+                        + " FROM fulfillment_task t"
+                        + " JOIN order_line l ON l.id = t.line_id"
+                        + " WHERE t.group_id = ? AND t.state = 'DELIVERED'"
+                        + " ORDER BY l.merchant_order_id, l.id",
+                (rs, rowNum) -> new DeliveredRow(rs.getLong("merchant_order_id"),
+                        rs.getLong("shop_id"), rs.getInt("line_no"),
+                        rs.getLong("product_id"), rs.getLong("quantity")),
+                group.groupId());
+        if (rows.isEmpty()) {
+            return;
+        }
+        jdbc.update("UPDATE fulfillment_group SET status = 'DELIVERED',"
+                        + " completed_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'READY'",
+                group.groupId());
+        Map<Long, List<DeliveredRow>> byMerchant = new java.util.LinkedHashMap<>();
+        for (DeliveredRow row : rows) {
+            byMerchant.computeIfAbsent(row.merchantOrderId(), id -> new ArrayList<>()).add(row);
+        }
+        for (Map.Entry<Long, List<DeliveredRow>> entry : byMerchant.entrySet()) {
+            List<DeliveredRow> merchantLines = entry.getValue();
+            long shopId = merchantLines.get(0).shopId();
+            List<CommerceFacts.DeliveredLine> lines = new ArrayList<>(merchantLines.size());
+            for (DeliveredRow line : merchantLines) {
+                lines.add(new CommerceFacts.DeliveredLine(line.lineNo(), line.productId(),
+                        line.quantity(), true));
+            }
+            outbox.record(CommerceFacts.fulfillmentCompleted(group.groupId(),
+                    group.checkoutId(), entry.getKey(), group.buyerSubjectId(), shopId,
+                    merchantOfShop(shopId), group.kind(), lines, occurredAt));
+        }
+    }
+
+    private record Group(long groupId, String kind, long checkoutId, String buyerSubjectId) {
+    }
+
+    private record DeliveredRow(long merchantOrderId, long shopId, int lineNo, long productId,
+            long quantity) {
+    }
+
     private long merchantOfShop(long shopId) {
         try {
             List<Long> merchants = jdbc.query(

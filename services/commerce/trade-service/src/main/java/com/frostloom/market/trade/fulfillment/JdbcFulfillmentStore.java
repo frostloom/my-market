@@ -25,15 +25,31 @@ public final class JdbcFulfillmentStore implements FulfillmentTaskRepository, Au
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
+    private final com.frostloom.market.trade.analytics.TradeFactRecorder facts;
+    private final java.time.Clock clock;
 
     public JdbcFulfillmentStore(String url, String username, String password) {
-        this(dataSource(url, username, password));
+        this(dataSource(url, username, password), com.frostloom.market.trade.analytics.TradeFactRecorder.none(),
+                java.time.Clock.systemUTC());
     }
 
     public JdbcFulfillmentStore(DataSource dataSource) {
+        this(dataSource, com.frostloom.market.trade.analytics.TradeFactRecorder.none(),
+                java.time.Clock.systemUTC());
+    }
+
+    public JdbcFulfillmentStore(DataSource dataSource,
+            com.frostloom.market.trade.analytics.TradeFactRecorder facts) {
+        this(dataSource, facts, java.time.Clock.systemUTC());
+    }
+
+    public JdbcFulfillmentStore(DataSource dataSource,
+            com.frostloom.market.trade.analytics.TradeFactRecorder facts, java.time.Clock clock) {
         this.jdbc = new JdbcTemplate(dataSource);
         PlatformTransactionManager manager = new DataSourceTransactionManager(dataSource);
         this.transaction = new TransactionTemplate(manager);
+        this.facts = facts;
+        this.clock = clock;
     }
 
     private static DataSource dataSource(String url, String username, String password) {
@@ -187,6 +203,7 @@ public final class JdbcFulfillmentStore implements FulfillmentTaskRepository, Au
             jdbc.update("INSERT INTO fulfillment_effect (task_id, delivered_cents) VALUES (?, ?)"
                             + " ON DUPLICATE KEY UPDATE delivered_cents = VALUES(delivered_cents)",
                     taskId, deliveredCents);
+            facts.fulfillmentCompleted(taskId, clock.instant());
         });
     }
 

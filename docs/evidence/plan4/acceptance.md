@@ -418,3 +418,8 @@ pass's.
   written transactionally through `analytics_outbox` and relayed by
   trade-service; live Kafka→ClickHouse reconciliation remains unmeasured. See
   `docs/evidence/commerce-fact-producers-2026-12-15.md`.
+- **FulfillmentCompleted producer**: Trade now writes `FulfillmentCompleted`
+  to `commerce.trade.facts.v1` in the transaction that delivers the last
+  deliverable unit of a fulfillment group (AI/subscription delivery or physical
+  receipt confirmation), one fact per merchant order, excluding cancelled/failed
+  units. See `docs/evidence/commerce-fulfillment-fact-2026-12-15.md`.

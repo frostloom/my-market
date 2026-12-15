@@ -88,8 +88,9 @@ public class TradeConfiguration {
     }
 
     @Bean
-    public JdbcFulfillmentStore fulfillmentStore(DataSource dataSource) {
-        return new JdbcFulfillmentStore(dataSource);
+    public JdbcFulfillmentStore fulfillmentStore(DataSource dataSource,
+            com.frostloom.market.trade.analytics.TradeFactRecorder tradeFacts) {
+        return new JdbcFulfillmentStore(dataSource, tradeFacts);
     }
 
     @Bean

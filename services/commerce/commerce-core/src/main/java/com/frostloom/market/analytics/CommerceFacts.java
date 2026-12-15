@@ -32,6 +32,11 @@ public final class CommerceFacts {
             long fulfillmentGroupId) {
     }
 
+    /** One delivered line as FulfillmentCompleted carries it. */
+    public record DeliveredLine(int lineNo, long productId, long quantity,
+            boolean reviewEligible) {
+    }
+
     public static AnalyticsFact checkoutConfirmed(long checkoutId, long merchantOrderId,
             String buyerSubjectId, long shopId, long merchantId, Instant paymentDeadline,
             List<CheckoutLine> lines, Instant occurredAt) {
@@ -107,6 +112,38 @@ public final class CommerceFacts {
                 "refund:" + refundId + ":merchant-order:" + merchantOrderId + ":line:" + lineNo,
                 "commerce/trade", "RefundSucceeded", occurredAt, PRODUCER_TRADE,
                 Long.toString(refundId), VERSION, buyerSubjectId, payload,
+                TRADE_TOPIC, Long.toString(checkoutId));
+    }
+
+    public static AnalyticsFact fulfillmentCompleted(long fulfillmentGroupId, long checkoutId,
+            long merchantOrderId, String buyerSubjectId, long shopId, long merchantId,
+            String fulfillmentKind, List<DeliveredLine> deliveredLines, Instant occurredAt) {
+        if (deliveredLines == null || deliveredLines.isEmpty()) {
+            throw new IllegalArgumentException("FulfillmentCompleted needs at least one line");
+        }
+        List<Map<String, Object>> encodedLines = new ArrayList<>(deliveredLines.size());
+        for (DeliveredLine line : deliveredLines) {
+            Map<String, Object> encoded = new LinkedHashMap<>();
+            encoded.put("line_no", line.lineNo());
+            encoded.put("product_id", Long.toString(line.productId()));
+            encoded.put("quantity", line.quantity());
+            encoded.put("review_eligible", line.reviewEligible());
+            encodedLines.add(encoded);
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("fulfillment_group_id", Long.toString(fulfillmentGroupId));
+        payload.put("merchant_order_id", Long.toString(merchantOrderId));
+        payload.put("buyer_subject_id", buyerSubjectId);
+        payload.put("shop_id", Long.toString(shopId));
+        payload.put("merchant_id", Long.toString(merchantId));
+        payload.put("fulfillment_kind", fulfillmentKind);
+        payload.put("delivered_lines", encodedLines);
+        return new AnalyticsFact(
+                "FulfillmentCompleted:" + fulfillmentGroupId + ":" + merchantOrderId,
+                Long.toString(merchantOrderId),
+                "fulfillment:" + fulfillmentGroupId + ":merchant-order:" + merchantOrderId,
+                "commerce/trade", "FulfillmentCompleted", occurredAt, PRODUCER_TRADE,
+                Long.toString(fulfillmentGroupId), VERSION, buyerSubjectId, payload,
                 TRADE_TOPIC, Long.toString(checkoutId));
     }
 

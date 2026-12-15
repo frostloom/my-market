@@ -29,10 +29,25 @@ public final class JdbcDeliveryStore {
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
+    private final com.frostloom.market.trade.analytics.TradeFactRecorder facts;
+    private final java.time.Clock clock;
 
     public JdbcDeliveryStore(DataSource dataSource) {
+        this(dataSource, com.frostloom.market.trade.analytics.TradeFactRecorder.none(),
+                java.time.Clock.systemUTC());
+    }
+
+    public JdbcDeliveryStore(DataSource dataSource,
+            com.frostloom.market.trade.analytics.TradeFactRecorder facts) {
+        this(dataSource, facts, java.time.Clock.systemUTC());
+    }
+
+    public JdbcDeliveryStore(DataSource dataSource,
+            com.frostloom.market.trade.analytics.TradeFactRecorder facts, java.time.Clock clock) {
         this.jdbc = new JdbcTemplate(dataSource);
         this.transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        this.facts = facts;
+        this.clock = clock;
     }
 
     /** A confirmed delivery. */
@@ -100,6 +115,7 @@ public final class JdbcDeliveryStore {
                 statement.setString(6, commandKey);
                 return statement;
             }, keys);
+            facts.fulfillmentCompleted(task.taskId(), clock.instant());
             return Optional.of(new Delivery(keys.getKey().longValue(), orderId, lineId,
                     task.taskId(), task.carrierRef() == null ? "" : task.carrierRef()));
         });

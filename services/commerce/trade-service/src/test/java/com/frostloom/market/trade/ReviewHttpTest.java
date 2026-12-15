@@ -116,6 +116,7 @@ class ReviewHttpTest {
             "db/migration/V3__payment_tasks.sql",
             "db/migration/V4__fulfillment.sql",
             "db/migration/V5__aftersale_refund.sql",
+            "db/migration/V7__analytics_outbox.sql",
             "db/migration/V13__delivery.sql"}) {
             for (String sql : MigrationSql.statements(migration)) {
                 execute(openTrade(), sql);
