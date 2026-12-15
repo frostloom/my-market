@@ -101,7 +101,8 @@ public class TradeConfiguration {
     public PaymentService paymentService(JdbcPaymentStore store, FulfillmentScheduler scheduler,
             org.springframework.beans.factory.ObjectProvider<
                     com.frostloom.market.trade.checkout.CouponPort> coupons,
-            ObjectProvider<PaymentChannel> paymentChannel) {
+            ObjectProvider<PaymentChannel> paymentChannel,
+            com.frostloom.market.trade.analytics.TradeFactRecorder tradeFacts) {
         // Scheduling runs inside the settlement's transaction: a paid checkout
         // and its tasks commit together or not at all.
         store.setFulfillmentScheduler(scheduler::schedulePaidCheckout);
@@ -114,7 +115,7 @@ public class TradeConfiguration {
                 coupons.getIfAvailable(com.frostloom.market.trade.checkout.CouponPort::none);
         return new PaymentService(store, store, store, store, store::inTransaction,
                 Clock.systemUTC(), new com.frostloom.market.trade.checkout.CouponSettlement(ledger),
-                paymentChannel.getIfAvailable(PaymentChannel::none));
+                paymentChannel.getIfAvailable(PaymentChannel::none), tradeFacts);
     }
 
     @Bean

@@ -23,7 +23,16 @@ public record PurchasedLine(
         long shopId,
         int quantity,
         int refundedUnits,
-        boolean delivered) {
+        boolean delivered,
+        long merchantOrderId,
+        int lineNo,
+        long productId) {
+
+    public PurchasedLine(long orderId, long lineId, String buyerSubjectId, long shopId,
+            int quantity, int refundedUnits, boolean delivered) {
+        this(orderId, lineId, buyerSubjectId, shopId, quantity, refundedUnits, delivered,
+                0L, 0, 0L);
+    }
 
     public PurchasedLine {
         if (orderId <= 0 || lineId <= 0) {

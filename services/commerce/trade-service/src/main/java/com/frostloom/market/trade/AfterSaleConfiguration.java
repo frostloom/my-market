@@ -43,9 +43,11 @@ public class AfterSaleConfiguration {
     @Bean
     public AfterSaleService afterSaleService(JdbcAfterSaleStore store, RefundChannel channel,
             com.frostloom.market.merchant.ShopMembershipService memberships,
-            ObjectProvider<BillingPort> billing) {
+            ObjectProvider<BillingPort> billing,
+            com.frostloom.market.trade.analytics.TradeFactRecorder tradeFacts) {
         return new AfterSaleService(store, store, channel,
-                billing.getIfAvailable(UnconfiguredBilling::new), memberships);
+                billing.getIfAvailable(UnconfiguredBilling::new), memberships, tradeFacts,
+                store::inTransaction);
     }
 
     /**

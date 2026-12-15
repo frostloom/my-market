@@ -40,6 +40,10 @@ public final class JdbcPurchasedLinePort implements PurchasedLinePort {
         List<PurchasedLine> rows = jdbc.query(
                 "SELECT c.subject_id, l.shop_id, l.quantity,"
                         + " COALESCE(b.refunded_units, 0) AS refunded_units,"
+                        + " l.merchant_order_id, l.product_id,"
+                        + " (SELECT COUNT(*) FROM order_line l2"
+                        + "   WHERE l2.merchant_order_id = l.merchant_order_id"
+                        + "     AND l2.id <= l.id) AS line_no,"
                         + " (EXISTS (SELECT 1 FROM fulfillment_task t"
                         + "    WHERE t.order_id = l.checkout_id AND t.line_id = l.id"
                         + "      AND t.state = 'DELIVERED')"
@@ -51,7 +55,8 @@ public final class JdbcPurchasedLinePort implements PurchasedLinePort {
                         + " WHERE l.checkout_id = ? AND l.id = ?",
                 (rs, rowNum) -> new PurchasedLine(orderId, lineId, rs.getString("subject_id"),
                         rs.getLong("shop_id"), rs.getInt("quantity"), rs.getInt("refunded_units"),
-                        rs.getBoolean("delivered")),
+                        rs.getBoolean("delivered"), rs.getLong("merchant_order_id"),
+                        rs.getInt("line_no"), rs.getLong("product_id")),
                 orderId, lineId);
         return rows.stream().findFirst();
     }

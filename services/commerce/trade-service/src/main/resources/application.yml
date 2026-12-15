@@ -71,6 +71,12 @@ commerce:
     # 因此两者缺一都不装配 client，AI 履约不执行（PHYSICAL 不受影响）。
     target: ${BILLING_TARGET:}
     control-token: ${BILLING_CONTROL_TOKEN:}
+  analytics:
+    # Kafka broker list for the analytics fact relay. Empty keeps rows in
+    # analytics_outbox PENDING; the trade request path never waits on Kafka.
+    kafka-brokers: ${COMMERCE_ANALYTICS_KAFKA_BROKERS:}
+    outbox-sweep-ms: ${COMMERCE_ANALYTICS_OUTBOX_SWEEP_MS:2000}
+    batch-size: ${COMMERCE_ANALYTICS_BATCH_SIZE:100}
   fulfillment:
     # 单实例执行一个任务单元的租约；必须短于一次外部调用的最长可能耗时。
     lease-seconds: ${FULFILLMENT_LEASE_SECONDS:30}

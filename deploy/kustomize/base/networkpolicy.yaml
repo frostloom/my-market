@@ -168,6 +168,9 @@ spec:
           protocol: TCP
         - port: 9101
           protocol: TCP
+        # Analytics fact relay publishes commerce.*.facts.v1 to Kafka.
+        - port: 9092
+          protocol: TCP
         # OIDC issuer 的发现端点。trade 在启动时就要取 JWKS，不是运行时才用，
         # 所以缺这条不是"少一个功能"，而是 Pod 起不来。
         - port: 8080

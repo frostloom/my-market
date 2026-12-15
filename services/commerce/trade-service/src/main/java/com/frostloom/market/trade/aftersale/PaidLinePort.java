@@ -15,6 +15,13 @@ public interface PaidLinePort {
      * @param tenantId  the Billing tenant, or 0 for a non-AI line
      */
     record Line(long lineId, String subjectId, long shopId, long quantity, long paidCents,
-            String state, String kind, long tenantId) {
+            String state, String kind, long tenantId,
+            long checkoutId, long merchantOrderId, int lineNo, long productId) {
+
+        public Line(long lineId, String subjectId, long shopId, long quantity, long paidCents,
+                String state, String kind, long tenantId) {
+            this(lineId, subjectId, shopId, quantity, paidCents, state, kind, tenantId,
+                    0L, 0L, 0, 0L);
+        }
     }
 }

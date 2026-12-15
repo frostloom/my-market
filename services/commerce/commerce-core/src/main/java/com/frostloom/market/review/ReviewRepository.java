@@ -18,6 +18,14 @@ public interface ReviewRepository {
 
     long insert(Review review);
 
+    /**
+     * Inserts a review and records its committed submission fact in the same
+     * transaction when the store supports an analytics outbox.
+     */
+    default long insert(Review review, ReviewEligibility eligibility) {
+        return insert(review);
+    }
+
     Optional<Review> find(long reviewId);
 
     Optional<Review> findByLine(long orderId, long lineId);

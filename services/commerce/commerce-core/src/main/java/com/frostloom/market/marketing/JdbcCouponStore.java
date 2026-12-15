@@ -1,8 +1,11 @@
 package com.frostloom.market.marketing;
 
+import com.frostloom.market.analytics.AnalyticsFactOutbox;
+import com.frostloom.market.analytics.CommerceFacts;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -32,15 +35,27 @@ public final class JdbcCouponStore implements CouponRepository, AutoCloseable {
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
+    private final AnalyticsFactOutbox facts;
+    private final Clock clock;
 
     public JdbcCouponStore(String url, String username, String password) {
         this(dataSource(url, username, password));
     }
 
     public JdbcCouponStore(DataSource dataSource) {
+        this(dataSource, AnalyticsFactOutbox.none(), Clock.systemUTC());
+    }
+
+    public JdbcCouponStore(DataSource dataSource, AnalyticsFactOutbox facts) {
+        this(dataSource, facts, Clock.systemUTC());
+    }
+
+    public JdbcCouponStore(DataSource dataSource, AnalyticsFactOutbox facts, Clock clock) {
         this.jdbc = new JdbcTemplate(dataSource);
         PlatformTransactionManager manager = new DataSourceTransactionManager(dataSource);
         this.transaction = new TransactionTemplate(manager);
+        this.facts = facts;
+        this.clock = clock;
     }
 
     private static DataSource dataSource(String url, String username, String password) {
@@ -130,6 +145,11 @@ public final class JdbcCouponStore implements CouponRepository, AutoCloseable {
             }
             long instanceId = keys.getKey().longValue();
             appendLedger(instanceId, "CLAIMED", null, idemKey, null);
+            // The claim is durable once this transaction commits; a rolled-back
+            // claim leaves no coupon and no fact. Platform-wide templates carry
+            // the zero shop reference until templates are shop-scoped.
+            facts.record(CommerceFacts.couponClaimed(instanceId, subjectId, templateId, 0L,
+                    clock.instant()));
             return instanceId;
         });
     }
@@ -181,6 +201,12 @@ public final class JdbcCouponStore implements CouponRepository, AutoCloseable {
                 return false;
             }
             appendLedger(instanceId, "REDEEMED", checkoutId, "redeem:" + checkoutId, null);
+            Instance redeemed = find(instanceId)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "redeemed coupon " + instanceId + " disappeared"));
+            facts.record(CommerceFacts.couponRedeemed(instanceId, redeemed.subjectId(),
+                    checkoutId, redeemed.templateId(), 0L, discountOf(instanceId),
+                    clock.instant()));
             return true;
         });
     }

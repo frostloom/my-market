@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.frostloom.market.trade.AfterSaleConfiguration;
 import com.frostloom.market.trade.ReviewConfiguration;
+import com.frostloom.market.trade.TradeAnalyticsConfiguration;
 import com.frostloom.market.trade.TradeConfiguration;
 import com.frostloom.market.trade.TradeSeckillConfiguration;
 import org.junit.jupiter.api.Test;
@@ -22,7 +23,8 @@ class SeckillOperationsWiringTest {
 
     private final ApplicationContextRunner context = new ApplicationContextRunner()
             .withUserConfiguration(TradeConfiguration.class, AfterSaleConfiguration.class,
-                    ReviewConfiguration.class, TradeSeckillConfiguration.class)
+                    ReviewConfiguration.class, TradeSeckillConfiguration.class,
+                    TradeAnalyticsConfiguration.class)
             .withPropertyValues(
                     "spring.datasource.url=jdbc:mysql://127.0.0.1:1/trade?connectTimeout=50",
                     "spring.datasource.username=trade",

@@ -701,7 +701,10 @@ services:
       MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
       MYSQL_DATABASE: commerce
       MIGRATION_DIRS: core=/migrations/core:trade=/migrations/trade
-      READ_ONLY_GRANTS: commerce=merchant_order,checkout,after_sale_request:trade=product,sku_price,shop_membership,ai_workspace_membership
+      READ_ONLY_GRANTS: commerce=merchant_order,checkout,after_sale_request:trade=product,sku_price,shop,shop_membership,ai_workspace_membership
+      # `analytics_outbox` lives in core's migration (commerce owns it); trade
+      # writes its own facts and runs the Kafka relay, so it needs INSERT/UPDATE/SELECT.
+      WRITE_GRANTS: trade=analytics_outbox
     volumes:
       - ./commerce-grant.sh:/grant.sh:ro
       - ../../services/commerce/commerce-core/src/main/resources/db/migration:/migrations/core:ro
@@ -784,6 +787,11 @@ services:
       COMMERCE_REFUND_HTTP_ENDPOINT: ${COMMERCE_REFUND_HTTP_ENDPOINT:-}
       COMMERCE_REFUND_HTTP_SECRET: ${COMMERCE_REFUND_HTTP_SECRET:-}
       COMMERCE_REFUND_HTTP_TIMEOUT_SECONDS: ${COMMERCE_REFUND_HTTP_TIMEOUT_SECONDS:-5}
+      # Analytics fact relay: writes shared-envelope facts from analytics_outbox
+      # to the commerce.*.facts.v1 topics; empty keeps rows PENDING.
+      COMMERCE_ANALYTICS_KAFKA_BROKERS: ${COMMERCE_ANALYTICS_KAFKA_BROKERS:-kafka:9092}
+      COMMERCE_ANALYTICS_OUTBOX_SWEEP_MS: ${COMMERCE_ANALYTICS_OUTBOX_SWEEP_MS:-2000}
+      COMMERCE_ANALYTICS_BATCH_SIZE: ${COMMERCE_ANALYTICS_BATCH_SIZE:-100}
       # The refund sweep is ready. The default channel (none) refuses every
       # refund; mock is local E2E only. A real adapter must replace it before
       # production refund execution is enabled.

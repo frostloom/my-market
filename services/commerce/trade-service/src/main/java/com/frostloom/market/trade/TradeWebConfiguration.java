@@ -172,8 +172,13 @@ public class TradeWebConfiguration {
             @Value("${commerce.coupons.ledger-url:}") String ledgerUrl,
             @Value("${commerce.coupons.ledger-username:commerce}") String username,
             @Value("${commerce.coupons.ledger-password:}") String password) {
+        org.springframework.jdbc.datasource.DriverManagerDataSource ledger =
+                new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                        ledgerUrl, username, password);
+        ledger.setDriverClassName("com.mysql.cj.jdbc.Driver");
         return new com.frostloom.market.marketing.CouponLedgerService(
-                new com.frostloom.market.marketing.JdbcCouponStore(ledgerUrl, username, password),
+                new com.frostloom.market.marketing.JdbcCouponStore(ledger,
+                        new com.frostloom.market.analytics.JdbcAnalyticsFactOutbox(ledger)),
                 key -> true);
     }
 
@@ -200,9 +205,11 @@ public class TradeWebConfiguration {
     @Bean
     public CheckoutService checkoutService(JdbcCartRepository carts, JdbcOfferReader offers,
             JdbcCheckoutRepository checkouts, JdbcInventoryPort inventory, JdbcOutboxPort outbox,
-            BeneficiaryWorkspacePort workspaces, CouponPort coupons) {
+            BeneficiaryWorkspacePort workspaces, CouponPort coupons,
+            com.frostloom.market.trade.analytics.TradeFactRecorder tradeFacts,
+            CheckoutService.CheckoutTransactions checkoutTransactions) {
         return new CheckoutService(carts, offers, checkouts, inventory, outbox, Clock.systemUTC(),
-                workspaces, coupons);
+                workspaces, coupons, tradeFacts, checkoutTransactions);
     }
 
     @Bean

@@ -60,7 +60,12 @@ public class ReviewConfiguration {
             @org.springframework.beans.factory.annotation.Value("${commerce.coupons.ledger-url:}") String url,
             @org.springframework.beans.factory.annotation.Value("${commerce.coupons.ledger-username:commerce}") String username,
             @org.springframework.beans.factory.annotation.Value("${commerce.coupons.ledger-password:}") String password) {
-        return new JdbcReviewStore(url, username, password);
+        org.springframework.jdbc.datasource.DriverManagerDataSource ledger =
+                new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                        url, username, password);
+        ledger.setDriverClassName("com.mysql.cj.jdbc.Driver");
+        return new JdbcReviewStore(ledger,
+                new com.frostloom.market.analytics.JdbcAnalyticsFactOutbox(ledger));
     }
 
     /**

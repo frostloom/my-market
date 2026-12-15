@@ -133,7 +133,11 @@ class ReviewHttpTest {
             }
         }
         executeRoot("GRANT SELECT, INSERT, UPDATE ON commerce.review TO 'trade'@'%'");
+        for (String sql : MigrationSql.statements("db/migration/V7__analytics_outbox.sql")) {
+            executeRoot("USE commerce", sql);
+        }
         executeRoot("GRANT SELECT, INSERT ON commerce.governance_audit TO 'trade'@'%'");
+        executeRoot("GRANT SELECT, INSERT ON commerce.analytics_outbox TO 'trade'@'%'");
         executeRoot("GRANT SELECT ON commerce.shop_membership TO 'trade'@'%'");
         executeRoot("INSERT INTO commerce.shop_membership (subject_id, shop_id, role)"
                 + " VALUES ('" + OWNER + "', " + SHOP + ", 'OWNER')");

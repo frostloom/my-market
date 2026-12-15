@@ -20,6 +20,9 @@
 #     from another authority the account may read but not write. This list is
 #     deliberately explicit: it is the code's cross-authority read set, and a
 #     new read must be added here rather than inheriting a whole module.
+#   WRITE_GRANTS — colon-separated `account=table1,table2` pairs: tables
+#     another module's migrations create that the account must write for its
+#     transactional analytics outbox or relay (INSERT/SELECT/UPDATE).
 
 set -eu
 
@@ -27,7 +30,8 @@ set -eu
 : "${MYSQL_PORT:=3306}"
 : "${MYSQL_DATABASE:=commerce}"
 : "${MIGRATION_DIRS:=core=/migrations/core:trade=/migrations/trade}"
-: "${READ_ONLY_GRANTS:=commerce=merchant_order,checkout,after_sale_request:trade=product,sku_price,shop_membership,ai_workspace_membership}"
+: "${READ_ONLY_GRANTS:=commerce=merchant_order,checkout,after_sale_request:trade=product,sku_price,shop,shop_membership,ai_workspace_membership}"
+: "${WRITE_GRANTS:=trade=analytics_outbox}"
 
 mysql_args="-h${MYSQL_HOST} -P${MYSQL_PORT} -u${MYSQL_USER} --skip-column-names --batch"
 if [ -n "${MYSQL_PASSWORD:-}" ]; then
@@ -84,6 +88,12 @@ grant_read() {
     mysql ${mysql_args} -e "GRANT SELECT ON \`${MYSQL_DATABASE}\`.\`${table}\` TO '${account}'@'%'"
 }
 
+grant_write() {
+    account=$1
+    table=$2
+    mysql ${mysql_args} -e "GRANT SELECT, INSERT, UPDATE ON \`${MYSQL_DATABASE}\`.\`${table}\` TO '${account}'@'%'"
+}
+
 for pair in $(echo "${MIGRATION_DIRS}" | tr ':' ' '); do
     module=${pair%%=*}
     dir=${pair#*=}
@@ -100,6 +110,14 @@ for pair in $(echo "${READ_ONLY_GRANTS}" | tr ':' ' '); do
     mysql ${mysql_args} -e "CREATE USER IF NOT EXISTS '${account}'@'%' IDENTIFIED BY '${account}'"
     for table in $(echo "${pair#*=}" | tr ',' ' '); do
         grant_read "${account}" "${table}"
+    done
+done
+
+for pair in $(echo "${WRITE_GRANTS}" | tr ':' ' '); do
+    account=${pair%%=*}
+    mysql ${mysql_args} -e "CREATE USER IF NOT EXISTS '${account}'@'%' IDENTIFIED BY '${account}'"
+    for table in $(echo "${pair#*=}" | tr ',' ' '); do
+        grant_write "${account}" "${table}"
     done
 done
 

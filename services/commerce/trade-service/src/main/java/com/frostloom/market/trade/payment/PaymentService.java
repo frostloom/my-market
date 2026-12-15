@@ -2,6 +2,7 @@ package com.frostloom.market.trade.payment;
 
 import com.frostloom.market.catalog.Money;
 import com.frostloom.market.trade.checkout.CouponPort;
+import com.frostloom.market.trade.analytics.TradeFactRecorder;
 import com.frostloom.market.trade.checkout.CouponSettlement;
 import com.frostloom.market.trade.messaging.outbox.OutboxEvent;
 import com.frostloom.market.trade.messaging.outbox.OutboxPublisher;
@@ -49,6 +50,7 @@ public final class PaymentService {
     private final Clock clock;
     private final CouponSettlement coupons;
     private final PaymentChannel channel;
+    private final TradeFactRecorder facts;
 
     /** A service whose orders carry no coupons. */
     public PaymentService(PaymentRepository payments, CheckoutPort checkouts, OutboxRepository outbox,
@@ -67,6 +69,13 @@ public final class PaymentService {
     public PaymentService(PaymentRepository payments, CheckoutPort checkouts, OutboxRepository outbox,
             DeadlineTaskRepository deadlines, TransactionRunner transactions, Clock clock,
             CouponSettlement coupons, PaymentChannel channel) {
+        this(payments, checkouts, outbox, deadlines, transactions, clock, coupons, channel,
+                TradeFactRecorder.none());
+    }
+
+    public PaymentService(PaymentRepository payments, CheckoutPort checkouts, OutboxRepository outbox,
+            DeadlineTaskRepository deadlines, TransactionRunner transactions, Clock clock,
+            CouponSettlement coupons, PaymentChannel channel, TradeFactRecorder facts) {
         this.payments = payments;
         this.checkouts = checkouts;
         this.outbox = outbox;
@@ -75,6 +84,7 @@ public final class PaymentService {
         this.clock = clock;
         this.coupons = coupons;
         this.channel = channel;
+        this.facts = facts;
     }
 
     /**
@@ -224,6 +234,8 @@ public final class PaymentService {
                 // so record the success and hand the buyer a refund; never
                 // reopen and never fulfil.
                 outbox.enqueue(OutboxPublisher.refundRequired(tradeId));
+                facts.paymentSucceeded(attempt.checkoutId(), tradeId, attempt.subjectId(),
+                        attempt.amountCents(), "RMB", false, clock.instant());
                 return;
             }
             checkouts.markPaid(attempt.checkoutId());
@@ -237,6 +249,8 @@ public final class PaymentService {
             // the retry, not spent for an order that does not exist.
             coupons.onPaid(attempt.checkoutId(), checkouts.confirmOperation(attempt.checkoutId()));
             outbox.enqueue(OutboxPublisher.fulfilmentDue(tradeId));
+            facts.paymentSucceeded(attempt.checkoutId(), tradeId, attempt.subjectId(),
+                    attempt.amountCents(), "RMB", true, clock.instant());
             paid[0] = true;
         });
         if (paid[0]) {

@@ -120,7 +120,8 @@ class CouponHttpTest {
             "db/migration/V8__inventory_movement.sql",
             "db/migration/V9__cart.sql",
             "db/migration/V10__checkout_reservation.sql",
-            "db/migration/V12__checkout_coupon.sql"}) {
+            "db/migration/V12__checkout_coupon.sql",
+            "db/migration/V7__analytics_outbox.sql"}) {
             for (String sql : MigrationSql.statements(migration)) {
                 execute(openTrade(), sql);
             }
@@ -135,6 +136,9 @@ class CouponHttpTest {
         for (String sql : MigrationSql.statements("db/migration/V3__coupons_welfare.sql")) {
             executeRoot("USE commerce", sql);
         }
+        for (String sql : MigrationSql.statements("db/migration/V7__analytics_outbox.sql")) {
+            executeRoot("USE commerce", sql);
+        }
         executeRoot("GRANT SELECT ON commerce.product TO 'trade'@'%'");
         executeRoot("GRANT SELECT ON commerce.sku_price TO 'trade'@'%'");
         // The ledger account in the deployment owns the core tables; here the
@@ -143,6 +147,7 @@ class CouponHttpTest {
         executeRoot("GRANT ALL ON commerce.coupon_instance TO 'trade'@'%'");
         executeRoot("GRANT ALL ON commerce.coupon_ledger TO 'trade'@'%'");
         executeRoot("GRANT ALL ON commerce.coupon_compensation TO 'trade'@'%'");
+        executeRoot("GRANT ALL ON commerce.analytics_outbox TO 'trade'@'%'");
 
         execute(openTrade(), "INSERT INTO inventory_ledger (sku_id, ordinary_available,"
                 + " traceable_total) VALUES (" + SKU + ", 10, 10)");

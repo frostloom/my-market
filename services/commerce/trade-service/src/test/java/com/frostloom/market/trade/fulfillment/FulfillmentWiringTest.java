@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.frostloom.market.trade.AfterSaleConfiguration;
+import com.frostloom.market.trade.TradeAnalyticsConfiguration;
 import com.frostloom.market.trade.TradeConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -20,7 +21,8 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 class FulfillmentWiringTest {
 
     private final ApplicationContextRunner context = new ApplicationContextRunner()
-            .withUserConfiguration(TradeConfiguration.class, AfterSaleConfiguration.class)
+            .withUserConfiguration(TradeConfiguration.class, AfterSaleConfiguration.class,
+                    TradeAnalyticsConfiguration.class)
             .withPropertyValues(
                     "spring.datasource.url=jdbc:mysql://127.0.0.1:1/trade",
                     "spring.datasource.username=trade",

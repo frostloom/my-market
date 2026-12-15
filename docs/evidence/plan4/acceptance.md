@@ -27,7 +27,7 @@ one: every line names the evidence file or the command that produced it.
 | Customer Web and Operations Web core E2E | **met for the flows the server exposes**: a Playwright suite (`apps/browser-e2e`, 8 tests) drives both apps in real Chrome against the live stack — cart, add, preview on the customer side; application submission, the rendered application row, the operator-gated approval refusal, and analytics on the operations side. Unit suites (24 tests) and both builds pass. The suite's first run found a real defect: the edge answered submission with a bare id while the console decoded an object, so a successful application rendered an em dash. That is fixed, the previously unmapped `approve` endpoint is implemented (operator-gated, version-checked, and it mints the applicant's `OWNER` membership), and `task9-step6-gaps.md` records both. The approval *success* path is not clicked in a browser — the realm requires OTP for `platform-operator`, so a throwaway password-grant user cannot hold the role; it is covered over HTTP instead |
 | AI recommend → confirm → cart, AI after-sale, AI product fulfilment via cross-language E2E | **met for all three**: fulfilment via `TestCommerceAsyncGrantsAnAiCredit`; cart-confirmation and after-sale via `TestAgentCommerceToolsDriveTrade -tags e2e_agent_commerce`, which drives the real trade-service with a real Keycloak buyer token (Preview→Confirm adds the line, a token replay is refused, after-sale files a `REQUESTED` request, not a refund). The chat loop does not yet call these tools — `task9-step6-gaps.md` records that |
 | Recovery evidence for duplicate messages, broker restart, DB timeout, unknown downstream outcome, pod restart | **met**: `docs/evidence/plan4/chaos/{pod-kill,broker-restart,network-delay}.md` plus the store-level lease tests; ClickHouse pause and Redis stop are also recorded |
-| ClickHouse metrics reconcile with MySQL authority within tolerance | **met for `seckill.orders`**: `TestSeckillFactsReconcileWithMySQL -tags e2e_analytics` reserves a unit, waits for the fact through the real sink, and reconciles the cohort against `market.seckill_orders` (no phantom, no loss, price agrees), mutation-checked live. The commerce fact topics have no producer yet, so they cannot be reconciled — `task9-step6-gaps.md` records that |
+| ClickHouse metrics reconcile with MySQL authority within tolerance | **met for `seckill.orders`**: `TestSeckillFactsReconcileWithMySQL -tags e2e_analytics` reserves a unit, waits for the fact through the real sink, and reconciles the cohort against `market.seckill_orders` (no phantom, no loss, price agrees), mutation-checked live. The commerce fact topics now have transactional producers (`docs/evidence/commerce-fact-producers-2026-12-15.md`); their live ClickHouse↔MySQL reconciliation still needs a running analytics stack and is recorded as unverified — `task9-step6-gaps.md` records that |
 | K8s probes, HPA, PDB, NetworkPolicy, Secret, backup/restore and alerts tested, with single-node/HA boundaries stated accurately | **met at single-node scope**: `kind-smoke.md` records a live Kind cluster where every workload is Ready, readiness fails closed on a stopped MySQL, HPA scales 2→6 and back to 2 on real metrics, the PDB refuses an eviction at its floor, NetworkPolicy is verified from both sides by probes, and the canary split measures 10% / 50% / 0% at the ingress. Single-node boundaries and what is not proven are stated there. Backup/restore has a real drill (restore-drill.md) and alerts/runbooks have a coverage test |
 | All branches reviewed before asking for commit/push/merge authorisation | **the independent review ran** (2026-12-09, fresh-context reviewer over the Plan-4 surface). Its Critical/Important findings are fixed and pinned by tests; the rulings and deferred minors are listed below. Nothing is pushed or merged by this pass |
 
@@ -132,8 +132,9 @@ running one.
    covered by the Java suites, not clicked in a browser, and neither app has a
    login page.
 3. **ClickHouse/MySQL reconciliation is measured for `seckill.orders` only.**
-   The commerce fact topics are named in the bindings but no service writes
-   them, so there is nothing to reconcile.
+   The commerce fact topics now have producers and Python/Java unit and
+   MySQL-backed outbox tests, but no live Kafka→Connect→ClickHouse run has
+   been recorded for them yet, so they are not reconciled live.
 4. **The freeze manifest remains historical.** At the frozen SHA it records
    seven policy2/legacy failures. Those failures were resolved in source on
    2026-12-12 by making legacy return typed not-ready and defer policy2 create
@@ -387,6 +388,10 @@ pass's.
   across requests. `HTTPCommerceReader.Coupons` reads trade `/api/me/coupons`.
   See `docs/evidence/agent-commerce-chat-2026-12-15.md`. The cross-language live
   stack E2E still requires the Compose stack to run.
-- **Commerce fact producers**: still absent; `commerce.trade.facts.v1`,
-  `commerce.marketing.facts.v1`, and `commerce.review.facts.v1` have no writer,
-  so reconciliation remains limited to `seckill.orders`.
+- **Commerce fact producers**: implemented on 2026-12-15 for
+  `commerce.trade.facts.v1` (`CheckoutConfirmed`, `PaymentSucceeded`,
+  `RefundSucceeded`), `commerce.marketing.facts.v1` (`CouponClaimed`,
+  `CouponRedeemed`) and `commerce.review.facts.v1` (`ReviewSubmitted`),
+  written transactionally through `analytics_outbox` and relayed by
+  trade-service; live Kafka→ClickHouse reconciliation remains unmeasured. See
+  `docs/evidence/commerce-fact-producers-2026-12-15.md`.

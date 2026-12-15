@@ -2,6 +2,7 @@ package com.frostloom.market.trade.checkout;
 
 import com.frostloom.market.catalog.EntitlementKind;
 import com.frostloom.market.catalog.SellableOfferSnapshot;
+import com.frostloom.market.trade.analytics.TradeFactRecorder;
 import com.frostloom.market.trade.inventory.InsufficientStockException;
 import com.frostloom.market.trade.order.Checkout;
 import com.frostloom.market.trade.order.FulfillmentGroup;
@@ -18,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * Cross-merchant checkout.
@@ -48,6 +50,23 @@ public final class CheckoutService {
     private final Clock clock;
     private final BeneficiaryWorkspacePort workspaces;
     private final CouponPort coupons;
+    private final TradeFactRecorder facts;
+    private final CheckoutTransactions transactions;
+
+    /** Runs the confirm's writes in one transaction. */
+    @FunctionalInterface
+    public interface CheckoutTransactions {
+        <T> T inTransaction(Supplier<T> body);
+
+        static CheckoutTransactions direct() {
+            return new CheckoutTransactions() {
+                @Override
+                public <T> T inTransaction(Supplier<T> body) {
+                    return body.get();
+                }
+            };
+        }
+    }
 
     /**
      * A checkout that accepts no coupons.
@@ -65,6 +84,14 @@ public final class CheckoutService {
     public CheckoutService(CartRepository carts, OfferReader offers, CheckoutRepository checkouts,
             InventoryPort inventory, OutboxPort outbox, Clock clock,
             BeneficiaryWorkspacePort workspaces, CouponPort coupons) {
+        this(carts, offers, checkouts, inventory, outbox, clock, workspaces, coupons,
+                TradeFactRecorder.none(), CheckoutTransactions.direct());
+    }
+
+    public CheckoutService(CartRepository carts, OfferReader offers, CheckoutRepository checkouts,
+            InventoryPort inventory, OutboxPort outbox, Clock clock,
+            BeneficiaryWorkspacePort workspaces, CouponPort coupons, TradeFactRecorder facts,
+            CheckoutTransactions transactions) {
         this.carts = carts;
         this.offers = offers;
         this.checkouts = checkouts;
@@ -73,6 +100,8 @@ public final class CheckoutService {
         this.clock = clock;
         this.workspaces = workspaces;
         this.coupons = coupons;
+        this.facts = facts;
+        this.transactions = transactions;
     }
 
     /**
@@ -166,10 +195,16 @@ public final class CheckoutService {
             // provider's callback and never saw the confirm's key, so these
             // rows are how it finds the holds to commit (or, on close, to
             // release).
-            Checkout stored = checkouts.save(checkout, subjectId, idemKey, snapshot.quoteVersion(),
-                    snapshot.shipping(), reservationByLine, live.discountCents(), live.couponIds());
-            outbox.enqueue("PAYMENT_DUE", checkoutId, "checkout:" + checkoutId);
-            return stored;
+            return transactions.inTransaction(() -> {
+                Checkout stored = checkouts.save(checkout, subjectId, idemKey,
+                        snapshot.quoteVersion(), snapshot.shipping(), reservationByLine,
+                        live.discountCents(), live.couponIds());
+                Instant confirmedAt = clock.instant();
+                facts.checkoutConfirmed(stored, subjectId, confirmedAt,
+                        confirmedAt.plus(Duration.ofMinutes(15)));
+                outbox.enqueue("PAYMENT_DUE", checkoutId, "checkout:" + checkoutId);
+                return stored;
+            });
         } catch (RuntimeException failure) {
             for (long reservation : reserved) {
                 inventory.release(reservation);

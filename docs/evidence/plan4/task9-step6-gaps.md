@@ -300,4 +300,11 @@ than left to the stronger claim:
   `docs/evidence/agent-commerce-chat-2026-12-15.md`.
 - Dimensioned Query API queries are implemented for all catalogue metrics; see
   `docs/evidence/query-api-dimensions-2026-12-15.md`.
-- Section 1's commerce fact topic producer gap remains open.
+- Section 1's commerce fact topic producer gap is closed in code:
+  `CheckoutConfirmed`, `PaymentSucceeded`, `RefundSucceeded`,
+  `CouponClaimed`, `CouponRedeemed` and `ReviewSubmitted` are written to
+  `analytics_outbox` in the same MySQL transaction as their business state and
+  relayed to the three commerce fact topics by trade-service when
+  `COMMERCE_ANALYTICS_KAFKA_BROKERS` is configured. Live Kafka→ClickHouse
+  reconciliation for these topics has not been run yet; see
+  `docs/evidence/commerce-fact-producers-2026-12-15.md`.

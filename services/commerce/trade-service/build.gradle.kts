@@ -59,6 +59,8 @@ dependencies {
     // RocketMQ 5.x gRPC client: applications connect to the Proxy endpoint,
     // never directly to the NameServer address used by broker administration.
     implementation(libs.rocketmq.client.java)
+    // Analytics fact relay publishes the shared envelope to Kafka.
+    implementation(libs.kafka.clients)
     // Billing 履约/冲正的 gRPC 客户端依赖；与 commerce-core 的契约生成同版本。
     implementation(libs.protobuf.java)
     implementation(libs.grpc.protobuf)

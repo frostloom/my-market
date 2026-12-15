@@ -136,7 +136,8 @@ class TradeHttpFlowTest {
             "db/migration/V8__inventory_movement.sql",
             "db/migration/V9__cart.sql",
             "db/migration/V10__checkout_reservation.sql",
-            "db/migration/V12__checkout_coupon.sql"}) {
+            "db/migration/V12__checkout_coupon.sql",
+            "db/migration/V7__analytics_outbox.sql"}) {
             for (String sql : MigrationSql.statements(migration)) {
                 try (Connection connection = open(); Statement statement = connection.createStatement()) {
                     statement.execute(sql);

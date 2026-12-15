@@ -57,7 +57,11 @@ public final class JdbcAfterSaleStore implements AfterSaleRepository, PaidLinePo
     public Optional<Line> findLine(long lineId) {
         List<Line> rows = jdbc.query(
                 "SELECT l.id, c.subject_id, l.shop_id, l.quantity, l.allocated_cents, c.status,"
-                        + " g.kind, l.beneficiary_workspace_id"
+                        + " g.kind, l.beneficiary_workspace_id, l.checkout_id,"
+                        + " l.merchant_order_id, l.product_id,"
+                        + " (SELECT COUNT(*) FROM order_line l2"
+                        + "   WHERE l2.merchant_order_id = l.merchant_order_id"
+                        + "     AND l2.id <= l.id) AS line_no"
                         + " FROM order_line l"
                         + " JOIN checkout c ON c.id = l.checkout_id"
                         + " LEFT JOIN fulfillment_group_line gl ON gl.line_id = l.id"
@@ -66,9 +70,16 @@ public final class JdbcAfterSaleStore implements AfterSaleRepository, PaidLinePo
                 (rs, rowNum) -> new Line(rs.getLong("id"), rs.getString("subject_id"),
                         rs.getLong("shop_id"), rs.getLong("quantity"), rs.getLong("allocated_cents"),
                         rs.getString("status"), rs.getString("kind"),
-                        rs.getLong("beneficiary_workspace_id")),
+                        rs.getLong("beneficiary_workspace_id"), rs.getLong("checkout_id"),
+                        rs.getLong("merchant_order_id"), rs.getInt("line_no"),
+                        rs.getLong("product_id")),
                 lineId);
         return rows.stream().findFirst();
+    }
+
+    /** Runs the body in one transaction: terminal refund state and its fact commit together. */
+    public void inTransaction(Runnable body) {
+        transaction.executeWithoutResult(status -> body.run());
     }
 
     // ---- AfterSaleRepository ----

@@ -45,3 +45,6 @@ data:
   COMMERCE_SHIPPING_CHANNEL: "none"
   # Refund execution is dark unless an overlay explicitly selects a channel.
   COMMERCE_REFUND_CHANNEL: "none"
+  # Analytics fact relay: trade writes shared-envelope facts to Kafka; empty
+  # keeps them PENDING in analytics_outbox without blocking commerce.
+  COMMERCE_ANALYTICS_KAFKA_BROKERS: "kafka:9092"

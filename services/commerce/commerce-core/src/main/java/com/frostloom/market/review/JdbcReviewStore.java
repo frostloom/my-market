@@ -1,14 +1,20 @@
 package com.frostloom.market.review;
 
+import com.frostloom.market.analytics.AnalyticsFactOutbox;
+import com.frostloom.market.analytics.CommerceFacts;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.time.Clock;
 import java.util.List;
 import java.util.Optional;
 import javax.sql.DataSource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * JDBC persistence for reviews.
@@ -21,13 +27,28 @@ import org.springframework.jdbc.support.KeyHolder;
 public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
 
     private final JdbcTemplate jdbc;
+    private final TransactionTemplate transaction;
+    private final AnalyticsFactOutbox facts;
+    private final Clock clock;
 
     public JdbcReviewStore(String url, String username, String password) {
         this(dataSource(url, username, password));
     }
 
     public JdbcReviewStore(DataSource dataSource) {
+        this(dataSource, AnalyticsFactOutbox.none(), Clock.systemUTC());
+    }
+
+    public JdbcReviewStore(DataSource dataSource, AnalyticsFactOutbox facts) {
+        this(dataSource, facts, Clock.systemUTC());
+    }
+
+    public JdbcReviewStore(DataSource dataSource, AnalyticsFactOutbox facts, Clock clock) {
         this.jdbc = new JdbcTemplate(dataSource);
+        PlatformTransactionManager manager = new DataSourceTransactionManager(dataSource);
+        this.transaction = new TransactionTemplate(manager);
+        this.facts = facts;
+        this.clock = clock;
     }
 
     @Override
@@ -62,34 +83,60 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
      */
     @Override
     public long insert(Review review) {
-        KeyHolder keys = new GeneratedKeyHolder();
+        return insertWithFact(review, null);
+    }
+
+    @Override
+    public long insert(Review review, ReviewEligibility eligibility) {
+        return insertWithFact(review, eligibility);
+    }
+
+    private long insertWithFact(Review review, ReviewEligibility eligibility) {
         try {
-            jdbc.update(connection -> {
-                PreparedStatement statement = connection.prepareStatement(
-                        "INSERT INTO review (subject_id, order_id, line_id, shop_id, rating, text,"
-                                + " verified_purchase, status, merchant_reply, command_key, version)"
-                                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        Statement.RETURN_GENERATED_KEYS);
-                statement.setString(1, review.subjectId());
-                statement.setLong(2, review.orderId());
-                statement.setLong(3, review.lineId());
-                statement.setLong(4, review.shopId());
-                statement.setInt(5, review.rating());
-                statement.setString(6, review.text());
-                statement.setBoolean(7, review.verifiedPurchase());
-                statement.setString(8, review.status());
-                statement.setString(9, review.merchantReply());
-                statement.setString(10, review.commandKey());
-                statement.setLong(11, review.version());
-                return statement;
-            }, keys);
+            Long inserted = transaction.execute(status -> {
+                KeyHolder keys = new GeneratedKeyHolder();
+                jdbc.update(connection -> {
+                    PreparedStatement statement = connection.prepareStatement(
+                            "INSERT INTO review (subject_id, order_id, line_id, shop_id, rating, text,"
+                                    + " verified_purchase, status, merchant_reply, command_key, version)"
+                                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            Statement.RETURN_GENERATED_KEYS);
+                    statement.setString(1, review.subjectId());
+                    statement.setLong(2, review.orderId());
+                    statement.setLong(3, review.lineId());
+                    statement.setLong(4, review.shopId());
+                    statement.setInt(5, review.rating());
+                    statement.setString(6, review.text());
+                    statement.setBoolean(7, review.verifiedPurchase());
+                    statement.setString(8, review.status());
+                    statement.setString(9, review.merchantReply());
+                    statement.setString(10, review.commandKey());
+                    statement.setLong(11, review.version());
+                    return statement;
+                }, keys);
+                long id = keys.getKey().longValue();
+                if (eligibility != null) {
+                    long merchantOrderId = eligibility.merchantOrderId() > 0
+                            ? eligibility.merchantOrderId() : review.orderId();
+                    long productId = eligibility.productId() > 0
+                            ? eligibility.productId() : review.lineId();
+                    String reference = eligibility.reference() == null
+                            || eligibility.reference().isBlank()
+                            ? "delivered-line:" + review.orderId() + ":" + review.lineId()
+                            : eligibility.reference();
+                    facts.record(CommerceFacts.reviewSubmitted(id, merchantOrderId,
+                            eligibility.lineNo(), review.subjectId(), review.shopId(), productId,
+                            reference, clock.instant()));
+                }
+                return id;
+            });
+            return inserted == null ? 0L : inserted;
         } catch (DuplicateKeyException replay) {
             return findByCommandKey(review.subjectId(), review.orderId(), review.lineId(),
                     review.commandKey())
                     .orElseThrow(() -> new IllegalStateException(
                             "a duplicate review with no original row", replay));
         }
-        return keys.getKey().longValue();
     }
 
     @Override

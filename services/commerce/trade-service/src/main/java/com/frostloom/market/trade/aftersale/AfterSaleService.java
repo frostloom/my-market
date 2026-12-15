@@ -3,7 +3,9 @@ package com.frostloom.market.trade.aftersale;
 import com.frostloom.market.trade.checkout.ForbiddenException;
 import com.frostloom.market.trade.fulfillment.BillingPort;
 import com.frostloom.market.trade.fulfillment.BillingRefusalException;
+import com.frostloom.market.trade.analytics.TradeFactRecorder;
 import com.frostloom.market.trade.fulfillment.ExternalOutcomeUnknownException;
+import java.time.Instant;
 import java.util.List;
 
 /**
@@ -40,14 +42,25 @@ public final class AfterSaleService {
     private final RefundChannel channel;
     private final BillingPort billing;
     private final com.frostloom.market.merchant.ShopMembershipService memberships;
+    private final TradeFactRecorder facts;
+    private final RefundTransactions transactions;
 
     public AfterSaleService(AfterSaleRepository requests, PaidLinePort lines, RefundChannel channel,
             BillingPort billing, com.frostloom.market.merchant.ShopMembershipService memberships) {
+        this(requests, lines, channel, billing, memberships, TradeFactRecorder.none(),
+                RefundTransactions.direct());
+    }
+
+    public AfterSaleService(AfterSaleRepository requests, PaidLinePort lines, RefundChannel channel,
+            BillingPort billing, com.frostloom.market.merchant.ShopMembershipService memberships,
+            TradeFactRecorder facts, RefundTransactions transactions) {
         this.requests = requests;
         this.lines = lines;
         this.channel = channel;
         this.billing = billing;
         this.memberships = memberships;
+        this.facts = facts;
+        this.transactions = transactions;
     }
 
     /**
@@ -223,9 +236,17 @@ public final class AfterSaleService {
             throw new ExternalOutcomeUnknownException("channel refund " + refundRef
                     + " has an unknown outcome: " + unknown.getMessage());
         }
-        requests.recordRefunded(settled.lineId(), settled.quantity());
         // Success is terminal; the lease is not advanced, because there is no
-        // further unit of work for a newer generation to own.
-        requests.save(settled.withStatus("SUCCEEDED", generation));
+        // further unit of work for a newer generation to own. The refunded
+        // budget, terminal status and analytics fact commit together.
+        Instant occurredAt = Instant.now();
+        transactions.inTransaction(() -> {
+            requests.recordRefunded(settled.lineId(), settled.quantity());
+            requests.save(settled.withStatus("SUCCEEDED", generation));
+            facts.refundSucceeded(settled.requestId(), line.merchantOrderId(), line.lineNo(),
+                    line.checkoutId(), settled.subjectId(), settled.shopId(), line.productId(),
+                    settled.quantity(), settled.refundCents(), "paid-line-merchandise",
+                    occurredAt);
+        });
     }
 }

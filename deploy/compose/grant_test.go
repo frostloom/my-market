@@ -46,6 +46,7 @@ func TestGrantScriptPassesTableNamesToMySQL(t *testing.T) {
 		"MIGRATION_DIRS=core="+filepath.Join(root, "services/commerce/commerce-core/src/main/resources/db/migration")+
 			":trade="+filepath.Join(root, "services/commerce/trade-service/src/main/resources/db/migration"),
 		"READ_ONLY_GRANTS=commerce=merchant_order,checkout",
+		"WRITE_GRANTS=trade=analytics_outbox",
 	)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -60,7 +61,7 @@ func TestGrantScriptPassesTableNamesToMySQL(t *testing.T) {
 		t.Fatalf("no SQL reached the mysql client: %v", err)
 	}
 	sql := string(raw)
-	for _, table := range []string{"order_line", "checkout", "coupon_instance"} {
+	for _, table := range []string{"order_line", "checkout", "coupon_instance", "analytics_outbox"} {
 		want := "ON `commerce`.`" + table + "` TO"
 		if !strings.Contains(sql, want) {
 			t.Errorf("no GRANT for %s reached mysql; recorded SQL:\n%s", table, sql)
