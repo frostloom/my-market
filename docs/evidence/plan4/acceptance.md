@@ -16,7 +16,7 @@ one: every line names the evidence file or the command that produced it.
 | 5 — AI commerce tools + confirmation | done | `services/agent/agent/commerce_tools_test.go`, `commerce_reader_http_test.go`, `commerce_after_sale_test.go`; cross-language `TestAgentCommerceToolsDriveTrade` and the live `/portal/chat` tool loop in `docs/evidence/compose-full-chain-e2e-2026-12-15.md` |
 | 6 — Langfuse extension and evaluation | done | `pkg/observability/*_test.go`, `tools/verify/langfuse-eval.py` |
 | 7 — Customer/Operations web extraction | **done for the routes the server exposes** | `pnpm -r test` → 29 unit tests in 2 apps + 5 in the shared `packages/web`; `apps/browser-e2e` → 8 browser tests in real Chrome. The route inventory is narrower than the plan lists — no server route exists for auth, after-sale, review, messaging, AI chat, fulfillment or promotions; see the review ruling below |
-| 8 — K8s deployability, resilience, security | **done** | `kind-smoke.md`: every workload runs in a real Kind cluster; PDB, HPA, NetworkPolicy and the canary split observed live |
+| 8 — K8s deployability, resilience, security | **done** | `kind-smoke.md`: every workload runs in a real Kind cluster; PDB, HPA, NetworkPolicy and the canary split observed live; mTLS handshake, rejection and certificate rotation verified in `docs/evidence/mtls-kind-2026-12-15.md` |
 | 9 — observability, HA and DR drills | **partial** | see below |
 
 ## Roadmap Final Acceptance (the checklist Task 9 Step 6 names)
@@ -28,7 +28,7 @@ one: every line names the evidence file or the command that produced it.
 | AI recommend → confirm → cart, AI after-sale, AI product fulfilment via cross-language E2E | **met for all three**: fulfilment via `TestCommerceAsyncGrantsAnAiCredit`; cart-confirmation and after-sale via `TestAgentCommerceToolsDriveTrade -tags e2e_agent_commerce`, which drives the real trade-service with a real Keycloak buyer token (Preview→Confirm adds the line, a token replay is refused, after-sale files a `REQUESTED` request, not a refund); `/portal/chat` reaches the real trade tool through `X-Buyer-Authorization` and returns the tool result, see `docs/evidence/compose-full-chain-e2e-2026-12-15.md` |
 | Recovery evidence for duplicate messages, broker restart, DB timeout, unknown downstream outcome, pod restart | **met**: `docs/evidence/plan4/chaos/{pod-kill,broker-restart,network-delay}.md` plus the store-level lease tests; ClickHouse pause and Redis stop are also recorded |
 | ClickHouse metrics reconcile with MySQL authority within tolerance | **met for `seckill.orders` and ordinary commerce facts**: `TestSeckillFactsReconcileWithMySQL -tags e2e_analytics` covers `market.seckill_orders`; `TestCommerceFactsReconcileWithMySQL` and `TestCouponFactsReconcileWithMySQL -tags e2e_analytics` drive the real Java checkout, payment, AI fulfilment, review, refund and coupon flow, then require matching counts, unique event ids and amounts/quantities for `CheckoutConfirmed`, `PaymentSucceeded`, `FulfillmentCompleted`, `RefundSucceeded`, `ReviewSubmitted`, `CouponClaimed` and `CouponRedeemed`. Evidence: `docs/evidence/commerce-analytics-reconcile-2026-12-15.md`, `docs/evidence/commerce-fact-producers-2026-12-15.md`, `docs/evidence/commerce-fulfillment-fact-2026-12-15.md` |
-| K8s probes, HPA, PDB, NetworkPolicy, Secret, backup/restore and alerts tested, with single-node/HA boundaries stated accurately | **met at single-node scope**: `kind-smoke.md` records a live Kind cluster where every workload is Ready, readiness fails closed on a stopped MySQL, HPA scales 2→6 and back to 2 on real metrics, the PDB refuses an eviction at its floor, NetworkPolicy is verified from both sides by probes, and the canary split measures 10% / 50% / 0% at the ingress. Single-node boundaries and what is not proven are stated there. Backup/restore has a real drill (restore-drill.md) and alerts/runbooks have a coverage test |
+| K8s probes, HPA, PDB, NetworkPolicy, Secret, backup/restore and alerts tested, with single-node/HA boundaries stated accurately | **met at single-node scope**: `kind-smoke.md` records a live Kind cluster where every workload is Ready, readiness fails closed on a stopped MySQL, HPA scales 2→6 and back to 2 on real metrics, the PDB refuses an eviction at its floor, NetworkPolicy is verified from both sides by probes, and the canary split measures 10% / 50% / 0% at the ingress. `docs/evidence/mtls-kind-2026-12-15.md` records cert-manager-issued service certificates, live mTLS handshake and rejection on `mall-bff -> mall-goods`, and certificate rotation with zero failed handshakes and no pod restart. Single-node boundaries and what is not proven are stated there. Backup/restore has a real drill (restore-drill.md) and alerts/runbooks have a coverage test |
 | All branches reviewed before asking for commit/push/merge authorisation | **the independent review ran** (2026-12-09, fresh-context reviewer over the Plan-4 surface). Its Critical/Important findings are fixed and pinned by tests; the rulings and deferred minors are listed below. Nothing is pushed or merged by this pass |
 
 ## Task 8 — what exists and what does not
@@ -44,7 +44,10 @@ Exists, with tests that read the rendered manifests:
 - migration Job with `backoffLimit: 0` and the Spring Boot launcher
 - PDB + HPA per deployment, two replicas in the base (`ha_test.go`)
 - per-service cert-manager Certificates with one SAN each, both usages, renewal
-  before expiry (`components/mtls/certificate_test.go`)
+  before expiry (`components/mtls/certificate_test.go`); the component renders
+  in dev/canary/kind overlays and `mall-bff -> mall-goods` enforces mTLS with
+  live handshake, rejection and rotation evidence in
+  `docs/evidence/mtls-kind-2026-12-15.md`
 - canary overlay: separate workload and selector, one weight source, its own
   NetworkPolicy, rollback by setting the weight to zero
 
@@ -59,8 +62,11 @@ Does not exist:
   `docs/evidence/k8s-go-workloads-2026-12-15.md`. Seckill workloads remain
   Compose-only, and the live Kind smoke has not yet been rerun with the full
   dependency set
-- mTLS handshake or certificate rotation: the `components/mtls` Certificates are
-  not in either overlay
+- mTLS on the remaining service-to-service paths: Certificates for all five
+  services are issued by the overlays, while the live listener/client TLS
+  enforcement verified so far is the `mall-bff -> mall-goods` gRPC path; other
+  services keep application-layer OIDC authorization until their TLS wiring is
+  mounted
 - the performance gate: the HPAs' scale-up (2→6) and scale-down (6→2) were both
   observed, but no throughput or latency target is claimed
 
@@ -444,3 +450,10 @@ pass's.
   Ready, all four initialization Jobs completed, live readiness/OIDC/dependency
   connectivity checks passed, and all 12 HPAs reported real CPU metrics. See
   `docs/evidence/kind-full-smoke-2026-12-15.md`.
+- **mTLS handshake and rotation**: `components/mtls` is wired into dev/canary/kind;
+  cert-manager issued five service Certificates in the live Kind namespace, and
+  `mall-bff -> mall-goods` gRPC traffic enforces mutual TLS. Verified a valid
+  service identity handshake, rejection of wrong identity / wrong server name /
+  missing or expired / untrusted certificates, continued application-layer token
+  and audience enforcement, and live certificate rotation with zero failed
+  handshakes and no pod restart. See `docs/evidence/mtls-kind-2026-12-15.md`.

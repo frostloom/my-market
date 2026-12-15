@@ -29,8 +29,6 @@ spec:
   commonName: trade-service
   dnsNames:
     - trade-service
-    - trade-service.my-market.svc
-    - trade-service.my-market.svc.cluster.local
   usages:
     - server auth
     - client auth
@@ -49,8 +47,6 @@ spec:
   commonName: commerce-edge
   dnsNames:
     - commerce-edge
-    - commerce-edge.my-market.svc
-    - commerce-edge.my-market.svc.cluster.local
   usages:
     - server auth
     - client auth
@@ -69,8 +65,42 @@ spec:
   commonName: commerce-core
   dnsNames:
     - commerce-core
-    - commerce-core.my-market.svc
-    - commerce-core.my-market.svc.cluster.local
+  usages:
+    - server auth
+    - client auth
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: mall-goods
+spec:
+  secretName: mall-goods-tls
+  duration: 720h
+  renewBefore: 168h
+  issuerRef:
+    name: my-market-internal
+    kind: Issuer
+  commonName: mall-goods
+  dnsNames:
+    - mall-goods
+  usages:
+    - server auth
+    - client auth
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: mall-bff
+spec:
+  secretName: mall-bff-tls
+  duration: 720h
+  renewBefore: 168h
+  issuerRef:
+    name: my-market-internal
+    kind: Issuer
+  commonName: mall-bff
+  dnsNames:
+    - mall-bff
   usages:
     - server auth
     - client auth

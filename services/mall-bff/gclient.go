@@ -8,11 +8,13 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"strings"
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -162,9 +164,13 @@ var (
 // 两个下游都要求业务调用带服务身份，所以连接挂 serviceAuthUnaryClient：
 // token 来自 Keycloak client-credentials，缓存到临近过期。health/reflection
 // 在服务端匿名，BFF 不调它们。
-func dialGoods(addr string, token func(context.Context) (string, error)) (GoodsClient, func(), error) {
+func dialGoods(addr string, token func(context.Context) (string, error), tlsConfig *tls.Config) (GoodsClient, func(), error) {
+	transportCredentials := credentials.TransportCredentials(insecure.NewCredentials())
+	if tlsConfig != nil {
+		transportCredentials = credentials.NewTLS(tlsConfig)
+	}
 	conn, err := grpc.NewClient(addr,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithTransportCredentials(transportCredentials),
 		grpc.WithUnaryInterceptor(serviceAuthUnaryClient(token)))
 	if err != nil {
 		return nil, nil, err

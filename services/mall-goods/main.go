@@ -16,12 +16,13 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
 
-	"github.com/frostloom/my-market/libs/go/authcontext"
 	"github.com/frostloom/my-market/gen/go/commerce"
+	"github.com/frostloom/my-market/libs/go/authcontext"
 )
 
 func main() {
@@ -42,7 +43,18 @@ func main() {
 
 	// gRPC：业务服务 + 标准 grpc_health_v1（探活语义，T7 compose 用 wget HTTP 探活，
 	// gRPC 健康检查供服务网格/运维工具使用）。
-	gs := grpc.NewServer(grpc.UnaryInterceptor(authcontext.UnaryServerInterceptor(grpcAuthConfig())))
+	serverOptions := []grpc.ServerOption{
+		grpc.UnaryInterceptor(authcontext.UnaryServerInterceptor(grpcAuthConfig())),
+	}
+	goodsTLS, err := goodsTLSConfigFromEnv()
+	if err != nil {
+		log.Fatalf("配置 mall-goods mTLS 失败: %v", err)
+	}
+	if goodsTLS != nil {
+		serverOptions = append(serverOptions, grpc.Creds(credentials.NewTLS(goodsTLS)))
+		log.Printf("mall-goods gRPC mTLS 已启用")
+	}
+	gs := grpc.NewServer(serverOptions...)
 	mallv1.RegisterGoodsServiceServer(gs, newGoodsServer(store))
 	healthSrv := health.NewServer()
 	healthpb.RegisterHealthServer(gs, healthSrv)

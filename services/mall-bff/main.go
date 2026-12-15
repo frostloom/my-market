@@ -84,7 +84,11 @@ func main() {
 		return serviceTokens.Token(ctx)
 	}
 
-	goods, closeGoods, err := dialGoods(envOr("GOODS_ADDR", "127.0.0.1:9111"), tokenFor)
+	goodsTLS, goodsTLSErr := goodsClientTLSConfigFromEnv()
+	if goodsTLSErr != nil {
+		log.Fatalf("配置 mall-goods mTLS 失败: %v", goodsTLSErr)
+	}
+	goods, closeGoods, err := dialGoods(envOr("GOODS_ADDR", "127.0.0.1:9111"), tokenFor, goodsTLS)
 	if err != nil {
 		log.Fatalf("连接 mall-goods 失败: %v", err)
 	}

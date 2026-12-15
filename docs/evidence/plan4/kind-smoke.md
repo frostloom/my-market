@@ -222,8 +222,11 @@ the weight is the only value the two Ingresses read.
   node. PDB behaviour across a real node drain, and HPA scale-up past what one
   node can schedule, are not shown. The scale-up hit maxReplicas = 6 on a node
   that could hold them.
-- **No mTLS handshake.** The `components/mtls` Certificates are not part of
-  either overlay, so nothing issued or rotated a certificate here.
+- **No mTLS handshake in that smoke run.** The `components/mtls` Certificates were
+  not part of either overlay at that time. The later 2026-12-15 run wired the
+  component into the overlays and verified cert-manager issuance, handshake,
+  rejection and rotation on the `mall-bff -> mall-goods` path; see
+  `docs/evidence/mtls-kind-2026-12-15.md`.
 - **No browser.** The customer and operations web apps are not deployed.
 - **Dependencies are smoke-grade.** MySQL, Keycloak and RocketMQ run single
   replica with `emptyDir` storage. No failover, no persistence, no auth on

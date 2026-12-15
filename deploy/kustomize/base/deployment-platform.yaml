@@ -391,6 +391,14 @@ spec:
                 secretKeyRef:
                   name: go-service-db
                   key: market-dsn
+            - name: GOODS_TLS_CERT_FILE
+              value: /etc/my-market/tls/tls.crt
+            - name: GOODS_TLS_KEY_FILE
+              value: /etc/my-market/tls/tls.key
+            - name: GOODS_TLS_CLIENT_CA_FILE
+              value: /etc/my-market/tls/ca.crt
+            - name: GOODS_TLS_ALLOWED_CLIENTS
+              value: mall-bff
           startupProbe:
             httpGet:
               path: /healthz
@@ -410,6 +418,9 @@ spec:
             initialDelaySeconds: 2
             periodSeconds: 5
           volumeMounts:
+            - name: tls
+              mountPath: /etc/my-market/tls
+              readOnly: true
             - name: tmp
               mountPath: /tmp
           resources:
@@ -421,6 +432,9 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+        - name: tls
+          secret:
+            secretName: mall-goods-tls
 ---
 # mall-order：订单、购物车与充值/订阅履约（默认 legacy transport）。
 apiVersion: apps/v1
@@ -565,6 +579,14 @@ spec:
                 secretKeyRef:
                   name: gateway-tokens
                   key: control-plane-token
+            - name: GOODS_TLS_CERT_FILE
+              value: /etc/my-market/tls/tls.crt
+            - name: GOODS_TLS_KEY_FILE
+              value: /etc/my-market/tls/tls.key
+            - name: GOODS_TLS_CA_FILE
+              value: /etc/my-market/tls/ca.crt
+            - name: GOODS_TLS_SERVER_NAME
+              value: mall-goods
           startupProbe:
             httpGet:
               path: /healthz
@@ -584,6 +606,9 @@ spec:
             initialDelaySeconds: 2
             periodSeconds: 5
           volumeMounts:
+            - name: tls
+              mountPath: /etc/my-market/tls
+              readOnly: true
             - name: tmp
               mountPath: /tmp
           resources:
@@ -595,3 +620,6 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+        - name: tls
+          secret:
+            secretName: mall-bff-tls
