@@ -39,6 +39,8 @@ data:
   FULFILLMENT_LEASE_SECONDS: "30"
   FULFILLMENT_BACKOFF_SECONDS: "30"
   FULFILLMENT_MAX_ATTEMPTS: "8"
+  # Payment stays callback-only unless an overlay selects an outbound channel.
+  COMMERCE_PAYMENT_CHANNEL: "none"
   # Physical fulfilment stays READY unless an overlay supplies a carrier.
   COMMERCE_SHIPPING_CHANNEL: "none"
   # Refund execution is dark unless an overlay explicitly selects a channel.

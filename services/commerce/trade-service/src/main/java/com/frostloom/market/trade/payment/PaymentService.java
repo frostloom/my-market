@@ -48,6 +48,7 @@ public final class PaymentService {
     private final TransactionRunner transactions;
     private final Clock clock;
     private final CouponSettlement coupons;
+    private final PaymentChannel channel;
 
     /** A service whose orders carry no coupons. */
     public PaymentService(PaymentRepository payments, CheckoutPort checkouts, OutboxRepository outbox,
@@ -59,6 +60,13 @@ public final class PaymentService {
     public PaymentService(PaymentRepository payments, CheckoutPort checkouts, OutboxRepository outbox,
             DeadlineTaskRepository deadlines, TransactionRunner transactions, Clock clock,
             CouponSettlement coupons) {
+        this(payments, checkouts, outbox, deadlines, transactions, clock, coupons,
+                PaymentChannel.none());
+    }
+
+    public PaymentService(PaymentRepository payments, CheckoutPort checkouts, OutboxRepository outbox,
+            DeadlineTaskRepository deadlines, TransactionRunner transactions, Clock clock,
+            CouponSettlement coupons, PaymentChannel channel) {
         this.payments = payments;
         this.checkouts = checkouts;
         this.outbox = outbox;
@@ -66,6 +74,7 @@ public final class PaymentService {
         this.transactions = transactions;
         this.clock = clock;
         this.coupons = coupons;
+        this.channel = channel;
     }
 
     /**
@@ -102,6 +111,37 @@ public final class PaymentService {
                 confirmedAmount.cents(), quoteVersion, null, "PENDING", 0), subjectId, idemKey);
         deadlines.create(checkoutId, clock.instant().plus(PAYMENT_WINDOW));
         return stored.tradeId();
+    }
+
+    /**
+     * Opens (or replays) a payment and obtains the provider instruction from
+     * the configured channel.
+     *
+     * <p>A replay reuses the stored attempt's amount and the same payment
+     * reference, so the provider converges on the first payment instead of
+     * creating another. An attempt that already reached a terminal state is not
+     * sent to the channel again.
+     */
+    public StartedPayment beginPaymentWithChannel(long checkoutId, String subjectId,
+            Money confirmedAmount, long quoteVersion, String idemKey) {
+        long tradeId = beginPayment(checkoutId, subjectId, confirmedAmount, quoteVersion, idemKey);
+        PaymentAttempt attempt = payments.findAttempt(tradeId)
+                .orElseThrow(() -> new IllegalStateException(
+                        "payment attempt " + tradeId + " disappeared"));
+        PaymentChannel.Instruction instruction = "PENDING".equals(attempt.status())
+                ? channel.create(tradeId, attempt.amountCents(), paymentRef(tradeId))
+                : PaymentChannel.Instruction.none();
+        return new StartedPayment(tradeId, attempt.amountCents(), instruction);
+    }
+
+    /** Stable idempotency reference for a payment attempt's provider request. */
+    public static String paymentRef(long tradeId) {
+        return "payment:" + tradeId;
+    }
+
+    /** An opened attempt and the provider instruction the buyer completes it with. */
+    public record StartedPayment(long tradeId, long amountCents,
+            PaymentChannel.Instruction instruction) {
     }
 
     /**

@@ -6,9 +6,11 @@ import com.frostloom.market.trade.checkout.ForbiddenException;
 import com.frostloom.market.trade.checkout.PreviewStaleException;
 import com.frostloom.market.trade.inventory.InsufficientStockException;
 import com.frostloom.market.trade.inventory.OptimisticLockException;
+import com.frostloom.market.trade.fulfillment.ExternalOutcomeUnknownException;
 import com.frostloom.market.trade.payment.AmountMismatchException;
 import com.frostloom.market.trade.payment.ForbiddenCheckoutException;
 import com.frostloom.market.trade.payment.InvalidCallbackSignatureException;
+import com.frostloom.market.trade.payment.PaymentChannelRefusalException;
 import com.frostloom.market.trade.payment.StaleLeaseException;
 import com.frostloom.market.trade.payment.StaleQuoteException;
 import java.util.NoSuchElementException;
@@ -96,7 +98,8 @@ public class TradeExceptionHandler {
      */
     @ExceptionHandler({InsufficientStockException.class, StaleQuoteException.class,
         OptimisticLockException.class, AmountMismatchException.class,
-        StaleLeaseException.class, ChannelRefusalException.class})
+        StaleLeaseException.class, ChannelRefusalException.class,
+        PaymentChannelRefusalException.class})
     public ResponseEntity<ErrorBody> conflict(RuntimeException refusal) {
         return error(HttpStatus.CONFLICT, "CONFLICT", refusal.getMessage());
     }
@@ -141,5 +144,16 @@ public class TradeExceptionHandler {
     @ExceptionHandler(InvalidCallbackSignatureException.class)
     public ResponseEntity<ErrorBody> badSignature(InvalidCallbackSignatureException refusal) {
         return error(HttpStatus.UNAUTHORIZED, "INVALID_CALLBACK_SIGNATURE", refusal.getMessage());
+    }
+
+    /**
+     * An external channel call timed out or returned an unknown outcome.
+     *
+     * <p>502, not 500: the platform is healthy and the provider's answer is
+     * what is missing. The attempt stays retryable under its original reference.
+     */
+    @ExceptionHandler(ExternalOutcomeUnknownException.class)
+    public ResponseEntity<ErrorBody> externalUnknown(ExternalOutcomeUnknownException unknown) {
+        return error(HttpStatus.BAD_GATEWAY, "EXTERNAL_OUTCOME_UNKNOWN", unknown.getMessage());
     }
 }

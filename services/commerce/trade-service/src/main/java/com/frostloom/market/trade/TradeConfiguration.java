@@ -9,6 +9,7 @@ import com.frostloom.market.trade.fulfillment.JdbcFulfillmentStore;
 import com.frostloom.market.trade.fulfillment.PhysicalShipPort;
 import com.frostloom.market.trade.payment.DeadlineWorker;
 import com.frostloom.market.trade.payment.JdbcPaymentStore;
+import com.frostloom.market.trade.payment.PaymentChannel;
 import com.frostloom.market.trade.payment.PaymentService;
 import java.time.Clock;
 import java.time.Duration;
@@ -99,7 +100,8 @@ public class TradeConfiguration {
     @Bean
     public PaymentService paymentService(JdbcPaymentStore store, FulfillmentScheduler scheduler,
             org.springframework.beans.factory.ObjectProvider<
-                    com.frostloom.market.trade.checkout.CouponPort> coupons) {
+                    com.frostloom.market.trade.checkout.CouponPort> coupons,
+            ObjectProvider<PaymentChannel> paymentChannel) {
         // Scheduling runs inside the settlement's transaction: a paid checkout
         // and its tasks commit together or not at all.
         store.setFulfillmentScheduler(scheduler::schedulePaidCheckout);
@@ -111,7 +113,8 @@ public class TradeConfiguration {
         com.frostloom.market.trade.checkout.CouponPort ledger =
                 coupons.getIfAvailable(com.frostloom.market.trade.checkout.CouponPort::none);
         return new PaymentService(store, store, store, store, store::inTransaction,
-                Clock.systemUTC(), new com.frostloom.market.trade.checkout.CouponSettlement(ledger));
+                Clock.systemUTC(), new com.frostloom.market.trade.checkout.CouponSettlement(ledger),
+                paymentChannel.getIfAvailable(PaymentChannel::none));
     }
 
     @Bean

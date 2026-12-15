@@ -88,6 +88,34 @@ class PaymentDeadlineTest {
     private final PaymentService service = new PaymentService(payments, checkouts, outbox,
             deadlines, transactions, CLOCK, new CouponSettlement(coupons));
 
+    @Test
+    void beginPaymentWithChannelReusesTheStoredAttemptAndSkipsASettledAttempt() {
+        List<String> calls = new ArrayList<>();
+        PaymentChannel channel = (tradeId, amountCents, ref) -> {
+            calls.add(tradeId + ":" + amountCents + ":" + ref);
+            return new PaymentChannel.Instruction("mock", "T-" + tradeId,
+                    "mock://pay/" + tradeId);
+        };
+        PaymentService withChannel = new PaymentService(payments, checkouts, outbox, deadlines,
+                transactions, CLOCK, new CouponSettlement(coupons), channel);
+
+        PaymentService.StartedPayment first = withChannel.beginPaymentWithChannel(CHECKOUT,
+                "subject-1", new Money(PAYABLE), QUOTE_VERSION, "pay-1");
+        PaymentService.StartedPayment replay = withChannel.beginPaymentWithChannel(CHECKOUT,
+                "subject-1", new Money(PAYABLE), QUOTE_VERSION, "pay-1");
+
+        assertEquals(first.tradeId(), replay.tradeId());
+        assertEquals(first.instruction(), replay.instruction());
+        String expected = first.tradeId() + ":" + PAYABLE + ":payment:" + first.tradeId();
+        assertEquals(List.of(expected, expected), calls);
+
+        withChannel.handleCallback("mock", first.tradeId(), new Money(PAYABLE), "SUCCESS");
+        PaymentService.StartedPayment settled = withChannel.beginPaymentWithChannel(CHECKOUT,
+                "subject-1", new Money(PAYABLE), QUOTE_VERSION, "pay-1");
+        assertEquals(PaymentChannel.Instruction.none(), settled.instruction());
+        assertEquals(2, calls.size());
+    }
+
     /**
      * Fails if a settled payment leaves the checkout's coupons locked. The
      * order paid with them, so the ledger must redeem the lock under the same

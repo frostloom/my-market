@@ -104,10 +104,29 @@ authority writes at a time.
 | `SECKILL_MANAGED_TASKS` | `mall-seckill-consumer` | `off` | the Go consumer writes policy2 orders into `market.seckill_orders` |
 | `ROCKETMQ_SECKILL_CONSUMER_ENABLED` | `trade-service` | `false` | the Java consumer writes reservations into `commerce.seckill_reservation` |
 | `SECKILL_ORDER_ADDR` | `mall-seckill-consumer`; `mall-bff` | consumer `mall-order:9112`; BFF empty | consumer uses it as its full authority target; when set, BFF routes only S-voucher query/payment to Java and leaves ordinary orders on legacy |
+| `COMMERCE_PAYMENT_CHANNEL` | `trade-service` | `none` | `none` settles only by signed callback with no outbound provider request; `mock` returns local verification instructions; `http` creates the provider payment through an explicitly configured signed adapter |
 | `COMMERCE_SHIPPING_CHANNEL` | `trade-service` | `none` | `none` leaves physical fulfilment `READY`; `mock` is local verification only; `http` calls an explicitly configured signed carrier adapter |
 | `COMMERCE_REFUND_CHANNEL` | `trade-service` | `none` | `none` refuses every refund; `mock` is local E2E only; `http` calls an explicitly configured signed provider adapter |
 
-The `http` channel also requires:
+The `http` payment channel requires:
+
+| Variable | Meaning |
+|---|---|
+| `COMMERCE_PAYMENT_HTTP_ENDPOINT` | absolute `http(s)` payment creation URL |
+| `COMMERCE_PAYMENT_HTTP_SECRET` | HMAC-SHA256 secret for the exact JSON body |
+| `COMMERCE_PAYMENT_HTTP_TIMEOUT_SECONDS` | provider call timeout, default 5s, maximum 30s |
+
+The request is exact JSON
+`{"tradeId":…,"amountCents":…,"paymentRef":"payment:<tradeId>"}` with
+`Idempotency-Key: <paymentRef>` and `X-Payment-Signature: <hex HMAC>`. A 2xx
+response must contain
+`{"status":"PENDING","provider":"…","providerTradeNo":"…","payUrl":"https://…"}`.
+The begin response returns `provider`, `providerTradeNo` and `payUrl`; a 4xx is
+an explicit provider refusal; timeouts, 5xx and malformed success bodies are
+unknown outcomes. Settlement still requires the HMAC-signed callback and never
+follows from a successful begin alone.
+
+The `http` refund channel requires:
 
 | Variable | Meaning |
 |---|---|
@@ -142,7 +161,8 @@ default-deny egress policy can reach an external endpoint.
 
 All switches are declared explicitly in `deploy/compose/docker-compose.yml`;
 `deploy/compose/seckill_authority_test.go` pins the conservative defaults and the
-Java gRPC endpoint configuration.
+Java gRPC endpoint configuration. `deploy/compose/shipping_test.go` and
+`deploy/compose/payment_test.go` pin the channel defaults and HTTP variables.
 
 ### Java authority endpoint
 

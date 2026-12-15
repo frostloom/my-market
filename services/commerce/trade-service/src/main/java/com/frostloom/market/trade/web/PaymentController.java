@@ -5,6 +5,7 @@ import com.frostloom.market.security.PrincipalContext;
 import com.frostloom.market.trade.payment.CallbackPayloads;
 import com.frostloom.market.trade.payment.CallbackSignatures;
 import com.frostloom.market.trade.payment.InvalidCallbackSignatureException;
+import com.frostloom.market.trade.payment.PaymentChannel;
 import com.frostloom.market.trade.payment.PaymentService;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
@@ -57,9 +58,13 @@ public class PaymentController {
     @PostMapping("/checkouts/{checkoutId}/begin")
     public ResponseEntity<BeginView> begin(PrincipalContext principal, @PathVariable long checkoutId,
             @RequestBody BeginRequest request) {
-        long tradeId = payments.beginPayment(checkoutId, principal.subjectId(),
-                new Money(request.amountCents()), request.quoteVersion(), request.operationId());
-        return ResponseEntity.ok(new BeginView(tradeId, checkoutId, request.amountCents()));
+        PaymentService.StartedPayment started = payments.beginPaymentWithChannel(checkoutId,
+                principal.subjectId(), new Money(request.amountCents()), request.quoteVersion(),
+                request.operationId());
+        PaymentChannel.Instruction instruction = started.instruction();
+        return ResponseEntity.ok(new BeginView(started.tradeId(), checkoutId,
+                started.amountCents(), instruction.provider(), instruction.providerTradeNo(),
+                instruction.payUrl()));
     }
 
     /**
@@ -88,7 +93,8 @@ public class PaymentController {
             String subjectId) {
     }
 
-    /** What the attempt opened. */
-    public record BeginView(long tradeId, long checkoutId, long amountCents) {
+    /** What the attempt opened, plus any provider instruction from the configured channel. */
+    public record BeginView(long tradeId, long checkoutId, long amountCents, String provider,
+            String providerTradeNo, String payUrl) {
     }
 }
