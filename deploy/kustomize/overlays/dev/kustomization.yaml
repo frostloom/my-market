@@ -22,6 +22,20 @@ images:
     newTag: dev
   - name: my-market/query-api
     newTag: dev
+  - name: my-market/billing
+    newTag: dev
+  - name: my-market/router
+    newTag: dev
+  - name: my-market/agent
+    newTag: dev
+  - name: my-market/behavior-collector
+    newTag: dev
+  - name: my-market/mall-goods
+    newTag: dev
+  - name: my-market/mall-order
+    newTag: dev
+  - name: my-market/mall-bff
+    newTag: dev
 
 # 数据库 Secret 的 dev 形状。
 #
@@ -56,6 +70,21 @@ secretGenerator:
       - control-plane-token=CHANGEME-dev-only
       - admin-token=CHANGEME-dev-only
       - agent-internal-token=CHANGEME-dev-only
+      - market-service-client-secret=CHANGEME-dev-only
+      - agent-llm-api-key=CHANGEME-dev-only
+    options:
+      disableNameSuffixHash: true
+  # Go 服务的连接串含口令，放不进 ConfigMap。
+  - name: go-service-db
+    literals:
+      - market-dsn=root:CHANGEME-dev-only@tcp(mysql:3306)/market?charset=utf8mb4&parseTime=true&loc=Local
+      - billing-dsn=root:CHANGEME-dev-only@tcp(mysql:3306)/ai_gateway?charset=utf8mb4&parseTime=true&loc=Local
+    options:
+      disableNameSuffixHash: true
+  # behavior-collector 的 actor_key HMAC 密钥。
+  - name: commerce-analytics
+    literals:
+      - actor-salt=CHANGEME-dev-only
     options:
       disableNameSuffixHash: true
   # query-api 的 ClickHouse 账号。同样只有占位值。

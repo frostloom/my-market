@@ -71,6 +71,11 @@ spec:
                 secretKeyRef:
                   name: gateway-tokens
                   key: control-plane-token
+            - name: BILLING_CONTROL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: control-plane-token
           # startup 允许冷启动：JVM 起来之前 liveness 不应判死。
           startupProbe:
             httpGet:

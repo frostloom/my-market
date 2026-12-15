@@ -1,0 +1,597 @@
+# 普通链路的 Go / AI / 分析工作负载：billing、router、agent、
+# behavior-collector、mall-goods、mall-order、mall-bff。
+#
+# 这些进程此前只在 Compose 中运行。镜像 tag 由 overlay 提供；端口、探针、
+# 资源与安全上下文在 base 中声明，和 Java 工作负载保持同一约定。
+---
+# billing：计费控制面（gRPC 9101）与只读 admin HTTP（9103）。
+# 必须监听 0.0.0.0，否则 Pod 内只绑定回环，Service 永远连不上。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: billing
+  labels:
+    app.kubernetes.io/name: billing
+    app.kubernetes.io/component: ai
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: billing
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: billing
+        app.kubernetes.io/component: ai
+    spec:
+      serviceAccountName: billing
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: app
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: my-market/billing:0.1.0
+          ports:
+            - name: grpc
+              containerPort: 9101
+            - name: admin
+              containerPort: 9103
+          envFrom:
+            - configMapRef:
+                name: commerce-config
+          env:
+            - name: LISTEN_HOST
+              value: 0.0.0.0
+            - name: BILLING_PORT
+              value: "9101"
+            - name: BILLING_ADMIN_PORT
+              value: "9103"
+            - name: MYSQL_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: go-service-db
+                  key: billing-dsn
+            - name: CONTROL_PLANE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: control-plane-token
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: admin
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: admin
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: admin
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+# router：按模型选择可用 provider，读 ai_gateway 库并可选使用 Redis 熔断计数。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: router
+  labels:
+    app.kubernetes.io/name: router
+    app.kubernetes.io/component: ai
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: router
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: router
+        app.kubernetes.io/component: ai
+    spec:
+      serviceAccountName: router
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: app
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: my-market/router:0.1.0
+          ports:
+            - name: http
+              containerPort: 9102
+          envFrom:
+            - configMapRef:
+                name: commerce-config
+          env:
+            - name: LISTEN_HOST
+              value: 0.0.0.0
+            - name: ROUTER_PORT
+              value: "9102"
+            - name: MYSQL_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: go-service-db
+                  key: billing-dsn
+            - name: CONTROL_PLANE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: control-plane-token
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+# agent：AI 客服对话循环，启用商城工具时调用 trade-service 的买家接口。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent
+  labels:
+    app.kubernetes.io/name: agent
+    app.kubernetes.io/component: ai
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agent
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agent
+        app.kubernetes.io/component: ai
+    spec:
+      serviceAccountName: agent
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: app
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: my-market/agent:0.1.0
+          ports:
+            - name: http
+              containerPort: 9105
+          envFrom:
+            - configMapRef:
+                name: commerce-config
+          env:
+            - name: LISTEN_HOST
+              value: 0.0.0.0
+            - name: AGENT_PORT
+              value: "9105"
+            - name: MYSQL_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: go-service-db
+                  key: billing-dsn
+            - name: CONTROL_PLANE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: control-plane-token
+            - name: AGENT_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: agent-internal-token
+                  optional: true
+            - name: AGENT_LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: agent-llm-api-key
+                  optional: true
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 768Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+# behavior-collector：浏览器行为批次进入 Kafka 的唯一入口。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: behavior-collector
+  labels:
+    app.kubernetes.io/name: behavior-collector
+    app.kubernetes.io/component: analytics
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: behavior-collector
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: behavior-collector
+        app.kubernetes.io/component: analytics
+    spec:
+      serviceAccountName: behavior-collector
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: app
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: my-market/behavior-collector:0.1.0
+          ports:
+            - name: http
+              containerPort: 18110
+          envFrom:
+            - configMapRef:
+                name: commerce-config
+          env:
+            - name: COLLECTOR_ADDR
+              value: ":18110"
+            - name: BEHAVIOR_ACTOR_SALT
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-analytics
+                  key: actor-salt
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 20
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+# mall-goods：商品目录 gRPC 与健康 HTTP。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mall-goods
+  labels:
+    app.kubernetes.io/name: mall-goods
+    app.kubernetes.io/component: commerce-go
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mall-goods
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mall-goods
+        app.kubernetes.io/component: commerce-go
+    spec:
+      serviceAccountName: mall-goods
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: app
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: my-market/mall-goods:0.1.0
+          ports:
+            - name: grpc
+              containerPort: 9111
+            - name: http
+              containerPort: 9110
+          envFrom:
+            - configMapRef:
+                name: commerce-config
+          env:
+            - name: MARKET_MYSQL_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: go-service-db
+                  key: market-dsn
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 20
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+# mall-order：订单、购物车与充值/订阅履约（默认 legacy transport）。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mall-order
+  labels:
+    app.kubernetes.io/name: mall-order
+    app.kubernetes.io/component: commerce-go
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mall-order
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mall-order
+        app.kubernetes.io/component: commerce-go
+    spec:
+      serviceAccountName: mall-order
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: app
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: my-market/mall-order:0.1.0
+          ports:
+            - name: grpc
+              containerPort: 9112
+            - name: http
+              containerPort: 9120
+          envFrom:
+            - configMapRef:
+                name: commerce-config
+          env:
+            - name: ORDER_TASK_TRANSPORT
+              value: legacy
+            - name: MARKET_MYSQL_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: go-service-db
+                  key: market-dsn
+            - name: CONTROL_PLANE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: control-plane-token
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 20
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 150m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+# mall-bff：商城 HTTP 入口。普通商城默认交给 Java trade-service，
+# 这里保留会话、充值、秒杀与管理端；explicit go 只用于回滚。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mall-bff
+  labels:
+    app.kubernetes.io/name: mall-bff
+    app.kubernetes.io/component: commerce-go
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mall-bff
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mall-bff
+        app.kubernetes.io/component: commerce-go
+    spec:
+      serviceAccountName: mall-bff
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: app
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: my-market/mall-bff:0.1.0
+          ports:
+            - name: http
+              containerPort: 18090
+          envFrom:
+            - configMapRef:
+                name: commerce-config
+          env:
+            - name: BFF_ADDR
+              value: ":18090"
+            - name: COMMERCE_ENTRY
+              value: java
+            - name: PAY_CALLBACK_URL
+              value: http://mall-bff:18090
+            - name: MARKET_SERVICE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: market-service-client-secret
+            - name: PAY_CALLBACK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-callback
+                  key: pay-callback-secret
+            - name: CONTROL_PLANE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: control-plane-token
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 150m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}

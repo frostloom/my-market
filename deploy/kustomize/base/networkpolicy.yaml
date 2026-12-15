@@ -26,6 +26,9 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: ingress-nginx
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: agent
       ports:
         - port: 8080
           protocol: TCP
@@ -113,7 +116,7 @@ spec:
     - Ingress
     - Egress
   ingress:
-    # edge 与 Go BFF 调用普通商城 API；秒杀命令从 RocketMQ 进来，不经过 HTTP。
+    # edge、Go BFF 与 AI 客服商城工具调用普通商城 API。
     - from:
         - podSelector:
             matchLabels:
@@ -121,6 +124,9 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: mall-bff
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: agent
       ports:
         - port: 8080
           protocol: TCP

@@ -37,6 +37,20 @@ images:
     newTag: dev
   - name: my-market/query-api
     newTag: dev
+  - name: my-market/billing
+    newTag: dev
+  - name: my-market/router
+    newTag: dev
+  - name: my-market/agent
+    newTag: dev
+  - name: my-market/behavior-collector
+    newTag: dev
+  - name: my-market/mall-goods
+    newTag: dev
+  - name: my-market/mall-order
+    newTag: dev
+  - name: my-market/mall-bff
+    newTag: dev
 
 # base 的 Deployment 与迁移 Job 引用这两个 Secret；canary overlay 必须自己生成，
 # 否则它渲染出的 Pod 停在 CreateContainerConfigError。这里与 dev 一样只有占位值：
@@ -63,6 +77,21 @@ secretGenerator:
       - control-plane-token=CHANGEME-dev-only
       - admin-token=CHANGEME-dev-only
       - agent-internal-token=CHANGEME-dev-only
+      - market-service-client-secret=CHANGEME-dev-only
+      - agent-llm-api-key=CHANGEME-dev-only
+    options:
+      disableNameSuffixHash: true
+  # Go 服务的连接串含口令，放不进 ConfigMap。
+  - name: go-service-db
+    literals:
+      - market-dsn=root:CHANGEME-dev-only@tcp(mysql:3306)/market?charset=utf8mb4&parseTime=true&loc=Local
+      - billing-dsn=root:CHANGEME-dev-only@tcp(mysql:3306)/ai_gateway?charset=utf8mb4&parseTime=true&loc=Local
+    options:
+      disableNameSuffixHash: true
+  # behavior-collector 的 actor_key HMAC 密钥。
+  - name: commerce-analytics
+    literals:
+      - actor-salt=CHANGEME-dev-only
     options:
       disableNameSuffixHash: true
   # query-api 的 ClickHouse 账号。同样只有占位值。

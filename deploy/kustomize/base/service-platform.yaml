@@ -1,0 +1,171 @@
+# 普通链路 Go / AI 分析工作负载的 Service 与 ServiceAccount。
+# 每个工作负载使用独立 ServiceAccount，且不挂载 Kubernetes API 令牌。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: billing
+  labels:
+    app.kubernetes.io/name: billing
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: router
+  labels:
+    app.kubernetes.io/name: router
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agent
+  labels:
+    app.kubernetes.io/name: agent
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: behavior-collector
+  labels:
+    app.kubernetes.io/name: behavior-collector
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mall-goods
+  labels:
+    app.kubernetes.io/name: mall-goods
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mall-order
+  labels:
+    app.kubernetes.io/name: mall-order
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mall-bff
+  labels:
+    app.kubernetes.io/name: mall-bff
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: billing
+  labels:
+    app.kubernetes.io/name: billing
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: billing
+  ports:
+    - name: grpc
+      port: 9101
+      targetPort: grpc
+    - name: admin
+      port: 9103
+      targetPort: admin
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: router
+  labels:
+    app.kubernetes.io/name: router
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: router
+  ports:
+    - name: http
+      port: 9102
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent
+  labels:
+    app.kubernetes.io/name: agent
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: agent
+  ports:
+    - name: http
+      port: 9105
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: behavior-collector
+  labels:
+    app.kubernetes.io/name: behavior-collector
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: behavior-collector
+  ports:
+    - name: http
+      port: 18110
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mall-goods
+  labels:
+    app.kubernetes.io/name: mall-goods
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: mall-goods
+  ports:
+    - name: grpc
+      port: 9111
+      targetPort: grpc
+    - name: http
+      port: 9110
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mall-order
+  labels:
+    app.kubernetes.io/name: mall-order
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: mall-order
+  ports:
+    - name: grpc
+      port: 9112
+      targetPort: grpc
+    - name: http
+      port: 9120
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mall-bff
+  labels:
+    app.kubernetes.io/name: mall-bff
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: mall-bff
+  ports:
+    - name: http
+      port: 18090
+      targetPort: http

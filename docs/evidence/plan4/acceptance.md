@@ -52,10 +52,13 @@ Does not exist:
 
 - a multi-node cluster: the smoke is one node, so node-drain behaviour and
   scheduling past one node are not observed
-- K8s manifests for the Go services: `deploy/kustomize` declares only the three
-  Java workloads. "Every workload runs in a real Kind cluster" is true of those
-  three; gateway, agent, mall-*, behavior-collector and query-api have no
-  manifests in this repository and run only under compose
+- K8s manifests for the normal-chain Go/AI/analytics workloads now exist in
+  `deploy/kustomize/base` (billing, router, agent, behavior-collector,
+  mall-goods, mall-order, mall-bff alongside gateway and query-api) and render
+  in dev/canary/kind overlays; see
+  `docs/evidence/k8s-go-workloads-2026-12-15.md`. Seckill workloads remain
+  Compose-only, and the live Kind smoke has not yet been rerun with the full
+  dependency set
 - mTLS handshake or certificate rotation: the `components/mtls` Certificates are
   not in either overlay
 - the performance gate: the HPAs' scale-up (2→6) and scale-down (6→2) were both
@@ -157,6 +160,11 @@ running one.
   marketing and review events; see
   `docs/evidence/commerce-fact-producers-2026-12-15.md`. Live
   ClickHouse↔MySQL reconciliation for those topics remains unverified.
+- **Normal-chain Go/AI/analytics K8s workloads are declared** with Secrets,
+  NetworkPolicies, PDBs and HPAs; dev/canary/kind overlays render 12 Deployments
+  and 12 NetworkPolicies. See
+  `docs/evidence/k8s-go-workloads-2026-12-15.md`. Live Kind rollout of the added
+  workloads remains unverified.
 
 ## Merging with PR #3 — what the merge changed
 

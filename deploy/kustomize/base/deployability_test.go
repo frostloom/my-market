@@ -231,17 +231,15 @@ func TestEveryDatabaseBackedWorkloadGetsTheDatasource(t *testing.T) {
 	}
 }
 
-// ownsDatabaseEndpoints reports whether a Deployment serves the API itself.
-//
-// The AI gateway and query-api do not serve relational database endpoints. The
-// gateway keeps no state at all and query-api reads ClickHouse credentials from
-// a different Secret.
+// ownsDatabaseEndpoints reports whether a Deployment is one of the Java
+// services whose endpoints are gated on Spring's datasource properties. Go
+// services use their own DSN variables, covered by platform_workloads_test.go;
+// gateway/query-api do not serve relational database endpoints.
 func ownsDatabaseEndpoints(document string) bool {
-	return !statelessImage.MatchString(document)
+	return javaDatabaseImage.MatchString(document)
 }
 
-// statelessImage matches the two services that hold no relational datasource.
-var statelessImage = regexp.MustCompile(`(?m)^\s+image:\s*my-market/(gateway|query-api):`)
+var javaDatabaseImage = regexp.MustCompile(`(?m)^\s+image:\s*my-market/(commerce-core|commerce-edge|trade-service):`)
 
 // Fails if a rendered workload still carries the base's placeholder tag.
 //

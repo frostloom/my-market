@@ -33,3 +33,21 @@ images:
     newTag: local
   - name: my-market/trade-service
     newTag: local
+  - name: my-market/gateway
+    newTag: local
+  - name: my-market/query-api
+    newTag: local
+  - name: my-market/billing
+    newTag: local
+  - name: my-market/router
+    newTag: local
+  - name: my-market/agent
+    newTag: local
+  - name: my-market/behavior-collector
+    newTag: local
+  - name: my-market/mall-goods
+    newTag: local
+  - name: my-market/mall-order
+    newTag: local
+  - name: my-market/mall-bff
+    newTag: local
