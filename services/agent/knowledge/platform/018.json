@@ -1,0 +1,57 @@
+{
+  "id": "KB-018",
+  "title": "评价、商家沟通与举报",
+  "version": "1",
+  "status": "approved",
+  "reviewed_at": "2026-12-16",
+  "scope": "当前商城公开规则；评价、会话与举报的可见范围和最新状态以页面实时查询为准",
+  "aliases": [
+    "评价",
+    "写评价",
+    "提交评价",
+    "评价怎么改",
+    "修改评价",
+    "撤回评价",
+    "我的评价",
+    "商家回复",
+    "商家沟通",
+    "联系商家",
+    "咨询商家",
+    "给商家发消息",
+    "聊天记录",
+    "发消息",
+    "会话屏蔽",
+    "关闭会话",
+    "举报",
+    "举报评价",
+    "举报消息",
+    "举报进度",
+    "举报申诉",
+    "举报结果",
+    "评价审核"
+  ],
+  "sources": [
+    {
+      "path": "services/commerce/trade-service/src/main/java/com/frostloom/market/trade/web/ReviewController.java",
+      "symbol": "submit"
+    },
+    {
+      "path": "services/commerce/commerce-core/src/main/java/com/frostloom/market/review/ReviewEntitlementService.java",
+      "symbol": "remove"
+    },
+    {
+      "path": "services/commerce/edge/src/main/java/com/frostloom/market/edge/messaging/ConversationController.java",
+      "symbol": "send"
+    },
+    {
+      "path": "services/commerce/edge/src/main/java/com/frostloom/market/edge/governance/ReportController.java",
+      "symbol": "submit"
+    }
+  ],
+  "paragraphs": [
+    "商品行确认收货或数字权益履约完成后，买家可在本人已签收的订单行提交评价，填写 1 到 5 星评分和评价内容。每条订单行限提交一条评价，重复提交同一操作编号返回原评价；评价提交后进入待审核状态，平台审核通过后在店铺评价页公开展示，作者可在「我的评价」查看自己的全部评价状态。",
+    "当前评价提交后不支持买家直接修改星级或内容；评价被平台隐藏时作者仍可在「我的评价」看到并查看状态。作者可撤回自己的未驳回评价，撤回后该订单行不能再次提交评价；订单行全额退款后系统会取消该评价的已购标识，部分退款保留已购标识。商家回复作为独立字段展示，不修改买家评分和内容。",
+    "联系商家可从商品、订单或售后详情发起会话：先创建对应对象的会话草稿，再打开会话并发送消息，打开时会纳入店铺当前可联系人员。会话仅对参与人开放查看与发送消息；被屏蔽的会话会保留历史并停止接收新消息，设置屏蔽的参与人可解除屏蔽；关闭会话后如需继续沟通请重新发起新会话。消息发送后可在历史中确认是否已入库，重试使用同一消息编号避免重复。",
+    "对评价或消息内容可提交举报，填写举报对象、原因并标注所看内容版本；系统保留提交时的内容证据，内容版本已变化时请刷新页面后重新提交。举报提交后可在「我的举报」查看进度和查阅时间线，平台审核后作出处理或驳回，举报人可对已处理或已驳回的举报申诉，平台处理完成后关闭。举报处理结果以页面实时状态为准。"
+  ]
+}

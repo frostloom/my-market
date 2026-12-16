@@ -1,0 +1,58 @@
+{
+  "id": "KB-014",
+  "title": "购物车与加购确认",
+  "version": "1",
+  "status": "approved",
+  "reviewed_at": "2026-12-16",
+  "scope": "当前商城公开规则；商品价格、库存与购物车金额以页面和实时目录为准",
+  "aliases": [
+    "购物车",
+    "加入购物车",
+    "加购物车",
+    "加购",
+    "加购确认",
+    "购物车数量",
+    "修改购物车",
+    "移除购物车商品",
+    "购物车版本",
+    "重新预览",
+    "预览过期",
+    "购物车商品失效",
+    "购物车运费",
+    "购物车价格",
+    "AI加购物车",
+    "商品加入购物车",
+    "购物车怎么用",
+    "购物车里价格变了",
+    "购物车确认",
+    "加购确认过期",
+    "预览失效",
+    "购物车失效",
+    "加购数量",
+    "移除商品"
+  ],
+  "sources": [
+    {
+      "path": "services/commerce/trade-service/src/main/java/com/frostloom/market/trade/web/CartController.java",
+      "symbol": "add"
+    },
+    {
+      "path": "services/commerce/trade-service/src/main/java/com/frostloom/market/trade/checkout/CartService.java",
+      "symbol": "add"
+    },
+    {
+      "path": "services/commerce/trade-service/src/main/java/com/frostloom/market/trade/checkout/ShippingRate.java",
+      "symbol": "FLAT_FEE_CENTS"
+    },
+    {
+      "path": "services/agent/agent/commerce_tools.go",
+      "symbol": "ConfirmCartChange"
+    }
+  ],
+  "paragraphs": [
+    "每位买家有一个购物车，页面展示商品名称、当前目录单价、数量、购物车版本和应付金额。购物车不保存价格快照，名称和单价在查看时按商品目录读取；商品下架或不再可售时该行仍会以 0 元保留显示，结算预览会按实时状态拒绝并给出原因。",
+    "在商品页选择数量加入购物车即新增或累加对应商品行；修改数量可增减或改为 0 移除，移除商品行重复操作不会出错。每次有效修改会更新购物车版本，页面重试使用同一操作编号避免重复加购。数量必须为正整数；实际库存和价格以购物车页面与结算预览为准。",
+    "当前平台实物订单统一运费为 8 元；购物车全部为数字权益商品不含实物时运费为 0，空购物车运费为 0。运费由平台计算并在购物车与结算预览保持一致，实际应付金额以购物车页面和结算预览为准。",
+    "通过 AI 客服加购时，服务端会先生成预览，写明商品、数量和当前购物车版本；用户回复「确认」后执行，「取消」可放弃。确认令牌 5 分钟内有效且只能使用一次；确认前购物车版本变化、令牌过期或已使用时需要重新预览再确认。预览和确认都以登录买家身份为准，模型提供的价格、店铺或买家信息不作为依据。"
+  ]
+}

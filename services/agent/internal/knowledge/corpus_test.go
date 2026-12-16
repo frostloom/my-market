@@ -27,7 +27,7 @@ func TestLoadValidCorpus(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if len(c.docs) != 12 || len(c.Version()) != 64 {
+	if len(c.docs) != 19 || len(c.Version()) != 64 {
 		t.Fatalf("invalid release: %d %s", len(c.docs), c.Version())
 	}
 }

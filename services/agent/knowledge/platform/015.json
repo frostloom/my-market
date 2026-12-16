@@ -1,0 +1,58 @@
+{
+  "id": "KB-015",
+  "title": "结算、支付与订单",
+  "version": "1",
+  "status": "approved",
+  "reviewed_at": "2026-12-16",
+  "scope": "当前商城公开规则；应付金额、支付方式与订单状态以页面和实时查询为准",
+  "aliases": [
+    "结算",
+    "下单",
+    "怎么下单",
+    "提交订单",
+    "确认订单",
+    "订单",
+    "订单查询",
+    "订单状态",
+    "我的订单",
+    "取消订单",
+    "支付",
+    "付款",
+    "支付失败",
+    "模拟支付",
+    "支付窗口",
+    "免运费",
+    "运费",
+    "确认收货",
+    "支付方式",
+    "订单号",
+    "数字订单",
+    "待支付",
+    "支付超时",
+    "实物订单"
+  ],
+  "sources": [
+    {
+      "path": "services/commerce/trade-service/src/main/java/com/frostloom/market/trade/web/CheckoutController.java",
+      "symbol": "preview"
+    },
+    {
+      "path": "services/commerce/trade-service/src/main/java/com/frostloom/market/trade/payment/PaymentService.java",
+      "symbol": "handleCallback"
+    },
+    {
+      "path": "services/commerce/trade-service/src/main/java/com/frostloom/market/trade/web/MockPaymentController.java",
+      "symbol": "complete"
+    },
+    {
+      "path": "services/commerce/trade-service/src/main/java/com/frostloom/market/trade/web/OrderController.java",
+      "symbol": "list"
+    }
+  ],
+  "paragraphs": [
+    "在购物车点击结算后，页面先展示结算预览：按当前商品价格、数量、运费和已选优惠券计算应付金额，并按店铺拆分商家子订单。预览 15 分钟内有效；确认下单时服务端重新读取商品价格、库存、优惠券和购物车版本，信息变化或预览过期会提示重新预览。下单使用操作编号幂等处理，重复点击返回同一订单。",
+    "当前包含实物商品的订单按平台统一运费 8 元计算；购物车全部为 AI 权益商品时按数字订单免运费。优惠券最多抵扣商品金额，运费按平台规则另行计算；实际运费、优惠和应付金额以结算预览页面为准。提交订单后订单状态为待支付，库存预占和优惠券锁定在确认时完成。",
+    "待支付订单有 15 分钟支付窗口；打开支付时按结算确认的金额和报价版本发起，重复点击返回同一支付记录。支付渠道按部署配置为模拟渠道、真实渠道或未配置；模拟支付仅在启用的环境可用，页面会显示支付结果。支付成功后订单进入已支付状态并触发履约：实物商品发货，AI 余额充值发放到账，订阅开通生效；支付失败可在支付窗口内按页面提示重试，超时未支付的订单会自动关闭并释放库存和优惠券。",
+    "在「我的订单」可查看本人订单列表和详情，包括订单状态、应付金额、商品行、履约状态和商家子订单编号；订单金额按下单确认时快照展示。未支付订单可在订单页取消，取消后关闭订单并释放库存和优惠券；已支付订单通过售后申请处理。实物订单发货后由买家确认收货，确认后订单行进入已签收状态并可评价。AI 客服可查询本人订单状态，支付、取消和确认收货按页面操作；实际状态以订单页实时查询为准。"
+  ]
+}

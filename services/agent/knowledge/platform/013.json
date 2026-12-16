@@ -1,0 +1,54 @@
+{
+  "id": "KB-013",
+  "title": "商品目录、搜索与推荐",
+  "version": "1",
+  "status": "approved",
+  "reviewed_at": "2026-12-16",
+  "scope": "当前商城公开规则；商品、价格、库存与上下架状态以页面和实时目录为准",
+  "aliases": [
+    "商品目录",
+    "商品搜索",
+    "搜索商品",
+    "筛选商品",
+    "商品排序",
+    "推荐商品",
+    "商品推荐",
+    "找商品",
+    "商品详情",
+    "商品列表",
+    "价格排序",
+    "库存查询",
+    "商品规格",
+    "权益类型",
+    "实物商品",
+    "AI商品",
+    "搜索不到商品",
+    "商品价格",
+    "按价格排序",
+    "商品编号"
+  ],
+  "sources": [
+    {
+      "path": "services/commerce/trade-service/src/main/java/com/frostloom/market/trade/web/CatalogController.java",
+      "symbol": "list"
+    },
+    {
+      "path": "services/commerce/trade-service/src/main/java/com/frostloom/market/trade/checkout/JdbcOfferReader.java",
+      "symbol": "sellable"
+    },
+    {
+      "path": "services/agent/agent/commerce_tools.go",
+      "symbol": "SearchProducts"
+    },
+    {
+      "path": "services/agent/agent/commerce_reader_http.go",
+      "symbol": "Catalog"
+    }
+  ],
+  "paragraphs": [
+    "商城商品目录展示已审核发布且有有效价格的商品，每条商品返回商品编号、SKU、店铺、名称、规格、是否 AI 商品、权益类型、当前价格、价格版本、可用库存和商品版本。商品列表、商品详情和结算预览使用同一套可售规则；实际价格、库存和上下架状态以页面与实时目录为准。",
+    "浏览商品时可按名称、规格或店铺名称关键词搜索，按店铺编号筛选，按权益类型筛选，并按编号、最新、价格升序或价格降序排序。权益类型包括 NONE 实物商品、CREDIT 一次性 AI 余额充值和 SUBSCRIPTION 周期订阅。分页每页支持 1 到 100 条，页面可结合总数接口继续翻页。",
+    "商品详情按商品编号查询，仅返回当前已发布且有有效价格的商品。商品已下架、未发布或缺少价格时，页面按不可售处理并提示重新选择当前目录中的商品。",
+    "AI 客服可基于当前商品目录按关键词、店铺、权益类型、排序和分页推荐商品，也可按商品编号比较价格、规格、库存和店铺。推荐结果只来自实时目录返回的商品；实际可购数量、价格和优惠以商品页和结算预览为准。"
+  ]
+}

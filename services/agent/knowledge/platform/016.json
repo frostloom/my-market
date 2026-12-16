@@ -1,0 +1,56 @@
+{
+  "id": "KB-016",
+  "title": "优惠券与促销",
+  "version": "1",
+  "status": "approved",
+  "reviewed_at": "2026-12-16",
+  "scope": "当前商城公开规则；优惠券面额、门槛、有效期与活动优惠以页面和结算预览为准",
+  "aliases": [
+    "优惠券",
+    "优惠券怎么用",
+    "领券",
+    "领取优惠券",
+    "我的优惠券",
+    "优惠券过期",
+    "优惠券失效",
+    "优惠券状态",
+    "使用优惠券",
+    "取消使用优惠券",
+    "优惠券抵扣",
+    "优惠券面额",
+    "优惠券退款",
+    "优惠券退回",
+    "优惠券补发",
+    "促销",
+    "促销活动",
+    "活动优惠",
+    "限时促销",
+    "优惠券使用规则",
+    "优惠券在哪",
+    "优惠券没了"
+  ],
+  "sources": [
+    {
+      "path": "services/commerce/trade-service/src/main/java/com/frostloom/market/trade/web/CouponController.java",
+      "symbol": "claim"
+    },
+    {
+      "path": "services/commerce/commerce-core/src/main/java/com/frostloom/market/marketing/CouponLedgerService.java",
+      "symbol": "quoteFor"
+    },
+    {
+      "path": "services/commerce/commerce-core/src/main/java/com/frostloom/market/marketing/JdbcCouponWelfare.java",
+      "symbol": "offers"
+    },
+    {
+      "path": "services/commerce/trade-service/src/main/java/com/frostloom/market/trade/checkout/CheckoutService.java",
+      "symbol": "previewWithCoupons"
+    }
+  ],
+  "paragraphs": [
+    "在优惠券页面可查看本人持有的优惠券和当前可领取的券模板。每张券显示标题、优惠金额和状态，状态包括可用、已锁定、已核销、已过期和已作废；超过有效期的可用券会按已过期展示。优惠券是否可领、是否已领以及面额以页面实时返回为准，具体门槛和适用范围以活动说明和结算预览为准。",
+    "领取优惠券时点击对应模板的领取按钮，页面会使用本次操作编号提交，重复点击返回同一张券。每个模板设有活动有效期、每用户可领数量和总发放预算；已超过可领数量、不在活动时间内或已发完时，页面会提示不能领取及原因。领取成功后券进入可用状态，可在「我的优惠券」中查看。",
+    "使用优惠券时在结算页勾选或取消可用优惠券，结算预览会实时计算抵扣金额；多张券的抵扣总和不超过商品金额，运费按平台规则另行计算。预览阶段不锁定优惠券，确认下单时才会为订单锁定券；若券已被使用、过期或不再属于本人，页面会提示优惠券不可用，请移除该券后重新预览。",
+    "订单支付成功后，锁定的优惠券会核销为已使用；未支付订单取消或超时关闭时，锁定的券会释放回可用状态，若释放时已过有效期则变为已过期。退款不会自动把已核销的券恢复为可用，是否符合补发条件以售后页面和活动规则为准。促销活动、限时价格和优惠以活动页与结算预览展示的实际金额为准。"
+  ]
+}

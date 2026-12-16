@@ -1,0 +1,56 @@
+{
+  "id": "KB-017",
+  "title": "售后与退款申请",
+  "version": "1",
+  "status": "approved",
+  "reviewed_at": "2026-12-16",
+  "scope": "当前商城公开规则；可申请数量、退款金额与售后状态以订单和售后页面实时查询为准",
+  "aliases": [
+    "售后",
+    "申请售后",
+    "售后申请",
+    "售后退款",
+    "退款申请",
+    "退款进度",
+    "退款多久",
+    "怎么退款",
+    "退款到账",
+    "退款状态",
+    "部分退款",
+    "全额退款",
+    "售后进度",
+    "售后处理",
+    "售后被拒",
+    "商家拒绝售后",
+    "退款失败",
+    "退款金额",
+    "售后数量",
+    "退款申请记录",
+    "我的售后",
+    "退款多少"
+  ],
+  "sources": [
+    {
+      "path": "services/commerce/trade-service/src/main/java/com/frostloom/market/trade/web/AfterSaleController.java",
+      "symbol": "request"
+    },
+    {
+      "path": "services/commerce/trade-service/src/main/java/com/frostloom/market/trade/aftersale/AfterSaleService.java",
+      "symbol": "requestAfterSale"
+    },
+    {
+      "path": "services/commerce/trade-service/src/main/java/com/frostloom/market/trade/web/AfterSaleHistoryController.java",
+      "symbol": "mine"
+    },
+    {
+      "path": "services/commerce/trade-service/src/main/java/com/frostloom/market/trade/aftersale/RefundAllocation.java",
+      "symbol": "refundFor"
+    }
+  ],
+  "paragraphs": [
+    "订单支付成功后，可在订单详情对已支付商品行提交售后申请，填写申请数量和原因并提交；同一商品行可申请的数量不超过该行购买数量减去已申请和已退款数量。退款金额由服务端按该行下单时的实付分摊金额按件计算，页面展示的金额为计算结果；实际可退数量和金额以订单行状态与售后页面为准。",
+    "提交售后后申请状态为待处理，由商家审核：商家同意后进入退款中，拒绝后变为已拒绝并释放占用的申请数量；平台运营执行退款成功后状态为已完成。支付渠道结果未知时状态可能显示为退款待核实，系统会用同一退款编号重试，最终状态以「我的售后」实时查询为准。",
+    "AI 权益商品申请售后时，AI 余额充值按实际可退金额冲正余额，周期订阅按取消续费处理并保留已支付周期至当前周期结束；实物商品退款通过退款渠道原路退回。退款到账时间取决于支付渠道与银行处理，请以原支付渠道实际到账为准。",
+    "在「我的售后」可查看本人全部售后申请及状态、数量、退款金额、原因和提交时间，也可按申请编号查看详情。申请需对已支付订单行发起；未支付订单请先在订单页取消，已支付订单的退款需求通过售后申请处理。AI 客服可协助提交售后申请，只创建申请记录，不直接退款、不替商家审核；实际状态以售后页面和实时查询为准。"
+  ]
+}
