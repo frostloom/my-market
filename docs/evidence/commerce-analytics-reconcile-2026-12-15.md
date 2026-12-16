@@ -45,8 +45,34 @@ ClickHouse 的真实链路，并与 MySQL 权威表核对。
 --- PASS: TestCouponFactsReconcileWithMySQL (3.69s)
 ```
 
+## 2026-12-16 追加复验
+
+在当前仓库重新构建 `commerce-edge`、`trade-service`、`behavior-collector` 镜像并重注册
+Kafka Connect 连接器后，补充执行新增事实与审核事件对账：
+
+```text
+=== RUN   TestCouponReleaseFactReconcileWithMySQL
+    reconciled coupon release=1 status=AVAILABLE for coupon 3 checkout 105
+--- PASS: TestCouponReleaseFactReconcileWithMySQL (61.62s)
+=== RUN   TestConversationFactsReconcileWithMySQL
+    reconciled conversation=2 draft=1 initiated=1 messageSent=1
+--- PASS: TestConversationFactsReconcileWithMySQL (4.77s)
+=== RUN   TestCommerceFactsReconcileWithMySQL
+    reconciled checkout=1 payment=1 fulfillment=1 refund=1 review=1 moderated=1 for checkout 112
+--- PASS: TestCommerceFactsReconcileWithMySQL (4.70s)
+=== RUN   TestCouponFactsReconcileWithMySQL
+    reconciled coupon claim=1 redeem=1 coupon=4 checkout=119
+--- PASS: TestCouponFactsReconcileWithMySQL (2.72s)
+```
+
+本次同时修复 `analytics-connect-init` 更新已有连接器时向 `PUT /config` 发送外层包装的
+缺陷，使 `commerce.messaging.facts.v1` 能加入 `analytics-facts-sink` 的 topic 映射并
+落库 `raw_fact`。完整修复与检查记录见
+`docs/evidence/review-fixes-2026-12-16.md`。
+
 ## 边界
 
-- 行为流（页面点击/浏览/消息行为经 `commerce.behavior.v1` 与
-  `commerce.messaging.behavior.v1` 到 `raw_behavior`）在对话分析任务中单独验证。
+- 对话分析行为流已通过 `TestConversationFactsReconcileWithMySQL` 验证
+  `ConversationMessageSent` 经 behavior-collector → Kafka → Connect →
+  `analytics.raw_behavior` 的回读；其余浏览器行为流沿用对话分析单测与连接器测试。
 - 本地分析栈为单节点、单 broker、单 ClickHouse，不代表 HA 结论。

@@ -46,8 +46,9 @@
 - `JdbcMessagingStore.open` 在同一事务中执行 `DRAFT→ACTIVE` 条件更新、写入参与人
   快照并记录 `ConversationInitiated`；版本不匹配或重复开启不写事实。事实写入
   抛错时，会话行与状态变更一起回滚。
-- Edge 的 `MessagingConfiguration` 用 `JdbcAnalyticsFactOutbox` 装配
-  `JdbcMessagingStore`，与 coupon/review 事务 Outbox 共用同一套写入路径。
+- Edge 的 `MessagingConfiguration` 导入 Core 的 `AnalyticsOutboxConfiguration`，注入
+  `AnalyticsFactOutbox` 装配 `JdbcMessagingStore`，与 coupon/review 事务 Outbox 共用
+  同一套写入路径；适配器构造归 Core 配置管理。
 - behavior-collector 的 `catalog` 接受 `ConversationMessageSent`，字段仅限
   `message_observation_id`、`conversation_id` 以及自动注入/过滤的
   `actor_key`、`consent`、`bot`；`partitionKey` 优先使用 payload 中的
@@ -76,11 +77,27 @@ make verify-platform-plans
   草稿/开启事实与业务状态同事务提交、回放不重复、参与人不进入信封；事实写入
   失败时草稿插入与会话开启都回滚。
 
+## 真实链路回读（2026-12-16）
+
+在当前仓库重新构建 `commerce-edge` 与 `behavior-collector` 镜像、并重跑
+`analytics-connect-init` 更新连接器配置后，使用
+`TestConversationFactsReconcileWithMySQL -tags e2e_analytics` 在本地 Compose 完成真实
+Kafka → Connect → ClickHouse 回读：
+
+```text
+=== RUN   TestConversationFactsReconcileWithMySQL
+    reconciled conversation=2 draft=1 initiated=1 messageSent=1
+--- PASS: TestConversationFactsReconcileWithMySQL (4.77s)
+```
+
+测试经 Edge HTTP 创建并开启会话，核对 MySQL `conversation` 状态为 `ACTIVE`，再经
+behavior-collector `/v1/events:batch` 写入一条元数据观察，核对 `analytics.raw_fact`
+中的 `ConversationDraftCreated`、`ConversationInitiated` 以及
+`analytics.raw_behavior` 中的 `ConversationMessageSent`。复验同时修复了
+`analytics-connect-init` 更新已有连接器时向 `PUT /config` 发送包装对象的缺陷，使
+`commerce.messaging.facts.v1` 进入 `analytics-facts-sink` 的 topic 映射。
+
 ## 边界
 
-- 本次通过契约、Collector 单测、信封单测与真实 MySQL 事务持久化测试验证生产者；
-  本地 Compose 分析栈当前运行的是旧镜像且 Kafka/Collector 未处于完整运行状态，
-  真实 Kafka→Connect→ClickHouse 的对话事件回读尚未在本轮重跑，待后续联调时用
-  新镜像启动分析栈并查询 `raw_fact`/`raw_behavior` 确认。
-- 消息正文仍只在 MySQL `conversation_message`；Kafka 载荷始终不含正文、参与人
-  列表或附件引用。
+- 消息正文保留在 MySQL `conversation_message`；Kafka 载荷只包含会话与观察元数据、
+  参与人列表与附件引用不进入信封。

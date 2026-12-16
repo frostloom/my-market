@@ -42,6 +42,10 @@ func TestCommerceFactsReconcileWithMySQL(t *testing.T) {
 		t.Fatalf("Billing did not record the paid CREDIT line for checkout %d", orderID)
 	}
 	lineID := javaOrderLineID(t, client, base, javaSession, orderID)
+	operatorToken := os.Getenv("MARKET_E2E_OPERATOR_TOKEN")
+	if operatorToken == "" {
+		operatorToken = operatorTokenFor(t)
+	}
 	reviewResp := post(t, client,
 		fmt.Sprintf("%s/api/orders/%d/lines/%d/reviews", base, orderID, lineID),
 		map[string]any{"rating": 5, "text": "analytics reconciliation review",
@@ -60,6 +64,24 @@ func TestCommerceFactsReconcileWithMySQL(t *testing.T) {
 	reviewResp.Body.Close()
 	if review.ReviewID == 0 {
 		t.Fatal("review returned no review id")
+	}
+	moderationResp := post(t, client,
+		fmt.Sprintf("%s/api/reviews/%d/moderation", base, review.ReviewID),
+		map[string]any{"action": "PUBLISH", "expectedVersion": 1}, operatorToken)
+	if moderationResp.StatusCode != http.StatusOK {
+		t.Fatalf("moderate review: got %d, body %s",
+			moderationResp.StatusCode, readBody(moderationResp))
+	}
+	var moderated struct {
+		Status  string `json:"status"`
+		Version int64  `json:"version"`
+	}
+	if err := json.NewDecoder(moderationResp.Body).Decode(&moderated); err != nil {
+		t.Fatalf("decode moderation: %v", err)
+	}
+	moderationResp.Body.Close()
+	if moderated.Status != "PUBLISHED" || moderated.Version != 2 {
+		t.Fatalf("moderation returned %+v", moderated)
 	}
 
 	afterSaleResp := post(t, client,
@@ -89,10 +111,6 @@ func TestCommerceFactsReconcileWithMySQL(t *testing.T) {
 			decisionResp.StatusCode, readBody(decisionResp))
 	}
 	readBody(decisionResp)
-	operatorToken := os.Getenv("MARKET_E2E_OPERATOR_TOKEN")
-	if operatorToken == "" {
-		operatorToken = operatorTokenFor(t)
-	}
 	refundResp := post(t, client,
 		fmt.Sprintf("%s/api/after-sales/%d/refund", base, afterSale.RequestID),
 		map[string]any{"generation": 1}, operatorToken)
@@ -170,6 +188,8 @@ WHERE t.order_id = ? AND t.state = 'DELIVERED'`, orderID).Scan(&deliveredLines,
 	var fulfillmentCount, fulfillmentUnique, fulfillmentQuantity int64
 	var refundCount, refundUnique, refunded int64
 	var reviewCount, reviewUnique, reviewLineNo int64
+	var moderatedCount, moderatedUnique, moderatedVersion int64
+	var moderatedStatus string
 	for time.Now().Before(deadline) {
 		checkoutCount, checkoutUnique, checkoutAmount = commerceFactCheckoutAggregate(t, orderID)
 		paymentCount, paymentUnique, paymentPaid = commerceFactAggregate(t,
@@ -179,11 +199,14 @@ WHERE t.order_id = ? AND t.state = 'DELIVERED'`, orderID).Scan(&deliveredLines,
 		refundCount, refundUnique, refunded = commerceFactAggregate(t,
 			"RefundSucceeded", orderID, "refund_rmb_minor")
 		reviewCount, reviewUnique, reviewLineNo = commerceFactReviewAggregate(t, review.ReviewID)
+		moderatedCount, moderatedUnique, moderatedStatus, moderatedVersion =
+			commerceFactReviewModeratedAggregate(t, review.ReviewID)
 		if checkoutCount == merchantOrders &&
 			paymentCount == 1 &&
 			fulfillmentCount == 1 &&
 			refundCount == 1 &&
-			reviewCount == 1 {
+			reviewCount == 1 &&
+			moderatedCount == 1 {
 			break
 		}
 		time.Sleep(2 * time.Second)
@@ -201,8 +224,53 @@ WHERE t.order_id = ? AND t.state = 'DELIVERED'`, orderID).Scan(&deliveredLines,
 		t.Errorf("ReviewSubmitted rows=%d unique=%d lineNo=%d, want 1/1/1",
 			reviewCount, reviewUnique, reviewLineNo)
 	}
-	t.Logf("reconciled checkout=%d payment=%d fulfillment=%d refund=%d review=%d for checkout %d",
-		checkoutCount, paymentCount, fulfillmentCount, refundCount, reviewCount, orderID)
+	if moderatedCount != 1 || moderatedUnique != 1 || moderatedStatus != "PUBLISHED" ||
+		moderatedVersion != 2 {
+		t.Errorf("ReviewModerated rows=%d unique=%d status=%q version=%d, want 1/1/PUBLISHED/2",
+			moderatedCount, moderatedUnique, moderatedStatus, moderatedVersion)
+	}
+	var reviewStatus string
+	var reviewVersion int64
+	if err := db.QueryRow(`SELECT status, version FROM review WHERE id = ?`,
+		review.ReviewID).Scan(&reviewStatus, &reviewVersion); err != nil {
+		t.Fatalf("read review authority: %v", err)
+	}
+	if reviewStatus != "PUBLISHED" || reviewVersion != 2 {
+		t.Fatalf("review %d authority status=%s version=%d, want PUBLISHED/2",
+			review.ReviewID, reviewStatus, reviewVersion)
+	}
+	t.Logf("reconciled checkout=%d payment=%d fulfillment=%d refund=%d review=%d moderated=%d for checkout %d",
+		checkoutCount, paymentCount, fulfillmentCount, refundCount, reviewCount,
+		moderatedCount, orderID)
+}
+
+func commerceFactReviewModeratedAggregate(t *testing.T, reviewID int64) (
+	count, unique int64, status string, version int64) {
+	t.Helper()
+	query := fmt.Sprintf(`SELECT count(), uniqExact(event_id),
+if(count() = 0, '', max(JSONExtractString(payload, 'status'))),
+if(count() = 0, 0, max(JSONExtractInt(payload, 'version')))
+FROM analytics.raw_fact FINAL
+WHERE type = 'ReviewModerated' AND JSONExtractString(payload, 'review_id') = '%d'
+FORMAT TSV`, reviewID)
+	fields := strings.Split(strings.TrimSpace(chQuery(t, query)), "\t")
+	if len(fields) != 4 {
+		t.Fatalf("ReviewModerated aggregate returned %q", strings.Join(fields, "\t"))
+	}
+	count, err := strconv.ParseInt(fields[0], 10, 64)
+	if err != nil {
+		t.Fatalf("ReviewModerated count: %v", err)
+	}
+	unique, err = strconv.ParseInt(fields[1], 10, 64)
+	if err != nil {
+		t.Fatalf("ReviewModerated unique count: %v", err)
+	}
+	status = fields[2]
+	version, err = strconv.ParseInt(fields[3], 10, 64)
+	if err != nil {
+		t.Fatalf("ReviewModerated version: %v", err)
+	}
+	return count, unique, status, version
 }
 
 // TestCouponFactsReconcileWithMySQL proves the marketing facts reach ClickHouse

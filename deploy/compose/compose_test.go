@@ -183,6 +183,27 @@ func TestKafkaInitKeepsTheTopicLoopVariableForTheShell(t *testing.T) {
 	}
 }
 
+// TestConnectorInitUpdatesExistingConnectorWithConfigObject guards the
+// idempotent update path. POST /connectors takes {name, config}, while
+// PUT /connectors/{name}/config takes only the config object; sending the
+// wrapper makes every rerun fail with 400 and leaves the running connector on
+// its old topics.
+func TestConnectorInitUpdatesExistingConnectorWithConfigObject(t *testing.T) {
+	block := section(t, compose(t), "analytics-connect-init")
+	if strings.Contains(block, `--data-binary "$$body" "http://connect:8083/connectors/$$name/config"`) {
+		t.Error("analytics-connect-init sends the {name, config} wrapper to PUT /config")
+	}
+	for _, want := range []string{
+		`config=$$(printf '%s\n' "$$body" | sed -n`,
+		`sed '1s/.*/{/; $$s/.*/}/'`,
+		`--data-binary "$$config" "http://connect:8083/connectors/$$name/config"`,
+	} {
+		if !strings.Contains(block, want) {
+			t.Errorf("analytics-connect-init does not extract the config object for PUT /config: missing %q", want)
+		}
+	}
+}
+
 // TestConnectorInitKeepsShellVariablesForTheShell guards the `$$` escaping.
 // A single `$` is consumed by compose, leaving the shell a loop over an empty
 // word — no connector registered, exit code 0, and no signal anywhere.

@@ -57,10 +57,29 @@ make verify-platform-plans
 - `AnalyticsOutboxPersistenceTest.aFailedAnalyticsWriteRollsBackCouponReleaseAndReviewModeration`：
   Outbox 故障时优惠券保持 `LOCKED`、没有释放台账，评价状态与版本保持原值。
 
+## 真实链路回读（2026-12-16）
+
+在当前仓库重新构建 `commerce-edge` 与 `trade-service` 镜像、并重跑
+`analytics-connect-init` 更新连接器配置后，两条新增事件已通过本地 Compose 真实链路
+回读到 `analytics.raw_fact`：
+
+```text
+=== RUN   TestCouponReleaseFactReconcileWithMySQL
+    reconciled coupon release=1 status=AVAILABLE for coupon 3 checkout 105
+--- PASS: TestCouponReleaseFactReconcileWithMySQL (61.62s)
+=== RUN   TestCommerceFactsReconcileWithMySQL
+    reconciled checkout=1 payment=1 fulfillment=1 refund=1 review=1 moderated=1 for checkout 112
+--- PASS: TestCommerceFactsReconcileWithMySQL (4.70s)
+```
+
+`TestCouponReleaseFactReconcileWithMySQL` 驱动领券、带券结账与取消未支付订单，核对
+`coupon_instance.status = AVAILABLE` 与 `CouponReleased` 的 `released_status`；
+`TestCommerceFactsReconcileWithMySQL` 在提交评价后执行平台审核 `PUBLISH`，核对 MySQL
+`review` 状态/版本与 `ReviewModerated` 的 `status`/`version`。详细修复项与回归命令见
+`docs/evidence/review-fixes-2026-12-16.md`。
+
 ## 边界
 
-- 生产者写入通过契约校验、信封单测与真实 MySQL 事务测试验证；本地 Compose 分析栈
-  仍运行旧镜像，本轮未重跑真实 Kafka→Connect→ClickHouse 对账，后续联调时用新镜像
-  启动分析栈并核对 `CouponReleased`/`ReviewModerated` 行数。
 - 平台级优惠券模板暂无 `shop_id`，`CouponReleased` 与既有 `CouponClaimed`/
   `CouponRedeemed` 一致使用 `shop_id="0"`。
+- 本地 Compose 验证为单节点、单 broker、单 ClickHouse 场景。

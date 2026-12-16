@@ -27,7 +27,7 @@ one: every line names the evidence file or the command that produced it.
 | Customer Web and Operations Web core E2E | **met for the flows the server exposes**: a Playwright suite (`apps/browser-e2e`, 8 tests) drives both apps in real Chrome against the live stack — cart, add, preview on the customer side; application submission, the rendered application row, the operator-gated approval refusal, and analytics on the operations side. Unit suites (24 tests) and both builds pass. The suite's first run found a real defect: the edge answered submission with a bare id while the console decoded an object, so a successful application rendered an em dash. That is fixed, the previously unmapped `approve` endpoint is implemented (operator-gated, version-checked, and it mints the applicant's `OWNER` membership), and `task9-step6-gaps.md` records both. The approval *success* path is not clicked in a browser — the realm requires OTP for `platform-operator`, so a throwaway password-grant user cannot hold the role; it is covered over HTTP instead |
 | AI recommend → confirm → cart, AI after-sale, AI product fulfilment via cross-language E2E | **met for all three**: fulfilment via `TestCommerceAsyncGrantsAnAiCredit`; cart-confirmation and after-sale via `TestAgentCommerceToolsDriveTrade -tags e2e_agent_commerce`, which drives the real trade-service with a real Keycloak buyer token (Preview→Confirm adds the line, a token replay is refused, after-sale files a `REQUESTED` request, not a refund); `/portal/chat` reaches the real trade tool through `X-Buyer-Authorization` and returns the tool result, see `docs/evidence/compose-full-chain-e2e-2026-12-15.md` |
 | Recovery evidence for duplicate messages, broker restart, DB timeout, unknown downstream outcome, pod restart | **met**: `docs/evidence/plan4/chaos/{pod-kill,broker-restart,network-delay}.md` plus the store-level lease tests; ClickHouse pause and Redis stop are also recorded |
-| ClickHouse metrics reconcile with MySQL authority within tolerance | **met for `seckill.orders` and ordinary commerce facts**: `TestSeckillFactsReconcileWithMySQL -tags e2e_analytics` covers `market.seckill_orders`; `TestCommerceFactsReconcileWithMySQL` and `TestCouponFactsReconcileWithMySQL -tags e2e_analytics` drive the real Java checkout, payment, AI fulfilment, review, refund and coupon flow, then require matching counts, unique event ids and amounts/quantities for `CheckoutConfirmed`, `PaymentSucceeded`, `FulfillmentCompleted`, `RefundSucceeded`, `ReviewSubmitted`, `CouponClaimed` and `CouponRedeemed`. Evidence: `docs/evidence/commerce-analytics-reconcile-2026-12-15.md`, `docs/evidence/commerce-fact-producers-2026-12-15.md`, `docs/evidence/commerce-fulfillment-fact-2026-12-15.md` |
+| ClickHouse metrics reconcile with MySQL authority within tolerance | **met for `seckill.orders` and ordinary commerce facts**: `TestSeckillFactsReconcileWithMySQL -tags e2e_analytics` covers `market.seckill_orders`; `TestCommerceFactsReconcileWithMySQL`, `TestCouponFactsReconcileWithMySQL`, `TestCouponReleaseFactReconcileWithMySQL` and `TestConversationFactsReconcileWithMySQL -tags e2e_analytics` drive the real Java checkout, payment, AI fulfilment, review/moderation, coupon claim/redeem/release, refund and conversation flows, then require matching counts, unique event ids, amounts/quantities and statuses for `CheckoutConfirmed`, `PaymentSucceeded`, `FulfillmentCompleted`, `RefundSucceeded`, `ReviewSubmitted`, `ReviewModerated`, `CouponClaimed`, `CouponRedeemed`, `CouponReleased`, `ConversationDraftCreated`, `ConversationInitiated` and `ConversationMessageSent`. Evidence: `docs/evidence/commerce-analytics-reconcile-2026-12-15.md`, `docs/evidence/coupon-review-moderation-facts-2026-12-15.md`, `docs/evidence/conversation-analytics-2026-12-15.md`, `docs/evidence/review-fixes-2026-12-16.md`, `docs/evidence/commerce-fact-producers-2026-12-15.md`, `docs/evidence/commerce-fulfillment-fact-2026-12-15.md` |
 | K8s probes, HPA, PDB, NetworkPolicy, Secret, backup/restore and alerts tested, with single-node/HA boundaries stated accurately | **met at local Kind scope**: `kind-smoke.md` records a live Kind cluster where every workload is Ready, readiness fails closed on a stopped MySQL, HPA scales 2→6 and back to 2 on real metrics, the PDB refuses an eviction at its floor, NetworkPolicy is verified from both sides by probes, and the canary split measures 10% / 50% / 0% at the ingress. `docs/evidence/mtls-kind-2026-12-15.md` records cert-manager-issued service certificates, live mTLS handshake and rejection on `mall-bff -> mall-goods`, and certificate rotation with zero failed handshakes and no pod restart. `docs/evidence/multinode-perf-2026-12-15.md` adds a three-node Kind cluster (1 control-plane + 2 workers): anti-affinity placement, worker drain with 0 failed requests, HPA 2→4→6→2, 10-minute 8.08M-request product-list load at p99 2.67 ms, checkout at p99 43.9 ms, and rolling restart with 0 failed requests. All nodes share one host, and the statement of boundaries is in that document. Backup/restore has a real drill (restore-drill.md) and alerts/runbooks have a coverage test |
 | All branches reviewed before asking for commit/push/merge authorisation | **the independent review ran** (2026-12-09, fresh-context reviewer over the Plan-4 surface). Its Critical/Important findings are fixed and pinned by tests; the rulings and deferred minors are listed below. Nothing is pushed or merged by this pass |
 
@@ -139,11 +139,14 @@ running one.
    covered by the Java suites, not clicked in a browser, and neither app has a
    login page.
 3. **ClickHouse/MySQL reconciliation covers seckill and ordinary commerce facts.**
-   `TestSeckillFactsReconcileWithMySQL` reconciles `seckill.orders`; the new
-   `TestCommerceFactsReconcileWithMySQL` and `TestCouponFactsReconcileWithMySQL`
-   reconcile the trade, review and marketing fact topics against MySQL through the
-   real Kafka→Connect→ClickHouse chain. Behaviour-stream reconciliation is tracked
-   separately in `docs/evidence/commerce-analytics-reconcile-2026-12-15.md`.
+   `TestSeckillFactsReconcileWithMySQL` reconciles `seckill.orders`; the
+   `TestCommerceFactsReconcileWithMySQL`, `TestCouponFactsReconcileWithMySQL`,
+   `TestCouponReleaseFactReconcileWithMySQL` and
+   `TestConversationFactsReconcileWithMySQL` tests reconcile the trade, review,
+   marketing, conversation fact and conversation behavior streams against MySQL
+   through the real Kafka→Connect→ClickHouse chain. See
+   `docs/evidence/review-fixes-2026-12-16.md` and
+   `docs/evidence/commerce-analytics-reconcile-2026-12-15.md`.
 4. **The freeze manifest remains historical.** At the frozen SHA it records
    seven policy2/legacy failures. Those failures were resolved in source on
    2026-12-12 by making legacy return typed not-ready and defer policy2 create
@@ -173,6 +176,16 @@ running one.
   and 12 NetworkPolicies. See
   `docs/evidence/k8s-go-workloads-2026-12-15.md`. Live Kind rollout of the added
   workloads remains unverified.
+
+## 2026-12-16 review fixes
+
+- 2026-12-15 评审问题的修复与回归记录见
+  `docs/evidence/review-fixes-2026-12-16.md`：压测唯一 ID 竞态、分析事件校验覆盖、
+  Trade 商品名 Core 只读 seam、Edge Outbox 配置注入、条件更新共享助手、RocketMQ
+  初始化重试、售后历史响应去重、mTLS 注释以及 Connect 初始化 PUT 请求体修复。
+- 本地 Compose 真实链路追加对账了 `CouponReleased`、`ReviewModerated`、
+  `ConversationDraftCreated`、`ConversationInitiated` 与
+  `ConversationMessageSent`；其余 mTLS 路径与单节点本地栈边界保持原状。
 
 ## Merging with PR #3 — what the merge changed
 

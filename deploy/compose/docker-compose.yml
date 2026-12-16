@@ -1001,7 +1001,9 @@ services:
             -e "s|\$${CLICKHOUSE_PASSWORD}|$$(escape "$$CH_PASS")|g" \
             "$$f")
           if curl -sf "http://connect:8083/connectors/$$name" >/dev/null; then
-            curl -sf -X PUT -H 'Content-Type: application/json' --data-binary "$$body" "http://connect:8083/connectors/$$name/config"
+            # PUT /config 只接收 config 对象本身，带 name 的外层包装会被拒绝。
+            config=$$(printf '%s\n' "$$body" | sed -n '/^  "config": {$$/,/^  }$$/p' | sed '1s/.*/{/; $$s/.*/}/')
+            curl -sf -X PUT -H 'Content-Type: application/json' --data-binary "$$config" "http://connect:8083/connectors/$$name/config"
           else
             curl -sf -X POST -H 'Content-Type: application/json' --data-binary "$$body" "http://connect:8083/connectors"
           fi
