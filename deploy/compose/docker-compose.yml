@@ -275,8 +275,8 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-}
       ADMIN_DEFAULT_TENANT: ${ADMIN_DEFAULT_TENANT:-1}
-      # 商城买家工具调用的 trade-service 地址；留空则商城工具保持关闭
-      COMMERCE_TRADE_URL: ${COMMERCE_TRADE_URL:-}
+      # 商城买家工具调用的 trade-service 地址；同栈默认启用买家商城工具
+      COMMERCE_TRADE_URL: ${COMMERCE_TRADE_URL:-http://trade-service:8080}
       MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
       MARKET_OIDC_JWKS_URI: ${MARKET_OIDC_JWKS_URI:-http://keycloak:8080/realms/my-market/protocol/openid-connect/certs}
       MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
