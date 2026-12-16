@@ -52,7 +52,17 @@ class CheckoutCouponTest {
     private final FakeCoupons coupons = new FakeCoupons();
     private final CheckoutService service = new CheckoutService(
             carts, offers, checkouts, inventory, outbox, CLOCK,
-            subject -> OptionalLong.empty(), coupons);
+            new BeneficiaryWorkspacePort() {
+                @Override
+                public OptionalLong workspaceFor(String subjectId) {
+                    return OptionalLong.empty();
+                }
+
+                @Override
+                public boolean canReceivePurchase(String subjectId, long workspaceId) {
+                    return false;
+                }
+            }, coupons);
 
     /**
      * Fails if the preview ignores the coupons it was given. The buyer must see

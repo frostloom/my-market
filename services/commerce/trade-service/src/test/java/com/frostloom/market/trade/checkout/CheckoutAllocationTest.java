@@ -411,6 +411,88 @@ class CheckoutAllocationTest {
         assertNotEquals(first.previewId(), second.previewId(), "each preview is its own record");
     }
 
+    /**
+     * Fails if a request can direct an AI purchase to a workspace the buyer
+     * does not own. The authority's refusal happens before a preview is stored.
+     */
+    @Test
+    void anExplicitWorkspaceMustBeAuthorized() {
+        String subject = "subject-1";
+        workspaces.put(subject, "ws-42");
+        carts.seed(subject, SHOP_A, 301L, 4L, 1L, "c1");
+        offers.offer(301L, 4L, 8000L, "plan-standard-monthly");
+
+        assertThrows(ForbiddenException.class, () -> service.preview(subject,
+                carts.versionFor(subject), SHIPPING, 99L));
+        assertEquals(0, checkouts.previewCount(), "a refused preview writes nothing");
+        assertEquals(0, inventory.reservations.size(), "and reserves no stock");
+    }
+
+    /**
+     * Fails if a buyer who owns several workspaces can only use the default,
+     * or if the preview/order does not carry the workspace they selected.
+     */
+    @Test
+    void aBuyerCanSelectAmongAuthorizedWorkspacesAndTheChoiceIsFrozen() {
+        String subject = "subject-1";
+        workspaces.put(subject, "ws-42");
+        workspaces.allow(subject, 43L);
+        carts.seed(subject, SHOP_A, 301L, 4L, 1L, "c1");
+        offers.offer(301L, 4L, 8000L, "plan-standard-monthly");
+
+        CheckoutPreview defaultPreview = service.preview(subject, carts.versionFor(subject),
+                SHIPPING);
+        CheckoutPreview orgPreview = service.preview(subject, carts.versionFor(subject), SHIPPING,
+                43L);
+
+        assertEquals(42L, defaultPreview.lines().get(0).beneficiaryWorkspaceId());
+        assertEquals(43L, orgPreview.lines().get(0).beneficiaryWorkspaceId());
+        assertNotEquals(defaultPreview.hash(), orgPreview.hash(),
+                "the selected beneficiary workspace is part of what the buyer previewed");
+        Checkout checkout = service.confirm(subject, orgPreview.previewId(), orgPreview.hash(),
+                "confirm-org");
+        assertEquals(43L, checkout.lines().get(0).beneficiaryWorkspaceId());
+    }
+
+    /**
+     * Fails if a buyer can submit another buyer's workspace id. Ownership is
+     * checked per verified subject, not merely "workspace exists".
+     */
+    @Test
+    void anotherBuyersWorkspaceCannotBeSubmitted() {
+        String buyer = "subject-1";
+        String other = "subject-2";
+        workspaces.put(buyer, "ws-42");
+        workspaces.put(other, "ws-43");
+        carts.seed(buyer, SHOP_A, 301L, 4L, 1L, "c1");
+        offers.offer(301L, 4L, 8000L, "plan-standard-monthly");
+
+        assertThrows(ForbiddenException.class, () -> service.preview(buyer,
+                carts.versionFor(buyer), SHIPPING, 43L));
+        assertEquals(0, checkouts.previewCount());
+    }
+
+    /**
+     * Fails if Billing membership is checked only at preview. A member removed
+     * between preview and confirm must not still receive the entitlement.
+     */
+    @Test
+    void aRemovedMemberIsRefusedAtConfirm() {
+        String subject = "subject-1";
+        workspaces.put(subject, "ws-42");
+        carts.seed(subject, SHOP_A, 301L, 4L, 1L, "c1");
+        offers.offer(301L, 4L, 8000L, "plan-standard-monthly");
+        CheckoutPreview preview = service.preview(subject, carts.versionFor(subject), SHIPPING);
+
+        workspaces.revoke(subject, 42L);
+
+        assertThrows(ForbiddenException.class,
+                () -> service.confirm(subject, preview.previewId(), preview.hash(),
+                        "confirm-removed"));
+        assertEquals(0, checkouts.count(), "a refused confirm writes no checkout");
+        assertEquals(0, inventory.reservations.size(), "and reserves no stock");
+    }
+
     // ---- fakes: real behaviour, no mocking framework ----
 
     static final class InMemoryCarts implements CartRepository {
@@ -586,9 +668,31 @@ class CheckoutAllocationTest {
     /** The buyer's personal workspace, as the AI tenant a grant targets. */
     static final class InMemoryWorkspaces implements BeneficiaryWorkspacePort {
         private final Map<String, String> bySubject = new HashMap<>();
+        private final Map<String, Set<Long>> authorized = new HashMap<>();
 
         void put(String subjectId, String workspaceId) {
             bySubject.put(subjectId, workspaceId);
+            try {
+                allow(subjectId, Long.parseLong(workspaceId.substring(3)));
+            } catch (RuntimeException ignored) {
+                // Non-numeric ids are already unresolved defaults.
+            }
+        }
+
+        void allow(String subjectId, long workspaceId) {
+            authorized.computeIfAbsent(subjectId, k -> new HashSet<>()).add(workspaceId);
+        }
+
+        void revoke(String subjectId, long workspaceId) {
+            Set<Long> allowed = authorized.get(subjectId);
+            if (allowed != null) {
+                allowed.remove(workspaceId);
+            }
+        }
+
+        @Override
+        public boolean canReceivePurchase(String subjectId, long workspaceId) {
+            return authorized.getOrDefault(subjectId, Set.of()).contains(workspaceId);
         }
 
         @Override

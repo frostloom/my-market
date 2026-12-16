@@ -21,6 +21,9 @@ market:
 # 没有数据库，目录与入驻接口根本不会被装配——服务能接流量却少了核心能力，
 # 所以这同样是"不能服务"。
 commerce:
+  billing:
+    admin-url: ${BILLING_ADMIN_ADDR:}
+    control-token: ${BILLING_CONTROL_TOKEN:}
   health:
     required-config-keys:
       - spring.security.oauth2.resourceserver.jwt.issuer-uri

@@ -45,7 +45,7 @@ func TestWorkspaceLifecycleAndRoles(t *testing.T) {
 	}
 
 	devAccess, err := s.WorkspaceAccessFor(ctx, org.WorkspaceID, dev)
-	if err != nil || !devAccess.CanUseAI || !devAccess.CanManageKeys || devAccess.CanManageMembers || devAccess.CanViewBilling {
+	if err != nil || devAccess.Kind != WorkspaceKindOrganization || !devAccess.CanUseAI || !devAccess.CanManageKeys || devAccess.CanManageMembers || devAccess.CanViewBilling {
 		t.Fatalf("developer access = %+v err=%v", devAccess, err)
 	}
 	viewerAccess, err := s.WorkspaceAccessFor(ctx, org.WorkspaceID, viewer)
@@ -79,6 +79,12 @@ func TestWorkspaceLifecycleAndRoles(t *testing.T) {
 	if got, err := s.ValidateAPIKey(ctx, portalTokenHash(plain)); err != nil || got != nil {
 		t.Fatalf("disabled key still accepted: %+v %v", got, err)
 	}
+	if err := s.db.Model(&WorkspaceMember{}).Where("workspace_id = ? AND subject_id = ?", org.WorkspaceID, viewer).Update("status", 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.WorkspaceAccessFor(ctx, org.WorkspaceID, viewer); !errors.Is(err, ErrWorkspaceForbidden) {
+		t.Fatalf("disabled member still has access: %v", err)
+	}
 	if err := s.RemoveWorkspaceMember(ctx, org.WorkspaceID, owner, dev); err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +93,15 @@ func TestWorkspaceLifecycleAndRoles(t *testing.T) {
 	}
 	if err := s.UpdateWorkspaceMemberRole(ctx, org.WorkspaceID, owner, owner, WorkspaceRoleBillingViewer); !errors.Is(err, ErrWorkspaceConflict) {
 		t.Fatalf("last owner demoted: %v", err)
+	}
+	if err := s.db.Model(&Tenant{}).Where("id = ?", org.WorkspaceID).Update("status", 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.WorkspaceAccessFor(ctx, org.WorkspaceID, owner); !errors.Is(err, ErrWorkspaceForbidden) {
+		t.Fatalf("disabled workspace still grants access: %v", err)
+	}
+	if err := s.AddWorkspaceMember(ctx, org.WorkspaceID, owner, "disabled-"+dev, WorkspaceRoleDeveloper); !errors.Is(err, ErrWorkspaceForbidden) {
+		t.Fatalf("disabled workspace still allows member writes: %v", err)
 	}
 }
 

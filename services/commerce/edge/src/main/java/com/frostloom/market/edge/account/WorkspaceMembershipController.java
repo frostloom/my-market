@@ -1,5 +1,8 @@
 package com.frostloom.market.edge.account;
 
+import com.frostloom.market.account.BillingWorkspaceClient;
+import com.frostloom.market.account.BillingWorkspaceClient.WorkspaceGrant;
+import com.frostloom.market.merchant.ForbiddenException;
 import com.frostloom.market.security.PrincipalContext;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
@@ -17,11 +20,12 @@ import org.springframework.web.bind.annotation.RestController;
  * and never read. A membership row decides which tenant an AI purchase is
  * credited to, so a body field would let one account choose another's.
  *
- * <p>The workspace id is the Billing tenant. In this release the caller names
- * it — the AI portal's workspace is the authority that issued it — and the
- * record is the mapping Trade resolves against. When the AI portal exposes a
- * membership read, this endpoint's input becomes a reference to that row rather
- * than a bare id.
+ * <p>Billing is the workspace authority. Before writing a mapping, this
+ * endpoint asks Billing for the verified subject's access to the named
+ * workspace and accepts only an active OWNER. The workspace kind written to the
+ * mapping comes from Billing's answer, so a stale or forged kind in the body
+ * cannot change how Trade attributes the grant. The id remains the workspace
+ * the buyer selected; ownership is checked against Billing on every write.
  */
 @RestController
 @ConditionalOnProperty(prefix = "spring.datasource", name = "url")
@@ -29,9 +33,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class WorkspaceMembershipController {
 
     private final JdbcWorkspaceMembershipStore workspaces;
+    private final BillingWorkspaceClient billing;
 
-    public WorkspaceMembershipController(JdbcWorkspaceMembershipStore workspaces) {
+    public WorkspaceMembershipController(JdbcWorkspaceMembershipStore workspaces,
+            BillingWorkspaceClient billing) {
         this.workspaces = workspaces;
+        this.billing = billing;
     }
 
     /** One membership, as the client states it. */
@@ -42,7 +49,14 @@ public class WorkspaceMembershipController {
     @PostMapping
     public ResponseEntity<Void> add(PrincipalContext principal,
             @RequestBody AddWorkspaceRequest request) {
-        workspaces.add(principal.subjectId(), request.workspaceId(), request.workspaceKind(),
+        if (request.workspaceId() <= 0) {
+            throw new IllegalArgumentException("workspaceId must be positive");
+        }
+        WorkspaceGrant grant = billing.findAccess(principal.subjectId(), request.workspaceId())
+                .filter(WorkspaceGrant::isOwner)
+                .orElseThrow(() -> new ForbiddenException(
+                        "caller is not an active owner of workspace " + request.workspaceId()));
+        workspaces.add(principal.subjectId(), request.workspaceId(), grant.kind(),
                 request.isDefault());
         return ResponseEntity.status(HttpStatus.CREATED).build();
     }

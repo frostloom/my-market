@@ -756,6 +756,10 @@ services:
       MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: ${MARKET_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: ${MARKET_OIDC_JWKS_URI:-http://keycloak:8080/realms/my-market/protocol/openid-connect/certs}
+      # Workspace 映射写入前向 Billing 校验成员与 OWNER 角色，并以 Billing
+      # 返回的 kind 为准；Billing 未配置或不可达时接口返回 503。
+      BILLING_ADMIN_ADDR: ${BILLING_ADMIN_ADDR:-http://billing:9103}
+      BILLING_CONTROL_TOKEN: ${BILLING_CONTROL_TOKEN:-${CONTROL_PLANE_TOKEN}}
     ports:
       - "18091:8080" # REST（与 Go mall-bff 的 18090 分开，便于并行对照）
     depends_on:
@@ -795,6 +799,7 @@ services:
       # 否则 Java 订单可以支付成功，但 CREDIT/月卡永远不履约。
       BILLING_TARGET: ${BILLING_TARGET:-billing:9101}
       BILLING_CONTROL_TOKEN: ${BILLING_CONTROL_TOKEN:-${CONTROL_PLANE_TOKEN}}
+      BILLING_ADMIN_ADDR: ${BILLING_ADMIN_ADDR:-http://billing:9103}
       FULFILLMENT_LEASE_SECONDS: ${FULFILLMENT_LEASE_SECONDS:-30}
       FULFILLMENT_BACKOFF_SECONDS: ${FULFILLMENT_BACKOFF_SECONDS:-30}
       FULFILLMENT_MAX_ATTEMPTS: ${FULFILLMENT_MAX_ATTEMPTS:-8}

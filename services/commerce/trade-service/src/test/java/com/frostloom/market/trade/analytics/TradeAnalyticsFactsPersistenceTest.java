@@ -627,7 +627,17 @@ class TradeAnalyticsFactsPersistenceTest {
     }
 
     private static BeneficiaryWorkspacePort workspaces() {
-        return subjectId -> OptionalLong.empty();
+        return new BeneficiaryWorkspacePort() {
+            @Override
+            public OptionalLong workspaceFor(String subjectId) {
+                return OptionalLong.empty();
+            }
+
+            @Override
+            public boolean canReceivePurchase(String subjectId, long workspaceId) {
+                return false;
+            }
+        };
     }
 
     private static final java.util.concurrent.atomic.AtomicLong NEXT_ID =

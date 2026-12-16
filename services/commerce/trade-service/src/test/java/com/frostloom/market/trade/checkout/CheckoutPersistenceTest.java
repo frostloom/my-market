@@ -319,6 +319,30 @@ class CheckoutPersistenceTest {
         assertTrue(read.planRefs().containsKey(41L), "a physical line still records its (null) plan");
     }
 
+    /**
+     * Fails if the stored preview drops the selected beneficiary workspace.
+     * Confirm reads the snapshot on another instance and must re-check the
+     * same workspace the buyer chose.
+     */
+    @Test
+    void aPreviewSnapshotKeepsTheBeneficiaryWorkspace() {
+        String subject = "buyer-ws-" + System.nanoTime();
+        long previewId = checkouts.nextId();
+        Instant expiresAt = Instant.parse("2026-12-06T10:15:00Z");
+        PreviewLine line = new PreviewLine(1L, 41L, 41L, 7L, 2L, 1990L, 3980L, "plan-enterprise",
+                EntitlementKind.CREDIT, 7345L);
+        Map<Long, String> planRefs = new LinkedHashMap<>();
+        planRefs.put(41L, "plan-enterprise");
+        PreviewSnapshot snapshot = new PreviewSnapshot(subject, 9L, "abc123", 9L,
+                new ShippingSelection("flat", 800L), expiresAt, planRefs, List.of(line), List.of(),
+                0L, List.of());
+
+        checkouts.savePreview(previewId, snapshot);
+        PreviewSnapshot read = checkouts.findPreview(previewId).orElseThrow();
+
+        assertEquals(7345L, read.lines().get(0).beneficiaryWorkspaceId());
+    }
+
     // ---- the outbox ----
 
     /**

@@ -60,9 +60,10 @@ public class CheckoutController {
             @RequestBody PreviewRequest request) {
         CheckoutPreview preview = request.couponIds() == null || request.couponIds().isEmpty()
                 ? checkouts.preview(principal.subjectId(), request.cartVersion(),
-                        ShippingRate.standard())
+                        ShippingRate.standard(), request.beneficiaryWorkspaceId())
                 : checkouts.previewWithCoupons(principal.subjectId(), request.cartVersion(),
-                        request.couponIds(), ShippingRate.standard(), "preview");
+                        request.couponIds(), ShippingRate.standard(), "preview",
+                        request.beneficiaryWorkspaceId());
         return ResponseEntity.ok(PreviewView.of(preview));
     }
 
@@ -81,7 +82,7 @@ public class CheckoutController {
     public ResponseEntity<OrderView> checkout(PrincipalContext principal,
             @RequestBody CheckoutRequest request) {
         CheckoutPreview preview = checkouts.preview(principal.subjectId(), null,
-                ShippingRate.standard());
+                ShippingRate.standard(), request.beneficiaryWorkspaceId());
         Checkout checkout = checkouts.confirm(principal.subjectId(), preview.previewId(),
                 preview.hash(), request.operationId());
         return ResponseEntity.status(HttpStatus.CREATED).body(OrderView.of(checkout));
@@ -106,20 +107,37 @@ public class CheckoutController {
      *
      * <p>{@code shippingMethod} and {@code shippingFeeCents} are accepted so an
      * older client is not rejected for an unknown property, and are ignored:
-     * the rate is the platform's.
+     * the rate is the platform's. {@code beneficiaryWorkspaceId} optionally
+     * selects which of the buyer's workspaces receives the entitlement; Billing
+     * confirms membership and ownership before the selection is frozen.
      */
     public record PreviewRequest(Long cartVersion, List<Long> couponIds, String shippingMethod,
-            long shippingFeeCents, String subjectId) {
+            long shippingFeeCents, String subjectId, Long beneficiaryWorkspaceId) {
+
+        /** A request in the original shape, with no workspace selection. */
+        public PreviewRequest(Long cartVersion, List<Long> couponIds, String shippingMethod,
+                long shippingFeeCents, String subjectId) {
+            this(cartVersion, couponIds, shippingMethod, shippingFeeCents, subjectId, null);
+        }
 
         /** A request with no coupons, for a client that predates them. */
         public PreviewRequest(Long cartVersion, String shippingMethod, long shippingFeeCents,
                 String subjectId) {
-            this(cartVersion, List.of(), shippingMethod, shippingFeeCents, subjectId);
+            this(cartVersion, List.of(), shippingMethod, shippingFeeCents, subjectId, null);
         }
     }
 
-    /** A one-shot checkout command; {@code cartId} and {@code subjectId} are ignored. */
-    public record CheckoutRequest(String cartId, String operationId, String subjectId) {
+    /**
+     * A one-shot checkout command; {@code cartId} and {@code subjectId} are
+     * ignored. {@code beneficiaryWorkspaceId} selects an authorized workspace.
+     */
+    public record CheckoutRequest(String cartId, String operationId, String subjectId,
+            Long beneficiaryWorkspaceId) {
+
+        /** A command in the original shape, with no workspace selection. */
+        public CheckoutRequest(String cartId, String operationId, String subjectId) {
+            this(cartId, operationId, subjectId, null);
+        }
     }
 
     /** A confirm request. */
@@ -127,9 +145,10 @@ public class CheckoutController {
             String subjectId) {
     }
 
-    /** A preview line, with the amount it contributes to the payable total. */
+    /** A preview line, with its payable share and beneficiary workspace. */
     public record PreviewLineView(long lineId, long skuId, long productId, long shopId,
-            long quantity, long unitPriceCents, long allocatedCents) {
+            long quantity, long unitPriceCents, long allocatedCents,
+            long beneficiaryWorkspaceId) {
     }
 
     /** One merchant's share of the preview. */
@@ -151,7 +170,8 @@ public class CheckoutController {
 
         private static PreviewLineView line(PreviewLine line) {
             return new PreviewLineView(line.lineId(), line.skuId(), line.productId(), line.shopId(),
-                    line.quantity(), line.unitPriceCents(), line.allocatedCents());
+                    line.quantity(), line.unitPriceCents(), line.allocatedCents(),
+                    line.beneficiaryWorkspaceId());
         }
 
         private static PreviewMerchantOrderView order(PreviewMerchantOrder order) {

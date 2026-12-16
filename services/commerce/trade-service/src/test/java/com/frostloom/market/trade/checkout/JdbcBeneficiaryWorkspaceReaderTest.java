@@ -1,9 +1,16 @@
 package com.frostloom.market.trade.checkout;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.frostloom.market.account.BillingWorkspaceClient;
+import com.frostloom.market.account.WorkspaceAuthorityUnavailableException;
+import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -132,7 +139,70 @@ class JdbcBeneficiaryWorkspaceReaderTest {
         assertEquals(OptionalLong.empty(), offline.workspaceFor(null));
     }
 
+    /**
+     * Fails if Trade trusts the default mapping without Billing confirming an
+     * active OWNER, or treats a Billing outage as an authorization answer.
+     */
+    @Test
+    void purchaseRequiresAnActiveOwnerGrantFromBilling() throws Exception {
+        try (Authority authority = Authority.reply(200,
+                "{\"workspace_id\":9102,\"kind\":\"ORGANIZATION\",\"role\":\"OWNER\"}")) {
+            JdbcBeneficiaryWorkspaceReader billingReader = readerWith(authority);
+            assertTrue(billingReader.canReceivePurchase(SUBJECT, 9102L));
+        }
+        try (Authority authority = Authority.reply(200,
+                "{\"workspace_id\":9102,\"kind\":\"ORGANIZATION\",\"role\":\"DEVELOPER\"}")) {
+            assertFalse(readerWith(authority).canReceivePurchase(SUBJECT, 9102L));
+        }
+        try (Authority authority = Authority.reply(403, "{}")) {
+            assertFalse(readerWith(authority).canReceivePurchase(SUBJECT, 9103L));
+        }
+        try (Authority authority = Authority.reply(500, "{}")) {
+            assertThrows(WorkspaceAuthorityUnavailableException.class,
+                    () -> readerWith(authority).canReceivePurchase(SUBJECT, 9102L));
+        }
+        assertThrows(WorkspaceAuthorityUnavailableException.class,
+                () -> reader.canReceivePurchase(SUBJECT, 9102L),
+                "a reader built without Billing configuration fails closed");
+    }
+
     // ---- helpers ----
+
+    private static JdbcBeneficiaryWorkspaceReader readerWith(Authority authority) {
+        return new JdbcBeneficiaryWorkspaceReader(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
+                MYSQL.getPassword(), new BillingWorkspaceClient(
+                        "http://127.0.0.1:" + authority.port(), "trade-workspace-token"));
+    }
+
+    private static final class Authority implements AutoCloseable {
+        private final HttpServer server;
+
+        private Authority(HttpServer server) {
+            this.server = server;
+        }
+
+        static Authority reply(int status, String body) throws IOException {
+            HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/ai/workspaces/", exchange -> {
+                byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(status, bytes.length);
+                exchange.getResponseBody().write(bytes);
+                exchange.close();
+            });
+            server.start();
+            return new Authority(server);
+        }
+
+        int port() {
+            return server.getAddress().getPort();
+        }
+
+        @Override
+        public void close() {
+            server.stop(0);
+        }
+    }
 
     private static Connection open() throws SQLException {
         return DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());

@@ -39,10 +39,11 @@ import org.springframework.context.annotation.Configuration;
  *   <li>{@link JdbcOfferReader} reads the catalog with the {@code trade}
  *       account's read-only grant on {@code product} and {@code sku_price}. It
  *       is a grant, not a join: the catalog module keeps the write.
- *   <li>The beneficiary workspace is deliberately absent. This release has no
- *       workspace membership to resolve, so an AI line is refused at preview
- *       (409) rather than credited to a guessed tenant. Physical goods are
- *       unaffected.
+ *   <li>The beneficiary workspace comes from the buyer's mapping or the
+ *       workspace named in the request, and Billing confirms an active OWNER
+ *       before preview or confirm freezes it. An unresolvable or unauthorized
+ *       target refuses an AI line before stock is reserved; physical goods
+ *       proceed without a workspace.
  * </ul>
  */
 @Configuration
@@ -106,16 +107,20 @@ public class TradeWebConfiguration {
     }
 
     /**
-     * The buyer's AI workspace, read from Commerce Core's authority.
+     * The buyer's AI workspace.
      *
      * <p>Trade holds a read-only grant on {@code ai_workspace_membership}; the
-     * edge process is the writer. A buyer with no workspace gets an empty
-     * answer, which makes checkout refuse an AI line with a 409 rather than
-     * credit a guessed tenant.
+     * edge process is the writer. The mapping chooses a default candidate, and
+     * Billing's access API confirms the verified buyer is still an active OWNER
+     * of the chosen workspace. Missing Billing configuration or an unreachable
+     * authority makes checkout fail closed with 503.
      */
     @Bean
-    public JdbcBeneficiaryWorkspaceReader beneficiaryWorkspaces(DataSource dataSource) {
-        return new JdbcBeneficiaryWorkspaceReader(dataSource);
+    public JdbcBeneficiaryWorkspaceReader beneficiaryWorkspaces(DataSource dataSource,
+            @Value("${commerce.billing.admin-url:}") String adminUrl,
+            @Value("${commerce.billing.control-token:}") String controlToken) {
+        return new JdbcBeneficiaryWorkspaceReader(dataSource,
+                new com.frostloom.market.account.BillingWorkspaceClient(adminUrl, controlToken));
     }
 
     /**

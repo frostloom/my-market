@@ -74,6 +74,8 @@ commerce:
     # 因此两者缺一都不装配 client，AI 履约不执行（PHYSICAL 不受影响）。
     target: ${BILLING_TARGET:}
     control-token: ${BILLING_CONTROL_TOKEN:}
+    # Workspace 成员和角色校验走 Billing 控制面 HTTP；为空时 AI 结算 fail-closed（503）。
+    admin-url: ${BILLING_ADMIN_ADDR:}
   analytics:
     # Kafka broker list for the analytics fact relay. Empty keeps rows in
     # analytics_outbox PENDING; the trade request path never waits on Kafka.

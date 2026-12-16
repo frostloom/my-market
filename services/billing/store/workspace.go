@@ -45,6 +45,7 @@ type WorkspaceSummary struct {
 
 type WorkspaceAccess struct {
 	WorkspaceID      uint64 `json:"workspace_id"`
+	Kind             string `json:"kind"`
 	Role             string `json:"role"`
 	CanManageMembers bool   `json:"can_manage_members"`
 	CanManageKeys    bool   `json:"can_manage_keys"`
@@ -89,8 +90,8 @@ func validWorkspaceRole(role string) bool {
 	return role == WorkspaceRoleOwner || role == WorkspaceRoleDeveloper || role == WorkspaceRoleBillingViewer
 }
 
-func workspaceAccess(workspaceID uint64, role string) *WorkspaceAccess {
-	access := &WorkspaceAccess{WorkspaceID: workspaceID, Role: role}
+func workspaceAccess(workspaceID uint64, kind, role string) *WorkspaceAccess {
+	access := &WorkspaceAccess{WorkspaceID: workspaceID, Kind: kind, Role: role}
 	switch role {
 	case WorkspaceRoleOwner:
 		access.CanManageMembers = true
@@ -240,7 +241,7 @@ func (s *Store) WorkspaceAccessFor(ctx context.Context, workspaceID uint64, subj
 	if tenant.Status != 0 {
 		return nil, ErrWorkspaceForbidden
 	}
-	return workspaceAccess(workspaceID, member.Role), nil
+	return workspaceAccess(workspaceID, tenant.Kind, member.Role), nil
 }
 
 func (s *Store) authorizeWorkspace(ctx context.Context, tx *gorm.DB, workspaceID uint64, actor string, check func(*WorkspaceAccess) bool) (*WorkspaceAccess, error) {
@@ -259,7 +260,17 @@ func (s *Store) authorizeWorkspace(ctx context.Context, tx *gorm.DB, workspaceID
 	if err != nil {
 		return nil, err
 	}
-	access := workspaceAccess(workspaceID, member.Role)
+	var tenant Tenant
+	if err := db.WithContext(ctx).First(&tenant, workspaceID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrWorkspaceNotFound
+		}
+		return nil, err
+	}
+	if tenant.Status != 0 {
+		return nil, ErrWorkspaceForbidden
+	}
+	access := workspaceAccess(workspaceID, tenant.Kind, member.Role)
 	if check != nil && !check(access) {
 		return nil, ErrWorkspaceForbidden
 	}
