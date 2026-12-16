@@ -7,8 +7,10 @@
 // 消息里只有 issuer 地址，没有"被网络策略拦了"。
 //
 // 判据不写死端口表，而是从服务自己的 application.yml 读：
-//   commerce.health.required-config-keys 声明了 readiness 依赖哪些配置键；
-//   每个键在 base ConfigMap 里对应一个 URL；URL 里的端口就是必须放行的端口。
+//
+//	commerce.health.required-config-keys 声明了 readiness 依赖哪些配置键；
+//	每个键在 base ConfigMap 里对应一个 URL；URL 里的端口就是必须放行的端口。
+//
 // 这样配置与策略同源，任何一边加依赖、另一边忘记放行，都会在这里失败。
 package base_test
 
@@ -36,7 +38,7 @@ func requiredEgressPorts(t *testing.T) map[string][]int {
 	// Readiness key → the ConfigMap entry that supplies it.
 	supplier := map[string]string{
 		"spring.security.oauth2.resourceserver.jwt.issuer-uri": "MARKET_OIDC_ISSUER",
-		"rocketmq.endpoints":                                   "ROCKETMQ_ENDPOINTS",
+		"rocketmq.endpoints": "ROCKETMQ_ENDPOINTS",
 	}
 
 	services := map[string]string{
@@ -105,6 +107,47 @@ func TestEveryWorkloadMayReachWhatItsReadinessRequires(t *testing.T) {
 				t.Errorf("%s requires port %d (declared in its required-config-keys), but its NetworkPolicy does not allow egress to it; the pod starts and then fails to reach its dependency",
 					service, port)
 			}
+		}
+	}
+}
+
+// Fails if the workspace authorization path to Billing admin is blocked by a
+// policy. Edge writes mappings and Trade previews/confirms AI checkout, so both
+// callers need egress and Billing ingress must admit both.
+func TestBillingAdminCallsAreAllowedByPolicies(t *testing.T) {
+	configMap := readFile(t, "configmap.yaml")
+	match := regexp.MustCompile(`(?m)^\s*BILLING_ADMIN_ADDR:\s*"([^"]+)"`).FindStringSubmatch(configMap)
+	if match == nil {
+		t.Fatal("configmap.yaml does not define BILLING_ADMIN_ADDR")
+	}
+	port := portOf(t, "billing-admin", match[1])
+	portPattern := regexp.MustCompile(`(?m)^\s*-\s*port:\s*` + itoa(port) + `\s*$`)
+
+	commercePolicy := readFile(t, "networkpolicy.yaml")
+	for _, service := range []string{"commerce-edge", "trade-service"} {
+		document := policyDocument(t, commercePolicy, service)
+		idx := strings.Index(document, "egress:")
+		if idx < 0 {
+			t.Errorf("%s NetworkPolicy has no egress rules", service)
+			continue
+		}
+		if !portPattern.MatchString(document[idx:]) {
+			t.Errorf("%s NetworkPolicy egress does not allow Billing admin port %d", service, port)
+		}
+	}
+
+	billing := policyDocument(t, readFile(t, "networkpolicy-platform.yaml"), "billing")
+	ingressEnd := strings.Index(billing, "egress:")
+	if ingressEnd < 0 {
+		t.Fatal("billing NetworkPolicy has no egress section boundary")
+	}
+	ingress := billing[strings.Index(billing, "ingress:"):ingressEnd]
+	if !portPattern.MatchString(ingress) {
+		t.Errorf("billing NetworkPolicy ingress does not allow admin port %d", port)
+	}
+	for _, caller := range []string{"commerce-edge", "trade-service"} {
+		if !strings.Contains(ingress, caller) {
+			t.Errorf("billing NetworkPolicy ingress does not admit %s", caller)
 		}
 	}
 }

@@ -45,7 +45,7 @@ spec:
           protocol: UDP
         - port: 53
           protocol: TCP
-    # MySQL、Keycloak 与 trade-service。
+    # MySQL、Keycloak、trade-service 与 Billing admin。
     # 依赖与使用者在同一命名空间，所以不写 namespaceSelector：空选择器
     # （既无 namespaceSelector 也无 podSelector）只匹配本命名空间的全部 Pod，
     # 而写死一个命名空间名会在 overlay 换命名空间后静默匹配不到任何对象。
@@ -55,6 +55,9 @@ spec:
         - port: 3306
           protocol: TCP
         - port: 8080
+          protocol: TCP
+        # 工作空间映射写入前校验 Billing 成员与 OWNER 角色。
+        - port: 9103
           protocol: TCP
 ---
 apiVersion: networking.k8s.io/v1
@@ -173,6 +176,9 @@ spec:
         - port: 8081
           protocol: TCP
         - port: 9101
+          protocol: TCP
+        # 结算 preview/confirm 校验工作空间成员与 OWNER 角色。
+        - port: 9103
           protocol: TCP
         # Analytics fact relay publishes commerce.*.facts.v1 to Kafka.
         - port: 9092

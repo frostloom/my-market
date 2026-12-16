@@ -59,6 +59,13 @@ spec:
                 secretKeyRef:
                   name: commerce-db
                   key: password
+            # 工作空间映射写入前向 Billing admin 校验成员与角色；
+            # BILLING_ADMIN_ADDR 来自 commerce-config，令牌只来自 Secret。
+            - name: BILLING_CONTROL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: control-plane-token
           # startup 允许冷启动：JVM 起来之前 liveness 不应判死。
           startupProbe:
             httpGet:

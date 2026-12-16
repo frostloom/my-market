@@ -83,6 +83,38 @@ func TestGoWorkloadsReadCredentialsFromSecretsAndOIDCFromConfig(t *testing.T) {
 	}
 }
 
+// Fails if a commerce deployment can reach Billing admin but has no token to
+// authenticate. BILLING_ADMIN_ADDR comes from commerce-config; the token must
+// come from the gateway-tokens Secret.
+func TestCommerceWorkloadsReadBillingControlTokenFromSecret(t *testing.T) {
+	all := manifests(t, ".")
+	want := "- name: BILLING_CONTROL_TOKEN\n" +
+		"              valueFrom:\n" +
+		"                secretKeyRef:\n" +
+		"                  name: gateway-tokens\n" +
+		"                  key: control-plane-token"
+	for _, workload := range []string{"commerce-edge", "trade-service"} {
+		var body string
+		for _, candidate := range all {
+			for _, document := range deploymentDocuments(candidate) {
+				if field(document, "name") == workload {
+					body = document
+				}
+			}
+		}
+		if body == "" {
+			t.Errorf("%s Deployment not found", workload)
+			continue
+		}
+		if !strings.Contains(body, "name: commerce-config") {
+			t.Errorf("%s does not receive commerce-config", workload)
+		}
+		if !strings.Contains(body, want) {
+			t.Errorf("%s does not read BILLING_CONTROL_TOKEN from gateway-tokens/control-plane-token", workload)
+		}
+	}
+}
+
 // Fails if a service using config.ListenAddr does not opt into 0.0.0.0:
 // LISTEN_HOST defaults to 127.0.0.1, so a Service would never reach the pod.
 func TestControlPlaneServicesListenOnAllInterfaces(t *testing.T) {
