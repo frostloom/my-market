@@ -168,7 +168,7 @@ func (h *Handler) refuseOffTopic(ctx context.Context, sid string, tenant uint64,
 		stats.JevShortCircuit = true
 		stats.JevFastPathReason = "off_topic"
 	}
-	h.audit(sid, tenant, "off_topic", map[string]any{}, false, "", offTopicReply, guardJSON("jev", "off_topic", "", map[string]any{"confidence": v.OffTopicConf, "threshold": min}))
+	h.audit(ctx, sid, tenant, "off_topic", map[string]any{}, false, "", offTopicReply, guardJSON("jev", "off_topic", "", map[string]any{"confidence": v.OffTopicConf, "threshold": min}))
 	if ses != nil {
 		ses.History = append(ses.History, Message{Role: "assistant", Content: offTopicReply})
 	}
@@ -199,6 +199,9 @@ func (h *Handler) tryJevFastPath(ctx context.Context, sid string, tenant uint64,
 		stats.JevFastPathTool = v.Intent
 		stats.JevFastPathReason = "direct_read"
 	}
+	if h.tb != nil && h.tb.tools[v.Intent] != nil && !h.billingToolAllowed(ctx, v.Intent) {
+		return "", nil, false, nil
+	}
 	started := time.Now()
 	result, err := h.runTimedTool(ctx, v.Intent, args, tenant, "")
 	outcome := result
@@ -210,7 +213,7 @@ func (h *Handler) tryJevFastPath(ctx context.Context, sid string, tenant uint64,
 			stats.JevFastPathReason = "tool_error"
 		}
 	}
-	h.audit(sid, tenant, v.Intent, args, false, "", outcome, guardJSON("jev", "fast_read", "", map[string]any{"intent_confidence": v.IntentConf, "shape_confidence": v.ShapeConf, "threshold": h.jevFastPathMin}))
+	h.audit(ctx, sid, tenant, v.Intent, args, false, "", outcome, guardJSON("jev", "fast_read", "", map[string]any{"intent_confidence": v.IntentConf, "shape_confidence": v.ShapeConf, "threshold": h.jevFastPathMin}))
 	trace := []traceItem{{Tool: v.Intent, Args: "{}", ResolvedArgs: "{}", Result: outcome, Phase: "read", Outcome: status, DurationMS: float64(time.Since(started)) / float64(time.Millisecond)}}
 	if err != nil {
 		return "", trace, true, err
@@ -259,6 +262,15 @@ func (h *Handler) runTimedTool(ctx context.Context, name string, args map[string
 			stats.ToolLatencyMS += float64(time.Since(start)) / float64(time.Millisecond)
 		}
 	}()
+	if h.tb == nil || h.tb.tools[name] == nil {
+		if h.tb == nil {
+			return "", fmt.Errorf("未知工具: %s", name)
+		}
+		return h.tb.Run(ctx, name, args, tenant, idem)
+	}
+	if !h.billingToolAllowed(ctx, name) {
+		return "", fmt.Errorf("当前对话中没有启用该工具")
+	}
 	return h.tb.Run(ctx, name, args, tenant, idem)
 }
 
@@ -269,5 +281,14 @@ func (h *Handler) previewTimedTool(ctx context.Context, name string, args map[st
 			stats.ToolLatencyMS += float64(time.Since(start)) / float64(time.Millisecond)
 		}
 	}()
+	if h.tb == nil || h.tb.tools[name] == nil {
+		if h.tb == nil {
+			return "", fmt.Errorf("未知工具: %s", name)
+		}
+		return h.tb.Preview(ctx, name, args, tenant)
+	}
+	if !h.billingToolAllowed(ctx, name) {
+		return "", fmt.Errorf("当前对话中没有启用该工具")
+	}
 	return h.tb.Preview(ctx, name, args, tenant)
 }

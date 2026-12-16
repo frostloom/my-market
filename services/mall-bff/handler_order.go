@@ -695,7 +695,7 @@ func quoteChangedFromGRPC(err error) (*quoteJSON, bool) {
 // handlePaymentCallback POST /payments/callback：验签 → gRPC MarkPaid
 // （tenant 自签名载荷；下游服务端重校验归属）→ 200 {order_no, status}。
 // 幂等：重复回调由 payment_records 组合键 + 订单条件更新兜底，返回当前状态。
-func handlePaymentCallback(orders OrderClient, secret []byte) gin.HandlerFunc {
+func handlePaymentCallback(orders OrderClient, secret []byte, allowOrder ...func(string) bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		raw, err := io.ReadAll(io.LimitReader(c.Request.Body, orderBodyLimit+1))
 		if err != nil || len(raw) > orderBodyLimit {
@@ -705,6 +705,10 @@ func handlePaymentCallback(orders OrderClient, secret []byte) gin.HandlerFunc {
 		cb, err := verifyCallback(secret, raw, c.GetHeader(signatureHeader))
 		if err != nil {
 			abortWith(c, err)
+			return
+		}
+		if len(allowOrder) > 0 && allowOrder[0] != nil && !allowOrder[0](cb.OrderNo) {
+			abortWith(c, mallerr.E(mallerr.CodeUpstreamUnavailable, true, "普通商城支付回调由 Java trade-service 提供"))
 			return
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), rpcTimeout)

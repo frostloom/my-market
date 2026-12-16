@@ -42,6 +42,7 @@ func Handler(st *store.Store, log *slog.Logger, token string) http.Handler {
 	registerAuth(mux, st, log)
 	registerPortalAuth(mux, st, log)
 	registerUnifiedLogin(mux, st)
+	RegisterWorkspaces(mux, st, log)
 
 	// Prometheus 抓取（outbox relay produced / 消费 lag 等计费指标）。
 	mux.Handle("/metrics", promhttp.Handler())

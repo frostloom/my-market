@@ -69,6 +69,9 @@ func main() {
 		// 普通商城入口：默认 Java；只有显式 go 才启用旧实现作为回滚。
 		// 切换是部署决定，不是运行时探测。
 		CommerceEntry: commerceEntry,
+		OIDCIssuer:    strings.TrimSpace(os.Getenv("MARKET_OIDC_ISSUER")),
+		OIDCAudience:  strings.TrimSpace(os.Getenv("MARKET_OIDC_AUDIENCE")),
+		OIDCJWKSURI:   strings.TrimSpace(os.Getenv("MARKET_OIDC_JWKS_URI")),
 	}
 
 	// 下游要求服务身份。缺少 OIDC 配置时 BFF 仍然起服（旧 API Key 路径不受影响），
@@ -97,6 +100,7 @@ func main() {
 		log.Fatalf("连接 mall-order 失败: %v", err)
 	}
 	if managedAddr := strings.TrimSpace(os.Getenv("SECKILL_ORDER_ADDR")); managedAddr != "" {
+		cfg.SeckillOrderAuthority = true
 		managedOrders, closeManagedOrders, dialErr := dialSeckillOrderAuthority(
 			managedAddr, os.Getenv("CONTROL_PLANE_TOKEN"))
 		if dialErr != nil {

@@ -28,8 +28,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/frostloom/my-market/pkg/mallerr"
 	"github.com/frostloom/my-market/gen/go/commerce"
+	"github.com/frostloom/my-market/pkg/mallerr"
 )
 
 const adminMaxPage = 100
@@ -62,7 +62,7 @@ func (a *App) adminOrderAvailable(c *gin.Context) bool {
 // for every credential source (a script never needs it).
 func (a *App) handleAdminCSRF() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !a.admin.enabled {
+		if method, _ := c.Get(ctxKeyAdminMethod); method != "jwt" && !a.admin.enabled {
 			abortWith(c, mallerr.E(mallerr.CodeUpstreamUnavailable, true, "%s", a.admin.disabledWhy))
 			return
 		}

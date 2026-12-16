@@ -46,11 +46,32 @@ type Config struct {
 	// 切换是显式配置，不是探测：两个实现同时服务同一组路径，就是切换要消除的
 	// 双写。秒杀、充值、会话、管理端不受此开关影响。
 	CommerceEntry string
+	// SeckillOrderAuthority 表示 BFF 的 SECKILL_ORDER_ADDR 已指向 Java Trade：
+	// S 凭证订单查询/支付/取消/退款与回调继续由 BFF 转发到 Java，其余普通商城
+	// 路径在 COMMERCE_ENTRY=java 时仍返回 503。
+	SeckillOrderAuthority bool
+	// OIDC 浏览器 JWT 校验：三项任一缺失时不启用 JWT 路径，旧会话保持可用。
+	OIDCIssuer   string
+	OIDCAudience string
+	OIDCJWKSURI  string
+	// JWTVerifier 允许测试注入本地校验器；生产由 OIDC 配置构造。
+	JWTVerifier jwtTokenVerifier
 }
 
 // commerceEntryIsJava 报告普通商城是否已交给 Java。
 func (a *App) commerceEntryIsJava() bool {
 	return a.cfg.CommerceEntry == commerceEntryJava
+}
+
+// isManagedSeckillOrderRequest reports whether the matched order route targets
+// a managed S voucher whose authority is Java Trade.
+func isManagedSeckillOrderRequest(c *gin.Context) bool {
+	switch c.FullPath() {
+	case "/api/v1/orders/:no", "/api/v1/orders/:no/pay",
+		"/api/v1/orders/:no/cancel", "/api/v1/orders/:no/refund":
+		return isManagedSeckillOrder(c.Param("no"))
+	}
+	return false
 }
 
 // switchedAway 是切换后普通商城路径的统一拒绝。
@@ -118,6 +139,10 @@ func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingCl
 	}
 	gin.SetMode(gin.ReleaseMode)
 
+	verifier := cfg.JWTVerifier
+	if verifier == nil {
+		verifier = oidcVerifier(cfg.OIDCIssuer, cfg.OIDCAudience, cfg.OIDCJWKSURI)
+	}
 	a := &App{
 		cfg:      cfg,
 		engine:   gin.New(),
@@ -132,6 +157,7 @@ func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingCl
 	if len(optionalSeckill) > 0 {
 		a.seckill = optionalSeckill[0]
 	}
+	a.admin.jwtVerifier = verifier
 	// 不信任任何代理头：gin 默认信任所有代理，X-Forwarded-For 可伪造——
 	// IP 限流键（ClientIP）轮换 XFF 即每请求新桶，限流形同虚设。置 nil 后
 	// ClientIP 回落 RemoteAddr（直连地址，不可伪造）。R3 进 K8s/Ingress 时
@@ -168,7 +194,11 @@ func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingCl
 	// 一次。
 	api.POST("/payments/callback", func(c *gin.Context) {
 		if a.commerceEntryIsJava() {
-			switchedAway(c)
+			if !a.cfg.SeckillOrderAuthority {
+				switchedAway(c)
+				return
+			}
+			handlePaymentCallback(orders, cfg.PayCallbackSecret, isManagedSeckillOrder)(c)
 			return
 		}
 		handlePaymentCallback(orders, cfg.PayCallbackSecret)(c)
@@ -176,7 +206,7 @@ func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingCl
 
 	// —— 鉴权路由组（§0.1：除上三端点外全部需要会话）——
 	authed := api.Group("")
-	authed.Use(authMiddleware(log, gw, a.sessions))
+	authed.Use(authMiddleware(log, gw, a.sessions, verifier))
 	authed.Use(authedRateLimitMiddleware(rdb, cfg.RateLimitPerMin, log))
 
 	// logout 在鉴权组内（撤销当前会话；同时逐出本地会话缓存使登出即时生效）。
@@ -186,7 +216,14 @@ func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingCl
 	// 继续服务：两套实现同时写同一个订单库，就是切换要消除的双写。
 	commerce := authed.Group("")
 	if a.commerceEntryIsJava() {
-		commerce.Use(func(c *gin.Context) { switchedAway(c); c.Abort() })
+		commerce.Use(func(c *gin.Context) {
+			if a.cfg.SeckillOrderAuthority && isManagedSeckillOrderRequest(c) {
+				c.Next()
+				return
+			}
+			switchedAway(c)
+			c.Abort()
+		})
 	}
 
 	// 商品（§3）

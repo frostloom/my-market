@@ -19,7 +19,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/name
                 operator: In
-                values: [gateway, router, agent, trade-service, mall-bff, mall-order]
+                values: [gateway, router, agent, commerce-edge, trade-service, mall-bff, mall-order]
       ports:
         - port: 9101
           protocol: TCP

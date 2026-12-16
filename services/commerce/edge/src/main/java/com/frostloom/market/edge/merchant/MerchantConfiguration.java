@@ -110,4 +110,17 @@ public class MerchantConfiguration {
             DataSource dataSource) {
         return new com.frostloom.market.edge.account.JdbcWorkspaceMembershipStore(dataSource);
     }
+
+    /**
+     * The client that asks Billing whether a subject may map a workspace.
+     *
+     * <p>A blank URL or token leaves the client unconfigured; mapping writes
+     * then fail closed with 503 instead of trusting an unverified workspace id.
+     */
+    @Bean
+    public com.frostloom.market.account.BillingWorkspaceClient billingWorkspaceClient(
+            @org.springframework.beans.factory.annotation.Value("${commerce.billing.admin-url:}") String adminUrl,
+            @org.springframework.beans.factory.annotation.Value("${commerce.billing.control-token:}") String controlToken) {
+        return new com.frostloom.market.account.BillingWorkspaceClient(adminUrl, controlToken);
+    }
 }

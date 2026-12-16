@@ -24,9 +24,11 @@ func grpcAuthConfig() authcontext.Config {
 		slog.Warn("OIDC issuer/audience unset: inbound gRPC calls will be rejected")
 		return cfg
 	}
-	cfg.Verifier = authcontext.NewVerifier(
-		issuer, audience,
-		authcontext.NewJWKS(strings.TrimSuffix(issuer, "/")+"/protocol/openid-connect/certs"))
+	jwksURL := strings.TrimSpace(os.Getenv("MARKET_OIDC_JWKS_URI"))
+	if jwksURL == "" {
+		jwksURL = strings.TrimSuffix(issuer, "/") + "/protocol/openid-connect/certs"
+	}
+	cfg.Verifier = authcontext.NewVerifier(issuer, audience, authcontext.NewJWKS(jwksURL))
 	return cfg
 }
 

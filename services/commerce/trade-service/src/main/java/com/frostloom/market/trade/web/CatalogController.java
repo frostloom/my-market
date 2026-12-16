@@ -1,12 +1,18 @@
 package com.frostloom.market.trade.web;
 
+import com.frostloom.market.catalog.EntitlementKind;
 import com.frostloom.market.security.PrincipalContext;
 import com.frostloom.market.trade.checkout.OfferReader;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.NoSuchElementException;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -35,19 +41,108 @@ public class CatalogController {
         this.offers = offers;
     }
 
-    /** The published offers, newest price version, in product-id order. */
+    /**
+     * The published offers, newest price version.
+     *
+     * <p>Supports the list page's search ({@code q} over name, spec and shop),
+     * shop filter, entitlement-kind filter, sort and offset/limit slice. The
+     * response stays a JSON array for existing clients; {@code X-Total-Count}
+     * carries the count before slicing so a paged list can render its pager.
+     */
     @GetMapping
-    public ResponseEntity<List<ProductView>> list(PrincipalContext principal) {
-        return ResponseEntity.ok(offers.sellable().stream().map(ProductView::of).toList());
+    public ResponseEntity<List<ProductView>> list(PrincipalContext principal,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) Long shopId,
+            @RequestParam(required = false) String kind,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) Integer limit,
+            @RequestParam(required = false) Integer offset) {
+        if (shopId != null && shopId <= 0) {
+            throw new IllegalArgumentException("shopId must be positive");
+        }
+        if (limit != null && (limit <= 0 || limit > 100)) {
+            throw new IllegalArgumentException("limit must be between 1 and 100");
+        }
+        if (offset != null && offset < 0) {
+            throw new IllegalArgumentException("offset must not be negative");
+        }
+        EntitlementKind kindFilter = parseKind(kind);
+        Comparator<OfferReader.CatalogueEntry> order = orderOf(sort);
+        String needle = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
+
+        List<OfferReader.CatalogueEntry> matched = offers.sellable().stream()
+                .filter(entry -> shopId == null || entry.shopId() == shopId)
+                .filter(entry -> kindFilter == null || entry.entitlementKind() == kindFilter)
+                .filter(entry -> needle.isEmpty() || matches(entry, needle))
+                .sorted(order)
+                .toList();
+        int from = offset == null ? 0 : Math.min(offset, matched.size());
+        int to = limit == null ? matched.size() : Math.min(from + limit, matched.size());
+        return ResponseEntity.ok()
+                .header("X-Total-Count", String.valueOf(matched.size()))
+                .body(matched.subList(from, to).stream().map(ProductView::of).toList());
     }
 
-    /** One catalogue row, in the shape the customer client's type declares. */
-    public record ProductView(long productId, long skuId, long shopId, String name,
-            long priceCents) {
+    /** One published offer by product id, for the product detail page. */
+    @GetMapping("/{productId}")
+    public ResponseEntity<ProductView> detail(@PathVariable long productId) {
+        if (productId <= 0) {
+            throw new IllegalArgumentException("productId must be positive");
+        }
+        return offers.sellable(productId).map(entry -> ResponseEntity.ok(ProductView.of(entry)))
+                .orElseThrow(() -> new NoSuchElementException(
+                        "product " + productId + " is not available"));
+    }
+
+    private static EntitlementKind parseKind(String kind) {
+        if (kind == null || kind.isBlank()) {
+            return null;
+        }
+        try {
+            return EntitlementKind.valueOf(kind.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException unknown) {
+            throw new IllegalArgumentException("unknown entitlement kind: " + kind);
+        }
+    }
+
+    private static Comparator<OfferReader.CatalogueEntry> orderOf(String sort) {
+        if (sort == null || sort.isBlank() || "default".equalsIgnoreCase(sort)
+                || "id".equalsIgnoreCase(sort)) {
+            return Comparator.comparingLong(OfferReader.CatalogueEntry::productId);
+        }
+        return switch (sort.trim().toLowerCase(Locale.ROOT)) {
+            case "newest" -> Comparator.comparingLong(
+                    OfferReader.CatalogueEntry::productId).reversed();
+            case "price_asc" -> Comparator.comparingLong(
+                    OfferReader.CatalogueEntry::priceCents)
+                    .thenComparingLong(OfferReader.CatalogueEntry::productId);
+            case "price_desc" -> Comparator.comparingLong(
+                    OfferReader.CatalogueEntry::priceCents).reversed()
+                    .thenComparingLong(OfferReader.CatalogueEntry::productId);
+            default -> throw new IllegalArgumentException("unknown sort: " + sort);
+        };
+    }
+
+    private static boolean matches(OfferReader.CatalogueEntry entry, String needle) {
+        return contains(entry.name(), needle) || contains(entry.spec(), needle)
+                || contains(entry.shopName(), needle);
+    }
+
+    private static boolean contains(String value, String needle) {
+        return value != null && value.toLowerCase(Locale.ROOT).contains(needle);
+    }
+
+    /** One catalogue row, in the shape the customer client renders. */
+    public record ProductView(long productId, long skuId, long shopId, String shopName, String name,
+            String spec, boolean aiProduct, String entitlementKind, String entitlementPlanRef,
+            long priceCents, long priceVersion, long availableStock, long productVersion) {
 
         static ProductView of(OfferReader.CatalogueEntry entry) {
-            return new ProductView(entry.productId(), entry.skuId(), entry.shopId(), entry.name(),
-                    entry.priceCents());
+            return new ProductView(entry.productId(), entry.skuId(), entry.shopId(),
+                    entry.shopName(), entry.name(), entry.spec(), entry.aiProduct(),
+                    entry.entitlementKind().name(), entry.entitlementPlanRef(),
+                    entry.priceCents(), entry.priceVersion(), entry.availableStock(),
+                    entry.productVersion());
         }
     }
 }

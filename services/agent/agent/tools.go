@@ -42,6 +42,30 @@ func NewAdminClientWithToken(baseURL, token string) *AdminClient {
 	}
 }
 
+// WorkspaceAccess asks Billing whether subject is an active member of the
+// workspace and returns the role-derived capabilities. The subject travels in
+// X-Market-Subject, which Billing trusts only behind the control token.
+func (c *AdminClient) WorkspaceAccess(ctx context.Context, workspaceID uint64, subject string) (*store.WorkspaceAccess, error) {
+	if workspaceID == 0 || strings.TrimSpace(subject) == "" {
+		return nil, fmt.Errorf("workspace and subject are required")
+	}
+	u := fmt.Sprintf("%s/ai/workspaces/%d/access", c.baseURL, workspaceID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("X-Market-Subject", subject)
+	raw, err := c.do(req)
+	if err != nil {
+		return nil, err
+	}
+	var access store.WorkspaceAccess
+	if err := json.Unmarshal(raw, &access); err != nil {
+		return nil, fmt.Errorf("workspace access response invalid")
+	}
+	return &access, nil
+}
+
 // get GET billing admin（query 携带 tenant_id，租户作用域）。
 func (c *AdminClient) get(ctx context.Context, path string, query url.Values) ([]byte, error) {
 	u := c.baseURL + path
@@ -138,6 +162,21 @@ func (tb *Toolbox) All() []Tool {
 		fn.Function.Description = t.description
 		fn.Function.Parameters = t.parameters
 		out = append(out, fn)
+	}
+	return out
+}
+
+// ReadOnly returns only the non-confirming read tools. It is used for a
+// workspace Developer, who may call AI and read authorized results without
+// changing billing state.
+func (tb *Toolbox) ReadOnly() []Tool {
+	all := tb.All()
+	out := make([]Tool, 0, len(all))
+	for _, tool := range all {
+		t := tb.tools[tool.Function.Name]
+		if t != nil && !t.confirm {
+			out = append(out, tool)
+		}
 	}
 	return out
 }

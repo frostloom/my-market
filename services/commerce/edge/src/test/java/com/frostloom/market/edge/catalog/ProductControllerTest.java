@@ -158,6 +158,10 @@ class ProductControllerTest {
         Product stored = catalog.findById(view.productId()).orElseThrow();
         assertEquals(EntitlementKind.CREDIT, stored.entitlementKind());
         assertEquals("plan-topup-100", stored.entitlementPlanRef());
+        assertEquals("100 元", view.spec());
+        assertEquals(true, view.aiProduct());
+        assertEquals("CREDIT", view.entitlementKind());
+        assertEquals("plan-topup-100", view.entitlementPlanRef());
     }
 
     /**

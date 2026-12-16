@@ -8,6 +8,8 @@ USE ai_gateway;
 CREATE TABLE IF NOT EXISTS tenants (
   id            BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   name          VARCHAR(64) NOT NULL,
+  kind          VARCHAR(16) NOT NULL DEFAULT 'PERSONAL' COMMENT 'PERSONAL|ORGANIZATION AI 工作空间类型',
+  created_by_subject_id VARCHAR(64) NOT NULL DEFAULT '' COMMENT '创建者已验证 Keycloak sub',
   initial_quota  BIGINT NOT NULL DEFAULT 0 COMMENT '初始额度；对账重建 balance 的依据',
   ledger_balance BIGINT NOT NULL DEFAULT 0 COMMENT '账本热值；与 Redis 不一致时才重算求和',
   status         TINYINT NOT NULL DEFAULT 0 COMMENT '0=active 1=disabled',
@@ -23,6 +25,7 @@ CREATE TABLE IF NOT EXISTS api_keys (
   key_prefix VARCHAR(16) NOT NULL COMMENT '明文前 8 位，日志/排查用',
   name       VARCHAR(64) NOT NULL DEFAULT '',
   status     TINYINT NOT NULL DEFAULT 0 COMMENT '0=active 1=disabled',
+  created_by_subject_id VARCHAR(64) NOT NULL DEFAULT '' COMMENT '签发该 Key 的已验证 Keycloak sub',
   expires_at DATETIME(3) NULL,
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
@@ -59,6 +62,8 @@ CREATE TABLE IF NOT EXISTS bills (
   status             VARCHAR(16) NOT NULL COMMENT 'reserve行: pending|settled|reversed；settle行: settled',
   tenant_id          BIGINT UNSIGNED NOT NULL,
   api_key_id         BIGINT UNSIGNED NOT NULL,
+  actor_subject_id   VARCHAR(64) NOT NULL DEFAULT '' COMMENT '触发本次调用的已验证主体',
+  source             VARCHAR(16) NOT NULL DEFAULT '' COMMENT 'browser|api_key|agent|system',
   provider_id        BIGINT UNSIGNED NULL,
   model              VARCHAR(64) NOT NULL DEFAULT '',
   funding            VARCHAR(16) NOT NULL DEFAULT 'balance' COMMENT 'balance 余额扣费 | subscription 订阅额度（token 不扣钱，M9）',
@@ -78,7 +83,24 @@ CREATE TABLE IF NOT EXISTS bills (
   UNIQUE KEY uk_request_phase (request_id, phase),              -- 幂等：结算/退款唯一
   KEY idx_tenant_status_created (tenant_id, status, created_at), -- 租户账单查询
   KEY idx_recon (status, usage_reported_at, created_at),         -- 对账扫描
-  KEY idx_provider_created (provider_id, created_at)             -- provider 成本分析
+  KEY idx_provider_created (provider_id, created_at),            -- provider 成本分析
+  KEY idx_actor_created (actor_subject_id, created_at)           -- 工作空间内按成员归因
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Workspace members are the Billing authority for AI workspace roles. Roles:
+-- OWNER manages members/keys, DEVELOPER manages keys and calls AI, BILLING_VIEWER
+-- reads balance, plans and bills. A disabled row (status=1) grants nothing.
+CREATE TABLE IF NOT EXISTS workspace_members (
+  id                    BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  workspace_id          BIGINT UNSIGNED NOT NULL COMMENT 'tenants.id (AI workspace)',
+  subject_id            VARCHAR(64) NOT NULL COMMENT 'verified Keycloak subject',
+  role                  VARCHAR(16) NOT NULL COMMENT 'OWNER|DEVELOPER|BILLING_VIEWER',
+  status                TINYINT NOT NULL DEFAULT 0 COMMENT '0=active 1=disabled',
+  invited_by_subject_id VARCHAR(64) NOT NULL DEFAULT '',
+  created_at            DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at            DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uk_workspace_member (workspace_id, subject_id),
+  KEY idx_workspace_members_subject (subject_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ---------- M7 自服务：套餐 / 订阅 / 充值 / 入账 / AI 客服 ----------
@@ -169,6 +191,7 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
   session_id    VARCHAR(64) NOT NULL,
   tenant_id     BIGINT UNSIGNED NOT NULL,
   api_key_id    BIGINT UNSIGNED NOT NULL,
+  actor_subject_id VARCHAR(64) NOT NULL DEFAULT '' COMMENT '已验证主体；API Key 会话可为空',
   created_at    DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   last_active_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   UNIQUE KEY uk_session (session_id)
@@ -178,6 +201,7 @@ CREATE TABLE IF NOT EXISTS agent_audit_log (
   id         BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   session_id VARCHAR(64) NOT NULL,
   tenant_id  BIGINT UNSIGNED NOT NULL,
+  actor_subject_id VARCHAR(64) NOT NULL DEFAULT '' COMMENT '触发该工具调用的已验证主体',
   tool       VARCHAR(32) NOT NULL,
   args       TEXT NULL COMMENT '参数 JSON',
   confirmed  TINYINT NOT NULL DEFAULT 0 COMMENT '写操作是否经用户确认',

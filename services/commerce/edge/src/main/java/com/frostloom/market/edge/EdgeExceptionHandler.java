@@ -1,5 +1,6 @@
 package com.frostloom.market.edge;
 
+import com.frostloom.market.account.WorkspaceAuthorityUnavailableException;
 import com.frostloom.market.merchant.ForbiddenException;
 import com.frostloom.market.merchant.OptimisticLockException;
 import java.util.NoSuchElementException;
@@ -64,5 +65,13 @@ public class EdgeExceptionHandler {
     @ExceptionHandler(NoSuchElementException.class)
     public ResponseEntity<ErrorBody> missing(NoSuchElementException refusal) {
         return error(HttpStatus.NOT_FOUND, "NOT_FOUND", refusal.getMessage());
+    }
+
+    /** Billing's workspace authority could not confirm the caller's membership. */
+    @ExceptionHandler(WorkspaceAuthorityUnavailableException.class)
+    public ResponseEntity<ErrorBody> workspaceAuthorityUnavailable(
+            WorkspaceAuthorityUnavailableException unavailable) {
+        return error(HttpStatus.SERVICE_UNAVAILABLE, "WORKSPACE_AUTHORITY_UNAVAILABLE",
+                unavailable.getMessage());
     }
 }

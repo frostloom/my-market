@@ -171,28 +171,30 @@ type Topup struct {
 
 // AgentSession AI 客服会话（持久记录；热态 history 在 Redis）。
 type AgentSession struct {
-	ID           uint64 `gorm:"primaryKey"`
-	SessionID    string `gorm:"size:64;not null;uniqueIndex:uk_session"`
-	TenantID     uint64 `gorm:"not null"`
-	APIKeyID     uint64 `gorm:"not null"`
-	CreatedAt    time.Time
-	LastActiveAt time.Time
+	ID             uint64 `gorm:"primaryKey"`
+	SessionID      string `gorm:"size:64;not null;uniqueIndex:uk_session"`
+	TenantID       uint64 `gorm:"not null"`
+	APIKeyID       uint64 `gorm:"not null"`
+	ActorSubjectID string `gorm:"size:64;not null;default:''"`
+	CreatedAt      time.Time
+	LastActiveAt   time.Time
 }
 
 // AgentAuditLog AI 客服每笔工具执行的审计轨迹。
 // TableName 固定为 agent_audit_log：gorm 默认会复数成 agent_audit_logs，
 // 与 scripts/schema.sql 的 DDL 不一致会导致生产建表分叉。
 type AgentAuditLog struct {
-	ID        uint64    `gorm:"primaryKey"`
-	SessionID string    `gorm:"size:64;not null;index:idx_audit_session"`
-	TenantID  uint64    `gorm:"not null;index:idx_audit_tenant_created,priority:1"`
-	Tool      string    `gorm:"size:32;not null"`
-	Args      string    `gorm:"type:text"` // 参数 JSON
-	Confirmed bool      `gorm:"not null"`  // 写操作是否经过用户确认
-	Preview   string    `gorm:"size:255"`  // 确认时展示的预览文案
-	Result    string    `gorm:"type:text"` // 执行结果 JSON/错误
-	Guard     string    `gorm:"type:text"` // P3 Jev 安全决策 JSON（拦截原因等，可空）
-	CreatedAt time.Time `gorm:"index:idx_audit_tenant_created,priority:2"`
+	ID             uint64    `gorm:"primaryKey"`
+	SessionID      string    `gorm:"size:64;not null;index:idx_audit_session"`
+	TenantID       uint64    `gorm:"not null;index:idx_audit_tenant_created,priority:1"`
+	ActorSubjectID string    `gorm:"size:64;not null;default:''"`
+	Tool           string    `gorm:"size:32;not null"`
+	Args           string    `gorm:"type:text"` // 参数 JSON
+	Confirmed      bool      `gorm:"not null"`  // 写操作是否经过用户确认
+	Preview        string    `gorm:"size:255"`  // 确认时展示的预览文案
+	Result         string    `gorm:"type:text"` // 执行结果 JSON/错误
+	Guard          string    `gorm:"type:text"` // P3 Jev 安全决策 JSON（拦截原因等，可空）
+	CreatedAt      time.Time `gorm:"index:idx_audit_tenant_created,priority:2"`
 }
 
 func (AgentAuditLog) TableName() string { return "agent_audit_log" }
@@ -1580,10 +1582,14 @@ func (s *Store) CancelSubscriptionRef(ctx context.Context, tenantID uint64, ref 
 //
 // 唯一键原子占用会话，再核对所属租户；冲突不覆盖已有归属。
 // 同一租户换登录会话后仍可继续，其他租户即便持有 session_id 也拒绝。
-func (s *Store) RecordSession(ctx context.Context, sessionID string, tenantID, apiKeyID uint64) error {
+func (s *Store) RecordSession(ctx context.Context, sessionID string, tenantID, apiKeyID uint64, actor ...string) error {
 	now := time.Now()
 	db := s.db.WithContext(ctx)
-	ses := &AgentSession{SessionID: sessionID, TenantID: tenantID, APIKeyID: apiKeyID, CreatedAt: now, LastActiveAt: now}
+	actorSubjectID := ""
+	if len(actor) > 0 {
+		actorSubjectID = actor[0]
+	}
+	ses := &AgentSession{SessionID: sessionID, TenantID: tenantID, APIKeyID: apiKeyID, ActorSubjectID: actorSubjectID, CreatedAt: now, LastActiveAt: now}
 	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(ses).Error; err != nil {
 		return err
 	}
@@ -1594,14 +1600,24 @@ func (s *Store) RecordSession(ctx context.Context, sessionID string, tenantID, a
 	if owner.TenantID != tenantID {
 		return ErrSessionTenantMismatch
 	}
+	// A plain Keycloak subject has no workspace (tenant_id=0); bind the session
+	// to that verified subject so another buyer cannot resume it. Workspace
+	// sessions record each member's subject as well and stay member-private.
+	if actorSubjectID != "" && owner.ActorSubjectID != "" && owner.ActorSubjectID != actorSubjectID {
+		return ErrSessionTenantMismatch
+	}
 	return db.Model(&AgentSession{}).Where("session_id = ? AND tenant_id = ?", sessionID, tenantID).Update("last_active_at", now).Error
 }
 
 // RecordAudit 记录一次 AI 工具执行（读/写都记，写操作含确认标记与预览文案）。
 // guard 为 P3 Jev 安全决策 JSON（可空）。
-func (s *Store) RecordAudit(ctx context.Context, sessionID string, tenantID uint64, tool, args string, confirmed bool, preview, result, guard string) error {
+func (s *Store) RecordAudit(ctx context.Context, sessionID string, tenantID uint64, tool, args string, confirmed bool, preview, result, guard string, actor ...string) error {
+	actorSubjectID := ""
+	if len(actor) > 0 {
+		actorSubjectID = actor[0]
+	}
 	return s.db.WithContext(ctx).Create(&AgentAuditLog{
-		SessionID: sessionID, TenantID: tenantID, Tool: tool,
+		SessionID: sessionID, TenantID: tenantID, ActorSubjectID: actorSubjectID, Tool: tool,
 		Args: args, Confirmed: confirmed, Preview: preview, Result: result, Guard: guard, CreatedAt: time.Now(),
 	}).Error
 }

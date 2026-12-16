@@ -16,6 +16,9 @@ spring:
         jwt:
           # 由部署注入（K8s ConfigMap / 本地环境变量），不写进仓库。
           issuer-uri: ${MARKET_OIDC_ISSUER:}
+          # Optional internal JWKS URL is injected through
+          # SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI; leaving the
+          # YAML key absent keeps issuer-only and stub-decoder contexts working.
 
 # 与 Go 验签方及 edge 一致的 audience。只配 issuer 会接受 realm 签发的任何
 # token，包括发给其他 client 的；Go 侧要求 my-market-api，购物入口不能更松。
@@ -71,6 +74,8 @@ commerce:
     # 因此两者缺一都不装配 client，AI 履约不执行（PHYSICAL 不受影响）。
     target: ${BILLING_TARGET:}
     control-token: ${BILLING_CONTROL_TOKEN:}
+    # Workspace 成员和角色校验走 Billing 控制面 HTTP；为空时 AI 结算 fail-closed（503）。
+    admin-url: ${BILLING_ADMIN_ADDR:}
   analytics:
     # Kafka broker list for the analytics fact relay. Empty keeps rows in
     # analytics_outbox PENDING; the trade request path never waits on Kafka.

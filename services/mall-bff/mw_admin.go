@@ -33,6 +33,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/frostloom/my-market/libs/go/authcontext"
 	"github.com/frostloom/my-market/pkg/controlplane"
 	"github.com/frostloom/my-market/pkg/mallerr"
 )
@@ -77,6 +78,9 @@ type adminAuth struct {
 	controlToken string
 	hc           *http.Client
 	disabledWhy  string
+	// jwtVerifier verifies Keycloak browser tokens for the /api/v1/admin
+	// surface. nil keeps the legacy admin session path and rejects JWT.
+	jwtVerifier jwtTokenVerifier
 }
 
 // newAdminAuth validates the admin configuration. It never includes the secret in
@@ -267,12 +271,65 @@ func (a *adminAuth) sameOrigin(r *http.Request) (present bool, ok bool) {
 	return true, valid && normalized == a.origin
 }
 
+// adminHasPlatformRole reports whether the verified principal holds one of the
+// platform operator roles allowed to manage the mall.
+func adminHasPlatformRole(p authcontext.Principal) bool {
+	for _, role := range p.PlatformRoles {
+		if role == "platform-operator" || role == "admin" {
+			return true
+		}
+	}
+	return false
+}
+
 // adminAuthMiddleware is the outer guard for every admin route. It performs the
 // credential extraction, the mandatory per-request session verification, and the
 // CSRF/Origin rules for cookie mutations. GET /admin/csrf runs the same identity
 // check and additionally requires same-origin.
 func adminAuthMiddleware(a *adminAuth, log *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if authz := c.Request.Header.Values("Authorization"); len(authz) > 0 {
+			if len(authz) != 1 {
+				abortWith(c, mallerr.E(mallerr.CodeUnauthenticated, false, "需要且仅需要一个管理员凭据"))
+				return
+			}
+			jwt := bearerToken(authz[0])
+			if !isJWTShaped(jwt) {
+				abortWith(c, mallerr.E(mallerr.CodeUnauthenticated, false, "需要且仅需要一个管理员凭据"))
+				return
+			}
+			if len(c.Request.CookiesNamed(adminCookieName)) > 0 || len(c.Request.Header.Values(adminTokenHeader)) > 0 {
+				abortWith(c, mallerr.E(mallerr.CodeUnauthenticated, false, "需要且仅需要一个管理员凭据"))
+				return
+			}
+			if a.jwtVerifier == nil {
+				abortWith(c, mallerr.E(mallerr.CodeUnauthenticated, false, "管理员令牌校验未配置"))
+				return
+			}
+			principal, err := a.jwtVerifier.Verify(c.Request.Context(), jwt)
+			if err != nil {
+				abortWith(c, mallerr.E(mallerr.CodeUnauthenticated, false, "管理员令牌无效或已过期"))
+				return
+			}
+			if principal.IsServiceAccount() || !adminHasPlatformRole(principal) {
+				abortWith(c, mallerr.E(mallerr.CodeAdminForbidden, false, "管理员权限不足"))
+				return
+			}
+			if !validAdminCredential(principal.SubjectID) || len([]rune(principal.SubjectID)) > 128 {
+				abortWith(c, mallerr.E(mallerr.CodeUnauthenticated, false, "管理员令牌缺少有效主体"))
+				return
+			}
+			originPresent, originOK := a.sameOrigin(c.Request)
+			if originPresent && !originOK {
+				abortWith(c, mallerr.E(mallerr.CodeAdminForbidden, false, "管理员请求 Origin 与配置不一致"))
+				return
+			}
+			c.Set(ctxKeyAdminUser, adminIdentity{Username: principal.SubjectID})
+			c.Set(ctxKeyAdminToken, jwt)
+			c.Set(ctxKeyAdminMethod, "jwt")
+			c.Next()
+			return
+		}
 		if !a.enabled {
 			abortWith(c, mallerr.E(mallerr.CodeUpstreamUnavailable, true, "%s", a.disabledWhy))
 			return

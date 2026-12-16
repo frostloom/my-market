@@ -24,9 +24,11 @@ func grpcAuthConfig() authcontext.Config {
 		slog.Warn("OIDC issuer/audience unset: inbound gRPC calls will be rejected")
 		return cfg
 	}
-	cfg.Verifier = authcontext.NewVerifier(
-		issuer, audience,
-		authcontext.NewJWKS(strings.TrimSuffix(issuer, "/")+"/protocol/openid-connect/certs"))
+	jwksURL := strings.TrimSpace(os.Getenv("MARKET_OIDC_JWKS_URI"))
+	if jwksURL == "" {
+		jwksURL = strings.TrimSuffix(issuer, "/") + "/protocol/openid-connect/certs"
+	}
+	cfg.Verifier = authcontext.NewVerifier(issuer, audience, authcontext.NewJWKS(jwksURL))
 	return cfg
 }
 
@@ -35,9 +37,9 @@ func grpcAuthConfig() authcontext.Config {
 // method, and this list is short enough to read.
 func AnonymousMethods() map[string]bool {
 	return map[string]bool{
-		"/grpc.health.v1.Health/Check": true,
-		"/grpc.health.v1.Health/Watch": true,
-		"/grpc.reflection.v1.ServerReflection/ServerReflectionInfo": true,
+		"/grpc.health.v1.Health/Check":                                   true,
+		"/grpc.health.v1.Health/Watch":                                   true,
+		"/grpc.reflection.v1.ServerReflection/ServerReflectionInfo":      true,
 		"/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo": true,
 	}
 }

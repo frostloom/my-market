@@ -1,5 +1,6 @@
 package com.frostloom.market.trade.web;
 
+import com.frostloom.market.catalog.EntitlementKind;
 import com.frostloom.market.catalog.SellableOfferSnapshot;
 import com.frostloom.market.security.PrincipalContext;
 import com.frostloom.market.trade.checkout.CartLine;
@@ -100,9 +101,19 @@ public class CartController {
      * with a reason.
      */
     private CartView viewOf(String subject) {
-        List<LineView> lines = repository.linesFor(subject).stream().map(this::lineOf).toList();
+        List<CartLine> cartLines = repository.linesFor(subject);
+        List<SellableOfferSnapshot> resolved = new java.util.ArrayList<>();
+        List<LineView> lines = new java.util.ArrayList<>();
+        for (CartLine line : cartLines) {
+            SellableOfferSnapshot offer = offers.offerFor(line.skuId()).orElse(null);
+            resolved.add(offer);
+            lines.add(lineOf(line, offer));
+        }
         long goods = lines.stream().mapToLong(line -> line.unitPriceCents() * line.quantity()).sum();
-        long shipping = ShippingRate.FLAT_FEE_CENTS;
+        boolean allDigital = !resolved.isEmpty() && resolved.stream()
+                .allMatch(offer -> offer != null
+                        && offer.entitlementKind() != EntitlementKind.NONE);
+        long shipping = resolved.isEmpty() || allDigital ? 0L : ShippingRate.FLAT_FEE_CENTS;
         return new CartView(subject, subject, repository.versionFor(subject), lines, shipping,
                 goods + shipping);
     }
@@ -114,8 +125,7 @@ public class CartController {
      * and the page only needs a stable key to render the list. It is a string
      * because that is the shape the client's type declares.
      */
-    private LineView lineOf(CartLine line) {
-        SellableOfferSnapshot offer = offers.offerFor(line.skuId()).orElse(null);
+    private LineView lineOf(CartLine line, SellableOfferSnapshot offer) {
         String name = offers.nameFor(line.skuId()).orElse("SKU " + line.skuId());
         return new LineView(String.valueOf(line.skuId()), line.skuId(), line.productId(),
                 line.shopId(), line.quantity(), offer == null ? 0L : offer.priceCents(), name);

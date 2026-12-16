@@ -1,0 +1,151 @@
+package handler
+
+import (
+	"bytes"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/frostloom/my-market/libs/go/authcontext"
+	"github.com/frostloom/my-market/pkg/controlplane"
+)
+
+// RegisterAI mounts the Keycloak-backed /api/ai/* browser surface. The route
+// group has already verified the JWT and attached an authcontext.Principal.
+// Billing admin receives the verified subject in X-Market-Subject, replacing
+// any client-supplied header; workspace authorization stays in Billing.
+func RegisterAI(g *gin.RouterGroup, billingAdminBase, agentBase string, log *slog.Logger) {
+	g.Use(func(c *gin.Context) { c.Header("Cache-Control", "no-store"); c.Next() })
+
+	g.GET("/me", func(c *gin.Context) {
+		principal, ok := authcontext.PrincipalFrom(c.Request.Context())
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"subject_id":      principal.SubjectID,
+			"platform_roles":  principal.PlatformRoles,
+			"service_account": principal.ServiceAccount,
+		})
+	})
+
+	// Workspace and billing self-service. Path and query are forwarded 1:1 to
+	// Billing's /ai/* control-plane endpoints; the body never carries the actor.
+	workspaceTarget := func(c *gin.Context) string {
+		suffix := strings.TrimPrefix(c.Request.URL.Path, "/api/ai")
+		return billingAdminBase + "/ai" + suffix
+	}
+	workspaceProxy := func(c *gin.Context) {
+		body, err := readLimited(c, 64<<10)
+		if err != nil {
+			return
+		}
+		proxyBillingAI(c, c.Request.Method, workspaceTarget(c)+querySuffix(c), body, log, true)
+	}
+	g.Any("/workspaces", workspaceProxy)
+	g.Any("/workspaces/:id/access", workspaceProxy)
+	g.Any("/workspaces/:id/overview", workspaceProxy)
+	g.Any("/workspaces/:id/members", workspaceProxy)
+	g.Any("/workspaces/:id/members/:subject", workspaceProxy)
+	g.Any("/workspaces/:id/keys", workspaceProxy)
+	g.Any("/workspaces/:id/keys/:keyID", workspaceProxy)
+	g.Any("/workspaces/:id/keys/:keyID/status", workspaceProxy)
+	g.Any("/workspaces/:id/usage", workspaceProxy)
+
+	g.GET("/models", func(c *gin.Context) {
+		proxyBillingAI(c, http.MethodGet, billingAdminBase+"/portal/models"+querySuffix(c), nil, log, false)
+	})
+	g.GET("/plans", func(c *gin.Context) {
+		proxyBillingAI(c, http.MethodGet, billingAdminBase+"/admin/plans"+querySuffix(c), nil, log, false)
+	})
+
+	// Verified-subject chat. The original JWT is forwarded as Authorization so
+	// the Agent verifies the same token locally; the workspace id is a candidate
+	// selected by the URL and is confirmed against Billing membership by Agent.
+	g.POST("/assistant/chat", func(c *gin.Context) {
+		proxyAgentChat(c, agentBase, "", log)
+	})
+	g.POST("/workspaces/:id/chat", func(c *gin.Context) {
+		proxyAgentChat(c, agentBase, c.Param("id"), log)
+	})
+}
+
+func querySuffix(c *gin.Context) string {
+	if c.Request.URL.RawQuery == "" {
+		return ""
+	}
+	return "?" + c.Request.URL.RawQuery
+}
+
+func readLimited(c *gin.Context, max int64) ([]byte, error) {
+	if c.Request.Body == nil || c.Request.Method == http.MethodGet || c.Request.Method == http.MethodDelete || c.Request.Method == http.MethodHead {
+		return nil, nil
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, max))
+	if err != nil {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request body too large"})
+		return nil, err
+	}
+	return body, nil
+}
+
+func proxyBillingAI(c *gin.Context, method, target string, body []byte, log *slog.Logger, withSubject bool) {
+	req, err := http.NewRequestWithContext(c.Request.Context(), method, target, bytes.NewReader(body))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "bad upstream request"})
+		return
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if controlToken != "" {
+		req.Header.Set(controlplane.Header, controlToken)
+	}
+	if withSubject {
+		principal, ok := authcontext.PrincipalFrom(c.Request.Context())
+		if !ok || principal.SubjectID == "" {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+			return
+		}
+		req.Header.Set("X-Market-Subject", principal.SubjectID)
+	}
+	resp, err := adminHTTP.Do(req)
+	if err != nil {
+		log.Error("ai billing proxy", "target", target, "err", err)
+		c.JSON(http.StatusBadGateway, gin.H{"error": "upstream unreachable"})
+		return
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	c.Data(resp.StatusCode, resp.Header.Get("Content-Type"), raw)
+}
+
+func proxyAgentChat(c *gin.Context, agentBase, workspaceID string, log *slog.Logger) {
+	body, err := readLimited(c, 64<<10)
+	if err != nil {
+		return
+	}
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, agentBase+"/chat", bytes.NewReader(body))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "build chat request failed"})
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", c.GetHeader("Authorization"))
+	if workspaceID != "" {
+		req.Header.Set("X-Agent-Workspace-ID", workspaceID)
+	}
+	resp, err := chatHTTP.Do(req)
+	if err != nil {
+		log.Error("ai agent chat", "err", err)
+		c.JSON(http.StatusBadGateway, gin.H{"error": "agent unreachable"})
+		return
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	c.Data(resp.StatusCode, resp.Header.Get("Content-Type"), raw)
+}

@@ -4,17 +4,26 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.frostloom.market.account.BillingWorkspaceClient;
+import com.frostloom.market.account.WorkspaceAuthorityUnavailableException;
+import com.frostloom.market.merchant.ForbiddenException;
+import com.frostloom.market.security.PrincipalContext;
+import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.MySQLContainer;
@@ -36,6 +45,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class WorkspaceMembershipPersistenceTest {
 
     private static final String SUBJECT = "9f2c1e40-6a3b-4d55-9d8e-0b7f1c2a4e11";
+    private static final String CONTROL_TOKEN = "edge-workspace-token";
 
     @Container
     private static final MySQLContainer<?> MYSQL =
@@ -102,7 +112,133 @@ class WorkspaceMembershipPersistenceTest {
                 () -> store.add("bad-kind-" + SUBJECT, 9301L, "TEAM", true));
     }
 
+    /**
+     * Fails if the controller persists a caller-named workspace without an
+     * active ownership grant from Billing, or trusts the request's kind over
+     * Billing's answer.
+     */
+    @Test
+    void anActiveOwnerIsMappedUsingBillingsKind() throws Exception {
+        String subject = "owner-" + SUBJECT;
+        try (Authority authority = Authority.reply(200,
+                "{\"workspace_id\":9105,\"kind\":\"ORGANIZATION\",\"role\":\"OWNER\"}")) {
+            WorkspaceMembershipController controller = controller(authority);
+
+            controller.add(principal(subject),
+                    new WorkspaceMembershipController.AddWorkspaceRequest(9105L, "PERSONAL", true,
+                            "forged-subject"));
+
+            assertEquals(OptionalLong.of(9105L), store.defaultWorkspaceFor(subject));
+            assertEquals("ORGANIZATION", persistedKind(subject, 9105L));
+            assertEquals("/ai/workspaces/9105/access", authority.path.get());
+            assertEquals(CONTROL_TOKEN, authority.token.get());
+            assertEquals(subject, authority.subject.get());
+            assertEquals(OptionalLong.empty(), store.defaultWorkspaceFor("forged-subject"));
+        }
+    }
+
+    @Test
+    void aNonOwnerCannotWriteMapping() throws Exception {
+        String subject = "developer-" + SUBJECT;
+        try (Authority authority = Authority.reply(200,
+                "{\"workspace_id\":9106,\"kind\":\"ORGANIZATION\",\"role\":\"DEVELOPER\"}")) {
+            assertThrows(ForbiddenException.class, () -> controller(authority).add(
+                    principal(subject),
+                    new WorkspaceMembershipController.AddWorkspaceRequest(9106L, "ORGANIZATION",
+                            true, null)));
+
+            assertEquals(OptionalLong.empty(), store.defaultWorkspaceFor(subject));
+        }
+    }
+
+    @Test
+    void aRemovedOrUnknownWorkspaceCannotWriteMapping() throws Exception {
+        for (int status : new int[] {403, 404}) {
+            String subject = "removed-" + status + "-" + SUBJECT;
+            try (Authority authority = Authority.reply(status, "{}")) {
+                assertThrows(ForbiddenException.class, () -> controller(authority).add(
+                        principal(subject),
+                        new WorkspaceMembershipController.AddWorkspaceRequest(9107L, "PERSONAL",
+                                true, null)));
+                assertEquals(OptionalLong.empty(), store.defaultWorkspaceFor(subject));
+            }
+        }
+    }
+
+    @Test
+    void aBillingOutageFailsClosed() throws Exception {
+        String subject = "outage-" + SUBJECT;
+        try (Authority authority = Authority.reply(500, "{}")) {
+            assertThrows(WorkspaceAuthorityUnavailableException.class, () -> controller(authority)
+                    .add(principal(subject),
+                            new WorkspaceMembershipController.AddWorkspaceRequest(9108L,
+                                    "PERSONAL", true, null)));
+            assertEquals(OptionalLong.empty(), store.defaultWorkspaceFor(subject));
+        }
+    }
+
     // ---- helpers ----
+
+    private static PrincipalContext principal(String subject) {
+        return new PrincipalContext(subject, "https://issuer.example/realms/my-market",
+                List.of("customer"), Instant.parse("2030-01-01T00:00:00Z"), false);
+    }
+
+    private static WorkspaceMembershipController controller(Authority authority) {
+        return new WorkspaceMembershipController(store, new BillingWorkspaceClient(
+                "http://127.0.0.1:" + authority.port(), CONTROL_TOKEN));
+    }
+
+    private static String persistedKind(String subject, long workspaceId) throws SQLException {
+        try (Connection connection = open();
+                PreparedStatement statement = connection.prepareStatement(
+                        "SELECT workspace_kind FROM ai_workspace_membership"
+                                + " WHERE subject_id = ? AND workspace_id = ?")) {
+            statement.setString(1, subject);
+            statement.setLong(2, workspaceId);
+            try (ResultSet rows = statement.executeQuery()) {
+                assertTrue(rows.next(), "membership row was not written");
+                return rows.getString(1);
+            }
+        }
+    }
+
+    private static final class Authority implements AutoCloseable {
+        private final HttpServer server;
+        private final AtomicReference<String> path = new AtomicReference<>();
+        private final AtomicReference<String> token = new AtomicReference<>();
+        private final AtomicReference<String> subject = new AtomicReference<>();
+
+        private Authority(HttpServer server) {
+            this.server = server;
+        }
+
+        static Authority reply(int status, String body) throws IOException {
+            HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            Authority authority = new Authority(server);
+            server.createContext("/ai/workspaces/", exchange -> {
+                authority.path.set(exchange.getRequestURI().getPath());
+                authority.token.set(exchange.getRequestHeaders().getFirst("X-Control-Token"));
+                authority.subject.set(exchange.getRequestHeaders().getFirst("X-Market-Subject"));
+                byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(status, bytes.length);
+                exchange.getResponseBody().write(bytes);
+                exchange.close();
+            });
+            server.start();
+            return authority;
+        }
+
+        int port() {
+            return server.getAddress().getPort();
+        }
+
+        @Override
+        public void close() {
+            server.stop(0);
+        }
+    }
 
     private static Connection open() throws SQLException {
         return DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());

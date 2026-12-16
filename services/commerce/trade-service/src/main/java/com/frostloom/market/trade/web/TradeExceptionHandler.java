@@ -1,5 +1,6 @@
 package com.frostloom.market.trade.web;
 
+import com.frostloom.market.account.WorkspaceAuthorityUnavailableException;
 import com.frostloom.market.trade.aftersale.ChannelRefusalException;
 import com.frostloom.market.trade.checkout.CouponRejectedException;
 import com.frostloom.market.trade.checkout.ForbiddenException;
@@ -114,6 +115,14 @@ public class TradeExceptionHandler {
     @ExceptionHandler(CouponRejectedException.class)
     public ResponseEntity<ErrorBody> couponRejected(CouponRejectedException refusal) {
         return error(HttpStatus.CONFLICT, "COUPON_REJECTED", refusal.getMessage());
+    }
+
+    /** Billing's workspace authority could not confirm the buyer's membership. */
+    @ExceptionHandler(WorkspaceAuthorityUnavailableException.class)
+    public ResponseEntity<ErrorBody> workspaceAuthorityUnavailable(
+            WorkspaceAuthorityUnavailableException unavailable) {
+        return error(HttpStatus.SERVICE_UNAVAILABLE, "WORKSPACE_AUTHORITY_UNAVAILABLE",
+                unavailable.getMessage());
     }
 
     /** The caller's request is malformed: a blank reason, a negative quantity. */

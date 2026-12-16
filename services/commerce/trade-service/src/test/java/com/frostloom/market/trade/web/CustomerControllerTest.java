@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.frostloom.market.security.PrincipalContext;
+import com.frostloom.market.trade.checkout.BeneficiaryWorkspacePort;
 import com.frostloom.market.trade.checkout.CartLine;
 import com.frostloom.market.trade.checkout.CartRepository;
 import com.frostloom.market.trade.checkout.CartService;
@@ -51,7 +52,17 @@ class CustomerControllerTest {
     private final FakeCoupons coupons = new FakeCoupons();
     private final CheckoutService checkoutService = new CheckoutService(carts, offers, checkouts,
             new RecordingInventory(), (event, aggregateId, ref) -> { }, CLOCK,
-            subject -> OptionalLong.empty(), coupons);
+            new BeneficiaryWorkspacePort() {
+                @Override
+                public OptionalLong workspaceFor(String subjectId) {
+                    return OptionalLong.empty();
+                }
+
+                @Override
+                public boolean canReceivePurchase(String subjectId, long workspaceId) {
+                    return false;
+                }
+            }, coupons);
 
     private final CartController cartController = new CartController(cartService, carts, offers);
     private final CheckoutController checkoutController = new CheckoutController(checkoutService);
@@ -113,6 +124,19 @@ class CustomerControllerTest {
         assertEquals(2L, line.quantity());
         assertEquals(800L, view.shippingCents(), "the flat rate is the first release's shipping");
         assertEquals(4780L, view.payableCents(), "2 × 1990 plus 800 of shipping");
+    }
+
+    /** A cart with only AI lines has nothing to ship and quotes no shipping fee. */
+    @Test
+    void aDigitalOnlyCartCarriesNoShippingFee() {
+        cartController.add(buyer("subject-1"),
+                new CartController.AddLineRequest(12L, 12L, 7L, 2, "op-1", null));
+        offers.creditOffer(12L, 1990L, "plan-credit-1000");
+
+        CartController.CartView view = cartController.view(buyer("subject-1")).getBody();
+
+        assertEquals(0L, view.shippingCents());
+        assertEquals(3980L, view.payableCents(), "2 × 1990 goods only");
     }
 
     /**
@@ -377,6 +401,15 @@ class CustomerControllerTest {
         void offer(long skuId, long priceCents) {
             bySku.put(skuId, new com.frostloom.market.catalog.SellableOfferSnapshot(skuId, skuId,
                     priceCents, null, com.frostloom.market.catalog.EntitlementKind.NONE));
+        }
+
+        void offer(long skuId, long priceCents, String planRef) {
+            bySku.put(skuId, new com.frostloom.market.catalog.SellableOfferSnapshot(skuId, skuId,
+                    priceCents, planRef, com.frostloom.market.catalog.EntitlementKind.CREDIT));
+        }
+
+        void creditOffer(long skuId, long priceCents, String planRef) {
+            offer(skuId, priceCents, planRef);
         }
 
         @Override

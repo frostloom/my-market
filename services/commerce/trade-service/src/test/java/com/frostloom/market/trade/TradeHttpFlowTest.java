@@ -147,6 +147,12 @@ class TradeHttpFlowTest {
         try (Connection connection = openAsRoot(); Statement statement = connection.createStatement()) {
             statement.execute("CREATE DATABASE commerce");
         }
+        for (String sql : MigrationSql.statements("db/migration/V1__account_merchant.sql")) {
+            try (Connection connection = openAsRoot(); Statement statement = connection.createStatement()) {
+                statement.execute("USE commerce");
+                statement.execute(sql);
+            }
+        }
         for (String sql : MigrationSql.statements("db/migration/V2__catalog_pricing.sql")) {
             try (Connection connection = openAsRoot(); Statement statement = connection.createStatement()) {
                 statement.execute("USE commerce");
@@ -162,6 +168,7 @@ class TradeHttpFlowTest {
         try (Connection connection = openAsRoot(); Statement statement = connection.createStatement()) {
             statement.execute("GRANT SELECT ON commerce.product TO 'trade'@'%'");
             statement.execute("GRANT SELECT ON commerce.sku_price TO 'trade'@'%'");
+            statement.execute("GRANT SELECT ON commerce.shop TO 'trade'@'%'");
             // Stock the SKU through the trade account's own ledger, so the
             // reservation has something to take.
             statement.execute("USE trade");
@@ -171,6 +178,8 @@ class TradeHttpFlowTest {
         // A published product with a price, in the catalog's own schema.
         try (Connection connection = openAsRoot(); Statement statement = connection.createStatement()) {
             statement.execute("USE commerce");
+            statement.execute("INSERT INTO shop (id, merchant_id, name, status, version)"
+                    + " VALUES (7, 70, '端到端店铺', 'ACTIVE', 1)");
             statement.execute("INSERT INTO product (id, shop_id, name, spec, ai_product,"
                     + " entitlement_plan_ref, entitlement_kind, status, version)"
                     + " VALUES (5001, 7, '端到端商品', '500ml', 0, NULL, 'NONE', 'PUBLISHED', 1)");
@@ -183,6 +192,16 @@ class TradeHttpFlowTest {
                     + " VALUES (5002, 7, '草稿商品', '1L', 0, NULL, 'NONE', 'DRAFT', 1)");
             statement.execute("INSERT INTO sku_price (sku_id, version, price_cents)"
                     + " VALUES (5002, 1, 990)");
+            // A published AI credit product with two price versions; the
+            // catalogue reads the newest version and the entitlement fields.
+            statement.execute("INSERT INTO product (id, shop_id, name, spec, ai_product,"
+                    + " entitlement_plan_ref, entitlement_kind, status, version)"
+                    + " VALUES (5003, 7, 'AI 积分包', '1000 积分', 1,"
+                    + " 'plan-credit-1000', 'CREDIT', 'PUBLISHED', 1)");
+            statement.execute("INSERT INTO sku_price (sku_id, version, price_cents)"
+                    + " VALUES (5003, 1, 900)");
+            statement.execute("INSERT INTO sku_price (sku_id, version, price_cents)"
+                    + " VALUES (5003, 2, 990)");
         }
     }
 
@@ -403,9 +422,58 @@ class TradeHttpFlowTest {
                 .andExpect(jsonPath("$[?(@.productId == 5001)].name").value("端到端商品"))
                 .andExpect(jsonPath("$[?(@.productId == 5001)].priceCents").value(1990))
                 .andExpect(jsonPath("$[?(@.productId == 5001)].shopId").value(7))
+                .andExpect(jsonPath("$[?(@.productId == 5001)].shopName").value("端到端店铺"))
+                .andExpect(jsonPath("$[?(@.productId == 5001)].spec").value("500ml"))
+                .andExpect(jsonPath("$[?(@.productId == 5001)].entitlementKind").value("NONE"))
+                .andExpect(jsonPath("$[?(@.productId == 5001)].priceVersion").value(1))
+                .andExpect(jsonPath("$[?(@.productId == 5001)].availableStock").value(10))
+                .andExpect(jsonPath("$[?(@.productId == 5003)].priceCents").value(990))
+                .andExpect(jsonPath("$[?(@.productId == 5003)].priceVersion").value(2))
+                .andExpect(jsonPath("$[?(@.productId == 5003)].entitlementKind").value("CREDIT"))
+                .andExpect(jsonPath("$[?(@.productId == 5003)].entitlementPlanRef")
+                        .value("plan-credit-1000"))
                 // A priced draft is not an offer: the page must not show one
                 // the preview would refuse.
                 .andExpect(jsonPath("$[?(@.productId == 5002)]").isEmpty());
+    }
+
+    /** The detail page and the list filters/search read the same offer shape. */
+    @Test
+    void aBuyerSearchesFiltersAndOpensAProductDetail() throws Exception {
+        mvc.perform(get("/api/catalog/products/5003").with(token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.productId").value(5003))
+                .andExpect(jsonPath("$.name").value("AI 积分包"))
+                .andExpect(jsonPath("$.spec").value("1000 积分"))
+                .andExpect(jsonPath("$.shopName").value("端到端店铺"))
+                .andExpect(jsonPath("$.priceCents").value(990))
+                .andExpect(jsonPath("$.entitlementKind").value("CREDIT"));
+
+        mvc.perform(get("/api/catalog/products/5002").with(token()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("NOT_FOUND"));
+
+        mvc.perform(get("/api/catalog/products").param("q", "积分").with(token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].productId").value(5003));
+
+        mvc.perform(get("/api/catalog/products").param("kind", "CREDIT").with(token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].productId").value(5003));
+
+        mvc.perform(get("/api/catalog/products").param("shopId", "7")
+                        .param("sort", "price_desc").param("limit", "1").with(token()))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .header().string("X-Total-Count", "2"))
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].productId").value(5001));
+
+        mvc.perform(get("/api/catalog/products").param("kind", "UNKNOWN").with(token()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("BAD_REQUEST"));
     }
 
     /**

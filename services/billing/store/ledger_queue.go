@@ -342,6 +342,8 @@ func billFromEvent(ev *BillingEvent) Bill {
 		Status:           ev.BillStatus,
 		TenantID:         ev.TenantID,
 		APIKeyID:         ev.APIKeyID,
+		ActorSubjectID:   ev.ActorSubjectID,
+		Source:           ev.Source,
 		ProviderID:       ev.ProviderID,
 		Model:            ev.Model,
 		Funding:          ev.Funding,

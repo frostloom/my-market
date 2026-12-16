@@ -33,6 +33,20 @@ public final class JdbcOfferReader implements OfferReader, AutoCloseable {
             + "   ON newest.sku_id = sp.sku_id AND newest.latest = sp.version"
             + " WHERE p.id = ? AND p.status = 'PUBLISHED'";
 
+    private static final String CATALOGUE_SELECT = "SELECT p.id, p.shop_id,"
+            + " COALESCE(s.name, '') AS shop_name, p.name, p.spec, p.ai_product,"
+            + " p.entitlement_kind, p.entitlement_plan_ref, p.version AS product_version,"
+            + " sp.version AS price_version, sp.price_cents,"
+            + " COALESCE(l.ordinary_available, 0) AS available_stock"
+            + " FROM commerce.product p"
+            + " JOIN commerce.sku_price sp ON sp.sku_id = p.id"
+            + " JOIN (SELECT sku_id, MAX(version) AS latest FROM commerce.sku_price"
+            + "       GROUP BY sku_id) newest"
+            + "   ON newest.sku_id = sp.sku_id AND newest.latest = sp.version"
+            + " LEFT JOIN commerce.shop s ON s.id = p.shop_id"
+            + " LEFT JOIN inventory_ledger l ON l.sku_id = p.id"
+            + " WHERE p.status = 'PUBLISHED'";
+
     private final JdbcTemplate jdbc;
 
     public JdbcOfferReader(String url, String username, String password) {
@@ -81,14 +95,22 @@ public final class JdbcOfferReader implements OfferReader, AutoCloseable {
      */
     @Override
     public List<CatalogueEntry> sellable() {
-        return jdbc.query("SELECT p.id, p.shop_id, p.name, sp.price_cents"
-                        + " FROM commerce.product p"
-                        + " JOIN commerce.sku_price sp ON sp.sku_id = p.id"
-                        + " JOIN (SELECT sku_id, MAX(version) AS latest FROM commerce.sku_price"
-                        + "       GROUP BY sku_id) newest"
-                        + "   ON newest.sku_id = sp.sku_id AND newest.latest = sp.version"
-                        + " WHERE p.status = 'PUBLISHED' ORDER BY p.id",
-                (rs, rowNum) -> new CatalogueEntry(rs.getLong("id"), rs.getLong("id"),
-                        rs.getLong("shop_id"), rs.getString("name"), rs.getLong("price_cents")));
+        return jdbc.query(CATALOGUE_SELECT + " ORDER BY p.id", (rs, rowNum) -> catalogueEntry(rs));
+    }
+
+    @Override
+    public Optional<CatalogueEntry> sellable(long productId) {
+        return jdbc.query(CATALOGUE_SELECT + " AND p.id = ?",
+                (rs, rowNum) -> catalogueEntry(rs), productId).stream().findFirst();
+    }
+
+    private static CatalogueEntry catalogueEntry(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new CatalogueEntry(rs.getLong("id"), rs.getLong("id"), rs.getLong("shop_id"),
+                rs.getString("shop_name"), rs.getString("name"), rs.getString("spec"),
+                rs.getBoolean("ai_product"),
+                EntitlementKind.valueOf(rs.getString("entitlement_kind")),
+                rs.getString("entitlement_plan_ref"), rs.getLong("price_cents"),
+                rs.getLong("price_version"), rs.getLong("available_stock"),
+                rs.getLong("product_version"));
     }
 }

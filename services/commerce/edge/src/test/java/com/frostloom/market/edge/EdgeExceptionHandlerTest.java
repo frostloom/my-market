@@ -2,6 +2,7 @@ package com.frostloom.market.edge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.frostloom.market.account.WorkspaceAuthorityUnavailableException;
 import com.frostloom.market.merchant.ForbiddenException;
 import com.frostloom.market.merchant.OptimisticLockException;
 import java.util.NoSuchElementException;
@@ -57,5 +58,13 @@ class EdgeExceptionHandlerTest {
         var response = handler.missing(new NoSuchElementException("unknown product 9"));
         assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
         assertEquals("NOT_FOUND", response.getBody().error().code());
+    }
+
+    @Test
+    void anUnavailableWorkspaceAuthorityIsServiceUnavailable() {
+        var response = handler.workspaceAuthorityUnavailable(
+                new WorkspaceAuthorityUnavailableException("Billing is unreachable"));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
+        assertEquals("WORKSPACE_AUTHORITY_UNAVAILABLE", response.getBody().error().code());
     }
 }

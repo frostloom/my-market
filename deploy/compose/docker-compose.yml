@@ -164,7 +164,7 @@ services:
       KC_HEALTH_ENABLED: "true"
       # 固定 issuer。所有服务（Go 的 MARKET_OIDC_ISSUER、Java 的 issuer-uri）都用
       # 同一个值验签；改这里就必须同时改那些默认值，否则两边又对不上。
-      KC_HOSTNAME: ${KC_HOSTNAME:-http://keycloak:8080}
+      KC_HOSTNAME: ${KC_HOSTNAME:-http://127.0.0.1:8080}
     volumes:
       - ../keycloak/realm:/opt/keycloak/data/import:ro
     ports:
@@ -277,6 +277,9 @@ services:
       ADMIN_DEFAULT_TENANT: ${ADMIN_DEFAULT_TENANT:-1}
       # 商城买家工具调用的 trade-service 地址；留空则商城工具保持关闭
       COMMERCE_TRADE_URL: ${COMMERCE_TRADE_URL:-}
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
+      MARKET_OIDC_JWKS_URI: ${MARKET_OIDC_JWKS_URI:-http://keycloak:8080/realms/my-market/protocol/openid-connect/certs}
+      MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
     ports:
       - "9105:9105"
     depends_on:
@@ -313,6 +316,10 @@ services:
       BILLING_ADMIN_ADDR: http://billing:9103
       ROUTER_ADDR: http://router:9102
       AGENT_ADDR: http://agent:9105
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
+      MARKET_OIDC_JWKS_URI: ${MARKET_OIDC_JWKS_URI:-http://keycloak:8080/realms/my-market/protocol/openid-connect/certs}
+      MARKET_OIDC_TOKEN_URL: ${MARKET_OIDC_TOKEN_URL:-http://keycloak:8080/realms/my-market/protocol/openid-connect/token}
+      MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
       # reconciler 暂无容器（R0 不起）；面板 /admin/health 聚合该项会显示不可达，不影响其余功能
       RECONCILER_ADDR: http://reconciler:9106
       REDIS_ADDR: redis:6379
@@ -377,7 +384,9 @@ services:
       MARKET_MYSQL_DSN: root:${MYSQL_ROOT_PASSWORD:-root}@tcp(mysql:3306)/market?charset=utf8mb4&parseTime=true&loc=Local
       # 入站验签：Task 4 起每个业务 gRPC 调用必须带本 realm 的 token，未配置时
       # 服务失败关闭（除 health/reflection 外全部 Unauthenticated）。
-      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
+      MARKET_OIDC_JWKS_URI: ${MARKET_OIDC_JWKS_URI:-http://keycloak:8080/realms/my-market/protocol/openid-connect/certs}
+      MARKET_OIDC_TOKEN_URL: ${MARKET_OIDC_TOKEN_URL:-http://keycloak:8080/realms/my-market/protocol/openid-connect/token}
       MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
       # gRPC 业务口 9111 / HTTP 健康口 9110（容器内探活，不发布宿主）
     ports:
@@ -406,7 +415,9 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       MARKET_MYSQL_DSN: root:${MYSQL_ROOT_PASSWORD:-root}@tcp(mysql:3306)/market?charset=utf8mb4&parseTime=true&loc=Local
       # 入站验签同 mall-goods。
-      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
+      MARKET_OIDC_JWKS_URI: ${MARKET_OIDC_JWKS_URI:-http://keycloak:8080/realms/my-market/protocol/openid-connect/certs}
+      MARKET_OIDC_TOKEN_URL: ${MARKET_OIDC_TOKEN_URL:-http://keycloak:8080/realms/my-market/protocol/openid-connect/token}
       MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
       # R2：credit 行履约/退款冲退走 billing gRPC（容器内服务名 + 容器端口；
       # 宿主映射口 9101 与容器内 9101 同值）。CONTROL_PLANE_TOKEN 与 ai 组
@@ -456,7 +467,10 @@ services:
       # 出站服务身份：mall-goods / mall-order 校验每个业务调用上的 realm token。
       # 与 mall-bff 同一套 client-credentials 换票（libs/go/servicecall）；缺任一
       # 项时进程在启动期失败，而不是以"健康但每次调用 401"的形态运行。
-      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
+      MARKET_OIDC_JWKS_URI: ${MARKET_OIDC_JWKS_URI:-http://keycloak:8080/realms/my-market/protocol/openid-connect/certs}
+      MARKET_OIDC_TOKEN_URL: ${MARKET_OIDC_TOKEN_URL:-http://keycloak:8080/realms/my-market/protocol/openid-connect/token}
+      MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
       MARKET_SERVICE_CLIENT_ID: ${MARKET_SERVICE_CLIENT_ID:?MARKET_SERVICE_CLIENT_ID is required - see deploy/compose/.env.example}
       MARKET_SERVICE_CLIENT_SECRET: ${MARKET_SERVICE_CLIENT_SECRET:?MARKET_SERVICE_CLIENT_SECRET is required - see deploy/compose/.env.example}
     depends_on:
@@ -493,7 +507,9 @@ services:
       # 出站服务身份：mall-goods / mall-order 校验每个业务调用上的 realm token。
       # 与 mall-bff 同一套 client-credentials 换票（libs/go/servicecall）；缺任一
       # 项时进程在启动期失败，而不是以"健康但每次调用 401"的形态运行。
-      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
+      MARKET_OIDC_JWKS_URI: ${MARKET_OIDC_JWKS_URI:-http://keycloak:8080/realms/my-market/protocol/openid-connect/certs}
+      MARKET_OIDC_TOKEN_URL: ${MARKET_OIDC_TOKEN_URL:-http://keycloak:8080/realms/my-market/protocol/openid-connect/token}
       MARKET_SERVICE_CLIENT_ID: ${MARKET_SERVICE_CLIENT_ID:?MARKET_SERVICE_CLIENT_ID is required - see deploy/compose/.env.example}
       MARKET_SERVICE_CLIENT_SECRET: ${MARKET_SERVICE_CLIENT_SECRET:?MARKET_SERVICE_CLIENT_SECRET is required - see deploy/compose/.env.example}
       SECKILL_GRPC_ADDR: ":9113"
@@ -547,7 +563,9 @@ services:
       # 出站服务身份：mall-goods / mall-order 校验每个业务调用上的 realm token。
       # 与 mall-bff 同一套 client-credentials 换票（libs/go/servicecall）；缺任一
       # 项时进程在启动期失败，而不是以"健康但每次调用 401"的形态运行。
-      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
+      MARKET_OIDC_JWKS_URI: ${MARKET_OIDC_JWKS_URI:-http://keycloak:8080/realms/my-market/protocol/openid-connect/certs}
+      MARKET_OIDC_TOKEN_URL: ${MARKET_OIDC_TOKEN_URL:-http://keycloak:8080/realms/my-market/protocol/openid-connect/token}
       MARKET_SERVICE_CLIENT_ID: ${MARKET_SERVICE_CLIENT_ID:?MARKET_SERVICE_CLIENT_ID is required - see deploy/compose/.env.example}
       MARKET_SERVICE_CLIENT_SECRET: ${MARKET_SERVICE_CLIENT_SECRET:?MARKET_SERVICE_CLIENT_SECRET is required - see deploy/compose/.env.example}
       # Seckill authority cutover is explicit. Leave the frozen Go authority as
@@ -625,7 +643,9 @@ services:
       # BFF 用 client-credentials 换短期 token（不共享静态密钥），所以这里需要
       # issuer + 服务账号的 client id/secret。缺任一项时 BFF 拒绝启动——静默退化成
       # 不带 token 的调用会让"看起来健康、每次调用都失败"。
-      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
+      MARKET_OIDC_JWKS_URI: ${MARKET_OIDC_JWKS_URI:-http://keycloak:8080/realms/my-market/protocol/openid-connect/certs}
+      MARKET_OIDC_TOKEN_URL: ${MARKET_OIDC_TOKEN_URL:-http://keycloak:8080/realms/my-market/protocol/openid-connect/token}
       MARKET_SERVICE_CLIENT_ID: ${MARKET_SERVICE_CLIENT_ID:?MARKET_SERVICE_CLIENT_ID is required - see deploy/compose/.env.example}
       MARKET_SERVICE_CLIENT_SECRET: ${MARKET_SERVICE_CLIENT_SECRET:?MARKET_SERVICE_CLIENT_SECRET is required - see deploy/compose/.env.example}
       # per-tenant 限流走契约默认 120 req/min（api-contract §8），不沿用 ai 组
@@ -730,9 +750,16 @@ services:
       SPRING_DATASOURCE_PASSWORD: commerce
       # Edge 用同一 realm 验签；audience 与 Go 侧一致，只配 issuer 会接受
       # realm 签发给其它 client 的 token。
-      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
+      MARKET_OIDC_JWKS_URI: ${MARKET_OIDC_JWKS_URI:-http://keycloak:8080/realms/my-market/protocol/openid-connect/certs}
+      MARKET_OIDC_TOKEN_URL: ${MARKET_OIDC_TOKEN_URL:-http://keycloak:8080/realms/my-market/protocol/openid-connect/token}
       MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
-      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: ${MARKET_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: ${MARKET_OIDC_JWKS_URI:-http://keycloak:8080/realms/my-market/protocol/openid-connect/certs}
+      # Workspace 映射写入前向 Billing 校验成员与 OWNER 角色，并以 Billing
+      # 返回的 kind 为准；Billing 未配置或不可达时接口返回 503。
+      BILLING_ADMIN_ADDR: ${BILLING_ADMIN_ADDR:-http://billing:9103}
+      BILLING_CONTROL_TOKEN: ${BILLING_CONTROL_TOKEN:-${CONTROL_PLANE_TOKEN}}
     ports:
       - "18091:8080" # REST（与 Go mall-bff 的 18090 分开，便于并行对照）
     depends_on:
@@ -772,6 +799,7 @@ services:
       # 否则 Java 订单可以支付成功，但 CREDIT/月卡永远不履约。
       BILLING_TARGET: ${BILLING_TARGET:-billing:9101}
       BILLING_CONTROL_TOKEN: ${BILLING_CONTROL_TOKEN:-${CONTROL_PLANE_TOKEN}}
+      BILLING_ADMIN_ADDR: ${BILLING_ADMIN_ADDR:-http://billing:9103}
       FULFILLMENT_LEASE_SECONDS: ${FULFILLMENT_LEASE_SECONDS:-30}
       FULFILLMENT_BACKOFF_SECONDS: ${FULFILLMENT_BACKOFF_SECONDS:-30}
       FULFILLMENT_MAX_ATTEMPTS: ${FULFILLMENT_MAX_ATTEMPTS:-8}
@@ -801,9 +829,12 @@ services:
       SECKILL_REFUND_MAX_ATTEMPTS: ${SECKILL_REFUND_MAX_ATTEMPTS:-8}
       # 购物接口由 trade-service 自己出：它用同一 realm 验签，audience 与 Go 侧
       # 及 edge 一致。没有 issuer 时链上 fail-closed，所有 /api 路径拒绝。
-      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
+      MARKET_OIDC_JWKS_URI: ${MARKET_OIDC_JWKS_URI:-http://keycloak:8080/realms/my-market/protocol/openid-connect/certs}
+      MARKET_OIDC_TOKEN_URL: ${MARKET_OIDC_TOKEN_URL:-http://keycloak:8080/realms/my-market/protocol/openid-connect/token}
       MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
-      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: ${MARKET_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: ${MARKET_OIDC_JWKS_URI:-http://keycloak:8080/realms/my-market/protocol/openid-connect/certs}
       # 渠道回调验签密钥，与 Go BFF 共用同一个 PAY_CALLBACK_SECRET：这个端点
       # 没有用户 token，验签是它唯一的信任边界。未设置时 compose 在解析期就
       # 报错（与 mall-bff 同一个 :? 写法），而不是让服务带着「拒绝一切回调」
@@ -1032,7 +1063,9 @@ services:
       BEHAVIOR_TOPIC: commerce.behavior.v1
       MESSAGING_BEHAVIOR_TOPIC: commerce.messaging.behavior.v1
       BEHAVIOR_ACTOR_SALT: ${BEHAVIOR_ACTOR_SALT:?set BEHAVIOR_ACTOR_SALT (openssl rand -hex 32)}
-      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://keycloak:8080/realms/my-market}
+      MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
+      MARKET_OIDC_JWKS_URI: ${MARKET_OIDC_JWKS_URI:-http://keycloak:8080/realms/my-market/protocol/openid-connect/certs}
+      MARKET_OIDC_TOKEN_URL: ${MARKET_OIDC_TOKEN_URL:-http://keycloak:8080/realms/my-market/protocol/openid-connect/token}
       MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
     ports:
       - "18110:18110"

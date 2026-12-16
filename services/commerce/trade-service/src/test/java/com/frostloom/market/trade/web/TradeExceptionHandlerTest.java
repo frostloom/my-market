@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.frostloom.market.catalog.Money;
 import com.frostloom.market.trade.aftersale.ChannelRefusalException;
 import com.frostloom.market.trade.checkout.CouponRejectedException;
+import com.frostloom.market.account.WorkspaceAuthorityUnavailableException;
 import com.frostloom.market.trade.checkout.ForbiddenException;
 import com.frostloom.market.trade.checkout.PreviewStaleException;
 import com.frostloom.market.trade.inventory.InsufficientStockException;
@@ -159,5 +160,21 @@ class TradeExceptionHandlerTest {
 
         assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
         assertEquals("INVALID_CALLBACK_SIGNATURE", body(response).get("error").get("code").asText());
+    }
+
+    /**
+     * Fails if a Billing outage reads as a buyer refusal or a server crash.
+     * The buyer may retry unchanged; the service says the authority is
+     * unavailable.
+     */
+    @Test
+    void anUnavailableWorkspaceAuthorityIs503() throws Exception {
+        ResponseEntity<TradeExceptionHandler.ErrorBody> response =
+                handler.workspaceAuthorityUnavailable(
+                        new WorkspaceAuthorityUnavailableException("Billing is unreachable"));
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
+        assertEquals("WORKSPACE_AUTHORITY_UNAVAILABLE",
+                body(response).get("error").get("code").asText());
     }
 }

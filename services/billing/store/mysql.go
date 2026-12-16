@@ -69,27 +69,47 @@ const (
 
 // ---------- 表模型（gorm AutoMigrate 与 scripts/schema.sql 保持一致） ----------
 
+// Tenant is the physical AI workspace row. The column name stays tenant_id for
+// migration compatibility; new code addresses it as workspace_id.
 type Tenant struct {
-	ID            uint64 `gorm:"primaryKey"`
-	Name          string `gorm:"size:64;uniqueIndex:uk_name;not null"`
-	InitialQuota  int64  `gorm:"not null;default:0"` // 初始额度，对账重建 balance 的依据
-	LedgerBalance int64  `gorm:"not null;default:0"` // 与账本公式同步的热值；不一致时才重算四次求和
-	Status        int8   `gorm:"not null;default:0"` // 0=active 1=disabled
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	ID                 uint64 `gorm:"primaryKey"`
+	Name               string `gorm:"size:64;uniqueIndex:uk_name;not null"`
+	Kind               string `gorm:"size:16;not null;default:PERSONAL"` // PERSONAL|ORGANIZATION
+	CreatedBySubjectID string `gorm:"size:64;not null;default:'';index"`
+	InitialQuota       int64  `gorm:"not null;default:0"` // 初始额度，对账重建 balance 的依据
+	LedgerBalance      int64  `gorm:"not null;default:0"` // 与账本公式同步的热值；不一致时才重算四次求和
+	Status             int8   `gorm:"not null;default:0"` // 0=active 1=disabled
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 type APIKey struct {
-	ID        uint64 `gorm:"primaryKey"`
-	TenantID  uint64 `gorm:"not null;index:idx_tenant_status"`
-	KeyHash   string `gorm:"size:64;uniqueIndex:uk_key_hash;not null"`
-	KeyPrefix string `gorm:"size:16;not null"`
-	Name      string `gorm:"size:64"`
-	Status    int8   `gorm:"not null;default:0"`
-	ExpiresAt *time.Time
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID                 uint64 `gorm:"primaryKey"`
+	TenantID           uint64 `gorm:"not null;index:idx_tenant_status"`
+	KeyHash            string `gorm:"size:64;uniqueIndex:uk_key_hash;not null"`
+	KeyPrefix          string `gorm:"size:16;not null"`
+	Name               string `gorm:"size:64"`
+	Status             int8   `gorm:"not null;default:0"`
+	CreatedBySubjectID string `gorm:"size:64;not null;default:''"`
+	ExpiresAt          *time.Time
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
+
+// WorkspaceMember is the Billing authority for a subject's role in an AI
+// workspace. WorkspaceID references tenants.id (the existing billing tenant).
+type WorkspaceMember struct {
+	ID                 uint64 `gorm:"primaryKey" json:"id"`
+	WorkspaceID        uint64 `gorm:"not null;uniqueIndex:uk_workspace_member,priority:1" json:"workspace_id"`
+	SubjectID          string `gorm:"size:64;not null;uniqueIndex:uk_workspace_member,priority:2;index" json:"subject_id"`
+	Role               string `gorm:"size:16;not null" json:"role"`     // OWNER|DEVELOPER|BILLING_VIEWER
+	Status             int8   `gorm:"not null;default:0" json:"status"` // 0=active 1=disabled
+	InvitedBySubjectID string `gorm:"size:64;not null;default:''" json:"invited_by_subject_id"`
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+func (WorkspaceMember) TableName() string { return "workspace_members" }
 
 type Provider struct {
 	MessagesBaseURL  string     `gorm:"size:512;not null;default:''" json:"messages_base_url"`
@@ -118,6 +138,8 @@ type Bill struct {
 	Status             string  `gorm:"size:16;not null;index:idx_recon,priority:1"`
 	TenantID           uint64  `gorm:"not null;index:idx_tenant_status_created,priority:1"`
 	APIKeyID           uint64  `gorm:"not null"`
+	ActorSubjectID     string  `gorm:"size:64;not null;default:'';index:idx_actor_created,priority:1"` // verified subject that caused this usage
+	Source             string  `gorm:"size:16;not null;default:''"`                                    // browser|api_key|agent|system
 	ProviderID         *uint64 `gorm:"index:idx_provider_created,priority:1"`
 	Model              string  `gorm:"size:64"`                          // 调用名 == 目录 model_id
 	Funding            string  `gorm:"size:16;not null;default:balance"` // 扣费来源：balance|subscription（M9）
@@ -135,7 +157,7 @@ type Bill struct {
 	OutPriceCent    *int64
 	UsageReportedAt *time.Time `gorm:"index:idx_recon,priority:2"` // 网关流终态上报的持久 marker
 	ErrorCode       string     `gorm:"size:64"`
-	CreatedAt       time.Time  `gorm:"index:idx_recon,priority:3;index:idx_tenant_status_created,priority:2;index:idx_provider_created,priority:2"`
+	CreatedAt       time.Time  `gorm:"index:idx_recon,priority:3;index:idx_tenant_status_created,priority:2;index:idx_provider_created,priority:2;index:idx_actor_created,priority:2"`
 }
 
 // ---------- Redis key 前缀规范 ----------
@@ -167,7 +189,7 @@ func NewStore(db *gorm.DB, rdb *goredis.Client) *Store {
 
 // AutoMigrate 建表/补列（开发便利；生产以 scripts/schema.sql 为准）。
 func (s *Store) AutoMigrate() error {
-	return s.db.AutoMigrate(&Tenant{}, &APIKey{}, &Provider{}, &Model{}, &Bill{},
+	return s.db.AutoMigrate(&Tenant{}, &APIKey{}, &WorkspaceMember{}, &Provider{}, &Model{}, &Bill{},
 		&Plan{}, &Subscription{}, &RechargeOrder{}, &Topup{}, &BalanceVoucher{}, &AgentSession{}, &AgentAuditLog{},
 		&OutboxEvent{}, &AuditEvent{}, &AdminUser{}, &AdminSession{}, &PortalUser{}, &PortalSession{}, &CustomerServiceSettings{})
 }
@@ -199,6 +221,18 @@ func reserveReplayCode(ctx context.Context) billingv1.ReserveCode {
 		return billingv1.ReserveCode_RESERVE_DUPLICATE
 	}
 	return billingv1.ReserveCode_RESERVE_OK
+}
+
+// reserveAttribution copies verified actor/source metadata onto a reservation.
+// These fields never participate in the reserve fingerprint: they attribute an
+// existing billing request and must not let a replay change which ledger inputs
+// the original request used.
+func reserveAttribution(row *Bill, req *billingv1.ReserveRequest) {
+	if req == nil {
+		return
+	}
+	row.ActorSubjectID = req.GetActorSubjectId()
+	row.Source = req.GetSource()
 }
 
 type reservePrep struct {
@@ -267,6 +301,7 @@ func (s *Store) reserveBatched(ctx context.Context, req *billingv1.ReserveReques
 		OutPriceCent:       &outC,
 		CreatedAt:          time.Now(),
 	}
+	reserveAttribution(row, req)
 	if req.ProviderId > 0 {
 		pid := uint64(req.ProviderId)
 		row.ProviderID = &pid
@@ -481,6 +516,7 @@ func (s *Store) reserveLocked(ctx context.Context, req *billingv1.ReserveRequest
 			OutPriceCent:       &outC,
 			CreatedAt:          time.Now(),
 		}
+		reserveAttribution(row, req)
 		if req.ProviderId > 0 {
 			pid := uint64(req.ProviderId)
 			row.ProviderID = &pid
@@ -590,6 +626,7 @@ func (s *Store) reserveLocked(ctx context.Context, req *billingv1.ReserveRequest
 		OutPriceCent:       &outC,
 		CreatedAt:          time.Now(),
 	}
+	reserveAttribution(row, req)
 	if req.ProviderId > 0 {
 		pid := uint64(req.ProviderId)
 		row.ProviderID = &pid
@@ -1011,6 +1048,8 @@ func (s *Store) settleCash(ctx context.Context, req *billingv1.SettleRequest) (*
 			Status:           StatusSettled,
 			TenantID:         row.TenantID,
 			APIKeyID:         row.APIKeyID,
+			ActorSubjectID:   row.ActorSubjectID,
+			Source:           row.Source,
 			ProviderID:       row.ProviderID,
 			Model:            row.Model,
 			Funding:          FundingSubscription,
@@ -1078,6 +1117,8 @@ func (s *Store) settleCash(ctx context.Context, req *billingv1.SettleRequest) (*
 		Status:           StatusSettled,
 		TenantID:         row.TenantID,
 		APIKeyID:         row.APIKeyID,
+		ActorSubjectID:   row.ActorSubjectID,
+		Source:           row.Source,
 		ProviderID:       row.ProviderID,
 		Model:            row.Model,
 		Funding:          row.Funding,

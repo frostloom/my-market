@@ -112,7 +112,7 @@ func (s *Store) SubscriptionMoneyAllowance(ctx context.Context, sub *Subscriptio
 func (s *Store) reserveMonetarySubscription(ctx context.Context, req *billingv1.ReserveRequest, model *Model, fingerprint string, reservedCost int64) (*billingv1.ReserveResponse, error) {
 	tenantID := uint64(req.TenantId)
 	inPrice, outPrice := model.InputPriceCent, model.OutputPriceCent
-	row := &Bill{RequestID: req.RequestId, ReserveFingerprint: &fingerprint, Phase: PhaseReserve, Status: StatusPending, TenantID: tenantID, APIKeyID: uint64(req.ApiKeyId), Model: req.Model, Funding: FundingSubscription, ReservedCostCent: &reservedCost, InPriceCent: &inPrice, OutPriceCent: &outPrice, CreatedAt: time.Now()}
+	row := &Bill{RequestID: req.RequestId, ReserveFingerprint: &fingerprint, Phase: PhaseReserve, Status: StatusPending, TenantID: tenantID, APIKeyID: uint64(req.ApiKeyId), ActorSubjectID: req.GetActorSubjectId(), Source: req.GetSource(), Model: req.Model, Funding: FundingSubscription, ReservedCostCent: &reservedCost, InPriceCent: &inPrice, OutPriceCent: &outPrice, CreatedAt: time.Now()}
 	if req.ProviderId > 0 {
 		id := uint64(req.ProviderId)
 		row.ProviderID = &id

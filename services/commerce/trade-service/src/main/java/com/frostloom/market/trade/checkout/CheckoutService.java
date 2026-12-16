@@ -30,7 +30,8 @@ import java.util.function.Supplier;
  *
  * <p>The shipping fee is spread over the lines by goods value, with the integer
  * remainder handed out one fen at a time in line order, so the line allocations
- * always sum to exactly the payable amount (see {@link Allocator}).
+ * always sum to exactly the payable amount (see {@link Allocator}). A cart with
+ * only AI entitlement lines has nothing to ship and carries no shipping fee.
  *
  * <p>A coupon discount is never computed here. The coupon ledger is Commerce
  * Core's authority, and this service asks it what the coupons are worth and
@@ -112,11 +113,21 @@ public final class CheckoutService {
      * the current one, which the confirm then binds to.
      */
     public CheckoutPreview preview(String subjectId, Long cartVersion, ShippingSelection shipping) {
+        return preview(subjectId, cartVersion, shipping, null);
+    }
+
+    /**
+     * Builds the preview with an explicit beneficiary workspace when the buyer
+     * selected one. The workspace is checked against Billing and frozen into the
+     * preview lines and hash, so confirm verifies the same target.
+     */
+    public CheckoutPreview preview(String subjectId, Long cartVersion, ShippingSelection shipping,
+            Long beneficiaryWorkspaceId) {
         long current = carts.versionFor(subjectId);
         if (cartVersion != null && cartVersion != current) {
             throw new PreviewStaleException("the cart changed");
         }
-        return buildPreview(subjectId, current, shipping, List.of());
+        return buildPreview(subjectId, current, shipping, List.of(), beneficiaryWorkspaceId);
     }
 
     /**
@@ -129,11 +140,19 @@ public final class CheckoutService {
      */
     public CheckoutPreview previewWithCoupons(String subjectId, Long cartVersion,
             List<Long> couponIds, ShippingSelection shipping, String couponOperationId) {
+        return previewWithCoupons(subjectId, cartVersion, couponIds, shipping, couponOperationId,
+                null);
+    }
+
+    public CheckoutPreview previewWithCoupons(String subjectId, Long cartVersion,
+            List<Long> couponIds, ShippingSelection shipping, String couponOperationId,
+            Long beneficiaryWorkspaceId) {
         long current = carts.versionFor(subjectId);
         if (cartVersion != null && cartVersion != current) {
             throw new PreviewStaleException("the cart changed");
         }
-        return buildPreview(subjectId, current, shipping, List.copyOf(couponIds));
+        return buildPreview(subjectId, current, shipping, List.copyOf(couponIds),
+                beneficiaryWorkspaceId);
     }
 
     public Checkout confirm(String subjectId, long previewId, String previewHash, String idemKey) {
@@ -157,8 +176,14 @@ public final class CheckoutService {
         // coupon that was used or expired in the meantime changes the total,
         // and charging the previewed total would hand out a discount the ledger
         // no longer backs.
+        Long frozenWorkspace = snapshot.lines().stream()
+                .filter(line -> line.entitlementKind() != EntitlementKind.NONE)
+                .map(PreviewLine::beneficiaryWorkspaceId)
+                .filter(id -> id > 0)
+                .findFirst()
+                .orElse(null);
         CheckoutPreview live = buildPreview(subjectId, snapshot.cartVersion(), snapshot.shipping(),
-                snapshot.couponIds());
+                snapshot.couponIds(), frozenWorkspace);
         if (!live.hash().equals(previewHash)) {
             throw new PreviewStaleException("the offer changed since the preview was taken");
         }
@@ -220,7 +245,10 @@ public final class CheckoutService {
     }
 
     private CheckoutPreview buildPreview(String subjectId, long cartVersion, ShippingSelection shipping,
-            List<Long> couponIds) {
+            List<Long> couponIds, Long beneficiaryWorkspaceId) {
+        if (beneficiaryWorkspaceId != null && beneficiaryWorkspaceId <= 0) {
+            throw new IllegalArgumentException("beneficiaryWorkspaceId must be positive");
+        }
         List<CartLine> cartLines = carts.linesFor(subjectId);
         if (cartLines.isEmpty()) {
             throw new IllegalArgumentException("the cart is empty");
@@ -237,28 +265,40 @@ public final class CheckoutService {
             goodsPerLine[i] = offer.priceCents() * cartLine.quantity();
             goods += goodsPerLine[i];
         }
+        // A pure AI cart has nothing to ship, so it carries no shipping fee. A
+        // cart with any physical line keeps the platform's selection (normally
+        // the flat rate) for the whole order.
+        boolean hasPhysical = resolved.stream()
+                .anyMatch(offer -> offer.entitlementKind() == EntitlementKind.NONE);
+        ShippingSelection effectiveShipping = hasPhysical ? shipping : ShippingRate.digital();
         long discount = couponIds.isEmpty() ? 0L : Math.min(coupons.quote(subjectId, couponIds), goods);
-        long[] allocated = Allocator.allocate(goodsPerLine, shipping.feeCents(), discount);
+        long[] allocated = Allocator.allocate(goodsPerLine, effectiveShipping.feeCents(), discount);
         List<PreviewLine> lines = new ArrayList<>();
         Map<Long, String> planRefs = new LinkedHashMap<>();
+        Long resolvedWorkspace = null;
         for (int i = 0; i < cartLines.size(); i++) {
             CartLine cartLine = cartLines.get(i);
             SellableOfferSnapshot offer = resolved.get(i);
+            long beneficiary = 0L;
+            if (offer.entitlementKind() != EntitlementKind.NONE) {
+                if (resolvedWorkspace == null) {
+                    resolvedWorkspace = requireWorkspace(subjectId, beneficiaryWorkspaceId);
+                }
+                beneficiary = resolvedWorkspace;
+            }
             lines.add(new PreviewLine(checkouts.nextId(), cartLine.skuId(), cartLine.productId(),
                     cartLine.shopId(),
                     cartLine.quantity(), offer.priceCents(), allocated[i], offer.entitlementPlanRef(),
-                    offer.entitlementKind(),
-                    offer.entitlementKind() == EntitlementKind.NONE
-                            ? 0L : requireWorkspace(subjectId)));
+                    offer.entitlementKind(), beneficiary));
             planRefs.put(cartLine.skuId(), offer.entitlementPlanRef());
         }
-        long payable = goods + shipping.feeCents() - discount;
+        long payable = goods + effectiveShipping.feeCents() - discount;
         long previewId = checkouts.nextId();
-        String hash = hash(lines, shipping, couponIds, discount);
+        String hash = hash(lines, effectiveShipping, couponIds, discount);
         Instant expiresAt = clock.instant().plus(PREVIEW_TTL);
         List<PreviewMerchantOrder> merchantOrders = previewMerchantOrders(lines);
         checkouts.savePreview(previewId, new PreviewSnapshot(subjectId, cartVersion, hash, cartVersion,
-                shipping, expiresAt, planRefs, lines, merchantOrders, discount, couponIds));
+                effectiveShipping, expiresAt, planRefs, lines, merchantOrders, discount, couponIds));
         return new CheckoutPreview(previewId, hash, payable, discount, couponIds, lines, merchantOrders,
                 expiresAt);
     }
@@ -335,14 +375,25 @@ public final class CheckoutService {
     /**
      * The tenant an entitlement line is granted to.
      *
-     * <p>Resolved from the verified buyer, never from the request. An AI line
-     * with no workspace is refused here rather than at fulfilment: the grant
-     * would have no target, and guessing one credits the wrong tenant after the
-     * buyer has paid.
+     * <p>The request may select one of the buyer's workspaces; otherwise the
+     * buyer's default mapping chooses it. Either way Billing confirms the
+     * verified subject is an active OWNER of that workspace before the preview
+     * or confirm proceeds. An unauthorized id or a removed member is refused
+     * here, before any stock is reserved or order written.
      */
-    private long requireWorkspace(String subjectId) {
-        return workspaces.workspaceFor(subjectId).orElseThrow(() -> new ForbiddenException(
-                "buyer " + subjectId + " has no AI workspace to grant an entitlement to"));
+    private long requireWorkspace(String subjectId, Long selectedWorkspaceId) {
+        long workspaceId;
+        if (selectedWorkspaceId != null) {
+            workspaceId = selectedWorkspaceId;
+        } else {
+            workspaceId = workspaces.workspaceFor(subjectId).orElseThrow(() -> new ForbiddenException(
+                    "buyer " + subjectId + " has no AI workspace to grant an entitlement to"));
+        }
+        if (!workspaces.canReceivePurchase(subjectId, workspaceId)) {
+            throw new ForbiddenException("buyer " + subjectId
+                    + " is not an active owner of workspace " + workspaceId);
+        }
+        return workspaceId;
     }
 
     private static String hash(List<PreviewLine> lines, ShippingSelection shipping,
@@ -350,7 +401,8 @@ public final class CheckoutService {
         StringBuilder canonical = new StringBuilder();
         for (PreviewLine line : lines) {
             canonical.append(line.skuId()).append(':').append(line.quantity()).append(':')
-                    .append(line.unitPriceCents()).append(':').append(line.shopId()).append(';');
+                    .append(line.unitPriceCents()).append(':').append(line.shopId()).append(':')
+                    .append(line.beneficiaryWorkspaceId()).append(';');
         }
         canonical.append(shipping.method()).append(':').append(shipping.feeCents());
         // The coupons and the discount they produced are part of what the buyer

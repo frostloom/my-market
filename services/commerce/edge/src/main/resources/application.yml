@@ -7,6 +7,9 @@ spring:
         jwt:
           # 由部署注入（K8s ConfigMap / 本地环境变量），不写进仓库。
           issuer-uri: ${MARKET_OIDC_ISSUER:}
+          # Optional internal JWKS URL is injected through
+          # SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI; leaving the
+          # YAML key absent keeps issuer-only and stub-decoder contexts working.
 
 # 与 Go 验签方一致的 audience。只配 issuer 会接受 realm 签发的任何 token，
 # 包括发给其他 client 的；Go 侧要求 my-market-api，客户入口不能更松。
@@ -18,6 +21,9 @@ market:
 # 没有数据库，目录与入驻接口根本不会被装配——服务能接流量却少了核心能力，
 # 所以这同样是"不能服务"。
 commerce:
+  billing:
+    admin-url: ${BILLING_ADMIN_ADDR:}
+    control-token: ${BILLING_CONTROL_TOKEN:}
   health:
     required-config-keys:
       - spring.security.oauth2.resourceserver.jwt.issuer-uri

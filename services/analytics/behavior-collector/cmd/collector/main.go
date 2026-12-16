@@ -49,9 +49,11 @@ func collectorVerifier() behaviorcollector.Verifier {
 		slog.Warn("OIDC issuer/audience unset: every behaviour batch will be rejected")
 		return nil
 	}
-	return realmVerifier{inner: authcontext.NewVerifier(
-		issuer, audience,
-		authcontext.NewJWKS(strings.TrimSuffix(issuer, "/")+"/protocol/openid-connect/certs"))}
+	jwksURL := strings.TrimSpace(os.Getenv("MARKET_OIDC_JWKS_URI"))
+	if jwksURL == "" {
+		jwksURL = strings.TrimSuffix(issuer, "/") + "/protocol/openid-connect/certs"
+	}
+	return realmVerifier{inner: authcontext.NewVerifier(issuer, audience, authcontext.NewJWKS(jwksURL))}
 }
 
 // realmVerifier adapts authcontext.Verifier to the collector's narrow Verifier.

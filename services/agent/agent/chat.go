@@ -16,6 +16,7 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/frostloom/my-market/libs/go/authcontext"
 	"github.com/frostloom/my-market/pkg/gatewayclient"
 	"github.com/frostloom/my-market/pkg/observability"
 	billingv1 "github.com/frostloom/my-market/pkg/proto/billing/v1"
@@ -62,6 +63,35 @@ type billingAuth interface {
 	ValidateAPIKey(ctx context.Context, keyHash string) (*billingv1.ValidateAPIKeyResponse, error)
 }
 
+// JWTVerifier verifies Keycloak access tokens locally against realm JWKS.
+type JWTVerifier interface {
+	Verify(ctx context.Context, token string) (authcontext.Principal, error)
+}
+
+// requestIdentity is the execution-layer identity for one chat request. It is
+// built only from a verified JWT, a validated API key, or a gateway-signed
+// internal admin context. Request bodies and LLM output never set it.
+type requestIdentity struct {
+	TenantID        uint64
+	APIKeyID        uint64
+	ActorSubjectID  string
+	Source          string
+	JWT             bool
+	WorkspaceAccess *store.WorkspaceAccess
+	BearerToken     string
+}
+
+type requestIdentityKey struct{}
+
+func withRequestIdentity(ctx context.Context, identity requestIdentity) context.Context {
+	return context.WithValue(ctx, requestIdentityKey{}, identity)
+}
+
+func requestIdentityFrom(ctx context.Context) (requestIdentity, bool) {
+	identity, ok := ctx.Value(requestIdentityKey{}).(requestIdentity)
+	return identity, ok
+}
+
 // Handler AI 客服运行时：鉴权（key→tenant）→ 会话 → 意图路由（LLM）→ 工具执行 / 确认挂起。
 type Handler struct {
 	observer    *observability.Observer
@@ -92,7 +122,12 @@ type Handler struct {
 	// commerceBaseURL is the trade-service base URL for buyer commerce tools.
 	// Empty disables the tools even when a buyer header is present.
 	commerceBaseURL string
+
+	jwtVerifier JWTVerifier
 }
+
+// SetJWTAuth installs the Keycloak verifier used for browser chat requests.
+func (h *Handler) SetJWTAuth(verifier JWTVerifier) { h.jwtVerifier = verifier }
 
 // SetObserver installs an independent optional telemetry sink before serving requests.
 func (h *Handler) SetObserver(observer *observability.Observer) { h.observer = observer }
@@ -151,13 +186,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tenantID, apiKeyID, ok := h.resolveIdentity(w, r, req.TenantID)
+	identity, ok := h.resolveIdentity(w, r, req.TenantID)
 	if !ok {
 		return
 	}
+	ctx = withRequestIdentity(ctx, identity)
+	tenantID, apiKeyID := identity.TenantID, identity.APIKeyID
 
 	if h.commerceBaseURL != "" {
-		if buyerToken, hasBuyer := BuyerTokenFromRequest(r); hasBuyer {
+		buyerToken, hasBuyer := BuyerTokenFromRequest(r)
+		if identity.JWT && identity.BearerToken != "" {
+			buyerToken, hasBuyer = identity.BearerToken, true
+		}
+		if hasBuyer {
 			runtime, err := NewCommerceRuntime(h.commerceBaseURL, buyerToken)
 			if err != nil {
 				h.log.Error("commerce runtime", "err", err)
@@ -178,7 +219,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	observedTurn.BindIdentity(tenantID, req.SessionID)
 	observedTurn.Input(req.Message)
 	stats.TurnStage = "session"
-	if err := h.st.RecordSession(ctx, req.SessionID, tenantID, apiKeyID); err != nil {
+	if err := h.st.RecordSession(ctx, req.SessionID, tenantID, apiKeyID, identity.ActorSubjectID); err != nil {
 		h.log.Error("record session", "err", err)
 		if errors.Is(err, store.ErrSessionTenantMismatch) {
 			writeErr(w, http.StatusForbidden, "无权访问该客服会话")
@@ -235,12 +276,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// resolveIdentity 解析请求身份，返回 (tenantID, apiKeyID, ok)；不 ok 时已写响应。
+// resolveIdentity 解析请求身份，返回 requestIdentity；不 ok 时已写响应。
 //
-// 管理面板路径优先判定：必须同时具备内部共享密钥头（gateway 注入）才认，
-// 否则回落到租户 key 鉴权 —— 保证「直接打 :9105 带 X-Agent-Tenant」无法越权。
-func (h *Handler) resolveIdentity(w http.ResponseWriter, r *http.Request, wantTenant uint64) (uint64, uint64, bool) {
-	// ---- 1) 管理面板路径（gateway 已校验管理员登录态，此处只认内部共享密钥） ----
+// 身份路径：
+//  1. 管理面板：必须带 gateway 注入的内部共享密钥头，tenant 由 gateway 指定；
+//  2. Keycloak 浏览器 JWT：本地验签后取 sub；可选 X-Agent-Workspace-ID 是候选
+//     workspace，必须向 Billing 校验有效成员关系与角色能力；
+//  3. 租户 API key：Billing ValidateAPIKey 派生 workspace 与签发主体。
+func (h *Handler) resolveIdentity(w http.ResponseWriter, r *http.Request, wantTenant uint64) (requestIdentity, bool) {
+	// ---- 1) 管理面板路径（gateway 已校验管理员登录态） ----
 	if h.internalToken != "" && subtleEqual(r.Header.Get("X-Agent-Internal"), h.internalToken) {
 		tid := uint64(0)
 		if v := strings.TrimSpace(r.Header.Get("X-Agent-Tenant")); v != "" {
@@ -248,7 +292,7 @@ func (h *Handler) resolveIdentity(w http.ResponseWriter, r *http.Request, wantTe
 				tid = n
 			}
 		}
-		if wantTenant > 0 { // body 显式指定目标租户（管理员切换视角）
+		if wantTenant > 0 {
 			tid = wantTenant
 		}
 		if tid == 0 {
@@ -256,16 +300,53 @@ func (h *Handler) resolveIdentity(w http.ResponseWriter, r *http.Request, wantTe
 		}
 		if tid == 0 {
 			writeErr(w, http.StatusBadRequest, "管理员会话缺少目标租户（请选择租户）")
-			return 0, 0, false
+			return requestIdentity{}, false
 		}
-		return tid, 0, true // apiKeyID=0：管理员代为操作，非某个租户 key
+		return requestIdentity{TenantID: tid, Source: "agent_admin", ActorSubjectID: strings.TrimSpace(r.Header.Get("X-Agent-Subject"))}, true
 	}
 
-	// ---- 2) 租户 key 路径 ----
+	// ---- 2) Keycloak 浏览器 JWT ----
+	if token, ok := jwtBearer(r); ok {
+		if h.jwtVerifier == nil {
+			writeErr(w, http.StatusUnauthorized, "jwt authentication unavailable")
+			return requestIdentity{}, false
+		}
+		principal, err := h.jwtVerifier.Verify(r.Context(), token)
+		if err != nil || principal.SubjectID == "" || principal.ServiceAccount {
+			writeErr(w, http.StatusUnauthorized, "invalid token")
+			return requestIdentity{}, false
+		}
+		identity := requestIdentity{ActorSubjectID: principal.SubjectID, Source: "browser", JWT: true, BearerToken: token}
+		if ws := strings.TrimSpace(r.Header.Get("X-Agent-Workspace-ID")); ws != "" {
+			workspaceID, err := strconv.ParseUint(ws, 10, 64)
+			if err != nil || workspaceID == 0 {
+				writeErr(w, http.StatusBadRequest, "invalid workspace id")
+				return requestIdentity{}, false
+			}
+			if h.tb == nil || h.tb.admin == nil {
+				writeErr(w, http.StatusServiceUnavailable, "workspace authorization unavailable")
+				return requestIdentity{}, false
+			}
+			access, err := h.tb.admin.WorkspaceAccess(r.Context(), workspaceID, principal.SubjectID)
+			if err != nil {
+				writeErr(w, http.StatusForbidden, "工作空间不可用或无权访问")
+				return requestIdentity{}, false
+			}
+			if !access.CanUseAI {
+				writeErr(w, http.StatusForbidden, "当前工作空间角色不能使用 AI")
+				return requestIdentity{}, false
+			}
+			identity.TenantID = workspaceID
+			identity.WorkspaceAccess = access
+		}
+		return identity, true
+	}
+
+	// ---- 3) 租户 key 路径 ----
 	key := extractKey(r)
 	if key == "" {
 		writeErr(w, http.StatusUnauthorized, "missing api key（请带租户 API key）")
-		return 0, 0, false
+		return requestIdentity{}, false
 	}
 	sum := sha256.Sum256([]byte(key))
 	authCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
@@ -274,13 +355,32 @@ func (h *Handler) resolveIdentity(w http.ResponseWriter, r *http.Request, wantTe
 	if err != nil {
 		h.log.Error("agent auth validate", "err", err)
 		writeErr(w, http.StatusServiceUnavailable, "billing 鉴权服务不可用")
-		return 0, 0, false
+		return requestIdentity{}, false
 	}
 	if resp == nil || !resp.Valid {
 		writeErr(w, http.StatusUnauthorized, "invalid api key")
-		return 0, 0, false
+		return requestIdentity{}, false
 	}
-	return uint64(resp.TenantId), uint64(resp.ApiKeyId), true
+	return requestIdentity{
+		TenantID:       uint64(resp.TenantId),
+		APIKeyID:       uint64(resp.ApiKeyId),
+		ActorSubjectID: resp.CreatedBySubjectId,
+		Source:         "api_key",
+	}, true
+}
+
+// jwtBearer extracts a Bearer JWT shape from Authorization. API keys fall
+// through to extractKey instead.
+func jwtBearer(r *http.Request) (string, bool) {
+	header := r.Header.Get("Authorization")
+	if !strings.HasPrefix(header, "Bearer ") {
+		return "", false
+	}
+	token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+	if strings.Count(token, ".") != 2 || !strings.HasPrefix(token, "eyJ") {
+		return "", false
+	}
+	return token, true
 }
 
 // subtleEqual 常数时间比较（避免共享密钥被时序侧信道爆破）。
@@ -310,7 +410,7 @@ func (h *Handler) process(ctx context.Context, sessionID string, tenantID uint64
 		switch classifyConfirmation(userMsg) {
 		case -1: // 取消
 			pa := ses.PendingAction
-			h.audit(sessionID, tenantID, "cancel_confirmation", pa.Args, false, pa.Preview, "cancelled")
+			h.audit(ctx, sessionID, tenantID, "cancel_confirmation", pa.Args, false, pa.Preview, "cancelled")
 			ses.PendingAction = nil
 			reply := "好的，已取消本次操作，没有做任何改动。"
 			ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
@@ -349,7 +449,7 @@ func (h *Handler) process(ctx context.Context, sessionID string, tenantID uint64
 				outcome = "failure"
 			}
 			reply = sanitizeReply(reply)
-			h.audit(sessionID, tenantID, pa.Tool, pa.Args, true, pa.Preview, reply)
+			h.audit(ctx, sessionID, tenantID, pa.Tool, pa.Args, true, pa.Preview, reply)
 			ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
 			return reply, []traceItem{{Tool: pa.Tool, Args: jsonString(pa.Args), ResolvedArgs: jsonString(pa.Args), Confirmed: true, Preview: pa.Preview, Result: reply, Phase: "execute", Outcome: outcome, DurationMS: float64(time.Since(started)) / float64(time.Millisecond)}}, nil
 		}
@@ -379,7 +479,7 @@ func (h *Handler) process(ctx context.Context, sessionID string, tenantID uint64
 			reply = "抱歉，这个请求我不能执行。它未通过安全校验，可能存在越权或异常操作的风险。" +
 				"如果你确实需要办理，请联系人工客服核实。"
 		}
-		h.audit(sessionID, tenantID, "jev_block", map[string]any{"message": userMsg}, false, "", v.Reason,
+		h.audit(ctx, sessionID, tenantID, "jev_block", map[string]any{"message": userMsg}, false, "", v.Reason,
 			guardJSON("jev", "block", v.Reason, map[string]any{
 				"legit": round2(v.LegitProb), "risk": round2(v.RiskScore),
 				"risk_conf": round2(v.RiskConf), "intent": v.Intent,
@@ -562,7 +662,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 					result = "错误：" + commerceErrorReply(err)
 					outcome = "failure"
 				}
-				h.audit(sessionID, tenantID, name, args, false, "", result)
+				h.audit(ctx, sessionID, tenantID, name, args, false, "", result)
 				trace = append(trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Confirmed: false, Result: result, Phase: "read", Outcome: outcome, DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
 				readResults[readKey] = result
 				toolResults = append(toolResults, Message{Role: "tool", ToolCallID: tc.ID, Content: result})
@@ -596,7 +696,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 					result = "错误：" + err.Error()
 					outcome = "failure"
 				}
-				h.audit(sessionID, tenantID, name, args, false, "", result)
+				h.audit(ctx, sessionID, tenantID, name, args, false, "", result)
 				trace = append(trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Confirmed: false, Result: result, Phase: "read", Outcome: outcome, DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
 				readResults[readKey] = result
 				toolResults = append(toolResults, Message{Role: "tool", ToolCallID: tc.ID, Content: result})
@@ -633,7 +733,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 				if isCommerceWriteTool(name) {
 					result = "操作不可执行：" + commerceErrorReply(err)
 				}
-				h.audit(sessionID, tenantID, name, args, false, "", result)
+				h.audit(ctx, sessionID, tenantID, name, args, false, "", result)
 				trace = append(trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Confirmed: false, Preview: preview, Result: result, Phase: "preview", Outcome: "failure", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
 				toolResults = append(toolResults, Message{Role: "tool", ToolCallID: tc.ID, Content: result})
 				continue
@@ -645,7 +745,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 						stats.JevBlocked = true
 					}
 					result := reason
-					h.audit(sessionID, tenantID, name, args, false, preview, result,
+					h.audit(ctx, sessionID, tenantID, name, args, false, preview, result,
 						fmt.Sprintf(`{"engine":"jev","decision":"block","reason":%q}`, reason))
 					trace = append(trace, traceItem{Tool: name, Args: tc.Function.Arguments, Confirmed: false, Preview: preview, Result: result})
 					// A guard rejection is terminal for this turn. Another model call
@@ -661,7 +761,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 				CommerceToken: commerceToken,
 			}
 			ses.PendingAction = pa
-			h.audit(sessionID, tenantID, name, args, false, preview, "pending_confirmation")
+			h.audit(ctx, sessionID, tenantID, name, args, false, preview, "pending_confirmation")
 			trace = append(trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Confirmed: false, Preview: preview, Result: "等待确认", Phase: "preview", Outcome: "pending", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
 			// 写操作挂起：不把含 tool_calls 的 assistant 消息写入历史（否则该消息的
 			// tool_call_id 没有完整配对，下一轮 LLM 校验会 400）。等确认时单独处理。
@@ -760,13 +860,17 @@ func trimHistory(hist []Message, max int) []Message {
 }
 
 // audit 写一条审计（读写都记；写操作带确认标记 + 预览）。guard 可空（P3 Jev 决策 JSON）。
-func (h *Handler) audit(sessionID string, tenantID uint64, tool string, args map[string]any, confirmed bool, preview, result string, guard ...string) {
+func (h *Handler) audit(ctx context.Context, sessionID string, tenantID uint64, tool string, args map[string]any, confirmed bool, preview, result string, guard ...string) {
 	raw, _ := json.Marshal(args)
 	guardStr := ""
 	if len(guard) > 0 {
 		guardStr = guard[0]
 	}
-	if err := h.st.RecordAudit(context.Background(), sessionID, tenantID, tool, string(raw), confirmed, preview, result, guardStr); err != nil {
+	actor := ""
+	if identity, ok := requestIdentityFrom(ctx); ok {
+		actor = identity.ActorSubjectID
+	}
+	if err := h.st.RecordAudit(context.Background(), sessionID, tenantID, tool, string(raw), confirmed, preview, result, guardStr, actor); err != nil {
 		h.log.Error("audit", "tool", tool, "err", err)
 	}
 }

@@ -58,6 +58,11 @@ func handleLogout(gw *gatewayClient, sc *sessionCache) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token, _ := c.Get(ctxKeyToken)
 		tok, _ := token.(string)
+		if isJWTShaped(tok) {
+			// Keycloak JWT 是无状态凭据，客户端丢弃令牌即可完成登出。
+			c.JSON(http.StatusOK, gin.H{})
+			return
+		}
 		if err := gw.postLogout(c.Request.Context(), tok); err != nil {
 			abortWith(c, err)
 			return
