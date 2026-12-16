@@ -144,8 +144,9 @@ public class ProductController {
      */
     private ProductView view(Product product) {
         var price = prices.current(product.id()).orElse(PriceBook.PricePoint.UNPRICED);
-        return new ProductView(product.id(), product.shopId(), product.name(), price.cents(),
-                product.status().name(), product.version(), price.version());
+        return new ProductView(product.id(), product.shopId(), product.name(), product.spec(),
+                product.aiProduct(), product.entitlementPlanRef(), product.entitlementKind().name(),
+                price.cents(), product.status().name(), product.version(), price.version());
     }
 
     /**
@@ -192,7 +193,8 @@ public class ProductController {
     }
 
     /** What the merchant sees back. */
-    public record ProductView(long productId, long shopId, String name, long priceCents,
+    public record ProductView(long productId, long shopId, String name, String spec,
+            boolean aiProduct, String entitlementPlanRef, String entitlementKind, long priceCents,
             String status, long version, long priceVersion) {
     }
 }

@@ -1,5 +1,6 @@
 package com.frostloom.market.trade.checkout;
 
+import com.frostloom.market.catalog.EntitlementKind;
 import com.frostloom.market.catalog.SellableOfferSnapshot;
 import java.util.List;
 import java.util.Optional;
@@ -34,11 +35,28 @@ public interface OfferReader {
     }
 
     /**
-     * One catalogue row: the offer plus what the page needs to render it.
+     * One sellable offer by product id, for the product detail page.
      *
-     * <p>The shop is part of the row because the cart line records it: a
-     * client that adds from this list has the shop id without a second call.
+     * <p>The default scans {@link #sellable()}; the JDBC reader overrides it
+     * with a targeted lookup.
      */
-    record CatalogueEntry(long productId, long skuId, long shopId, String name, long priceCents) {
+    default Optional<CatalogueEntry> sellable(long productId) {
+        return sellable().stream().filter(entry -> entry.productId() == productId).findFirst();
+    }
+
+    /**
+     * One catalogue row: the offer plus what the list and detail pages need to
+     * render it.
+     *
+     * <p>The shop is part of the row because the cart line records it and the
+     * shop page shows its label. The spec, entitlement fields, price version and
+     * available stock are read from the same published offer rule; a value that
+     * is absent in storage is represented as an empty string or zero rather than
+     * omitted from the shape.
+     */
+    record CatalogueEntry(long productId, long skuId, long shopId, String shopName, String name,
+            String spec, boolean aiProduct, EntitlementKind entitlementKind,
+            String entitlementPlanRef, long priceCents, long priceVersion, long availableStock,
+            long productVersion) {
     }
 }

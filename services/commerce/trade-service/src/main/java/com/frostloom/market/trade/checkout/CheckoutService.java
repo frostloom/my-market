@@ -30,7 +30,8 @@ import java.util.function.Supplier;
  *
  * <p>The shipping fee is spread over the lines by goods value, with the integer
  * remainder handed out one fen at a time in line order, so the line allocations
- * always sum to exactly the payable amount (see {@link Allocator}).
+ * always sum to exactly the payable amount (see {@link Allocator}). A cart with
+ * only AI entitlement lines has nothing to ship and carries no shipping fee.
  *
  * <p>A coupon discount is never computed here. The coupon ledger is Commerce
  * Core's authority, and this service asks it what the coupons are worth and
@@ -264,8 +265,14 @@ public final class CheckoutService {
             goodsPerLine[i] = offer.priceCents() * cartLine.quantity();
             goods += goodsPerLine[i];
         }
+        // A pure AI cart has nothing to ship, so it carries no shipping fee. A
+        // cart with any physical line keeps the platform's selection (normally
+        // the flat rate) for the whole order.
+        boolean hasPhysical = resolved.stream()
+                .anyMatch(offer -> offer.entitlementKind() == EntitlementKind.NONE);
+        ShippingSelection effectiveShipping = hasPhysical ? shipping : ShippingRate.digital();
         long discount = couponIds.isEmpty() ? 0L : Math.min(coupons.quote(subjectId, couponIds), goods);
-        long[] allocated = Allocator.allocate(goodsPerLine, shipping.feeCents(), discount);
+        long[] allocated = Allocator.allocate(goodsPerLine, effectiveShipping.feeCents(), discount);
         List<PreviewLine> lines = new ArrayList<>();
         Map<Long, String> planRefs = new LinkedHashMap<>();
         Long resolvedWorkspace = null;
@@ -285,13 +292,13 @@ public final class CheckoutService {
                     offer.entitlementKind(), beneficiary));
             planRefs.put(cartLine.skuId(), offer.entitlementPlanRef());
         }
-        long payable = goods + shipping.feeCents() - discount;
+        long payable = goods + effectiveShipping.feeCents() - discount;
         long previewId = checkouts.nextId();
-        String hash = hash(lines, shipping, couponIds, discount);
+        String hash = hash(lines, effectiveShipping, couponIds, discount);
         Instant expiresAt = clock.instant().plus(PREVIEW_TTL);
         List<PreviewMerchantOrder> merchantOrders = previewMerchantOrders(lines);
         checkouts.savePreview(previewId, new PreviewSnapshot(subjectId, cartVersion, hash, cartVersion,
-                shipping, expiresAt, planRefs, lines, merchantOrders, discount, couponIds));
+                effectiveShipping, expiresAt, planRefs, lines, merchantOrders, discount, couponIds));
         return new CheckoutPreview(previewId, hash, payable, discount, couponIds, lines, merchantOrders,
                 expiresAt);
     }

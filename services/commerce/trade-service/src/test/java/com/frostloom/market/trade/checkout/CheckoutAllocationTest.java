@@ -329,6 +329,47 @@ class CheckoutAllocationTest {
     }
 
     /**
+     * Fails if a digital-only order pays a shipping fee or records a physical
+     * shipping method. There is nothing to ship, so the buyer pays goods only
+     * and the frozen snapshot carries the digital method.
+     */
+    @Test
+    void aDigitalOnlyCheckoutCarriesNoShippingFee() {
+        String subject = "subject-1";
+        workspaces.put(subject, "ws-42");
+        carts.seed(subject, SHOP_A, 301L, 4L, 2L, "c1");
+        offers.offer(301L, 4L, 4000L, "plan-credit-1000");
+
+        CheckoutPreview preview = service.preview(subject, carts.versionFor(subject), SHIPPING);
+
+        assertEquals(8000L, preview.payableCents(), "2 x 4000 goods, no shipping");
+        assertEquals(8000L, preview.lines().get(0).allocatedCents());
+        PreviewSnapshot snapshot = checkouts.findPreview(preview.previewId()).orElseThrow();
+        assertEquals(ShippingRate.DIGITAL_METHOD, snapshot.shipping().method());
+        assertEquals(0L, snapshot.shipping().feeCents());
+        Checkout checkout = service.confirm(subject, preview.previewId(), preview.hash(),
+                "confirm-digital");
+        assertEquals(8000L, checkout.payableCents());
+    }
+
+    /** A mixed cart still carries one flat shipping fee for the physical delivery. */
+    @Test
+    void aMixedCartStillCarriesTheFlatShippingFee() {
+        String subject = "subject-1";
+        workspaces.put(subject, "ws-42");
+        carts.seed(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        carts.seed(subject, SHOP_A, 301L, 4L, 1L, "c2");
+        offers.offer(101L, 1L, 1990L, null);
+        offers.offer(301L, 4L, 8000L, "plan-standard-monthly");
+
+        CheckoutPreview preview = service.preview(subject, carts.versionFor(subject), SHIPPING);
+
+        assertEquals(10790L, preview.payableCents(), "1990 + 8000 goods + 800 shipping");
+        assertEquals("flat", checkouts.findPreview(preview.previewId()).orElseThrow()
+                .shipping().method());
+    }
+
+    /**
      * Fails if an AI checkout can be taken with no beneficiary workspace. The
      * grant would have no target, and guessing one credits the wrong tenant.
      * The refusal happens before any stock is reserved or order written.
