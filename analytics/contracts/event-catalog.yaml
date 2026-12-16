@@ -695,7 +695,7 @@
       ],
       "emission": {
         "authority": "Coupon",
-        "command": "ReleaseCoupon",
+        "command": "ReleaseCouponLock/ExpireReleasedCoupon",
         "next_states": [
           "AVAILABLE",
           "EXPIRED"
@@ -768,7 +768,7 @@
       ],
       "emission": {
         "authority": "Review",
-        "command": "ModerateReview",
+        "command": "PublishReview/RejectReview/HideReview/RestoreReview/RemoveReview",
         "next_states": [
           "PUBLISHED",
           "HIDDEN",

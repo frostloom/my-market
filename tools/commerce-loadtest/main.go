@@ -119,17 +119,18 @@ func run(opt options) (*Report, error) {
 	worker := func() {
 		defer workersWG.Done()
 		for {
+			var id int64
 			if opt.requests > 0 {
-				if issued.Add(1) > opt.requests {
+				id = issued.Add(1)
+				if id > opt.requests {
 					return
 				}
 			} else {
 				if !time.Now().Before(deadline) {
 					return
 				}
-				issued.Add(1)
+				id = issued.Add(1)
 			}
-			id := issued.Load()
 			reqBody := body
 			if len(body) > 0 {
 				reqBody = bytes.ReplaceAll(body, []byte("{{id}}"), []byte(fmt.Sprintf("%d", id)))
@@ -189,11 +190,15 @@ func run(opt options) (*Report, error) {
 			failures += n
 		}
 	}
+	planned := issued.Load()
+	if opt.requests > 0 {
+		planned = opt.requests
+	}
 	return &Report{
 		URL:             url,
 		Method:          opt.method,
 		Concurrency:     opt.concurrency,
-		Planned:         issued.Load(),
+		Planned:         planned,
 		Completed:       completed.Load(),
 		DurationMS:      elapsed.Milliseconds(),
 		QPS:             float64(completed.Load()) / elapsed.Seconds(),

@@ -1759,6 +1759,11 @@ class PlatformAnalyticsSemanticsTest(unittest.TestCase):
         self.reject(relative, lambda n: next(e for e in n["events"] if e["name"] == "PaymentSucceeded").update({"domain_owner": "commerce/marketing"}), "domain_owner")
         self.reject(relative, lambda n: next(e for e in n["events"] if e["name"] == "RefundSucceeded")["emission"].update({"command": "ApproveAfterSale"}), "event-producing transition")
         self.reject(relative, lambda n: next(e for e in n["events"] if e["name"] == "ConversationInitiated")["emission"].update({"next_states": ["DRAFT"]}), "event-producing transition")
+        self.reject(relative, lambda n: next(e for e in n["events"] if e["name"] == "CouponReleased")["emission"].update({"command": "ReleaseCoupon"}), "event-producing transition")
+        self.reject(relative, lambda n: next(e for e in n["events"] if e["name"] == "ReviewModerated")["emission"].update({"command": "ModerateReview"}), "event-producing transition")
+        self.reject(relative, lambda n: next(e for e in n["events"] if e["name"] == "ReviewModerated")["emission"].update({"next_states": ["PUBLISHED"]}), "event-producing transition")
+        self.reject(relative, lambda n: next(e for e in n["events"] if e["name"] == "CouponReleased").update({"domain_owner": "commerce/review"}), "domain_owner")
+        self.reject(relative, lambda n: n["events"].append({**next(e for e in n["events"] if e["name"] == "ConversationMessageSent"), "name": "UnreviewedEvent"}), "reviewed roles")
 
     def test_dimensions_require_authority_classification_and_optional_identity(self):
         relative = "semantics/dimensions/v1.yaml"

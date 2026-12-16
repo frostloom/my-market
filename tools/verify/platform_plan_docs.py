@@ -1634,7 +1634,9 @@ ANALYTICS_TRANSITIONS = {
     "RefundSucceeded": ("AfterSale", "ConfirmRefund", ("SUCCEEDED",)),
     "CouponClaimed": ("Coupon", "ClaimCoupon", ("AVAILABLE",)),
     "CouponRedeemed": ("Coupon", "RedeemCoupon", ("REDEEMED",)),
+    "CouponReleased": ("Coupon", "ReleaseCouponLock/ExpireReleasedCoupon", ("AVAILABLE", "EXPIRED")),
     "ReviewSubmitted": ("Review", "SubmitReview", ("PENDING_MODERATION",)),
+    "ReviewModerated": ("Review", "PublishReview/RejectReview/HideReview/RestoreReview/RemoveReview", ("PUBLISHED", "HIDDEN", "REJECTED", "REMOVED")),
     "ConversationDraftCreated": ("Conversation", "CreateConversationDraft", ("DRAFT",)),
     "ConversationInitiated": ("Conversation", "OpenConversation", ("ACTIVE",)),
 }
@@ -1648,6 +1650,7 @@ ANALYTICS_EVENT_ROLES = {
     "ProductClicked": ("commerce-behavior", "commerce/trade"),
     "CouponOfferExposed": ("commerce-behavior", "commerce/marketing"),
     "ConversationOpened": ("commerce-behavior", "commerce/messaging"),
+    "ConversationMessageSent": ("commerce-behavior", "commerce/messaging"),
     "CartAdded": ("commerce-business-fact", "commerce/trade"),
     "CheckoutConfirmed": ("commerce-business-fact", "commerce/trade"),
     "PaymentSucceeded": ("commerce-business-fact", "commerce/trade"),
@@ -1655,7 +1658,9 @@ ANALYTICS_EVENT_ROLES = {
     "RefundSucceeded": ("commerce-business-fact", "commerce/trade"),
     "CouponClaimed": ("commerce-business-fact", "commerce/marketing"),
     "CouponRedeemed": ("commerce-business-fact", "commerce/marketing"),
+    "CouponReleased": ("commerce-business-fact", "commerce/marketing"),
     "ReviewSubmitted": ("commerce-business-fact", "commerce/review"),
+    "ReviewModerated": ("commerce-business-fact", "commerce/review"),
     "ConversationDraftCreated": ("commerce-business-fact", "commerce/messaging"),
     "ConversationInitiated": ("commerce-business-fact", "commerce/messaging"),
     "SeckillAttemptRecorded": ("commerce-business-fact", "commerce/inventory"),
@@ -1973,6 +1978,8 @@ def _analytics_bundle_errors(root, supplied):
         enum(relative, location, row, "kind", {expected_kind})
         name = row.get("name")
         role = ANALYTICS_EVENT_ROLES.get(name) if isinstance(name, str) else None
+        if isinstance(name, str) and name and role is None:
+            error(relative, location, f"event name missing from reviewed roles: {name}")
         if role and (row.get("category"), row.get("domain_owner")) != role:
             error(relative, location, "category/domain_owner differs from reviewed domain owner")
         producer = row.get("producer")
@@ -2022,12 +2029,22 @@ def _analytics_bundle_errors(root, supplied):
         state_text = supplied.get(state_path, state_path.read_text(encoding="utf-8"))
         for name, (machine, commands, states) in ANALYTICS_TRANSITIONS.items():
             match = re.search(r"^## " + machine + r"\n([\s\S]*?)(?=^## |\Z)", state_text, re.M)
+            rows = [_cells(line) for line in (match.group(1).splitlines() if match else [])]
+            expected_states = set(states)
+            covered_states = set()
             for command in commands.split("/"):
-                rows = [_cells(line) for line in (match.group(1).splitlines() if match else [])]
-                if not any(cells and len(cells) == len(TRANSITION_COLUMNS) and cells[1] == command
-                           and cells[4] != "无" and "Kafka" in cells[4]
-                           and set(re.findall(r"[A-Z_]+", cells[5])) == set(states) for cells in rows):
+                command_states = set()
+                for cells in rows:
+                    if (cells and len(cells) == len(TRANSITION_COLUMNS) and cells[1] == command
+                            and cells[4] != "无" and "Kafka" in cells[4]):
+                        command_states |= set(re.findall(r"[A-Z_]+", cells[5]))
+                if not command_states:
                     error(relative, "$", f"event-producing transition not found in {machine}: {name}/{command}")
+                elif not command_states <= expected_states:
+                    error(relative, "$", f"event-producing transition states differ in {machine}: {name}/{command}")
+                covered_states |= command_states
+            if covered_states != expected_states:
+                error(relative, "$", f"event-producing transition states differ in {machine}: {name}")
     except (OSError, UnicodeError) as exc:
         error(relative, "$", f"cannot read authoritative state machines: {exc}")
 

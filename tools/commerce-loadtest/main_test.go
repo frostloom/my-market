@@ -46,8 +46,8 @@ func TestLoadtestCountsStatusesPercentilesAndUniqueIDs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if report.Completed != 40 || report.Successes != 40 || report.Failures != 0 {
-		t.Fatalf("completed=%d successes=%d failures=%d", report.Completed, report.Successes, report.Failures)
+	if report.Planned != 40 || report.Completed != 40 || report.Successes != 40 || report.Failures != 0 {
+		t.Fatalf("planned=%d completed=%d successes=%d failures=%d", report.Planned, report.Completed, report.Successes, report.Failures)
 	}
 	if report.StatusCounts["201"] != 40 {
 		t.Fatalf("status counts = %v", report.StatusCounts)
@@ -100,6 +100,9 @@ func TestLoadtestRunsForDurationAndReportsBadStatus(t *testing.T) {
 	}
 	if report.Completed == 0 {
 		t.Fatal("completed no requests in the duration window")
+	}
+	if report.Planned != report.Completed {
+		t.Fatalf("planned=%d completed=%d", report.Planned, report.Completed)
 	}
 	if report.Failures != 1 || report.StatusCounts["503"] != 1 {
 		t.Fatalf("503 was not counted exactly once: %+v", report)
