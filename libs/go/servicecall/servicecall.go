@@ -56,8 +56,12 @@ func FromEnv(get func(string) string) (*Source, error) {
 		return nil, errors.New(
 			"servicecall: MARKET_OIDC_ISSUER, MARKET_SERVICE_CLIENT_ID and MARKET_SERVICE_CLIENT_SECRET are required")
 	}
+	tokenURL := strings.TrimSpace(get("MARKET_OIDC_TOKEN_URL"))
+	if tokenURL == "" {
+		tokenURL = strings.TrimSuffix(issuer, "/") + "/protocol/openid-connect/token"
+	}
 	return &Source{
-		tokenURL:     strings.TrimSuffix(issuer, "/") + "/protocol/openid-connect/token",
+		tokenURL:     tokenURL,
 		clientID:     clientID,
 		clientSecret: secret,
 		client:       &http.Client{Timeout: 5 * time.Second},

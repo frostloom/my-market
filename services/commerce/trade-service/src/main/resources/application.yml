@@ -16,6 +16,9 @@ spring:
         jwt:
           # 由部署注入（K8s ConfigMap / 本地环境变量），不写进仓库。
           issuer-uri: ${MARKET_OIDC_ISSUER:}
+          # Optional internal JWKS URL is injected through
+          # SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI; leaving the
+          # YAML key absent keeps issuer-only and stub-decoder contexts working.
 
 # 与 Go 验签方及 edge 一致的 audience。只配 issuer 会接受 realm 签发的任何
 # token，包括发给其他 client 的；Go 侧要求 my-market-api，购物入口不能更松。

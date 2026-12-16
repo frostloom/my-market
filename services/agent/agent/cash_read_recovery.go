@@ -44,7 +44,7 @@ func (h *Handler) recoverCashRead(ctx context.Context, sid string, tenant uint64
 		}
 	}
 	tool := h.tb.tools["get_balance"]
-	if tool == nil || tool.confirm || tool.run == nil {
+	if tool == nil || tool.confirm || tool.run == nil || !h.billingToolAllowed(ctx, "get_balance") {
 		return "", traceItem{}, false
 	}
 	started := time.Now()
@@ -57,7 +57,7 @@ func (h *Handler) recoverCashRead(ctx context.Context, sid string, tenant uint64
 		result = "错误：" + err.Error()
 		reply = "本轮未能核实当前现金余额，请稍后重新查询。"
 	}
-	h.audit(sid, tenant, "get_balance", args, false, "", result, guardJSON("execution", "cash_read_recovery", "unsupported_cash_after_repair", nil))
+	h.audit(ctx, sid, tenant, "get_balance", args, false, "", result, guardJSON("execution", "cash_read_recovery", "unsupported_cash_after_repair", nil))
 	tr := traceItem{Tool: "get_balance", Args: "{}", ResolvedArgs: "{}", Result: result, Phase: "read", Outcome: outcome, DurationMS: float64(time.Since(started)) / float64(time.Millisecond)}
 	return reply, tr, true
 }

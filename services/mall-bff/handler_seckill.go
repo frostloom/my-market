@@ -6,10 +6,11 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/frostloom/my-market/gen/go/commerce"
 	"github.com/frostloom/my-market/pkg/mallerr"
 	"github.com/frostloom/my-market/pkg/metrics"
-	"github.com/frostloom/my-market/gen/go/commerce"
 	"github.com/gin-gonic/gin"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
@@ -105,7 +106,64 @@ func (a *App) handleSeckillBuyerReservation() gin.HandlerFunc {
 			abortWith(c, err)
 			return
 		}
+		if a.cfg.SeckillOrderAuthority && isManagedSeckillOrder(reply.GetVoucher()) {
+			order, found, err := a.lookupManagedSeckillOrder(ctx, reply.GetVoucher(), tenantID(c))
+			if err != nil {
+				abortWith(c, err)
+				return
+			}
+			if found {
+				c.JSON(http.StatusOK, gin.H{
+					"voucher":  reply.GetVoucher(),
+					"status":   managedVoucherStatus(order),
+					"order_no": order.GetOrderNo(),
+				})
+				return
+			}
+		}
 		c.JSON(http.StatusOK, gin.H{"voucher": reply.GetVoucher(), "status": reply.GetStatus(), "order_no": reply.GetOrderNo()})
+	}
+}
+
+// lookupManagedSeckillOrder reads an S voucher's authoritative order state
+// from Java Trade. A missing order is not an error: the reservation may still
+// be waiting for its create command; callers fall back to the Go pending view.
+func (a *App) lookupManagedSeckillOrder(ctx context.Context, voucher string, tenant uint64) (*mallv1.OrderReply, bool, error) {
+	if a.orders == nil {
+		return nil, false, nil
+	}
+	order, err := a.orders.GetOrder(ctx, &mallv1.GetOrderReq{TenantId: tenant, OrderNo: voucher})
+	if status.Code(err) == codes.NotFound {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if order == nil || order.GetOrderNo() == "" || order.GetOrderNo() != voucher {
+		return nil, false, mallerr.E(mallerr.CodeInternal, false, "秒杀订单权威响应异常")
+	}
+	return order, true, nil
+}
+
+// managedVoucherStatus maps Java Trade's order status onto the public voucher
+// status enum.
+func managedVoucherStatus(order *mallv1.OrderReply) string {
+	switch order.GetStatus() {
+	case "created":
+		return "pending_payment"
+	case "paid":
+		return "paid"
+	case "fulfilled":
+		return "fulfilled"
+	case "closed":
+		if order.GetClosedReason() == "timeout" {
+			return "timeout"
+		}
+		return "cancelled"
+	case "refunding", "refunded":
+		return "cancelled"
+	default:
+		return "pending_payment"
 	}
 }
 func (a *App) handleSeckillVoucher() gin.HandlerFunc {
@@ -134,6 +192,17 @@ func (a *App) handleSeckillVoucher() gin.HandlerFunc {
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), rpcTimeout)
 		defer cancel()
+		if a.cfg.SeckillOrderAuthority && isManagedSeckillOrder(voucher) {
+			order, found, err := a.lookupManagedSeckillOrder(ctx, voucher, tenantID(c))
+			if err != nil {
+				abortWith(c, err)
+				return
+			}
+			if found {
+				c.JSON(http.StatusOK, gin.H{"voucher": voucher, "status": managedVoucherStatus(order), "order_no": order.GetOrderNo()})
+				return
+			}
+		}
 		r, err := a.seckill.GetVoucher(ctx, &mallv1.VoucherReq{Voucher: voucher, TenantId: tenantID(c)})
 		if err != nil {
 			abortWith(c, err)

@@ -92,11 +92,52 @@ func commerceToolDef(name, description string, properties map[string]any, requir
 // availableTools returns the billing toolbox plus the commerce tools when this
 // turn has a buyer identity.
 func (h *Handler) availableTools(ctx context.Context) []Tool {
-	tools := h.tb.All()
+	tools := h.billingTools(ctx)
 	if commerceRuntimeFrom(ctx) != nil {
 		tools = append(tools, commerceToolDefinitions()...)
 	}
 	return tools
+}
+
+// billingTools exposes workspace billing tools only for legacy key/admin
+// sessions or a Keycloak workspace member whose role allows AI use. A plain
+// Keycloak buyer has no workspace and therefore gets commerce tools only.
+func (h *Handler) billingTools(ctx context.Context) []Tool {
+	if h.tb == nil {
+		return nil
+	}
+	identity, ok := requestIdentityFrom(ctx)
+	if !ok || !identity.JWT {
+		return h.tb.All()
+	}
+	if identity.WorkspaceAccess == nil || !identity.WorkspaceAccess.CanUseAI {
+		return nil
+	}
+	if identity.WorkspaceAccess.CanViewBilling {
+		return h.tb.All()
+	}
+	return h.tb.ReadOnly()
+}
+
+func (h *Handler) billingToolAllowed(ctx context.Context, name string) bool {
+	if h.tb == nil {
+		return false
+	}
+	tool := h.tb.tools[name]
+	if tool == nil {
+		return false
+	}
+	identity, ok := requestIdentityFrom(ctx)
+	if !ok || !identity.JWT {
+		return true
+	}
+	if identity.WorkspaceAccess == nil || !identity.WorkspaceAccess.CanUseAI {
+		return false
+	}
+	if tool.confirm && !identity.WorkspaceAccess.CanViewBilling {
+		return false
+	}
+	return true
 }
 
 const commerceEnabledPrompt = `【商城工具】本轮已携带买家身份，可使用 search_products、compare_products、get_order、get_after_sale、get_coupons 只读工具，以及 add_to_cart、request_after_sale 写工具。商品、订单、优惠券、购物车和售后数据只用工具返回；写工具只生成预览，用户明确回复确认后才执行。`

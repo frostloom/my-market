@@ -17,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/frostloom/my-market/libs/go/authcontext"
 	"github.com/frostloom/my-market/pkg/controlplane"
 )
 
@@ -250,6 +251,9 @@ func RegisterAdminChat(g *gin.RouterGroup, agentBase, internalToken string, defa
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Agent-Internal", internalToken)
 		req.Header.Set("X-Agent-Tenant", strconv.FormatUint(tenant, 10))
+		if principal, ok := authcontext.PrincipalFrom(c.Request.Context()); ok && principal.SubjectID != "" {
+			req.Header.Set("X-Agent-Subject", principal.SubjectID)
+		}
 
 		resp, err := chatHTTP.Do(req)
 		if err != nil {

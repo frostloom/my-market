@@ -1,0 +1,294 @@
+package admin
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/frostloom/my-market/services/billing/store"
+)
+
+// MarketSubjectHeader is set by the Gateway after it verifies a Keycloak JWT.
+// The client cannot supply this header because the Gateway strips and replaces
+// it before proxying to the Billing admin control plane.
+const MarketSubjectHeader = "X-Market-Subject"
+
+func workspaceSubject(r *http.Request) string {
+	return strings.TrimSpace(r.Header.Get(MarketSubjectHeader))
+}
+
+func parseWorkspaceID(r *http.Request) (uint64, bool) {
+	id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
+	return id, err == nil && id > 0
+}
+
+func workspaceError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrWorkspaceInvalid):
+		writeErr(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, store.ErrWorkspaceForbidden):
+		writeErr(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, store.ErrWorkspaceNotFound):
+		writeErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, store.ErrWorkspaceConflict), errors.Is(err, store.ErrAccountNameTaken):
+		writeErr(w, http.StatusConflict, err.Error())
+	default:
+		writeErr(w, http.StatusBadRequest, err.Error())
+	}
+}
+
+// RegisterWorkspaces installs the verified-subject workspace API behind the
+// Gateway's /api/ai/* JWT boundary. The actor is always MarketSubjectHeader;
+// request bodies carry only target objects (workspace name, member subject,
+// key name) and never replace the actor identity.
+func RegisterWorkspaces(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
+	mux.HandleFunc("/ai/workspaces", func(w http.ResponseWriter, r *http.Request) {
+		subject := workspaceSubject(r)
+		switch r.Method {
+		case http.MethodGet:
+			if _, err := st.EnsurePersonalWorkspace(r.Context(), subject); err != nil {
+				workspaceError(w, err)
+				return
+			}
+			rows, err := st.ListWorkspaces(r.Context(), subject)
+			if err != nil {
+				workspaceError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"items": rows})
+		case http.MethodPost:
+			var in struct {
+				Name string `json:"name"`
+			}
+			if !parseBody(w, r, &in) {
+				return
+			}
+			row, err := st.CreateOrganizationWorkspace(r.Context(), subject, in.Name)
+			if err != nil {
+				workspaceError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, row)
+		default:
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		}
+	})
+
+	mux.HandleFunc("/ai/workspaces/{id}/access", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeErr(w, http.StatusMethodNotAllowed, "GET required")
+			return
+		}
+		id, ok := parseWorkspaceID(r)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, "invalid workspace id")
+			return
+		}
+		access, err := st.WorkspaceAccessFor(r.Context(), id, workspaceSubject(r))
+		if err != nil {
+			workspaceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, access)
+	})
+
+	mux.HandleFunc("/ai/workspaces/{id}/overview", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeErr(w, http.StatusMethodNotAllowed, "GET required")
+			return
+		}
+		id, ok := parseWorkspaceID(r)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, "invalid workspace id")
+			return
+		}
+		access, err := st.WorkspaceAccessFor(r.Context(), id, workspaceSubject(r))
+		if err != nil {
+			workspaceError(w, err)
+			return
+		}
+		view, err := st.MeOverview(r.Context(), id)
+		if err != nil {
+			log.Error("workspace overview", "workspace", id, "err", err)
+			writeErr(w, http.StatusInternalServerError, "workspace overview failed")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"access": access, "overview": view})
+	})
+
+	mux.HandleFunc("/ai/workspaces/{id}/members", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := parseWorkspaceID(r)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, "invalid workspace id")
+			return
+		}
+		actor := workspaceSubject(r)
+		switch r.Method {
+		case http.MethodGet:
+			rows, err := st.ListWorkspaceMembers(r.Context(), id, actor)
+			if err != nil {
+				workspaceError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"items": rows})
+		case http.MethodPost:
+			var in struct {
+				SubjectID string `json:"subject_id"`
+				Role      string `json:"role"`
+			}
+			if !parseBody(w, r, &in) {
+				return
+			}
+			if err := st.AddWorkspaceMember(r.Context(), id, actor, strings.TrimSpace(in.SubjectID), in.Role); err != nil {
+				workspaceError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		default:
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		}
+	})
+
+	mux.HandleFunc("/ai/workspaces/{id}/members/{subject}", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := parseWorkspaceID(r)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, "invalid workspace id")
+			return
+		}
+		actor := workspaceSubject(r)
+		member := strings.TrimSpace(r.PathValue("subject"))
+		switch r.Method {
+		case http.MethodPatch:
+			var in struct {
+				Role string `json:"role"`
+			}
+			if !parseBody(w, r, &in) {
+				return
+			}
+			if err := st.UpdateWorkspaceMemberRole(r.Context(), id, actor, member, in.Role); err != nil {
+				workspaceError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		case http.MethodDelete:
+			if err := st.RemoveWorkspaceMember(r.Context(), id, actor, member); err != nil {
+				workspaceError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		default:
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		}
+	})
+
+	mux.HandleFunc("/ai/workspaces/{id}/keys", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := parseWorkspaceID(r)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, "invalid workspace id")
+			return
+		}
+		actor := workspaceSubject(r)
+		switch r.Method {
+		case http.MethodGet:
+			rows, err := st.ListWorkspaceAPIKeys(r.Context(), id, actor)
+			if err != nil {
+				workspaceError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"items": rows})
+		case http.MethodPost:
+			var in struct {
+				Name string `json:"name"`
+			}
+			if !parseBody(w, r, &in) {
+				return
+			}
+			plain, row, err := st.CreateWorkspaceAPIKey(r.Context(), id, actor, in.Name)
+			if err != nil {
+				workspaceError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"key": plain, "item": row})
+		default:
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		}
+	})
+
+	mux.HandleFunc("/ai/workspaces/{id}/keys/{keyID}", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := parseWorkspaceID(r)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, "invalid workspace id")
+			return
+		}
+		keyID, err := strconv.ParseUint(r.PathValue("keyID"), 10, 64)
+		if err != nil || keyID == 0 {
+			writeErr(w, http.StatusBadRequest, "invalid key id")
+			return
+		}
+		actor := workspaceSubject(r)
+		switch r.Method {
+		case http.MethodDelete:
+			if err := st.DeleteWorkspaceAPIKey(r.Context(), id, actor, keyID); err != nil {
+				workspaceError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		default:
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		}
+	})
+
+	mux.HandleFunc("/ai/workspaces/{id}/keys/{keyID}/status", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePOST(w, r) {
+			return
+		}
+		id, ok := parseWorkspaceID(r)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, "invalid workspace id")
+			return
+		}
+		keyID, err := strconv.ParseUint(r.PathValue("keyID"), 10, 64)
+		if err != nil || keyID == 0 {
+			writeErr(w, http.StatusBadRequest, "invalid key id")
+			return
+		}
+		var in struct {
+			Status int8 `json:"status"`
+		}
+		if !parseBody(w, r, &in) {
+			return
+		}
+		if err := st.SetWorkspaceAPIKeyStatus(r.Context(), id, workspaceSubject(r), keyID, in.Status); err != nil {
+			workspaceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	mux.HandleFunc("/ai/workspaces/{id}/usage", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeErr(w, http.StatusMethodNotAllowed, "GET required")
+			return
+		}
+		id, ok := parseWorkspaceID(r)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, "invalid workspace id")
+			return
+		}
+		days, _ := strconv.Atoi(r.URL.Query().Get("days"))
+		actor := workspaceSubject(r)
+		byActor, err := st.WorkspaceUsageByActor(r.Context(), id, actor, days)
+		if err != nil {
+			workspaceError(w, err)
+			return
+		}
+		byKey, err := st.WorkspaceUsageByKey(r.Context(), id, actor, days)
+		if err != nil {
+			workspaceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"by_actor": byActor, "by_key": byKey})
+	})
+}

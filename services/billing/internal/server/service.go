@@ -80,6 +80,8 @@ func (s *Service) Reserve(ctx context.Context, req *billingv1.ReserveRequest) (*
 	s.log.Info("reserve",
 		"request_id", req.RequestId,
 		"tenant_id", req.TenantId,
+		"actor_subject_id", req.ActorSubjectId,
+		"source", req.Source,
 		"model", req.Model,
 		"code", resp.Code.String(),
 		"balance_after", resp.BalanceAfter,
@@ -271,8 +273,9 @@ func (s *Service) ValidateAPIKey(ctx context.Context, req *billingv1.ValidateAPI
 		return &billingv1.ValidateAPIKeyResponse{Valid: false}, nil
 	}
 	return &billingv1.ValidateAPIKeyResponse{
-		Valid:    true,
-		ApiKeyId: int64(k.ID),
-		TenantId: int64(k.TenantID),
+		Valid:              true,
+		ApiKeyId:           int64(k.ID),
+		TenantId:           int64(k.TenantID),
+		CreatedBySubjectId: k.CreatedBySubjectID,
 	}, nil
 }

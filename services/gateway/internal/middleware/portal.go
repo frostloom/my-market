@@ -60,7 +60,7 @@ func PortalSession(base string, billing *client.Billing, controlToken string) gi
 func BrowserSameOrigin() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
-		browser := strings.HasPrefix(path, "/auth/") || strings.HasPrefix(path, "/admin/") || strings.HasPrefix(path, "/portal/")
+		browser := strings.HasPrefix(path, "/auth/") || strings.HasPrefix(path, "/admin/") || strings.HasPrefix(path, "/portal/") || strings.HasPrefix(path, "/api/ai/")
 		if browser && c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead && c.Request.Method != http.MethodOptions {
 			if origin := c.GetHeader("Origin"); origin != "" {
 				u, err := url.Parse(origin)

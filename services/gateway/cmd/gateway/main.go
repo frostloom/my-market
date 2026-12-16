@@ -9,10 +9,12 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/frostloom/my-market/libs/go/authcontext"
 	"github.com/frostloom/my-market/pkg/config"
 	"github.com/frostloom/my-market/pkg/controlplane"
 	"github.com/frostloom/my-market/pkg/gatewayclient"
@@ -44,6 +46,20 @@ func main() {
 	adminToken := config.Getenv("ADMIN_TOKEN", "")
 	controlToken := controlplane.Require(log)
 	handler.SetControlToken(controlToken)
+	issuer := strings.TrimSpace(config.Getenv("MARKET_OIDC_ISSUER", ""))
+	audience := strings.TrimSpace(config.Getenv("MARKET_OIDC_AUDIENCE", "my-market-api"))
+	var verifier middleware.JWTParser
+	if issuer != "" {
+		jwksURL := strings.TrimSpace(config.Getenv("MARKET_OIDC_JWKS_URI", ""))
+		if jwksURL == "" {
+			jwksURL = strings.TrimSuffix(issuer, "/") + "/protocol/openid-connect/certs"
+		}
+		verifier = authcontext.NewVerifier(issuer, audience, authcontext.NewJWKS(jwksURL))
+		log.Info("gateway JWT verification enabled", "issuer", issuer, "audience", audience, "jwks", jwksURL)
+	} else {
+		verifier = unavailableVerifier{}
+		log.Warn("MARKET_OIDC_ISSUER 未配置：/api/ai/* 将拒绝所有 JWT")
+	}
 	log.Info("gateway billing safety mode", "hold_unknown", holdUnknown)
 
 	rdb := redisx.New(redisAddr, redisPwd)
@@ -126,8 +142,20 @@ func main() {
 	rootAPI.GET("/models", handler.OpenAIModels(billingAdminAddr, controlToken))
 	rootAPI.GET("/anthropic/v1/models", handler.OpenAIModels(billingAdminAddr, controlToken))
 
-	// The browser surfaces are intentionally absent while their design is
-	// rebuilt. Keep the portal APIs below; they are contracts used by clients.
+	// Keycloak-backed browser AI surface. Legacy /portal and /admin remain
+	// separate contracts for existing API-key and admin-session clients.
+	ai := r.Group("/api/ai")
+	ai.Use(middleware.JWTAuth(verifier))
+	ai.Use(middleware.RequireUserPrincipal())
+	handler.RegisterAI(ai, billingAdminAddr, agentAddr, log)
+	aiAdmin := ai.Group("/admin")
+	aiAdmin.Use(middleware.RequirePlatformRole("platform-operator", "admin"))
+	handler.RegisterAdmin(aiAdmin, billingAdminAddr, routerAddr, reconcilerAddr, agentAddr, log)
+	handler.RegisterAdminChat(aiAdmin, agentAddr,
+		config.Getenv("AGENT_INTERNAL_TOKEN", ""),
+		uint64(config.GetenvInt64("ADMIN_DEFAULT_TENANT", 1)), log)
+
+	// Legacy portal APIs stay reachable for existing API-key and session clients.
 	portal := r.Group("/portal")
 	portal.Use(middleware.PortalSession(billingAdminAddr, bc, controlToken))
 	handler.RegisterPortal(portal, billingAdminAddr, agentAddr, log)
@@ -158,4 +186,10 @@ func main() {
 		log.Error("serve", "err", err)
 		os.Exit(1)
 	}
+}
+
+type unavailableVerifier struct{}
+
+func (unavailableVerifier) Verify(context.Context, string) (authcontext.Principal, error) {
+	return authcontext.Principal{}, authcontext.ErrInvalidToken
 }

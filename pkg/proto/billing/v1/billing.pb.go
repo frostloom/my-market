@@ -91,6 +91,8 @@ type ReserveRequest struct {
 	Model               string                 `protobuf:"bytes,5,opt,name=model,proto3" json:"model,omitempty"`
 	EstPromptTokens     int64                  `protobuf:"varint,6,opt,name=est_prompt_tokens,json=estPromptTokens,proto3" json:"est_prompt_tokens,omitempty"`             // gateway 对输入消息的估算
 	MaxCompletionTokens int64                  `protobuf:"varint,7,opt,name=max_completion_tokens,json=maxCompletionTokens,proto3" json:"max_completion_tokens,omitempty"` // 可选输出上限；0 表示不限制
+	ActorSubjectId      string                 `protobuf:"bytes,8,opt,name=actor_subject_id,json=actorSubjectId,proto3" json:"actor_subject_id,omitempty"`                 // verified Keycloak subject; empty for untracked legacy keys
+	Source              string                 `protobuf:"bytes,9,opt,name=source,proto3" json:"source,omitempty"`                                                         // browser|api_key|agent|system
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -172,6 +174,20 @@ func (x *ReserveRequest) GetMaxCompletionTokens() int64 {
 		return x.MaxCompletionTokens
 	}
 	return 0
+}
+
+func (x *ReserveRequest) GetActorSubjectId() string {
+	if x != nil {
+		return x.ActorSubjectId
+	}
+	return ""
+}
+
+func (x *ReserveRequest) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
 }
 
 type ReserveResponse struct {
@@ -711,12 +727,13 @@ func (x *ValidateAPIKeyRequest) GetApiKeyHash() string {
 }
 
 type ValidateAPIKeyResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Valid         bool                   `protobuf:"varint,1,opt,name=valid,proto3" json:"valid,omitempty"`
-	ApiKeyId      int64                  `protobuf:"varint,2,opt,name=api_key_id,json=apiKeyId,proto3" json:"api_key_id,omitempty"`
-	TenantId      int64                  `protobuf:"varint,3,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Valid              bool                   `protobuf:"varint,1,opt,name=valid,proto3" json:"valid,omitempty"`
+	ApiKeyId           int64                  `protobuf:"varint,2,opt,name=api_key_id,json=apiKeyId,proto3" json:"api_key_id,omitempty"`
+	TenantId           int64                  `protobuf:"varint,3,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	CreatedBySubjectId string                 `protobuf:"bytes,4,opt,name=created_by_subject_id,json=createdBySubjectId,proto3" json:"created_by_subject_id,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *ValidateAPIKeyResponse) Reset() {
@@ -768,6 +785,13 @@ func (x *ValidateAPIKeyResponse) GetTenantId() int64 {
 		return x.TenantId
 	}
 	return 0
+}
+
+func (x *ValidateAPIKeyResponse) GetCreatedBySubjectId() string {
+	if x != nil {
+		return x.CreatedBySubjectId
+	}
+	return ""
 }
 
 type RebuildBalanceRequest struct {
@@ -1396,7 +1420,7 @@ var File_billing_v1_billing_proto protoreflect.FileDescriptor
 const file_billing_v1_billing_proto_rawDesc = "" +
 	"\n" +
 	"\x18billing/v1/billing.proto\x12\n" +
-	"billing.v1\"\x81\x02\n" +
+	"billing.v1\"\xc3\x02\n" +
 	"\x0eReserveRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1b\n" +
@@ -1407,7 +1431,9 @@ const file_billing_v1_billing_proto_rawDesc = "" +
 	"providerId\x12\x14\n" +
 	"\x05model\x18\x05 \x01(\tR\x05model\x12*\n" +
 	"\x11est_prompt_tokens\x18\x06 \x01(\x03R\x0festPromptTokens\x122\n" +
-	"\x15max_completion_tokens\x18\a \x01(\x03R\x13maxCompletionTokens\"|\n" +
+	"\x15max_completion_tokens\x18\a \x01(\x03R\x13maxCompletionTokens\x12(\n" +
+	"\x10actor_subject_id\x18\b \x01(\tR\x0eactorSubjectId\x12\x16\n" +
+	"\x06source\x18\t \x01(\tR\x06source\"|\n" +
 	"\x0fReserveResponse\x12+\n" +
 	"\x04code\x18\x01 \x01(\x0e2\x17.billing.v1.ReserveCodeR\x04code\x12\x17\n" +
 	"\abill_id\x18\x02 \x01(\x03R\x06billId\x12#\n" +
@@ -1445,12 +1471,13 @@ const file_billing_v1_billing_proto_rawDesc = "" +
 	"\abalance\x18\x01 \x01(\x03R\abalance\"9\n" +
 	"\x15ValidateAPIKeyRequest\x12 \n" +
 	"\fapi_key_hash\x18\x01 \x01(\tR\n" +
-	"apiKeyHash\"i\n" +
+	"apiKeyHash\"\x9c\x01\n" +
 	"\x16ValidateAPIKeyResponse\x12\x14\n" +
 	"\x05valid\x18\x01 \x01(\bR\x05valid\x12\x1c\n" +
 	"\n" +
 	"api_key_id\x18\x02 \x01(\x03R\bapiKeyId\x12\x1b\n" +
-	"\ttenant_id\x18\x03 \x01(\x03R\btenantId\"4\n" +
+	"\ttenant_id\x18\x03 \x01(\x03R\btenantId\x121\n" +
+	"\x15created_by_subject_id\x18\x04 \x01(\tR\x12createdBySubjectId\"4\n" +
 	"\x15RebuildBalanceRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\x03R\btenantId\"2\n" +
 	"\x16RebuildBalanceResponse\x12\x18\n" +

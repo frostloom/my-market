@@ -54,17 +54,19 @@ type BillingEvent struct {
 	CreatedAt        time.Time `json:"created_at"`
 	// ApplyLedger 为真时，消费者把这条消息写成账单，而不只是审计。
 	// 请求路径只在 Redis 扣款成功后投递；同一条消息重投靠账单唯一键跳过，余额只加一次。
-	ApplyLedger   bool    `json:"apply_ledger,omitempty"`
-	APIKeyID      uint64  `json:"api_key_id,omitempty"`
-	BillStatus    string  `json:"bill_status,omitempty"`
-	PreQuota      int64   `json:"pre_quota,omitempty"`
-	ActualQuota   *int64  `json:"actual_quota,omitempty"`
-	DeltaQuota    *int64  `json:"delta_quota,omitempty"`
-	ProviderID    *uint64 `json:"provider_id,omitempty"`
-	InPriceCent   *int64  `json:"in_price_cent,omitempty"`
-	OutPriceCent  *int64  `json:"out_price_cent,omitempty"`
-	LedgerDelta   int64   `json:"ledger_delta,omitempty"`
-	UsageReported bool    `json:"usage_reported,omitempty"`
+	ApplyLedger    bool    `json:"apply_ledger,omitempty"`
+	APIKeyID       uint64  `json:"api_key_id,omitempty"`
+	ActorSubjectID string  `json:"actor_subject_id,omitempty"`
+	Source         string  `json:"source,omitempty"`
+	BillStatus     string  `json:"bill_status,omitempty"`
+	PreQuota       int64   `json:"pre_quota,omitempty"`
+	ActualQuota    *int64  `json:"actual_quota,omitempty"`
+	DeltaQuota     *int64  `json:"delta_quota,omitempty"`
+	ProviderID     *uint64 `json:"provider_id,omitempty"`
+	InPriceCent    *int64  `json:"in_price_cent,omitempty"`
+	OutPriceCent   *int64  `json:"out_price_cent,omitempty"`
+	LedgerDelta    int64   `json:"ledger_delta,omitempty"`
+	UsageReported  bool    `json:"usage_reported,omitempty"`
 }
 
 // KafkaMessageKey 让同一用户的明细进同一分区。没有租户时退回请求号，再退回事件号。
@@ -101,6 +103,8 @@ func newBillingEvent(row *Bill, amount int64, phase string) *BillingEvent {
 		AmountCents:      amount,
 		Model:            row.Model,
 		Funding:          row.Funding,
+		ActorSubjectID:   row.ActorSubjectID,
+		Source:           row.Source,
 		PromptTokens:     row.PromptTokens,
 		CompletionTokens: row.CompletionTokens,
 		BillID:           row.ID,

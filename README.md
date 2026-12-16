@@ -69,7 +69,7 @@
 
 | 模块 | 已有源码能力 | 尚未完成的接线／验收 |
 | --- | --- | --- |
-| 工程与身份 | Java 21／Gradle 根工程、三个应用入口、Security／Health／Telemetry starter、OIDC 主体映射、ShopMember 授权与架构边界测试 | Keycloak 资源服务器接缝不等于所有浏览器登录、内部服务委托和部署场景都完成。 |
+| 工程与身份 | Java 21／Gradle 根工程、三个应用入口、Security／Health／Telemetry starter、OIDC 主体映射、ShopMember 授权与架构边界测试；Billing Workspace（PERSONAL／ORGANIZATION）成员角色、API Key 归属与按成员／Key 用量归因；Gateway `/api/ai/*` 统一 Keycloak JWT 入口并把已验证 `X-Market-Subject` 转给 Billing；Agent 支持纯 Keycloak 买家与按 Workspace 角色收敛计费工具 | 浏览器前端仍需在重建时接入真实授权码 + PKCE；内部服务委托与生产部署仍按各自 runbook 验证。 |
 | 账户／商家／店铺 | 身份与 Workspace 模型、入驻申请和店铺成员规则、Edge JDBC 适配器，以及申请、审批（`/{id}/approve`）、我的店铺 REST 入口 | 浏览器端的完整登录与商家后台交互仍需真实 Keycloak 会话验证。 |
 | Catalog／Pricing | 商品草稿、审核／发布状态、价格与可售报价快照、领域测试和 SQL 迁移；`ProductController`／`CatalogController` 已提供 HTTP 入口 | 商品搜索与多品类运营视图未实现。 |
 | Inventory | SQL 库存账本、预留、活动分配、释放／归还、movement 记录和对账测试 | 普通结算与秒杀切换仍需完整生产入口、事务编排与跨服务验收。 |
@@ -79,7 +79,7 @@
 | AfterSale | 订单项级部分售后、数量／金额预算、进行中退款占额、命令幂等、权益退款端口与 SQL 适配；`AfterSaleController`／`AfterSaleQueueController` 已提供 HTTP 入口 | 真实渠道退款未接；退款闭环只在 mock 上验证。 |
 | Marketing | 券模板／领券、持久化券账本、Reserve／Commit／Release、到期与退款补券规则及测试；结算用券已实现 | 不代表 Redis 高并发抢券压测已完成。 |
 | Review／Messaging／Governance | 已购评价资格、店铺回复授权、SQL 评价与消息存储、动态店铺参与者授权、读游标、举报与审计；Edge 有 WebSocket 接缝 | WebSocket 接口存在不等于完整私聊产品已可用。 |
-| Java 秒杀订单边界 | Java `OrderService` gRPC 已实现创建、状态、支付发起、支付回调、单笔/列表查询、未支付取消、未履约退款和 15 分钟超时关单；policy2 general/credit 快照持久化，支付成功原子转售并生成单一实体／AI 履约任务；未履约退款有租约 Worker，成功才 `REFUNDED` 并只回补一次库存；BFF 混合分页可同时返回旧订单与 Java S 订单 | Compose 仍默认 `mall-order:9112`，并默认关闭退款执行器。只有显式设置 `SECKILL_ORDER_ADDR=trade-service:9091` 才切流；尚无真实退款渠道 adapter，支付渠道仍为 mock，旧通道 drain 尚未完成 |
+| Java 秒杀订单边界 | Java `OrderService` gRPC 已实现创建、状态、支付发起、支付回调、单笔/列表查询、未支付取消、未履约退款和 15 分钟超时关单；policy2 general/credit 快照持久化，支付成功原子转售并生成单一实体／AI 履约任务；未履约退款有租约 Worker，成功才 `REFUNDED` 并只回补一次库存；BFF 混合分页可同时返回旧订单与 Java S 订单；设置 `SECKILL_ORDER_ADDR=trade-service:9091` 后，BFF 的 S 凭证状态／找回、支付／取消／退款及回调统一转给 Java，并在 `COMMERCE_ENTRY=java` 下单独保留这些 S 凭证路由 | 秒杀买家与运营入口支持 Keycloak JWT：买家 `sub` 按稳定哈希派生成冻结 policy2 合同沿用的数字 `tenant_id`，运营接口要求 `platform-operator`／`admin` 且拒绝服务身份。Compose 仍默认 `mall-order:9112`，退款执行器默认关闭；尚无真实退款渠道 adapter，支付渠道仍为 mock，旧通道 drain 尚未完成 |
 
 主要源码在 [Commerce Core](services/commerce/commerce-core)、[Trade Service](services/commerce/trade-service) 和 [Commerce Edge](services/commerce/edge)。测试与源码放在同一 Gradle 模块的 `src/test` 中。
 
@@ -114,6 +114,13 @@ timeout/sync 明确返回 `ErrPolicyNotReady`，legacy create 队列对 policy2 
 `mall-seckill/...` 回归已通过，证据见
 [policy2 resolution](docs/evidence/r4-freeze/policy2-resolution-2026-12-12.md)。
 冻结 Manifest 仍是历史基线，必须在干净提交后的 collected re-freeze 中更新。
+
+### 2.5 统一身份、Workspace 与秒杀接线（本轮实现）
+
+- **Keycloak 作为统一身份源。** 浏览器统一使用对外 issuer（本地默认 `http://127.0.0.1:8080/realms/my-market`）与 audience `my-market-api`；Go 与 Java 服务在本地用 RS256/JWKS 验签，Compose 通过 `MARKET_OIDC_JWKS_URI`／`MARKET_OIDC_TOKEN_URL` 和 Spring 的 `SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI` 指向容器内 `keycloak:8080`，token 的 issuer 仍与浏览器一致。
+- **AI Workspace 与用量归因。** Billing 新增 `workspace_members`（`OWNER`／`DEVELOPER`／`BILLING_VIEWER`）、Workspace 的 `PERSONAL`／`ORGANIZATION` 类型、API Key 签发主体 `created_by_subject_id`，以及账单／事件／Agent 会话／审计的主体 `actor_subject_id` 与 `source`；Gateway `/api/ai/workspaces*` 代理到 Billing admin，从已验证 JWT 写入 `X-Market-Subject`，成员权限由 Billing 重新校验；用量接口按成员和 Key 汇总。
+- **Agent 身份分层。** Gateway `/api/ai/assistant/chat` 与 `/api/ai/workspaces/:id/chat` 只接受 Keycloak JWT；纯买家没有 Workspace 时只获得商城工具并使用同一 JWT 调 Trade，Workspace 成员按角色获得计费工具，Owner 可管理成员与 Key，Developer 仅使用只读／确认型工具与 Key，Billing Viewer 仅查看账单与用量。
+- **秒杀入口统一。** `mall-bff` 买家路由接受 Keycloak Bearer JWT，并按已验证 `sub` 生成稳定数字 buyer key 适配冻结的 policy2 `tenant_id` 字段；运营 `/api/v1/admin/*` 支持 `platform-operator`／`admin` JWT 并保留旧管理员会话。Keycloak 服务账号不能作为买家或管理员。Billing 表结构以 `services/billing/scripts/schema.sql` 与启动 `AutoMigrate()` 为准。
 
 ## 3. 最终架构与当前目录
 

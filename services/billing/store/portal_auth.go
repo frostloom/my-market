@@ -126,11 +126,12 @@ const deletedAPIKeyStatus int8 = 2
 
 // DownstreamKey 是给外部程序用的钥匙，只含可反复查看的字段。明文只在创建时返回一次。
 type DownstreamKey struct {
-	ID        uint64    `json:"id"`
-	Name      string    `json:"name"`
-	KeyPrefix string    `json:"key_prefix"`
-	Status    int8      `json:"status"`
-	CreatedAt time.Time `json:"created_at"`
+	ID                 uint64    `json:"id"`
+	Name               string    `json:"name"`
+	KeyPrefix          string    `json:"key_prefix"`
+	Status             int8      `json:"status"`
+	CreatedBySubjectID string    `json:"created_by_subject_id,omitempty"`
+	CreatedAt          time.Time `json:"created_at"`
 }
 
 func (s *Store) CreateDownstreamAPIKey(ctx context.Context, tenantID uint64, name string) (string, DownstreamKey, error) {
@@ -172,7 +173,7 @@ func (s *Store) ListDownstreamAPIKeys(ctx context.Context, tenantID uint64) ([]D
 	}
 	out := make([]DownstreamKey, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, DownstreamKey{ID: row.ID, Name: row.Name, KeyPrefix: row.KeyPrefix, Status: row.Status, CreatedAt: row.CreatedAt})
+		out = append(out, DownstreamKey{ID: row.ID, Name: row.Name, KeyPrefix: row.KeyPrefix, Status: row.Status, CreatedBySubjectID: row.CreatedBySubjectID, CreatedAt: row.CreatedAt})
 	}
 	return out, nil
 }

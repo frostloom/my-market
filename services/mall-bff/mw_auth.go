@@ -17,6 +17,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -26,6 +28,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/frostloom/my-market/libs/go/authcontext"
 	"github.com/frostloom/my-market/pkg/mallerr"
 	"github.com/frostloom/my-market/pkg/metrics"
 )
@@ -50,6 +53,54 @@ type gatewayIdentity struct {
 	UserID   uint64
 	Username string
 	TenantID uint64
+	// SubjectID is the verified Keycloak subject for browser JWT sessions.
+	SubjectID string
+}
+
+// jwtTokenVerifier verifies browser Keycloak access tokens locally.
+type jwtTokenVerifier interface {
+	Verify(ctx context.Context, token string) (authcontext.Principal, error)
+}
+
+// oidcVerifierFromEnv builds the browser JWT verifier from MARKET_OIDC_ISSUER,
+// MARKET_OIDC_AUDIENCE and optional MARKET_OIDC_JWKS_URI. Missing config keeps
+// the legacy session path working and rejects JWT credentials fail-closed.
+func oidcVerifierFromEnv(get func(string) string) jwtTokenVerifier {
+	return oidcVerifier(get("MARKET_OIDC_ISSUER"), get("MARKET_OIDC_AUDIENCE"), get("MARKET_OIDC_JWKS_URI"))
+}
+
+func oidcVerifier(issuer, audience, jwksURL string) jwtTokenVerifier {
+	issuer = strings.TrimSpace(issuer)
+	audience = strings.TrimSpace(audience)
+	if issuer == "" || audience == "" {
+		return nil
+	}
+	jwksURL = strings.TrimSpace(jwksURL)
+	if jwksURL == "" {
+		jwksURL = strings.TrimSuffix(issuer, "/") + "/protocol/openid-connect/certs"
+	}
+	return authcontext.NewVerifier(issuer, audience, authcontext.NewJWKS(jwksURL))
+}
+
+// isJWTShaped reports whether token is a compact three-segment JWT.
+func isJWTShaped(token string) bool {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+		return false
+	}
+	return strings.HasPrefix(token, "eyJ")
+}
+
+// buyerKeyForSubject derives the stable numeric buyer id the frozen seckill
+// contract and Java order tables still carry as tenant_id. The Keycloak subject
+// remains the verified identity; this mapping is deterministic and positive.
+func buyerKeyForSubject(subject string) uint64 {
+	sum := sha256.Sum256([]byte("mall-bff:buyer:" + subject))
+	key := binary.BigEndian.Uint64(sum[:8]) & ((1 << 53) - 1)
+	if key == 0 {
+		return 1
+	}
+	return key
 }
 
 func newSessionCache(ttl time.Duration) *sessionCache {
@@ -123,13 +174,45 @@ func (sc *sessionCache) invalidate(token string) {
 
 // authMiddleware 会话验证：Bearer token →（缓存或 gateway /auth/me）→ 租户身份
 // 注入 gin context（ctxKeyTenant/ctxKeyUser/ctxKeyToken）。
-func authMiddleware(log *slog.Logger, gw *gatewayClient, sc *sessionCache) gin.HandlerFunc {
+func authMiddleware(log *slog.Logger, gw *gatewayClient, sc *sessionCache, verifiers ...jwtTokenVerifier) gin.HandlerFunc {
+	var verifier jwtTokenVerifier
+	if len(verifiers) > 0 {
+		verifier = verifiers[0]
+	}
 	return func(c *gin.Context) {
 		start := time.Now()
 		token := bearerToken(c.Request.Header.Get("Authorization"))
 		if token == "" {
 			metrics.ObserveSeckillStage("bff", "auth", "rejected", time.Since(start))
 			abortWith(c, mallerr.E(mallerr.CodeUnauthenticated, false, "未登录或会话无效"))
+			return
+		}
+		if isJWTShaped(token) {
+			if verifier == nil {
+				metrics.ObserveSeckillStage("bff", "auth", "rejected", time.Since(start))
+				abortWith(c, mallerr.E(mallerr.CodeUnauthenticated, false, "身份令牌校验未配置"))
+				return
+			}
+			principal, err := verifier.Verify(c.Request.Context(), token)
+			if err != nil {
+				metrics.ObserveSeckillStage("bff", "auth", "rejected", time.Since(start))
+				abortWith(c, mallerr.E(mallerr.CodeSessionExpired, false, "登录令牌已过期或无效，请重新登录"))
+				return
+			}
+			if principal.IsServiceAccount() {
+				metrics.ObserveSeckillStage("bff", "auth", "rejected", time.Since(start))
+				abortWith(c, mallerr.E(mallerr.CodeAdminForbidden, false, "服务身份不能访问买家接口"))
+				return
+			}
+			buyerKey := buyerKeyForSubject(principal.SubjectID)
+			setIdentity(c, gatewayIdentity{
+				UserID:    buyerKey,
+				Username:  principal.SubjectID,
+				TenantID:  buyerKey,
+				SubjectID: principal.SubjectID,
+			}, token)
+			metrics.ObserveSeckillStage("bff", "auth", "jwt", time.Since(start))
+			c.Next()
 			return
 		}
 		if id, ok := sc.get(token); ok {
@@ -162,6 +245,20 @@ func setIdentity(c *gin.Context, id gatewayIdentity, token string) {
 	c.Set(ctxKeyTenant, id.TenantID)
 	c.Set(ctxKeyUser, id)
 	c.Set(ctxKeyToken, token)
+	if id.SubjectID != "" {
+		c.Set(ctxKeySubject, id.SubjectID)
+	}
+}
+
+// subjectID returns the verified Keycloak subject for JWT sessions, or "" for
+// legacy sessions.
+func subjectID(c *gin.Context) string {
+	if v, ok := c.Get(ctxKeySubject); ok {
+		if id, ok := v.(string); ok {
+			return id
+		}
+	}
+	return ""
 }
 
 // bearerToken 解析 Authorization 头；非法/缺失返回空串（→ MALL_10001）。

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/frostloom/my-market/libs/go/authcontext"
 	"github.com/frostloom/my-market/pkg/config"
 	"github.com/frostloom/my-market/pkg/controlplane"
 	"github.com/frostloom/my-market/pkg/gatewayclient"
@@ -111,6 +113,17 @@ func main() {
 	}
 	llm := agent.NewLLMClient(llmBase, llmKey, llmModel)
 	h := agent.NewHandler(bc, tb, llm, st, rdb, log)
+	if issuer := strings.TrimSpace(config.Getenv("MARKET_OIDC_ISSUER", "")); issuer != "" {
+		jwksURL := strings.TrimSpace(config.Getenv("MARKET_OIDC_JWKS_URI", ""))
+		if jwksURL == "" {
+			jwksURL = strings.TrimSuffix(issuer, "/") + "/protocol/openid-connect/certs"
+		}
+		audience := config.Getenv("MARKET_OIDC_AUDIENCE", "my-market-api")
+		h.SetJWTAuth(authcontext.NewVerifier(issuer, audience, authcontext.NewJWKS(jwksURL)))
+		log.Info("agent JWT verification enabled", "issuer", issuer, "audience", audience, "jwks", jwksURL)
+	} else {
+		log.Warn("MARKET_OIDC_ISSUER 未配置：agent 仅接受 API key 与内部管理路径")
+	}
 	if tradeURL := config.Getenv("COMMERCE_TRADE_URL", ""); tradeURL != "" {
 		h.SetCommerceBaseURL(tradeURL)
 		log.Info("commerce tools enabled", "trade_url", tradeURL)

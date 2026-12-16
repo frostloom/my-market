@@ -61,6 +61,8 @@ message ReserveRequest {
   string model = 5;
   int64 est_prompt_tokens = 6;     // gateway 对输入消息的估算
   int64 max_completion_tokens = 7; // 可选输出上限；0 表示不限制
+  string actor_subject_id = 8;     // verified Keycloak subject; empty for untracked legacy keys
+  string source = 9;               // browser|api_key|agent|system
 }
 
 enum ReserveCode {
@@ -126,6 +128,7 @@ message ValidateAPIKeyResponse {
   bool valid = 1;
   int64 api_key_id = 2;
   int64 tenant_id = 3;
+  string created_by_subject_id = 4;
 }
 
 message RebuildBalanceRequest {

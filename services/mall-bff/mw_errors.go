@@ -28,6 +28,7 @@ const (
 	ctxKeyTenant uint8 = iota + 1
 	ctxKeyUser
 	ctxKeyToken
+	ctxKeySubject
 )
 
 // abortWith handler 侧统一报错入口：挂错误、中止（状态码与错误体由
