@@ -358,6 +358,9 @@ go run ./services/agent/tools/knowledge-manifest -dir services/agent/knowledge/p
 # 数据库 ai_gateway_agent_test 与 Redis DB 3；Redis 不可用时相关用例跳过）
 go test ./services/agent/agent -run 'TestKnowledge|TestCommerce|TestBuyerToken|TestNaturalLanguageYes|TestConfirmationToken|TestCancel|TestPendingAction|TestExpiredPending' -count=1
 
+# 浏览器 JWT 联调契约（商城读工具、工作空间角色门控、加购预览确认与过期，需要本机 MySQL/Redis）
+go test ./services/agent/agent -run 'TestFrontendBrowserJWT' -count=1
+
 # 商品目录 Java 接口测试
 ./gradlew :services:commerce:trade-service:test --tests 'com.frostloom.market.trade.web.CatalogControllerTest' --tests 'com.frostloom.market.trade.TradeHttpFlowTest'
 ```

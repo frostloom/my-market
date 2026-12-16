@@ -1,0 +1,580 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/frostloom/my-market/libs/go/authcontext"
+	"github.com/frostloom/my-market/services/billing/store"
+)
+
+// fakeFrontendJWTVerifier accepts the exact test tokens and maps each to a
+// browser subject; everything else fails verification.
+type fakeFrontendJWTVerifier struct {
+	mu       sync.Mutex
+	subjects map[string]string
+	calls    int
+}
+
+func newFrontendJWTVerifier(token, subject string) *fakeFrontendJWTVerifier {
+	return &fakeFrontendJWTVerifier{subjects: map[string]string{token: subject}}
+}
+
+func (f *fakeFrontendJWTVerifier) Verify(_ context.Context, token string) (authcontext.Principal, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	subject, ok := f.subjects[token]
+	if !ok || subject == "" {
+		return authcontext.Principal{}, errors.New("invalid token")
+	}
+	return authcontext.Principal{SubjectID: subject}, nil
+}
+
+// frontendRecordingLLM returns a plain content reply and records the tool set
+// passed to Chat.
+type frontendRecordingLLM struct {
+	mu        sync.Mutex
+	calls     int
+	toolNames []string
+	reply     string
+}
+
+func (r *frontendRecordingLLM) Chat(_ context.Context, _ []Message, tools []Tool) (*Message, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls++
+	r.toolNames = r.toolNames[:0]
+	for _, tool := range tools {
+		r.toolNames = append(r.toolNames, tool.Function.Name)
+	}
+	return contentMsg(r.reply), nil
+}
+
+func (r *frontendRecordingLLM) snapshot() (int, map[string]bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	set := make(map[string]bool, len(r.toolNames))
+	for _, name := range r.toolNames {
+		set[name] = true
+	}
+	return r.calls, set
+}
+
+func postFrontendChat(t *testing.T, h *Handler, body map[string]any, headers map[string]string) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("marshal chat body: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/chat", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	for key, value := range headers {
+		req.Header.Set(key, value)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	var out map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode chat response %q: %v", w.Body.String(), err)
+	}
+	return w, out
+}
+
+func assertFrontendNoPending(t *testing.T, out map[string]any, raw string) {
+	t.Helper()
+	if out["pending_confirm"] != false {
+		t.Fatalf("pending_confirm = %v, want false: %s", out["pending_confirm"], raw)
+	}
+	value, present := out["pending_action"]
+	if !present {
+		t.Fatalf("pending_action missing, want JSON null: %s", raw)
+	}
+	if value != nil {
+		t.Fatalf("pending_action = %v, want JSON null: %s", value, raw)
+	}
+}
+
+func frontendCartWriteCount(fake *fakeTradeServer) int {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	n := 0
+	for _, path := range fake.paths {
+		if path == "/api/cart/lines" {
+			n++
+		}
+	}
+	return n
+}
+
+func newFrontendCommerceHandler(t *testing.T) (*Handler, *fakeTradeServer, string, func()) {
+	t.Helper()
+	h, _, _, done := newAgentHandler(t)
+	fake, trade := newTestTrade(t)
+	// buyerSubjectFromToken decodes the JWT payload for the commerce subject,
+	// so use a JWT-shaped token carrying {"sub":"buyer-1"}.
+	token := testBuyerJWT("buyer-1")
+	h.jwtVerifier = newFrontendJWTVerifier(token, "buyer-1")
+	h.commerceBaseURL = trade.URL
+	h.llm = &scriptedLLM{steps: []*Message{
+		toolCallMsg("call_1", "add_to_cart", `{"product_id":101,"quantity":2}`),
+	}}
+	return h, fake, token, done
+}
+
+// Fails if browser JWT chat does not enable buyer commerce reads, pass the JWT
+// to trade, and forward catalog filters from the search_products tool call.
+func TestFrontendBrowserJWTBuyerCommerceReadFlow(t *testing.T) {
+	h, _, _, done := newAgentHandler(t)
+	defer done()
+	fake, trade := newTestTrade(t)
+	// buyerSubjectFromToken needs a decodable sub claim; literal "eyJ.valid.sig"
+	// cannot be parsed by the commerce layer, so use a JWT-shaped buyer token.
+	token := testBuyerJWT("buyer-1")
+	h.jwtVerifier = newFrontendJWTVerifier(token, "buyer-1")
+	h.commerceBaseURL = trade.URL
+	h.llm = &scriptedLLM{steps: []*Message{
+		toolCallMsg("call_1", "search_products", `{"query":"模型A","shop_id":7,"kind":"NONE","sort":"price_asc","limit":10,"offset":0}`),
+		contentMsg("为您推荐商品 101：模型A，售价 19.90 元。"),
+	}}
+
+	w, out := postFrontendChat(t, h, map[string]any{"message": "推荐模型A商品"}, map[string]string{
+		"Authorization": "Bearer " + token,
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	reply, _ := out["reply"].(string)
+	if !strings.Contains(reply, "101") {
+		t.Fatalf("reply = %q, want recommended product", reply)
+	}
+	trace, _ := out["trace"].([]any)
+	if len(trace) != 1 {
+		t.Fatalf("trace = %v, want one search_products item", out["trace"])
+	}
+	item, _ := trace[0].(map[string]any)
+	if item["tool"] != "search_products" || item["phase"] != "read" || item["outcome"] != "success" {
+		t.Fatalf("trace[0] = %v, want search_products read success", item)
+	}
+	assertFrontendNoPending(t, out, w.Body.String())
+
+	fake.mu.Lock()
+	authHeaders := append([]string(nil), fake.authHeaders...)
+	queries := make([]map[string]string, len(fake.catalogQueries))
+	for i, q := range fake.catalogQueries {
+		copied := make(map[string]string, len(q))
+		for k, v := range q {
+			copied[k] = v
+		}
+		queries[i] = copied
+	}
+	fake.mu.Unlock()
+	if len(authHeaders) == 0 {
+		t.Fatal("trade received no request")
+	}
+	for _, auth := range authHeaders {
+		if auth != "Bearer "+token {
+			t.Fatalf("trade Authorization = %q, want buyer JWT bearer", auth)
+		}
+	}
+	if len(queries) != 1 {
+		t.Fatalf("catalog queries = %v, want 1 search request", queries)
+	}
+	for key, want := range map[string]string{
+		"q": "模型A", "shopId": "7", "kind": "NONE", "sort": "price_asc", "limit": "10",
+	} {
+		if got := queries[0][key]; got != want {
+			t.Fatalf("catalog query %s = %q, want %q (query=%v)", key, got, want, queries[0])
+		}
+	}
+	// The reader omits offset when it is zero, which trade treats as 0.
+	if got, present := queries[0]["offset"]; present && got != "0" {
+		t.Fatalf("catalog query offset = %q, want 0 or omitted", got)
+	}
+}
+
+func newFrontendWorkspaceAdminServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	accessBySubject := map[string]store.WorkspaceAccess{
+		"buyer-1": {
+			WorkspaceID: 7, Kind: store.WorkspaceKindOrganization, Role: store.WorkspaceRoleOwner,
+			CanManageMembers: true, CanManageKeys: true, CanUseAI: true, CanViewBilling: true, CanViewUsage: true,
+		},
+		"dev-1": {
+			WorkspaceID: 7, Kind: store.WorkspaceKindOrganization, Role: store.WorkspaceRoleDeveloper,
+			CanManageKeys: true, CanUseAI: true, CanViewUsage: true,
+		},
+		"viewer-1": {
+			WorkspaceID: 7, Kind: store.WorkspaceKindOrganization, Role: store.WorkspaceRoleBillingViewer,
+			CanViewBilling: true, CanViewUsage: true,
+		},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ai/workspaces/7/access", func(w http.ResponseWriter, r *http.Request) {
+		access, ok := accessBySubject[r.Header.Get("X-Market-Subject")]
+		w.Header().Set("Content-Type", "application/json")
+		if !ok {
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "无权访问该工作空间"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(access)
+	})
+	mux.HandleFunc("/ai/workspaces/8/access", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "工作空间不存在"})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// Fails if workspace role gating exposes billing tools to the wrong role,
+// bypasses membership checks, or leaks workspace tools to a plain buyer.
+func TestFrontendBrowserJWTWorkspaceRoleGatingAndToolset(t *testing.T) {
+	st, db, rdb, done := newAgentStore(t)
+	defer done()
+	adminSrv := newFrontendWorkspaceAdminServer(t)
+	_, trade := newTestTrade(t)
+	h := &Handler{
+		tb:              NewToolbox(NewAdminClientWithToken(adminSrv.URL, "")),
+		st:              st,
+		rdb:             rdb,
+		log:             slog.New(slog.NewTextHandler(io.Discard, nil)),
+		commerceBaseURL: trade.URL,
+		jwtVerifier: &fakeFrontendJWTVerifier{subjects: map[string]string{
+			"eyJ.valid.sig":      "buyer-1",
+			"eyJ.valid.dev":      "dev-1",
+			"eyJ.valid.viewer":   "viewer-1",
+			"eyJ.valid.outsider": "outsider-1",
+		}},
+	}
+
+	t.Run("owner gets billing read write and commerce tools", func(t *testing.T) {
+		llm := &frontendRecordingLLM{reply: "好的，已收到。"}
+		h.llm = llm
+		w, out := postFrontendChat(t, h, map[string]any{"message": "查余额"}, map[string]string{
+			"Authorization":        "Bearer eyJ.valid.sig",
+			"X-Agent-Workspace-ID": "7",
+		})
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+		}
+		calls, tools := llm.snapshot()
+		if calls != 1 {
+			t.Fatalf("llm calls = %d, want 1", calls)
+		}
+		for _, name := range []string{"get_balance", "recharge", "search_products", "add_to_cart"} {
+			if !tools[name] {
+				t.Fatalf("owner tools missing %s: %v", name, tools)
+			}
+		}
+		sessionID, _ := out["session_id"].(string)
+		if sessionID == "" {
+			t.Fatalf("session_id missing: %s", w.Body.String())
+		}
+		var row store.AgentSession
+		if err := db.Where("session_id = ?", sessionID).First(&row).Error; err != nil {
+			t.Fatalf("query agent_sessions: %v", err)
+		}
+		if row.TenantID != 7 || row.ActorSubjectID != "buyer-1" {
+			t.Fatalf("session row tenant_id=%d actor=%q, want 7/buyer-1", row.TenantID, row.ActorSubjectID)
+		}
+	})
+
+	t.Run("developer gets read tools only", func(t *testing.T) {
+		llm := &frontendRecordingLLM{reply: "好的，已收到。"}
+		h.llm = llm
+		w, out := postFrontendChat(t, h, map[string]any{"message": "查余额"}, map[string]string{
+			"Authorization":        "Bearer eyJ.valid.dev",
+			"X-Agent-Workspace-ID": "7",
+		})
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+		}
+		calls, tools := llm.snapshot()
+		if calls != 1 {
+			t.Fatalf("llm calls = %d, want 1", calls)
+		}
+		for _, name := range []string{"get_balance", "search_products", "add_to_cart"} {
+			if !tools[name] {
+				t.Fatalf("developer tools missing %s: %v", name, tools)
+			}
+		}
+		if tools["recharge"] {
+			t.Fatalf("developer tools must not include recharge: %v", tools)
+		}
+		_ = out
+	})
+
+	t.Run("billing viewer is forbidden before llm", func(t *testing.T) {
+		llm := &frontendRecordingLLM{reply: "不应被调用"}
+		h.llm = llm
+		w, out := postFrontendChat(t, h, map[string]any{"message": "查余额"}, map[string]string{
+			"Authorization":        "Bearer eyJ.valid.viewer",
+			"X-Agent-Workspace-ID": "7",
+		})
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+		}
+		if out["error"] != "当前工作空间角色不能使用 AI" {
+			t.Fatalf("error = %v, want role refusal", out["error"])
+		}
+		calls, _ := llm.snapshot()
+		if calls != 0 {
+			t.Fatalf("llm calls = %d, want 0", calls)
+		}
+	})
+
+	t.Run("non-member workspace is forbidden", func(t *testing.T) {
+		llm := &frontendRecordingLLM{reply: "不应被调用"}
+		h.llm = llm
+		w, out := postFrontendChat(t, h, map[string]any{"message": "查余额"}, map[string]string{
+			"Authorization":        "Bearer eyJ.valid.outsider",
+			"X-Agent-Workspace-ID": "7",
+		})
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+		}
+		if out["error"] != "工作空间不可用或无权访问" {
+			t.Fatalf("error = %v, want workspace refusal", out["error"])
+		}
+		calls, _ := llm.snapshot()
+		if calls != 0 {
+			t.Fatalf("llm calls = %d, want 0", calls)
+		}
+	})
+
+	t.Run("unknown workspace 404 maps to forbidden", func(t *testing.T) {
+		llm := &frontendRecordingLLM{reply: "不应被调用"}
+		h.llm = llm
+		w, out := postFrontendChat(t, h, map[string]any{"message": "查余额"}, map[string]string{
+			"Authorization":        "Bearer eyJ.valid.sig",
+			"X-Agent-Workspace-ID": "8",
+		})
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+		}
+		if out["error"] != "工作空间不可用或无权访问" {
+			t.Fatalf("error = %v, want workspace refusal", out["error"])
+		}
+		calls, _ := llm.snapshot()
+		if calls != 0 {
+			t.Fatalf("llm calls = %d, want 0", calls)
+		}
+	})
+
+	t.Run("plain buyer gets commerce tools only", func(t *testing.T) {
+		llm := &frontendRecordingLLM{reply: "好的，已收到。"}
+		h.llm = llm
+		w, out := postFrontendChat(t, h, map[string]any{"message": "推荐商品"}, map[string]string{
+			"Authorization": "Bearer eyJ.valid.sig",
+		})
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+		}
+		calls, tools := llm.snapshot()
+		if calls != 1 {
+			t.Fatalf("llm calls = %d, want 1", calls)
+		}
+		for _, name := range []string{"search_products", "add_to_cart"} {
+			if !tools[name] {
+				t.Fatalf("buyer tools missing %s: %v", name, tools)
+			}
+		}
+		for _, name := range []string{"get_balance", "recharge"} {
+			if tools[name] {
+				t.Fatalf("buyer tools must not include %s: %v", name, tools)
+			}
+		}
+		if out["reply"] != "好的，已收到。" {
+			t.Fatalf("reply = %v", out["reply"])
+		}
+	})
+}
+
+// Fails if browser JWT add_to_cart preview, confirmation, or replay breaks the
+// public pending_action contract or executes the cart write more than once.
+func TestFrontendBrowserJWTAddToCartPreviewConfirmReplay(t *testing.T) {
+	h, fake, token, done := newFrontendCommerceHandler(t)
+	defer done()
+
+	w, out := postFrontendChat(t, h, map[string]any{"message": "把商品101加两件到购物车"}, map[string]string{
+		"Authorization": "Bearer " + token,
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("preview status = %d, body = %s", w.Code, w.Body.String())
+	}
+	if out["pending_confirm"] != true || out["pending_tool"] != "add_to_cart" {
+		t.Fatalf("preview pending fields = %v", out)
+	}
+	action, ok := out["pending_action"].(map[string]any)
+	if !ok || action == nil {
+		t.Fatalf("pending_action = %v, want object", out["pending_action"])
+	}
+	if len(action) != 4 {
+		t.Fatalf("pending_action keys = %v, want exactly tool/args/preview/expires_at", action)
+	}
+	for _, key := range []string{"tool", "args", "preview", "expires_at"} {
+		if _, present := action[key]; !present {
+			t.Fatalf("pending_action missing %s: %v", key, action)
+		}
+	}
+	if action["tool"] != "add_to_cart" {
+		t.Fatalf("pending_action.tool = %v, want add_to_cart", action["tool"])
+	}
+	args, _ := action["args"].(map[string]any)
+	if args["product_id"] != float64(101) || args["quantity"] != float64(2) || args["cart_version"] != float64(4) {
+		t.Fatalf("pending_action.args = %v, want product_id=101 quantity=2 cart_version=4", args)
+	}
+	preview, _ := action["preview"].(string)
+	if !strings.Contains(preview, "101") {
+		t.Fatalf("pending_action.preview = %q, want product id", preview)
+	}
+	expiresRaw, _ := action["expires_at"].(string)
+	expiresAt, err := time.Parse(time.RFC3339, expiresRaw)
+	if err != nil {
+		t.Fatalf("pending_action.expires_at = %q: %v", expiresRaw, err)
+	}
+	now := time.Now()
+	if !expiresAt.After(now) || expiresAt.After(now.Add(6*time.Minute)) {
+		t.Fatalf("pending_action.expires_at = %v, want in the future within 6m (now=%v)", expiresAt, now)
+	}
+	rawPreview := w.Body.String()
+	for _, leak := range []string{"commerce_token", "idem_key", "tenant_id"} {
+		if strings.Contains(rawPreview, leak) {
+			t.Fatalf("preview response leaked %q: %s", leak, rawPreview)
+		}
+	}
+	sessionID, _ := out["session_id"].(string)
+	if sessionID == "" {
+		t.Fatalf("session_id missing: %s", rawPreview)
+	}
+
+	w, out = postFrontendChat(t, h, map[string]any{"session_id": sessionID, "message": "确认"}, map[string]string{
+		"Authorization": "Bearer " + token,
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("confirm status = %d, body = %s", w.Code, w.Body.String())
+	}
+	assertFrontendNoPending(t, out, w.Body.String())
+	reply, _ := out["reply"].(string)
+	if !strings.Contains(reply, "已加入购物车") {
+		t.Fatalf("confirm reply = %q, want 已加入购物车", reply)
+	}
+	fake.mu.Lock()
+	cartBodies := append([]map[string]any(nil), fake.cartBodies...)
+	authHeaders := append([]string(nil), fake.authHeaders...)
+	fake.mu.Unlock()
+	if len(cartBodies) != 1 || cartBodies[0]["quantity"] != float64(2) || cartBodies[0]["productId"] != float64(101) {
+		t.Fatalf("cart bodies = %v, want one line productId=101 quantity=2", cartBodies)
+	}
+	if len(authHeaders) == 0 {
+		t.Fatal("trade received no request during preview/confirm")
+	}
+	for _, auth := range authHeaders {
+		if auth != "Bearer "+token {
+			t.Fatalf("trade Authorization = %q, want buyer JWT bearer", auth)
+		}
+	}
+
+	w, out = postFrontendChat(t, h, map[string]any{"session_id": sessionID, "message": "确认"}, map[string]string{
+		"Authorization": "Bearer " + token,
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("replay status = %d, body = %s", w.Code, w.Body.String())
+	}
+	assertFrontendNoPending(t, out, w.Body.String())
+	reply, _ = out["reply"].(string)
+	if !strings.Contains(reply, "当前没有待确认操作") {
+		t.Fatalf("replay reply = %q, want 当前没有待确认操作", reply)
+	}
+	if got := frontendCartWriteCount(fake); got != 1 {
+		t.Fatalf("cart writes = %d, want 1", got)
+	}
+}
+
+// Fails if server-side expiry of a stored commerce preview can still execute
+// a cart write or leaves reusable pending state behind.
+func TestFrontendBrowserJWTExpiredPendingCannotConfirm(t *testing.T) {
+	h, fake, token, done := newFrontendCommerceHandler(t)
+	defer done()
+
+	w, out := postFrontendChat(t, h, map[string]any{"message": "把商品101加两件到购物车"}, map[string]string{
+		"Authorization": "Bearer " + token,
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("preview status = %d, body = %s", w.Code, w.Body.String())
+	}
+	if out["pending_confirm"] != true {
+		t.Fatalf("preview pending_confirm = %v, want true", out["pending_confirm"])
+	}
+	sessionID, _ := out["session_id"].(string)
+	if sessionID == "" {
+		t.Fatalf("session_id missing: %s", w.Body.String())
+	}
+
+	ctx := context.Background()
+	key := sessionKey(sessionID)
+	raw, err := h.rdb.Get(ctx, key).Result()
+	if err != nil {
+		t.Fatalf("read session %s: %v", key, err)
+	}
+	var stored map[string]any
+	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+		t.Fatalf("decode session %s: %v", key, err)
+	}
+	pending, ok := stored["pending_action"].(map[string]any)
+	if !ok || pending == nil {
+		t.Fatalf("stored session pending_action = %v, want object: %s", stored["pending_action"], raw)
+	}
+	pending["expires_at"] = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+	updated, err := json.Marshal(stored)
+	if err != nil {
+		t.Fatalf("encode session: %v", err)
+	}
+	if err := h.rdb.Set(ctx, key, updated, sessionTTL).Err(); err != nil {
+		t.Fatalf("write session %s: %v", key, err)
+	}
+
+	w, out = postFrontendChat(t, h, map[string]any{"session_id": sessionID, "message": "确认"}, map[string]string{
+		"Authorization": "Bearer " + token,
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("expired confirm status = %d, body = %s", w.Code, w.Body.String())
+	}
+	assertFrontendNoPending(t, out, w.Body.String())
+	reply, _ := out["reply"].(string)
+	if !strings.Contains(reply, "过期") || !strings.Contains(reply, "没有做任何改动") {
+		t.Fatalf("expired confirm reply = %q, want 过期 and 没有做任何改动", reply)
+	}
+	if got := frontendCartWriteCount(fake); got != 0 {
+		t.Fatalf("cart writes after expiry = %d, want 0", got)
+	}
+
+	w, out = postFrontendChat(t, h, map[string]any{"session_id": sessionID, "message": "确认"}, map[string]string{
+		"Authorization": "Bearer " + token,
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("second confirm status = %d, body = %s", w.Code, w.Body.String())
+	}
+	assertFrontendNoPending(t, out, w.Body.String())
+	reply, _ = out["reply"].(string)
+	if !strings.Contains(reply, "当前没有待确认操作") {
+		t.Fatalf("second confirm reply = %q, want 当前没有待确认操作", reply)
+	}
+	if got := frontendCartWriteCount(fake); got != 0 {
+		t.Fatalf("cart writes after second confirm = %d, want 0", got)
+	}
+}
