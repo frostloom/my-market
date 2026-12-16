@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.frostloom.market.catalog.JdbcProductNameReader;
 import com.frostloom.market.trade.MigrationSql;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -63,7 +64,7 @@ class AfterSaleHistoryPersistenceTest {
                 new org.springframework.jdbc.datasource.DriverManagerDataSource(
                         MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         source.setDriverClassName("com.mysql.cj.jdbc.Driver");
-        history = new JdbcAfterSaleHistory(source);
+        history = new JdbcAfterSaleHistory(source, new JdbcProductNameReader(source));
     }
 
     /**

@@ -59,34 +59,26 @@ case "$role" in
   # names; neither is a frozen R4 name. Broker startup can race the init job,
   # and mqadmin exits 0 even after a failed update, so retry until the command
   # reports success or fail the job explicitly.
-  attempt=0
-  topic_done=0
-  while [ "$attempt" -lt 60 ]; do
-    attempt=$((attempt + 1))
-    out=$(admin updateTopic -n "$NAMESRV" -b "$BROKER" -t commerce_trade_tasks_v1 -r 1 -w 1 -a +message.type=NORMAL 2>&1 || true)
-    case "$out" in
-      *"create topic to"*) topic_done=1; break ;;
-    esac
-    sleep 2
-  done
-  if [ "$topic_done" -ne 1 ]; then
-    printf '%s\n' "rocketmq topic init failed after $attempt attempts" "$out" >&2
-    exit 1
-  fi
-  attempt=0
-  group_done=0
-  while [ "$attempt" -lt 60 ]; do
-    attempt=$((attempt + 1))
-    out=$(admin updateSubGroup -n "$NAMESRV" -b "$BROKER" -g trade_fulfillment_worker_v1 2>&1 || true)
-    case "$out" in
-      *"create subscription group to"*) group_done=1; break ;;
-    esac
-    sleep 2
-  done
-  if [ "$group_done" -ne 1 ]; then
-    printf '%s\n' "rocketmq group init failed after $attempt attempts" "$out" >&2
-    exit 1
-  fi
+  retry_admin() {
+    label=$1
+    success=$2
+    shift 2
+    attempt=0
+    while [ "$attempt" -lt 60 ]; do
+      attempt=$((attempt + 1))
+      out=$(admin "$@" 2>&1 || true)
+      case "$out" in
+        *"$success"*) return 0 ;;
+      esac
+      sleep 2
+    done
+    printf '%s\n' "rocketmq ${label} init failed after $attempt attempts" "$out" >&2
+    return 1
+  }
+  retry_admin topic "create topic to" \
+    updateTopic -n "$NAMESRV" -b "$BROKER" -t commerce_trade_tasks_v1 -r 1 -w 1 -a +message.type=NORMAL || exit 1
+  retry_admin group "create subscription group to" \
+    updateSubGroup -n "$NAMESRV" -b "$BROKER" -g trade_fulfillment_worker_v1 || exit 1
   printf '%s\n' 'RMQ_LOCAL_INIT_EXIT=0'
   ;;
  *)

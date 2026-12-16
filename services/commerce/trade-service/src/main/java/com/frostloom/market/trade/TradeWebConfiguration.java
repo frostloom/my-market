@@ -1,6 +1,7 @@
 package com.frostloom.market.trade;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.frostloom.market.catalog.ProductNameReader;
 import com.frostloom.market.trade.checkout.BeneficiaryWorkspacePort;
 import com.frostloom.market.trade.checkout.CartService;
 import com.frostloom.market.trade.checkout.CheckoutService;
@@ -71,8 +72,8 @@ public class TradeWebConfiguration {
     /** The merchant's order read, scoped to the shop's own lines. */
     @Bean
     public com.frostloom.market.trade.order.JdbcShopOrderReader shopOrderReader(
-            DataSource dataSource) {
-        return new com.frostloom.market.trade.order.JdbcShopOrderReader(dataSource);
+            DataSource dataSource, ProductNameReader productNames) {
+        return new com.frostloom.market.trade.order.JdbcShopOrderReader(dataSource, productNames);
     }
 
     /**
@@ -213,8 +214,8 @@ public class TradeWebConfiguration {
     }
 
     @Bean
-    public JdbcOrderReader orderReader(DataSource dataSource) {
-        return new JdbcOrderReader(dataSource);
+    public JdbcOrderReader orderReader(DataSource dataSource, ProductNameReader productNames) {
+        return new JdbcOrderReader(dataSource, productNames);
     }
 
     /**

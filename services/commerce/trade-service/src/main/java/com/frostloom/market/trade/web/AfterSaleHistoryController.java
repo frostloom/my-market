@@ -42,36 +42,34 @@ public class AfterSaleHistoryController {
     }
 
     @GetMapping("/me/after-sales")
-    public ResponseEntity<List<EntryView>> mine(PrincipalContext principal,
+    public ResponseEntity<List<AfterSaleHistory.Entry>> mine(PrincipalContext principal,
             @RequestParam(defaultValue = "100") int limit) {
-        return ResponseEntity.ok(history.forSubject(principal.subjectId(), limit).stream()
-                .map(EntryView::of).toList());
+        return ResponseEntity.ok(history.forSubject(principal.subjectId(), limit));
     }
 
     @GetMapping("/me/after-sales/{requestId}")
-    public ResponseEntity<EntryView> myRequest(PrincipalContext principal,
+    public ResponseEntity<AfterSaleHistory.Entry> myRequest(PrincipalContext principal,
             @PathVariable long requestId) {
-        return ResponseEntity.ok(EntryView.of(history
+        return ResponseEntity.ok(history
                 .findForSubject(requestId, principal.subjectId())
                 .orElseThrow(() -> new NoSuchElementException("no after-sale request "
-                        + requestId + " for " + principal.subjectId()))));
+                        + requestId + " for " + principal.subjectId())));
     }
 
     @GetMapping("/shops/{shopId}/after-sales")
-    public ResponseEntity<List<EntryView>> shopList(PrincipalContext principal,
+    public ResponseEntity<List<AfterSaleHistory.Entry>> shopList(PrincipalContext principal,
             @PathVariable long shopId, @RequestParam(defaultValue = "100") int limit) {
         requireMember(principal, shopId);
-        return ResponseEntity.ok(history.forShop(shopId, limit).stream()
-                .map(EntryView::of).toList());
+        return ResponseEntity.ok(history.forShop(shopId, limit));
     }
 
     @GetMapping("/shops/{shopId}/after-sales/{requestId}")
-    public ResponseEntity<EntryView> shopRequest(PrincipalContext principal,
+    public ResponseEntity<AfterSaleHistory.Entry> shopRequest(PrincipalContext principal,
             @PathVariable long shopId, @PathVariable long requestId) {
         requireMember(principal, shopId);
-        return ResponseEntity.ok(EntryView.of(history.findForShop(requestId, shopId)
+        return ResponseEntity.ok(history.findForShop(requestId, shopId)
                 .orElseThrow(() -> new NoSuchElementException("after-sale request "
-                        + requestId + " does not belong to shop " + shopId))));
+                        + requestId + " does not belong to shop " + shopId)));
     }
 
     private void requireMember(PrincipalContext principal, long shopId) {
@@ -79,19 +77,6 @@ public class AfterSaleHistoryController {
                 .allowed()) {
             throw new ForbiddenException(principal.subjectId()
                     + " may not read shop " + shopId + "'s after-sales");
-        }
-    }
-
-    /** One after-sale request as its buyer or shop sees it. */
-    public record EntryView(long requestId, long lineId, long shopId, String subjectId,
-            String productName, int quantity, long refundCents, String reason, String status,
-            long version, long generation, String createdAt) {
-
-        static EntryView of(AfterSaleHistory.Entry entry) {
-            return new EntryView(entry.requestId(), entry.lineId(), entry.shopId(),
-                    entry.subjectId(), entry.productName(), entry.quantity(),
-                    entry.refundCents(), entry.reason(), entry.status(), entry.version(),
-                    entry.generation(), entry.createdAt());
         }
     }
 }

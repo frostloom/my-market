@@ -16,9 +16,9 @@ import (
 	"strings"
 )
 
-// ServerConfig requires a client certificate signed by the internal CA and,
-// when allowedClients is non-empty, one whose SAN or common name is one of the
-// named callers. Certificates for other services are rejected at handshake.
+// ServerConfig requires a client certificate signed by the internal CA whose
+// SAN or common name is one of the named callers. An empty allowedClients
+// list is refused; certificates for other services are rejected at handshake.
 func ServerConfig(certFile, keyFile, clientCAFile string, allowedClients []string) (*tls.Config, error) {
 	if err := requireFiles(certFile, keyFile, clientCAFile); err != nil {
 		return nil, err

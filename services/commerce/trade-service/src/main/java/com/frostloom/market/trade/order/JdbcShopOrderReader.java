@@ -1,5 +1,6 @@
 package com.frostloom.market.trade.order;
 
+import com.frostloom.market.catalog.ProductNameReader;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -17,17 +18,19 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * including the allocated amount, which is the shop's share of the payable
  * total after any discount was spread, not the buyer's whole payment.
  *
- * <p>The product name is read live from {@code commerce.product} (trade holds a
- * SELECT grant); the price is the immutable line snapshot. A merchant renaming a
- * product does not change what the buyer agreed to pay, so the two are read
- * differently on purpose.
+ * <p>The product name is resolved through the catalog's
+ * {@link ProductNameReader}; the price is the immutable line snapshot. A
+ * merchant renaming a product does not change what the buyer agreed to pay, so
+ * the two are read differently on purpose.
  */
 public final class JdbcShopOrderReader implements ShopOrderReader {
 
     private final JdbcTemplate jdbc;
+    private final ProductNameReader productNames;
 
-    public JdbcShopOrderReader(DataSource dataSource) {
+    public JdbcShopOrderReader(DataSource dataSource, ProductNameReader productNames) {
         this.jdbc = new JdbcTemplate(dataSource);
+        this.productNames = productNames;
     }
 
     @Override
@@ -64,24 +67,28 @@ public final class JdbcShopOrderReader implements ShopOrderReader {
             args[i] = orderIds.get(i);
         }
         args[orderIds.size()] = shopId;
-        jdbc.query("SELECT l.checkout_id, l.id, l.product_id, l.quantity, l.unit_price_cents,"
-                        + " l.allocated_cents, t.state, t.version AS unit_version,"
-                        + " p.name AS product_name"
+        List<LineRow> rows = jdbc.query(
+                "SELECT l.checkout_id, l.id, l.product_id, l.quantity, l.unit_price_cents,"
+                        + " l.allocated_cents, t.state, t.version AS unit_version"
                         + " FROM order_line l"
                         + " LEFT JOIN fulfillment_task t"
                         + "   ON t.order_id = l.checkout_id AND t.line_id = l.id"
-                        + " LEFT JOIN commerce.product p ON p.id = l.product_id"
                         + " WHERE l.checkout_id IN (" + placeholders + ") AND l.shop_id = ?"
                         + " ORDER BY l.id",
-                rs -> {
-                    String name = rs.getString("product_name");
-                    lines.computeIfAbsent(rs.getLong("checkout_id"), k -> new ArrayList<>())
-                            .add(new ShopLine(rs.getLong("id"), rs.getLong("product_id"),
-                                    name == null ? "" : name, rs.getLong("quantity"),
-                                    rs.getLong("unit_price_cents"), rs.getLong("allocated_cents"),
-                                    rs.getString("state"), rs.getLong("unit_version")));
-                },
+                (rs, rowNum) -> new LineRow(rs.getLong("checkout_id"), rs.getLong("id"),
+                        rs.getLong("product_id"), rs.getLong("quantity"),
+                        rs.getLong("unit_price_cents"), rs.getLong("allocated_cents"),
+                        rs.getString("state"), rs.getLong("unit_version")),
                 args);
+        Map<Long, String> names = productNames.namesOf(
+                rows.stream().map(LineRow::productId).toList());
+        for (LineRow row : rows) {
+            String name = names.getOrDefault(row.productId(), "");
+            lines.computeIfAbsent(row.checkoutId(), k -> new ArrayList<>())
+                    .add(new ShopLine(row.id(), row.productId(), name, row.quantity(),
+                            row.unitPriceCents(), row.allocatedCents(), row.state(),
+                            row.unitVersion()));
+        }
 
         List<ShopOrder> orders = new ArrayList<>();
         for (Long orderId : orderIds) {
@@ -99,5 +106,9 @@ public final class JdbcShopOrderReader implements ShopOrderReader {
     }
 
     private record Head(long id, String status, Timestamp createdAt) {
+    }
+
+    private record LineRow(long checkoutId, long id, long productId, long quantity,
+            long unitPriceCents, long allocatedCents, String state, long unitVersion) {
     }
 }

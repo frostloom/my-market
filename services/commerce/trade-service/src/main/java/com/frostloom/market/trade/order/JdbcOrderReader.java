@@ -1,5 +1,6 @@
 package com.frostloom.market.trade.order;
 
+import com.frostloom.market.catalog.ProductNameReader;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -7,31 +8,24 @@ import java.util.Map;
 import java.util.Optional;
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 /**
  * Reads orders from the tables the checkout wrote.
  *
  * <p>The order is the checkout; the merchant orders are its per-shop split.
  * Everything here is a read of stored snapshots, never of the catalog: the
- * buyer sees the prices they accepted, not today's.
+ * buyer sees the prices they accepted, not today's. Product names are labels
+ * resolved through the catalog's {@link ProductNameReader} without joining the
+ * catalog table.
  */
 public final class JdbcOrderReader implements OrderReader, AutoCloseable {
 
     private final JdbcTemplate jdbc;
+    private final ProductNameReader productNames;
 
-    public JdbcOrderReader(String url, String username, String password) {
-        this(dataSource(url, username, password));
-    }
-
-    public JdbcOrderReader(DataSource dataSource) {
+    public JdbcOrderReader(DataSource dataSource, ProductNameReader productNames) {
         this.jdbc = new JdbcTemplate(dataSource);
-    }
-
-    private static DataSource dataSource(String url, String username, String password) {
-        DriverManagerDataSource source = new DriverManagerDataSource(url, username, password);
-        source.setDriverClassName("com.mysql.cj.jdbc.Driver");
-        return source;
+        this.productNames = productNames;
     }
 
     @Override
@@ -83,28 +77,27 @@ public final class JdbcOrderReader implements OrderReader, AutoCloseable {
     private Map<Long, List<OrderLineView>> linesOf(List<Long> checkoutIds) {
         Map<Long, List<OrderLineView>> byCheckout = new LinkedHashMap<>();
         String placeholders = String.join(",", checkoutIds.stream().map(id -> "?").toList());
-        // The product name is read live because the buyer's page has to say
-        // what was bought. It is a label, not a price: the snapshot above still
-        // carries what was agreed, and a renamed product does not change it.
-        // The catalog lives in the `commerce` schema, as it does in production;
-        // Trade holds a SELECT grant on `commerce.product` (READ_ONLY_GRANTS).
-        jdbc.query("SELECT l.checkout_id, l.id, l.sku_id, l.product_id, l.shop_id, l.quantity,"
-                        + " l.unit_price_cents, l.allocated_cents, t.state, p.name AS product_name"
+        List<LineRow> rows = jdbc.query(
+                "SELECT l.checkout_id, l.id, l.sku_id, l.product_id, l.shop_id, l.quantity,"
+                        + " l.unit_price_cents, l.allocated_cents, t.state"
                         + " FROM order_line l"
                         + " LEFT JOIN fulfillment_task t"
                         + "   ON t.order_id = l.checkout_id AND t.line_id = l.id"
-                        + " LEFT JOIN commerce.product p ON p.id = l.product_id"
                         + " WHERE l.checkout_id IN (" + placeholders + ") ORDER BY l.id",
-                rs -> {
-                    String name = rs.getString("product_name");
-                    byCheckout.computeIfAbsent(rs.getLong("checkout_id"), k -> new ArrayList<>())
-                            .add(new OrderLineView(rs.getLong("id"), rs.getLong("sku_id"),
-                                    rs.getLong("product_id"), rs.getLong("shop_id"),
-                                    rs.getLong("quantity"), rs.getLong("unit_price_cents"),
-                                    rs.getLong("allocated_cents"), rs.getString("state"),
-                                    name == null ? "" : name));
-                },
+                (rs, rowNum) -> new LineRow(rs.getLong("checkout_id"), rs.getLong("id"),
+                        rs.getLong("sku_id"), rs.getLong("product_id"), rs.getLong("shop_id"),
+                        rs.getLong("quantity"), rs.getLong("unit_price_cents"),
+                        rs.getLong("allocated_cents"), rs.getString("state")),
                 checkoutIds.toArray());
+        Map<Long, String> names = productNames.namesOf(
+                rows.stream().map(LineRow::productId).toList());
+        for (LineRow row : rows) {
+            String name = names.getOrDefault(row.productId(), "");
+            byCheckout.computeIfAbsent(row.checkoutId(), k -> new ArrayList<>())
+                    .add(new OrderLineView(row.id(), row.skuId(), row.productId(), row.shopId(),
+                            row.quantity(), row.unitPriceCents(), row.allocatedCents(),
+                            row.state(), name));
+        }
         return byCheckout;
     }
 
@@ -115,5 +108,9 @@ public final class JdbcOrderReader implements OrderReader, AutoCloseable {
 
     private record Head(long id, String subjectId, long payableCents, long quoteVersion,
             String status, java.time.Instant createdAt) {
+    }
+
+    private record LineRow(long checkoutId, long id, long skuId, long productId, long shopId,
+            long quantity, long unitPriceCents, long allocatedCents, String state) {
     }
 }

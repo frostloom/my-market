@@ -107,7 +107,12 @@ class CheckoutPersistenceTest {
         offers = new JdbcOfferReader(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         checkouts = new JdbcCheckoutRepository(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
                 MYSQL.getPassword());
-        orders = new JdbcOrderReader(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        org.springframework.jdbc.datasource.DriverManagerDataSource tradeSource =
+                new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                        MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        tradeSource.setDriverClassName("com.mysql.cj.jdbc.Driver");
+        orders = new JdbcOrderReader(tradeSource,
+                new com.frostloom.market.catalog.JdbcProductNameReader(tradeSource));
         outbox = new JdbcOutboxPort(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         ledger = new InventoryLedgerService(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
                 MYSQL.getPassword());

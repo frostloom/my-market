@@ -2,6 +2,7 @@ package com.frostloom.market.marketing;
 
 import com.frostloom.market.analytics.AnalyticsFactOutbox;
 import com.frostloom.market.analytics.CommerceFacts;
+import com.frostloom.market.analytics.ConditionalUpdate;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.sql.Timestamp;
@@ -191,44 +192,41 @@ public final class JdbcCouponStore implements CouponRepository, AutoCloseable {
 
     @Override
     public boolean redeem(long instanceId, long checkoutId) {
-        return transaction.execute(status -> {
-            int moved = jdbc.update(
-                    "UPDATE coupon_instance SET status = 'REDEEMED', redeemed_at = CURRENT_TIMESTAMP,"
-                            + " version = version + 1"
-                            + " WHERE id = ? AND status = 'LOCKED' AND checkout_id = ?",
-                    instanceId, checkoutId);
-            if (moved == 0) {
-                return false;
-            }
-            appendLedger(instanceId, "REDEEMED", checkoutId, "redeem:" + checkoutId, null);
-            Instance redeemed = find(instanceId)
-                    .orElseThrow(() -> new IllegalStateException(
-                            "redeemed coupon " + instanceId + " disappeared"));
-            facts.record(CommerceFacts.couponRedeemed(instanceId, redeemed.subjectId(),
-                    checkoutId, redeemed.templateId(), 0L, discountOf(instanceId),
-                    clock.instant()));
-            return true;
-        });
+        return ConditionalUpdate.record(transaction,
+                () -> jdbc.update(
+                        "UPDATE coupon_instance SET status = 'REDEEMED', redeemed_at = CURRENT_TIMESTAMP,"
+                                + " version = version + 1"
+                                + " WHERE id = ? AND status = 'LOCKED' AND checkout_id = ?",
+                        instanceId, checkoutId),
+                () -> {
+                    appendLedger(instanceId, "REDEEMED", checkoutId,
+                            "redeem:" + checkoutId, null);
+                    Instance redeemed = find(instanceId)
+                            .orElseThrow(() -> new IllegalStateException(
+                                    "redeemed coupon " + instanceId + " disappeared"));
+                    facts.record(CommerceFacts.couponRedeemed(instanceId, redeemed.subjectId(),
+                            checkoutId, redeemed.templateId(), 0L, discountOf(instanceId),
+                            clock.instant()));
+                });
     }
 
     @Override
     public void release(long instanceId, long checkoutId, boolean expired) {
-        transaction.executeWithoutResult(status -> {
-            int moved = jdbc.update(
-                    "UPDATE coupon_instance SET status = ?, checkout_id = NULL, version = version + 1"
-                            + " WHERE id = ? AND status = 'LOCKED' AND checkout_id = ?",
-                    expired ? "EXPIRED" : "AVAILABLE", instanceId, checkoutId);
-            if (moved > 0) {
-                appendLedger(instanceId, expired ? "EXPIRED" : "RELEASED", checkoutId,
-                        "release:" + checkoutId, null);
-                Instance released = find(instanceId)
-                        .orElseThrow(() -> new IllegalStateException(
-                                "released coupon " + instanceId + " disappeared"));
-                facts.record(CommerceFacts.couponReleased(instanceId, released.subjectId(),
-                        checkoutId, released.templateId(), 0L,
-                        expired ? "EXPIRED" : "AVAILABLE", clock.instant()));
-            }
-        });
+        ConditionalUpdate.record(transaction,
+                () -> jdbc.update(
+                        "UPDATE coupon_instance SET status = ?, checkout_id = NULL, version = version + 1"
+                                + " WHERE id = ? AND status = 'LOCKED' AND checkout_id = ?",
+                        expired ? "EXPIRED" : "AVAILABLE", instanceId, checkoutId),
+                () -> {
+                    appendLedger(instanceId, expired ? "EXPIRED" : "RELEASED", checkoutId,
+                            "release:" + checkoutId, null);
+                    Instance released = find(instanceId)
+                            .orElseThrow(() -> new IllegalStateException(
+                                    "released coupon " + instanceId + " disappeared"));
+                    facts.record(CommerceFacts.couponReleased(instanceId, released.subjectId(),
+                            checkoutId, released.templateId(), 0L,
+                            expired ? "EXPIRED" : "AVAILABLE", clock.instant()));
+                });
     }
 
     @Override

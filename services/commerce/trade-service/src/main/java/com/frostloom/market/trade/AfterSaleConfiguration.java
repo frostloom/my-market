@@ -5,6 +5,7 @@ import com.frostloom.market.trade.aftersale.JdbcAfterSaleHistory;
 import com.frostloom.market.trade.aftersale.JdbcAfterSaleQueue;
 import com.frostloom.market.trade.aftersale.JdbcAfterSaleStore;
 import com.frostloom.market.trade.aftersale.RefundChannel;
+import com.frostloom.market.catalog.ProductNameReader;
 import com.frostloom.market.trade.fulfillment.BillingControlPlaneConfigured;
 import com.frostloom.market.trade.fulfillment.BillingPort;
 import com.frostloom.market.trade.fulfillment.ControlPlaneTokenInterceptor;
@@ -37,14 +38,16 @@ public class AfterSaleConfiguration {
 
     /** The platform's read of the requests that are still work. */
     @Bean
-    public JdbcAfterSaleQueue afterSaleQueue(javax.sql.DataSource dataSource) {
-        return new JdbcAfterSaleQueue(dataSource);
+    public JdbcAfterSaleQueue afterSaleQueue(javax.sql.DataSource dataSource,
+            ProductNameReader productNames) {
+        return new JdbcAfterSaleQueue(dataSource, productNames);
     }
 
     /** The buyer and shop reads of after-sale history, including finished requests. */
     @Bean
-    public JdbcAfterSaleHistory afterSaleHistory(javax.sql.DataSource dataSource) {
-        return new JdbcAfterSaleHistory(dataSource);
+    public JdbcAfterSaleHistory afterSaleHistory(javax.sql.DataSource dataSource,
+            ProductNameReader productNames) {
+        return new JdbcAfterSaleHistory(dataSource, productNames);
     }
 
     @Bean

@@ -1,5 +1,7 @@
 package com.frostloom.market.trade;
 
+import com.frostloom.market.catalog.JdbcProductNameReader;
+import com.frostloom.market.catalog.ProductNameReader;
 import com.frostloom.market.trade.fulfillment.BillingControlPlaneConfigured;
 import com.frostloom.market.trade.fulfillment.BillingPort;
 import com.frostloom.market.trade.fulfillment.FulfillmentExecutor;
@@ -80,6 +82,12 @@ public class TradeConfiguration {
         config.setInitializationFailTimeout(-1);
         config.setPoolName("trade");
         return new com.zaxxer.hikari.HikariDataSource(config);
+    }
+
+    /** The catalog's read-only product-label seam, shared by the Trade read models. */
+    @Bean
+    public ProductNameReader productNameReader(DataSource dataSource) {
+        return new JdbcProductNameReader(dataSource);
     }
 
     @Bean

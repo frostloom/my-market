@@ -1,17 +1,20 @@
 package com.frostloom.market.trade.aftersale;
 
+import com.frostloom.market.catalog.ProductNameReader;
 import java.sql.Timestamp;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
  * Reads the open after-sale requests over Trade's own tables.
  *
- * <p>The product name is the one thing here that is not Trade's: the catalog
- * lives in {@code commerce}, which Trade holds a read-only grant on. That is a
- * grant, not a join across authorities — the catalog module keeps the write,
- * and this query only labels a line the operator is already judging.
+ * <p>The product name is resolved through the catalog's
+ * {@link ProductNameReader} after reading the request and its order line, so
+ * the query never joins another authority's table and the catalog module keeps
+ * the write.
  *
  * <p>The row is read as the buyer filed it. The reason and the refund amount
  * are the request's own snapshot, not a recomputation from today's prices:
@@ -23,9 +26,11 @@ public final class JdbcAfterSaleQueue implements AfterSaleQueue {
     private static final List<String> OPEN = List.of("REQUESTED", "REFUNDING", "REFUND_UNKNOWN");
 
     private final JdbcTemplate jdbc;
+    private final ProductNameReader productNames;
 
-    public JdbcAfterSaleQueue(DataSource dataSource) {
+    public JdbcAfterSaleQueue(DataSource dataSource, ProductNameReader productNames) {
         this.jdbc = new JdbcTemplate(dataSource);
+        this.productNames = productNames;
     }
 
     @Override
@@ -41,22 +46,36 @@ public final class JdbcAfterSaleQueue implements AfterSaleQueue {
                 : "WHERE r.status = ?";
         String sql = "SELECT r.id, r.line_id, r.shop_id, r.subject_id, r.quantity, r.refund_cents,"
                 + " r.reason, r.status, r.version, r.generation, r.created_at,"
-                + " p.name AS product_name"
+                + " l.product_id AS product_id"
                 + " FROM after_sale_request r"
                 + " LEFT JOIN order_line l ON l.id = r.line_id"
-                + " LEFT JOIN commerce.product p ON p.id = l.product_id"
                 + " " + where
                 + " ORDER BY r.created_at ASC, r.id ASC"
                 + " LIMIT ?";
         Object[] args = filter == null ? new Object[] {capped} : new Object[] {filter, capped};
-        return jdbc.query(sql, (rs, rowNum) -> {
+        List<Pending> rows = jdbc.query(sql, (rs, rowNum) -> {
             Timestamp created = rs.getTimestamp("created_at");
-            String name = rs.getString("product_name");
-            return new Entry(rs.getLong("id"), rs.getLong("line_id"), rs.getLong("shop_id"),
-                    rs.getString("subject_id"), name == null ? "" : name, rs.getInt("quantity"),
+            Long productId = rs.getObject("product_id") == null
+                    ? null : rs.getLong("product_id");
+            return new Pending(rs.getLong("id"), rs.getLong("line_id"), rs.getLong("shop_id"),
+                    rs.getString("subject_id"), productId, rs.getInt("quantity"),
                     rs.getLong("refund_cents"), rs.getString("reason"), rs.getString("status"),
                     rs.getLong("version"), rs.getLong("generation"),
                     created == null ? null : created.toInstant().toString());
         }, args);
+        Map<Long, String> names = productNames.namesOf(rows.stream()
+                .map(Pending::productId)
+                .filter(Objects::nonNull)
+                .toList());
+        return rows.stream().map(row -> new Entry(row.id(), row.lineId(), row.shopId(),
+                row.subjectId(), row.productId() == null ? ""
+                        : names.getOrDefault(row.productId(), ""),
+                row.quantity(), row.refundCents(), row.reason(), row.status(), row.version(),
+                row.generation(), row.createdAt())).toList();
+    }
+
+    private record Pending(long id, long lineId, long shopId, String subjectId, Long productId,
+            int quantity, long refundCents, String reason, String status, long version,
+            long generation, String createdAt) {
     }
 }

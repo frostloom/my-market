@@ -2,6 +2,7 @@ package com.frostloom.market.messaging;
 
 import com.frostloom.market.analytics.AnalyticsFactOutbox;
 import com.frostloom.market.analytics.CommerceFacts;
+import com.frostloom.market.analytics.ConditionalUpdate;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.time.Clock;
@@ -166,25 +167,22 @@ public final class JdbcMessagingStore implements ConversationRepository, Message
 
     @Override
     public boolean open(long conversationId, List<String> participants, long expectedVersion) {
-        Boolean moved = transaction.execute(status -> {
-            int updated = jdbc.update(
-                    "UPDATE conversation SET status = 'ACTIVE', version = version + 1"
-                            + " WHERE id = ? AND status = 'DRAFT' AND version = ?",
-                    conversationId, expectedVersion);
-            if (updated == 0) {
-                return false;
-            }
-            for (String participant : participants) {
-                addParticipant(conversationId, participant);
-            }
-            Conversation opened = find(conversationId).orElseThrow(() ->
-                    new IllegalStateException("opened conversation " + conversationId + " disappeared"));
-            facts.record(CommerceFacts.conversationInitiated(conversationId,
-                    opened.initiatorSubjectId(), opened.shopId(), opened.version(),
-                    clock.instant()));
-            return true;
-        });
-        return Boolean.TRUE.equals(moved);
+        return ConditionalUpdate.record(transaction,
+                () -> jdbc.update(
+                        "UPDATE conversation SET status = 'ACTIVE', version = version + 1"
+                                + " WHERE id = ? AND status = 'DRAFT' AND version = ?",
+                        conversationId, expectedVersion),
+                () -> {
+                    for (String participant : participants) {
+                        addParticipant(conversationId, participant);
+                    }
+                    Conversation opened = find(conversationId).orElseThrow(() ->
+                            new IllegalStateException("opened conversation " + conversationId
+                                    + " disappeared"));
+                    facts.record(CommerceFacts.conversationInitiated(conversationId,
+                            opened.initiatorSubjectId(), opened.shopId(), opened.version(),
+                            clock.instant()));
+                });
     }
 
     @Override

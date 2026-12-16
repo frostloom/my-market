@@ -2,7 +2,8 @@ package com.frostloom.market.edge.messaging;
 
 import com.frostloom.market.governance.AuditTrail;
 import com.frostloom.market.governance.JdbcReportStore;
-import com.frostloom.market.analytics.JdbcAnalyticsFactOutbox;
+import com.frostloom.market.analytics.AnalyticsFactOutbox;
+import com.frostloom.market.analytics.AnalyticsOutboxConfiguration;
 import com.frostloom.market.messaging.AttachmentScope;
 import com.frostloom.market.messaging.ConversationContextPort;
 import com.frostloom.market.messaging.ConversationRepository;
@@ -17,6 +18,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry;
@@ -37,14 +39,15 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 @Configuration
 @ConditionalOnProperty(prefix = "spring.datasource", name = "url")
 @EnableWebSocket
+@Import(AnalyticsOutboxConfiguration.class)
 public class MessagingConfiguration implements WebSocketConfigurer {
 
     private final MessagingSocketHandler socketHandler = new MessagingSocketHandler();
 
     @Bean
     @ConditionalOnBean(DataSource.class)
-    public JdbcMessagingStore messagingStore(DataSource dataSource) {
-        return new JdbcMessagingStore(dataSource, new JdbcAnalyticsFactOutbox(dataSource));
+    public JdbcMessagingStore messagingStore(DataSource dataSource, AnalyticsFactOutbox facts) {
+        return new JdbcMessagingStore(dataSource, facts);
     }
 
     @Bean
