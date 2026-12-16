@@ -417,6 +417,7 @@ class TradeHttpFlowTest {
      */
     @Test
     void aBuyerListsThePublishedCatalogue() throws Exception {
+        int availableStock = (int) ledgerColumn(5001, "ordinary_available");
         mvc.perform(get("/api/catalog/products").with(token()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.productId == 5001)].name").value("端到端商品"))
@@ -426,7 +427,7 @@ class TradeHttpFlowTest {
                 .andExpect(jsonPath("$[?(@.productId == 5001)].spec").value("500ml"))
                 .andExpect(jsonPath("$[?(@.productId == 5001)].entitlementKind").value("NONE"))
                 .andExpect(jsonPath("$[?(@.productId == 5001)].priceVersion").value(1))
-                .andExpect(jsonPath("$[?(@.productId == 5001)].availableStock").value(10))
+                .andExpect(jsonPath("$[?(@.productId == 5001)].availableStock").value(availableStock))
                 .andExpect(jsonPath("$[?(@.productId == 5003)].priceCents").value(990))
                 .andExpect(jsonPath("$[?(@.productId == 5003)].priceVersion").value(2))
                 .andExpect(jsonPath("$[?(@.productId == 5003)].entitlementKind").value("CREDIT"))
