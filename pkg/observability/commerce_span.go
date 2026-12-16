@@ -1,7 +1,6 @@
 package observability
 
 import (
-	"context"
 	"sort"
 	"strings"
 
@@ -100,24 +99,6 @@ func isSafeIdentifier(value string) bool {
 		}
 	}
 	return true
-}
-
-// CommerceToolSpan starts a span for one commerce tool call and returns it for
-// the caller to end.
-//
-// It is a thin wrapper over Start so the commerce tool layer records the same
-// redacted attributes everywhere; the span exists even when no turn is active
-// (Start returns a nil operation, which the callers tolerate).
-func CommerceToolSpan(ctx context.Context, tool, confirmation string) (*Operation, func(error)) {
-	_, op := Start(ctx, "commerce.tool."+safeToolName(tool), "tool")
-	if op != nil {
-		op.Phase("commerce")
-	}
-	return op, func(err error) {
-		if op != nil {
-			op.End(err)
-		}
-	}
 }
 
 // Commerce records one commerce tool call's redacted attributes on the span.

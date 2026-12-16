@@ -30,11 +30,6 @@ func NewRequestLogProducer(brokers []string, topic string, log *slog.Logger) *Pr
 	return newProducer(brokers, topic, log, kafka.RequireAll, 1)
 }
 
-// NewCopyProducer 用于已经写进 MySQL 的事件副本。账单事务自己有耐久性，副本用 RequireOne，避免和 MySQL 刷盘抢磁盘。
-func NewCopyProducer(brokers []string, topic string, log *slog.Logger) *Producer {
-	return newProducer(brokers, topic, log, kafka.RequireOne, 0)
-}
-
 func newProducer(brokers []string, topic string, log *slog.Logger, acks kafka.RequiredAcks, batchSize int) *Producer {
 	w := &kafka.Writer{
 		Addr:         kafka.TCP(brokers...),

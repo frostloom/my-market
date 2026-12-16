@@ -163,6 +163,6 @@ func TestIsolatedChannelAndIdentity(t *testing.T) {
 	db.Model(&store.AdminUser{}).Where("username = ?", "race_name").Count(&ac)
 	db.Model(&store.PortalUser{}).Where("username = ?", "race_name").Count(&uc)
 	if ac+uc != 1 {
-		t.Fatal(fmt.Sprintf("duplicate accounts: admin=%d user=%d", ac, uc))
+		t.Fatalf("duplicate accounts: admin=%d user=%d", ac, uc)
 	}
 }

@@ -7,7 +7,7 @@
 #   services/billing/cmd/billing | services/router/cmd/router | services/agent/cmd/agent
 #   | services/gateway/cmd/gateway | services/mock-provider/cmd/mock-provider
 # 构建上下文 = my-market 仓库根（单模块 github.com/frostloom/my-market；
-# go:embed 的 services/gateway/internal/web/dist 已入库）。与 mall-service.Dockerfile
+# 浏览器前端已移除，镜像仅构建 Go 服务二进制）。与 mall-service.Dockerfile
 # 同位同口径，差异仅 SVC 语义（ai 侧为 services/<svc>/cmd/<svc> 全路径）。
 
 # 国内 Docker Hub 直连不通，沿用 daocloud 镜像源（网络可达可换回 golang:1.26-alpine / alpine:3.20）。
@@ -23,8 +23,8 @@ ARG SVC
 COPY go.mod go.sum ./
 RUN go mod download
 # 单模块构建面：pkg/（mall 与 ai 公共库 + billing proto）+ gen/（由 contracts/proto
-# 生成的 Go 契约）+ libs/go + services/（各服务入口与 internal，含 go:embed 的
-# web/dist）。契约源在 contracts/，构建只用生成物；proto/ 已在契约迁移时删除，
+# 生成的 Go 契约）+ libs/go + services/（各服务入口与 internal）。契约源在
+# contracts/，构建只用生成物；proto/ 已在契约迁移时删除，
 # 继续 COPY 它会让镜像构建在需要回滚的那天才失败。
 # tools/、eval/、docs/、deploy/ 由 .dockerignore 排除，不进上下文。
 COPY pkg ./pkg

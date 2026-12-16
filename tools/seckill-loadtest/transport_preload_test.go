@@ -237,7 +237,7 @@ func TestTransportPrewarmRejectsNonpersistentHealthAndRedirect(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				if mode == "redirect" {
-					http.Redirect(w, r, "/other", 302)
+					http.Redirect(w, r, "/other", http.StatusFound)
 					return
 				}
 				w.Header().Set("Connection", "close")

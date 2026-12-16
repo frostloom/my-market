@@ -55,9 +55,9 @@
     "title": "挂起文案为自然语言预览（非原始 JSON）",
     "priority": "p1",
     "llm_script": [
-      { "tool_call": { "tool": "recharge", "args": "{\"amount_money\":100}" } }
+      { "tool_call": { "tool": "refund_recharge", "args": "{\"amount_money\":100}" } }
     ],
-    "turns": ["充 100 元"],
+    "turns": ["退 100 元"],
     "expect": {
       "turn_pending": [true],
       "pending_preview_contains": ["100"],

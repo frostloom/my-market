@@ -11,7 +11,7 @@ import (
 
 // 规则哨兵用例（表驱动）：正向 = 白名单内合法户，反向 = 必须拒绝的越界形态。
 // 本表即 R2.7-T3 门禁的规格（TDD）：任何规则改动先改表再改码。
-// 裁定来源：r2.7-mapping.md §11 裁定 A（A-i 公开位 + 白名单门禁强化）。
+// 裁定来源：ADR-011 服务拆分与编译器强制边界（A-i 公开位 + 白名单门禁强化）。
 func TestRule_SentinelCases(t *testing.T) {
 	const mod = "github.com/frostloom/my-market/"
 	cases := []struct {
@@ -25,10 +25,10 @@ func TestRule_SentinelCases(t *testing.T) {
 			"services/agent/agent/tools.go", mod + "services/billing/store", true},
 		{"agent 域测试直读 billing store（同域测试同样合法）",
 			"services/agent/agent/chat_test.go", mod + "services/billing/store", true},
-		{"tools 评测基建 import billing admin",
-			"tools/internal/taskbench/paired_adapter.go", mod + "services/billing/admin", true},
-		{"tools 评测基建 import agent 公开位",
-			"tools/internal/localpaired/live.go", mod + "services/agent/agent", true},
+		{"tools 工具入口 import billing admin",
+			"tools/authsmoke/main.go", mod + "services/billing/admin", true},
+		{"tools 工具入口 import agent 公开位",
+			"tools/seckill-loadtest/main.go", mod + "services/agent/agent", true},
 		{"channelintegration 集成测试 import billing store",
 			"services/billing/internal/channelintegration/channel_auth_test.go", mod + "services/billing/store", true},
 		{"channelintegration 集成测试 import router 公开位",
@@ -48,7 +48,7 @@ func TestRule_SentinelCases(t *testing.T) {
 		{"非模块 import（stdlib/三方）不受管",
 			"services/mall-goods/main.go", "google.golang.org/grpc", true},
 		{"前缀形近不误伤：billing/storage 不属 store 面（非 mall 户不受管）",
-			"tools/internal/taskbench/x.go", mod + "services/billing/storage", true},
+			"tools/authsmoke/main.go", mod + "services/billing/storage", true},
 
 		// —— 反向：越界必须红 ——
 		{"mall→billing store 公开位（恶意形态①，门禁测试实证用例）",

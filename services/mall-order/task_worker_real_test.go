@@ -354,11 +354,10 @@ func TestTask4bRealIndependentWorker(t *testing.T) {
 	if e := s.db.Raw("SELECT DATABASE()").Scan(&actual).Error; e != nil || actual != schema {
 		t.Fatal("owned schema mismatch")
 	}
-	root, e := filepath.Abs("../..")
-	if e != nil {
-		t.Fatal(e)
+	work := os.Getenv("TASK4B_WORK")
+	if work == "" {
+		t.Fatal("TASK4B_WORK must point to the launcher work directory")
 	}
-	work := filepath.Join(root, ".superpowers/sdd/2026-11-29-商城RocketMQ与秒杀到期改价")
 	token := os.Getenv("CONTROL_PLANE_TOKEN")
 	// runID must match the schema suffix (launcher-generated 32-hex). Every
 	// owned process log filename embeds it so evidence is run-bound.

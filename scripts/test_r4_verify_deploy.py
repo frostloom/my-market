@@ -212,8 +212,6 @@ class SourceContracts(unittest.TestCase):
         self.assertLess(text.index('r4_verify_deploy.py'), text.index("sql 'SELECT 1'"))
         self.assertIn('MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql', text)
         self.assertIn('DC=(docker compose -f "$ROOT/deploy/compose/docker-compose.yml")', text)
-        baseline = ROOT / '.superpowers/sdd/2026-11-29-商城RocketMQ与秒杀到期改价/task-1011-baseline/files/scripts/schema-apply.sh'
-        self.assertEqual(text[text.index('# Compare ordered column'):], baseline.read_text()[baseline.read_text().index('# Compare ordered column'):])
 
 
 class PrivateSchemaMockTests(unittest.TestCase):

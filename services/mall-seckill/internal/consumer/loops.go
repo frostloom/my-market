@@ -140,10 +140,6 @@ var errInvalidRestock = errors.New("seckill restock: invalid payload or authoriz
 // decodeRestock validates numeric fields and ties the durable intent back to the
 // timeout ticket before Redis is touched. Only corruption spends the retry budget;
 // operational GetTicket errors propagate unchanged for recovery next pass.
-func (h *Handler) decodeRestock(ctx context.Context, row store.OutboxRow) (store.RestockIntent, error) {
-	return decodeRestock(ctx, h.st, row)
-}
-
 func decodeRestock(ctx context.Context, st *store.Store, row store.OutboxRow) (store.RestockIntent, error) {
 	var intent store.RestockIntent
 	var fields map[string]json.RawMessage

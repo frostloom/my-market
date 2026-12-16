@@ -26,7 +26,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="$ROOT/deploy/compose/.env"
 COMPOSE_FILE="$ROOT/deploy/compose/docker-compose.yml"
-LOG_DIR="${TASK_ORDER_LOG_DIR:-$ROOT/.superpowers/sdd/order-tests}"
+LOG_DIR="${TASK_ORDER_LOG_DIR:-$ROOT/tmp-r4-verify/order-tests}"
 mkdir -p "$LOG_DIR"
 
 RUN_PATTERN="${1:-}"

@@ -83,13 +83,6 @@ func (r *Reconciler) RecordStats(s Stats) {
 	r.lastMu.Unlock()
 }
 
-// LastStats 返回最近一轮快照。
-func (r *Reconciler) LastStats() Stats {
-	r.lastMu.Lock()
-	defer r.lastMu.Unlock()
-	return r.last
-}
-
 // HTTPHandler 观测 HTTP：/healthz（存活）+ /status（最近一轮对账结果）。网关 /admin/health 聚合用。
 func (r *Reconciler) HTTPHandler() http.Handler {
 	mux := http.NewServeMux()

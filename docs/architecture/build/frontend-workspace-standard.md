@@ -36,10 +36,10 @@
 
 ## Extraction and embed gate
 
-- 源 `services/gateway/web/src/portal` extract 到 Customer，dashboard extract 到 Operations，shared extract 到唯一 packages/web。禁止复制、禁止把现有 Workbench/鉴权重写成“new”能力；原路径在独立抽取验收前保持可用。
+- 历史前端应用已随 2026-12-12 清理；重建以 `docs/design-v2` 与领域契约为输入，产物落入 Customer、Operations 和唯一 `packages/web`。禁止复制、禁止把旧 Workbench/鉴权重写成“new”能力。
 - 拆除旧 `go:embed` 前必须验收：旧 URL、鉴权、Portal/Admin/Workbench 行为、共享代码唯一来源、Vite 输出、静态资源/cache/SSE 路由和 Gateway 托管方案。包含 refresh、deep link、未登录/越权、成员撤销、cookie Origin/CSRF、构建资源缺失的负测。保留 dist/dashboard.html 与入口映射，不能只凭首页 screenshot 通过。
 - 抽取后选择唯一新静态托管路径并证明端到端可达，再删除旧 embed 引用；不能先删 dist、复制两份 shared 或双维护 URL 实现。CI 工作目录、Docker Context/COPY、go:embed、Buf、Import Guard、scripts、documentation links 按[路径清单](../migrations/path-move-checklist.md)同一迁移更新，冻结证据原文不重写。
-- 抽取前现有 `npm --prefix services/gateway/web run verify` 会写 Gateway dist，本次不运行。抽取后的精确 pnpm filter、build/test/Playwright Run、fixture、服务前提和清理只能在新工程物化后确定；文档门禁不是旧或新应用运行验收。
+- 旧 `npm --prefix services/gateway/web run verify` 命令已随旧应用移除失效。重建后的精确 pnpm filter、build/test/Playwright Run、fixture、服务前提和清理只能在新工程物化后确定；文档门禁不是新应用运行验收。
 
 ## Tests and delivery
 

@@ -71,12 +71,6 @@ func (v *Verifier) principalFromMetadata(ctx context.Context) (Principal, error)
 	return v.Verify(ctx, token)
 }
 
-// BearerToken extracts a bearer token from a gRPC metadata value, for clients
-// that need to attach one.
-func BearerToken(md metadata.MD) (string, error) {
-	return bearerToken(md.Get("authorization"))
-}
-
 // AuthMetadata returns the outgoing metadata that carries token. Use it with
 // metadata.AppendToOutgoingContext on a gRPC client.
 func AuthMetadata(token string) metadata.MD {

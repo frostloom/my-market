@@ -229,7 +229,7 @@ func openConfigured(ctx context.Context) (operations, redis.Cmdable, func() erro
 	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := rdb.Ping(pingCtx).Err(); err != nil {
-		return nil, nil, nil, errors.Join(errors.New("Redis initialization failed"), close())
+		return nil, nil, nil, errors.Join(errors.New("redis initialization failed"), close())
 	}
 	return s, rdb, close, nil
 }

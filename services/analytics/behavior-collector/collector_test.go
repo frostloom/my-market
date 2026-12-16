@@ -760,12 +760,6 @@ func (p *blockingPublisher) PublishMany(ctx context.Context, records []kafka.Rec
 	return nil
 }
 
-func (p *blockingPublisher) published() []kafka.Record {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return append([]kafka.Record(nil), p.records...)
-}
-
 // Fails if a request waits on another request's broker write.
 //
 // The collector's contract is that a Kafka outage never blocks the browser.

@@ -3,7 +3,6 @@ package agent
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -203,7 +202,7 @@ func TestLLMRequestAttemptContextPreservesCancellation(t *testing.T) {
 						t.Errorf("original %s not propagated: %v", mode, err)
 					}
 				case <-time.After(2 * time.Second):
-					t.Fatal(fmt.Sprintf("HTTP request ignored original %s", mode))
+					t.Fatalf("HTTP request ignored original %s", mode)
 				}
 				select {
 				case <-serverCanceled:

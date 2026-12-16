@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/frostloom/my-market/pkg/mallerr"
 	mysqldrv "github.com/go-sql-driver/mysql"
@@ -366,21 +365,6 @@ func TestFix1CrossOrderSameTradeTypedConflict(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("cross-order intents=%d want 1", n)
 	}
-}
-
-// fix1WaitRow polls until cond or the deadline; used for the concurrent test.
-func fix1WaitRow(t *testing.T, s *Store, id uint64, cond func(providerRefundRow) bool) providerRefundRow {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		row := task7aRefundRow(t, s, id)
-		if cond(row) {
-			return row
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("row %d never reached condition: %+v", id, task7aRefundRow(t, s, id))
-	return providerRefundRow{}
 }
 
 // TestFix1ConcurrentCrossOrderSameTradeNoOverwrite runs two independent caller

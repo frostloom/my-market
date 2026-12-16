@@ -6,7 +6,6 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -52,49 +51,4 @@ func UnaryServerInterceptor(cfg Config) grpc.UnaryServerInterceptor {
 		}
 		return handler(WithPrincipal(ctx, principal), req)
 	}
-}
-
-// StreamServerInterceptor is the streaming counterpart of
-// UnaryServerInterceptor, with the same anonymous-method list.
-func StreamServerInterceptor(cfg Config) grpc.StreamServerInterceptor {
-	return func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo,
-		handler grpc.StreamHandler) error {
-		if info != nil && cfg.Anonymous[info.FullMethod] {
-			return handler(srv, stream)
-		}
-		if cfg.Verifier == nil {
-			return status.Error(codes.Unauthenticated, "unauthenticated")
-		}
-		principal, err := cfg.Verifier.principalFromMetadata(stream.Context())
-		if err != nil {
-			return status.Error(codes.Unauthenticated, "unauthenticated")
-		}
-		return handler(srv, &principalStream{ServerStream: stream,
-			ctx: WithPrincipal(stream.Context(), principal)})
-	}
-}
-
-// RequireService returns the calling service's id, rejecting a call from a
-// human token. A service that means to be called only by another service uses
-// this in its handler; it is a separate check from authentication because a
-// valid user token authenticates fine and is still the wrong caller.
-func RequireService(ctx context.Context) (string, error) {
-	principal, ok := PrincipalFrom(ctx)
-	if !ok {
-		return "", status.Error(codes.Unauthenticated, "unauthenticated")
-	}
-	if !principal.IsServiceAccount() || principal.ServiceSubjectID == "" {
-		return "", status.Error(codes.PermissionDenied, "service identity required")
-	}
-	return principal.ServiceSubjectID, nil
-}
-
-// bearerTokenFromIncoming reads the single Authorization value from incoming
-// metadata, for callers that need the raw token (for example to forward it).
-func bearerTokenFromIncoming(ctx context.Context) (string, error) {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return "", ErrNoCredential
-	}
-	return bearerToken(md.Get("authorization"))
 }

@@ -293,7 +293,7 @@ func openCutoverConfigured(ctx context.Context, getenv func(string) string) (cut
 	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := rdb.Ping(pingCtx).Err(); err != nil {
-		return nil, nil, nil, errors.Join(errors.New("Redis initialization failed"), closeFn())
+		return nil, nil, nil, errors.Join(errors.New("redis initialization failed"), closeFn())
 	}
 	// Private ownership must be proven BEFORE any cutover operation/DDL.
 	if err := verifyCutoverOwnership(ctx, s, rdb); err != nil {

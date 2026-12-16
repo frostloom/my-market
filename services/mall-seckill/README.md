@@ -61,7 +61,7 @@ Compose `mall` profile 含 `mall-seckill` 与 `mall-seckill-consumer`；共用 `
 - `internal/app`：gRPC 应用编排（Buy/List/GetVoucher）。
 - `internal/consumer`：Kafka 消费与全部后台循环。
 
-进程与服务内边界依据：[R4 spec §13](../../docs/superpowers/specs/2026-11-27-R4-秒杀系统-design.md#13-设计修正2026-11-28preflight-裁定)。
+进程与服务内边界由当前 `services/mall-seckill` 代码与契约测试固化。
 
 ## 交付状态分区（不要混读）
 

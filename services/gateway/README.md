@@ -29,7 +29,7 @@ APIKey（先拒绝坏 key）→ Idempotency（生成 request_id）→ RateLimit�
 
 ## 流式与超时
 
-SSE 流式中继逐行转发并计 usage。两处上限：非流式响应体 8MB、SSE 单行 1MB。流总超时维持「拍板设计 + 可选加固」的降级判定（REVIEW-2026-11-21 §十-A）。
+SSE 流式中继逐行转发并计 usage。两处上限：非流式响应体 8MB、SSE 单行 1MB。流总超时维持「拍板设计 + 可选加固」的降级判定（原评审记录见 Git 历史）。
 
 ## 配置
 
@@ -57,4 +57,4 @@ SSE 流式中继逐行转发并计 usage。两处上限：非流式响应体 8MB
 CGO_ENABLED=0 go test ./services/gateway/... -count=1
 ```
 
-AI 域走失败名基线棘轮（`tools/verify/ci-baseline-ai-gateway.txt`），只拒绝基线之外的新增失败。
+AI 域统一由 Go 测试覆盖，CI 直接执行各域 `go test`。

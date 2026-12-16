@@ -151,7 +151,7 @@ func unaryInvoker(seen *handlerSeen) grpc.UnaryHandler {
 	}
 }
 
-func callUnary(t *testing.T, v *Verifier, md metadata.MD) (error, *handlerSeen) {
+func callUnary(t *testing.T, v *Verifier, md metadata.MD) (*handlerSeen, error) {
 	t.Helper()
 	seen := &handlerSeen{}
 	ctx := context.Background()
@@ -160,7 +160,7 @@ func callUnary(t *testing.T, v *Verifier, md metadata.MD) (error, *handlerSeen) 
 	}
 	_, err := v.UnaryServerInterceptor()(ctx, nil,
 		&grpc.UnaryServerInfo{FullMethod: "/mall.v1.OrderService/GetOrder"}, unaryInvoker(seen))
-	return err, seen
+	return seen, err
 }
 
 func TestGRPCUnaryInterceptorAttachesPrincipal(t *testing.T) {
@@ -168,7 +168,7 @@ func TestGRPCUnaryInterceptorAttachesPrincipal(t *testing.T) {
 	srv, _ := jwksServer(t, key)
 	v := newTestVerifier(t, srv)
 
-	err, seen := callUnary(t, v, AuthMetadata(key.sign(t, claimsFor("customer-1", v.now()))))
+	seen, err := callUnary(t, v, AuthMetadata(key.sign(t, claimsFor("customer-1", v.now()))))
 	if err != nil {
 		t.Fatalf("interceptor: %v", err)
 	}
@@ -190,7 +190,7 @@ func TestGRPCUnaryInterceptorRejectsUnauthenticated(t *testing.T) {
 		"bad token":              metadata.Pairs("authorization", "Bearer not-a-jwt"),
 	}
 	for name, md := range cases {
-		err, seen := callUnary(t, v, md)
+		seen, err := callUnary(t, v, md)
 		if status.Code(err) != codes.Unauthenticated {
 			t.Errorf("%s: code = %v, want Unauthenticated", name, status.Code(err))
 		}
@@ -209,7 +209,7 @@ func TestGRPCRejectionDoesNotLeakReason(t *testing.T) {
 	expired := claimsFor("customer-1", v.now())
 	expired["exp"] = v.now().Add(-time.Hour).Unix()
 
-	err, _ := callUnary(t, v, AuthMetadata(key.sign(t, expired)))
+	_, err := callUnary(t, v, AuthMetadata(key.sign(t, expired)))
 	msg := status.Convert(err).Message()
 	if msg != "unauthenticated" {
 		t.Fatalf("message = %q, want the generic %q", msg, "unauthenticated")

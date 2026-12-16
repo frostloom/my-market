@@ -218,13 +218,6 @@ func (b *ledgerBatch) copyReserve(requestID string) *Bill {
 	return &row
 }
 
-func (b *ledgerBatch) tracks(requestID string) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	_, ok := b.items[requestID]
-	return ok
-}
-
 func (b *ledgerBatch) allocLocked(db *gorm.DB) (uint64, error) {
 	if !b.seeded {
 		var maxID int64

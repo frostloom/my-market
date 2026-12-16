@@ -192,7 +192,7 @@ func TestTask6b2bManagedPaidMovesReservedToSoldOnce(t *testing.T) {
 	}
 	// fulfilled does not move counters again.
 	orders = task6b2bAuthority("fulfilled", "", false)
-	n, err = s.SyncManagedTicketStates(ctx, orders, time.Now(), 100)
+	_, err = s.SyncManagedTicketStates(ctx, orders, time.Now(), 100)
 	if err != nil {
 		t.Fatalf("sync fulfilled: %v", err)
 	}

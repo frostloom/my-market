@@ -115,15 +115,9 @@ const anthropicFirstTryTokens = 8192
 // anthropicMaxTokensCeiling 自动重试时的预算上限，防无限放大。
 const anthropicMaxTokensCeiling = 65536
 
-// DebugDumpRequest 为 true 时把即将发出的请求体交给 dumpFn（排查"卡住"用）。
+// DebugDumpRequest 为 true 时把即将发出的请求体原始字节交给 dumpFileFn（排查"卡住"用）。
 // 通过 AGENT_LLM_DEBUG=1 打开；只在需要时开，避免把对话内容刷进日志。
-var (
-	DebugDumpRequest = false
-	dumpFn           func(size int, body string)
-)
-
-// SetDebugDump 注入 dump 回调（由 main 接日志）。
-func SetDebugDump(f func(size int, body string)) { dumpFn = f }
+var DebugDumpRequest = false
 
 // dumpFileFn 把请求体**原始字节**落盘（AGENT_LLM_DEBUG 时用），便于原样重放排查。
 var dumpFileFn func(raw []byte)
@@ -182,16 +176,9 @@ func (c *LLMClient) chatAnthropic(ctx context.Context, messages []Message, tools
 	if c.strictEvaluation {
 		req.Thinking = &anthropicThinking{Type: "disabled"}
 	}
-	if DebugDumpRequest {
-		// 日志与落盘是两个独立出口：只设了其中一个也要生效
-		// （早期版本把落盘嵌在 dumpFn != nil 里，结果只设 dumpFileFn 时静默失效）。
+	if DebugDumpRequest && dumpFileFn != nil {
 		if b, err := json.Marshal(req); err == nil {
-			if dumpFn != nil {
-				dumpFn(len(b), string(b))
-			}
-			if dumpFileFn != nil {
-				dumpFileFn(b)
-			}
+			dumpFileFn(b)
 		}
 	}
 	raw, err := json.Marshal(req)

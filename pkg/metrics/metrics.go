@@ -112,36 +112,6 @@ func SetBillingConsumerLag(lag int64) {
 	billingConsumerLag.Set(float64(lag))
 }
 
-// routerReportTotal records only the gateway's observed HTTP outcome. A 200
-// does not imply the router persisted its state.
-var routerReportTotal = promauto.NewCounterVec(prometheus.CounterOpts{
-	Name: "gateway_router_report_total",
-	Help: "Router report HTTP outcomes observed by the gateway; HTTP 200 does not prove persistence",
-}, []string{"result"})
-
-// RouterReport records a bounded outcome without provider or request labels.
-func RouterReport(result string) {
-	switch result {
-	case "http_200", "http_error", "transport_error", "body_error", "invalid_request":
-		routerReportTotal.WithLabelValues(result).Inc()
-	}
-}
-
-// routerPersistenceErrors counts calls that returned an error, including
-// potentially ambiguous commit outcomes. It does not count zero-row updates.
-var routerPersistenceErrors = promauto.NewCounterVec(prometheus.CounterOpts{
-	Name: "router_persistence_errors_total",
-	Help: "Router provider persistence calls returning an error; commit outcome may be unknown",
-}, []string{"operation"})
-
-// RouterPersistenceError accepts only the three provider write operations.
-func RouterPersistenceError(operation string) {
-	switch operation {
-	case "increment", "reset", "ban":
-		routerPersistenceErrors.WithLabelValues(operation).Inc()
-	}
-}
-
 // billingCompletionTotal records the gateway's observed response to its
 // completion RPCs; an unacknowledged call may nevertheless have committed.
 var billingCompletionTotal = promauto.NewCounterVec(prometheus.CounterOpts{
@@ -154,16 +124,6 @@ var billingCompletionStageDuration = promauto.NewHistogramVec(prometheus.Histogr
 	Help:    "Time spent in gateway billing completion RPCs; calls may have committed on error",
 	Buckets: prometheus.DefBuckets,
 }, []string{"stage"})
-
-var routerReportDuration = promauto.NewHistogram(prometheus.HistogramOpts{
-	Name:    "gateway_router_report_duration_seconds",
-	Help:    "Time the gateway waits for a router report, including failed calls",
-	Buckets: prometheus.DefBuckets,
-})
-
-func RouterReportDuration(duration time.Duration) {
-	routerReportDuration.Observe(duration.Seconds())
-}
 
 // BillingCompletionStage records bounded, non-identifying RPC stage timings.
 func BillingCompletionStage(stage string, duration time.Duration) {

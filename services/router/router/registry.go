@@ -324,32 +324,6 @@ func (r *Registry) markBanned(providerID uint64, count int) bool {
 	return true
 }
 
-func (r *Registry) readFailWindow(providerID uint64) (int, time.Duration, bool) {
-	if r.failRedis == nil {
-		return 0, 0, false
-	}
-	ctx, cancel := r.failCtx()
-	defer cancel()
-	key := failureKey(providerID)
-	n, err := r.failRedis.Get(ctx, key).Int()
-	if err == goredis.Nil {
-		return 0, 0, true
-	}
-	if err != nil {
-		r.log.Error("read provider failures", "provider_id", providerID, "err", err)
-		return 0, 0, false
-	}
-	ttl, err := r.failRedis.PTTL(ctx, key).Result()
-	if err != nil {
-		r.log.Error("read provider failure ttl", "provider_id", providerID, "err", err)
-		return n, 0, false
-	}
-	if ttl < 0 {
-		ttl = r.failWindow()
-	}
-	return n, ttl, true
-}
-
 func (r *Registry) addWindowFailure(providerID uint64) (int, time.Duration, bool) {
 	if r.failRedis == nil {
 		return 0, 0, false

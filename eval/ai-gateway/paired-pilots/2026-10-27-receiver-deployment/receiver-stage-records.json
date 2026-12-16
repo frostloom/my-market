@@ -1,5 +1,0 @@
-{
-  "schema": "receiver-stage-log-read.v1",
-  "records": [],
-  "no_record_expected_for_fast_success": true
-}

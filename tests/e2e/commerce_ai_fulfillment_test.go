@@ -61,6 +61,7 @@ func TestCommerceAsyncGrantsAnAiCredit(t *testing.T) {
 
 	subject := subjectOfToken(t)
 	tenant := seedWorkspace(t, db, subject)
+	ensureParityBillingTenant(t, billingDSN, tenant)
 	sku := seedCreditProduct(t, db, tenant)
 
 	checkoutID := payAnOrderWithSku(t, base, sku, 7)

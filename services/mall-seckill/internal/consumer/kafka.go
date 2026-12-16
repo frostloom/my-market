@@ -23,14 +23,14 @@ type KafkaFetcher struct {
 
 func NewKafkaFetcher(brokers []string, group, topic string) (*KafkaFetcher, error) {
 	if strings.TrimSpace(group) == "" || strings.TrimSpace(topic) == "" || len(brokers) == 0 {
-		return nil, errors.New("Kafka brokers/group/topic required")
+		return nil, errors.New("kafka brokers/group/topic required")
 	}
 	clean := make([]string, 0, len(brokers))
 	for _, broker := range brokers {
 		broker = strings.TrimSpace(broker)
 		host, port, err := net.SplitHostPort(broker)
 		if err != nil || host == "" || port == "" {
-			return nil, errors.New("Kafka broker must be host:port")
+			return nil, errors.New("kafka broker must be host:port")
 		}
 		clean = append(clean, broker)
 	}
@@ -52,7 +52,7 @@ func (f *KafkaFetcher) Close() error {
 // Ping verifies metadata and partition leaders without producing or creating topics.
 func (f *KafkaFetcher) Ping(ctx context.Context) error {
 	if f.closed.Load() {
-		return errors.New("Kafka reader closed")
+		return errors.New("kafka reader closed")
 	}
 	var last error
 	for _, broker := range f.brokers {
@@ -81,7 +81,7 @@ func (f *KafkaFetcher) Ping(ctx context.Context) error {
 		cancel()
 		if err == nil {
 			if f.closed.Load() {
-				return errors.New("Kafka reader closed")
+				return errors.New("kafka reader closed")
 			}
 			return nil
 		}
@@ -90,5 +90,5 @@ func (f *KafkaFetcher) Ping(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
-	return fmt.Errorf("Kafka topic readiness: %w", last)
+	return fmt.Errorf("kafka topic readiness: %w", last)
 }

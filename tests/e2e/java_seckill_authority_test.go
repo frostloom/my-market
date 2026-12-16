@@ -36,6 +36,7 @@ func TestGoClientUsesJavaSeckillAuthority(t *testing.T) {
 	activity := uint64(9_800_000 + suffix%1_000_000)
 	voucher := fmt.Sprintf("S%d", suffix)
 	cancelledVoucher := fmt.Sprintf("S%d", suffix+1)
+	var allocation int64
 	defer func() {
 		for _, candidate := range []string{voucher, cancelledVoucher} {
 			_, _ = db.Exec("DELETE FROM fulfillment_task WHERE order_id IN (SELECT order_id FROM seckill_reservation WHERE reservation_id=?)", candidate)
@@ -44,7 +45,9 @@ func TestGoClientUsesJavaSeckillAuthority(t *testing.T) {
 			_, _ = db.Exec("DELETE FROM outbox_event WHERE aggregate_id IN (SELECT order_id FROM seckill_reservation WHERE reservation_id=?)", candidate)
 			_, _ = db.Exec("DELETE FROM seckill_reservation WHERE reservation_id=?", candidate)
 		}
-		_, _ = db.Exec("DELETE FROM inventory_allocation WHERE idem_key=?", fmt.Sprintf("java-grpc-%d", suffix))
+		if allocation != 0 {
+			_, _ = db.Exec("DELETE FROM inventory_allocation WHERE id=?", allocation)
+		}
 		_, _ = db.Exec("DELETE FROM inventory_ledger WHERE sku_id=?", sku)
 	}()
 
@@ -57,12 +60,19 @@ func TestGoClientUsesJavaSeckillAuthority(t *testing.T) {
 	result, err := db.Exec(`INSERT INTO inventory_allocation
 		(sku_id, quantity, returned, held, activity_id, campaign_ref, idem_key)
 		VALUES (?, 5, 0, 0, ?, ?, ?)`,
-		sku, activity, voucher, fmt.Sprintf("java-grpc-%d", suffix))
+		sku, activity, fmt.Sprintf("activity:%d", activity), fmt.Sprintf("java-grpc-%d", suffix))
 	if err != nil {
 		t.Fatal(err)
 	}
-	allocation, err := result.LastInsertId()
+	allocation, err = result.LastInsertId()
 	if err != nil {
+		t.Fatal(err)
+	}
+	// Managed allocations store Go's external allocation id in idem_key:
+	// go-seckill:<activity_id>:<external_allocation_id>. The gRPC request
+	// carries that external id, so seed the mapping the catalog resolves.
+	if _, err := db.Exec(`UPDATE inventory_allocation SET idem_key=? WHERE id=?`,
+		fmt.Sprintf("go-seckill:%d:%d", activity, allocation), allocation); err != nil {
 		t.Fatal(err)
 	}
 

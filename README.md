@@ -106,7 +106,7 @@
 
 已具备但曾在此列为「未完成」的项，按当前源码已补齐：Java 购物车／结算／下单／售后／营销的 HTTP 控制器（Trade 14 个、Edge 6 个）、商家审批与店铺成员的 REST 入口、结算用券（`previewWithCoupons` 已实现，缺券连接时拒收而非静默全价）、商城 AI 客服的两阶段 Preview／Confirm 一次性确认令牌。
 
-`docs/superpowers/plans` 中的模板、unchecked checklist、`Expected: PASS` 或 materialized 绑定不是执行结果。历史 [R4 冻结结果](docs/evidence/r4-freeze/RESULTS.md) 也明确记录了失败和 carry-over；本文没有把它们改写成当前全绿。本次 README 更新未启动业务栈或重跑业务测试。
+`docs/superpowers/plans` 中的模板、unchecked checklist 或 `Expected: PASS` 不是执行结果。历史 [R4 冻结结果](docs/evidence/r4-freeze/RESULTS.md) 也明确记录了失败和 carry-over；本文没有把它们改写成当前全绿。本次 README 更新未启动业务栈或重跑业务测试。
 
 R4 policy2 的 legacy/managed 边界已在 2026-12-12 按设计统一：legacy
 timeout/sync 明确返回 `ErrPolicyNotReady`，legacy create 队列对 policy2 做
@@ -156,10 +156,10 @@ libs/go/ libs/java/                身份、内部调用、观测等公共接缝
 contracts/ gen/go/                跨语言契约与生成物
 pkg/proto/                       既有 Billing 契约
 analytics/                       事件与经营指标规格
-benchmarks/ eval/ tools/           性能、AI 评测与工程校验资产
+benchmarks/ eval/ tools/           冻结基准契约、客服回归数据与工程校验工具
 deploy/                          Compose、Docker、Keycloak、Kustomize、Langfuse
 scripts/ tests/e2e/               启动／验证脚本与跨服务测试
-docs/                            设计、领域规格、计划、历史证据与最终图集
+docs/                            设计、领域规格、当前计划与验收证据
 ```
 
 保留目录是为了保护已有行为、Git 历史和验收资产；不能因为最终设计按领域组织目录，就说这些服务已经搬迁或退役。
@@ -239,7 +239,7 @@ docker compose -f deploy/compose/docker-compose.yml \
 | SQL／Testcontainers 测试 | 验证特定持久化适配器和并发约束；履约持久化测试虽用真实 MySQL 和 gRPC 传输，服务端仍为 FakeBillingService；券持久化测试未验证真实 Redis 抢券。 |
 | `tests/e2e` | 存在旧充值／秒杀兼容测试，未设置 `MARKET_E2E_BASE_URL` 时跳过；跳过不是端到端通过。 |
 | CI `mall` | 测试所列 Go 普通商城与公共包，不是所有秒杀／全平台测试的统称。 |
-| CI `ai-gateway` | 失败名基线棘轮和脚本测试；基线内失败仍是失败，不能把“没有新增失败”写成零失败。 |
+| CI `ai-gateway` | 执行 AI 域与公共 Go 测试（网关、计费、路由、Agent、Mock Provider、analytics、connectors、libs/go、pkg、tools），以及 `tools/verify` 与 `scripts` 脚本测试。 |
 | CI `polyglot-build` | 构建规则、Gradle 工程解析、Java 测试与计划文档门禁；不是完整商城验收。 |
 | 冻结／性能／故障记录 | 必须同时看版本、环境、命令、实际结果、跳过项和缺失项，不把历史或占位记录当成当前运行结果。 |
 
@@ -248,10 +248,9 @@ docker compose -f deploy/compose/docker-compose.yml \
 | 想了解 | 入口 |
 | --- | --- |
 | 最终产品架构与 12 张请求／部署图 | [单文件 Archify 图集](docs/architecture/my-market-final-atlas.html) |
-| Go 商城 R4 前的历史架构快照 | [architecture.md](docs/architecture.md)（已归档，不含 Java 域） |
 | 目标、技术边界、非目标和总体决策 | [AI 商城平台整体设计](docs/superpowers/specs/2026-12-01-AI商城平台演进与多语言微服务-design.md) |
 | 建设阶段与验收顺序 | [Roadmap](docs/superpowers/plans/2026-12-01-AI商城平台演进-roadmap.md) |
-| 各阶段可执行计划 | [plans](docs/superpowers/plans) — 执行一律用 `.materialized.md`，模板只保留约束 |
+| 各阶段计划约束 | [plans](docs/superpowers/plans) — Roadmap、R4 前设计与验收准备及后续计划模板 |
 | Checkout、商家子订单、库存、履约与退款模型 | [Commerce 聚合模型](docs/specs/commerce-aggregate-model.md) |
 | 订单、支付、履约、售后、券、评价和消息状态 | [状态机](docs/specs/state-machines.md) |
 | 用户／商家／店铺／Workspace 身份关系 | [身份模型](docs/specs/identity-workspace-model.md) |
@@ -260,12 +259,12 @@ docker compose -f deploy/compose/docker-compose.yml \
 | 契约设计与实际 Proto | [契约说明](docs/contracts/README.md) · [contracts](contracts) |
 | 经营事件、指标与质量规则 | [analytics](analytics) |
 | Java／K8s 工程标准 | [工程规格](docs/architecture/build) |
-| AI 网关、计费、客服与评测的历史资料 | [AI 文档](docs/ai-gateway/README.md) · [评测资产](eval/README.md) |
+| AI 客服回归数据 | [eval](eval/README.md) — `cases` / `intent-suite` / `contracts` |
 | R4 历史冻结及未完成项 | [冻结结果](docs/evidence/r4-freeze/RESULTS.md) |
 
 **`docs/spec` 与 `docs/specs` 的分工**：`docs/spec`（单数）是 Go 商城 R4 的契约与验收基线；`docs/specs`（复数）是 Java 新平台（Commerce/Trade/Edge）的领域模型与状态机。两者服务不同代码基线，不合并。
 
-最终图集只有一份固定版本；历史规格、ADR、测试和验收证据仍保留，用于说明演进过程和约束，而不是作为新的成品图集副本。
+最终图集只有一份固定版本；现行规格、ADR、测试和验收证据保留在仓库中，需要复核已清理的历史评测与旧文档时使用 Git 历史。
 
 ## License
 

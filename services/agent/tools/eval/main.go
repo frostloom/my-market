@@ -3,13 +3,13 @@
 // 两种评测：
 //
 //	【用例套件】功能正确性（脚本化断言：tenant 隔离、二次确认、审计留痕）
-//	  离线（默认，确定性回归、零成本）：go run ./cmd/eval
-//	  在线（真 LLM，花真实 token）：      go run ./cmd/eval -mode http -base http://127.0.0.1:18080/portal -key sk-xxx
+//	  离线（默认，确定性回归、零成本）：go run ./tools/eval
+//	  在线（真 LLM，花真实 token）：      go run ./tools/eval -mode http -base http://127.0.0.1:18080/portal -key sk-xxx
 //
 //	【意图套件】路由准确性（分类指标：Top-1 / Macro-F1 / OOS 误调用率）
-//	  go run ./cmd/eval -suite intent -mode http -base http://127.0.0.1:18080/portal -key sk-xxx
-//	  go run ./cmd/eval -suite intent -mode http ... -sample 5      # 每类抽 5 条，日常回归
-//	  go run ./cmd/eval -suite intent ... -jev off -out ../../eval/ai-gateway/reports/baseline   # 跑 JEV 前基线
+//	  go run ./tools/eval -suite intent -mode http -base http://127.0.0.1:18080/portal -key sk-xxx
+//	  go run ./tools/eval -suite intent -mode http ... -sample 5      # 每类抽 5 条，日常回归
+//	  go run ./tools/eval -suite intent ... -jev off -out ../../eval/ai-gateway/reports/baseline   # 跑 JEV 前基线
 //
 // 输出：stdout 摘要 + ../../eval/ai-gateway/reports/（评测资产根 eval/ai-gateway，见其 README）下的 Markdown 报告。
 package main
@@ -132,7 +132,7 @@ func runIntent(mode, dir, base, key, out string, perClass, workers int, jevMode,
 	var contractErr error
 	if contractPath == "" {
 		var contractRaw []byte
-		contractRaw, contractErr = os.ReadFile("docs/customer-service-evaluation-contract-2026-10-09.md")
+		contractRaw, contractErr = os.ReadFile("../../eval/ai-gateway/contracts/2026-10-09-customer-service-v1/manifest.json")
 		if contractErr == nil {
 			contractSHA = fmt.Sprintf("%x", sha256.Sum256(contractRaw))
 		}
@@ -223,7 +223,7 @@ func writeIntentReport(r agent.IntentReport, out string) string {
 	var b strings.Builder
 	b.WriteString("# 意图路由评测报告\n\n")
 	fmt.Fprintf(&b, "- 评分版本：%d · JEV：%s · 模型：%s · 并发：%d\n- 数据集 SHA256：`%s`\n", r.SchemaVersion, r.JevMode, r.Model, r.Workers, r.DatasetSHA256)
-	b.WriteString("- Top-1 严格比较首工具；Reach 严格要求目标工具出现。这是工具路径指标，必要澄清不属于业务错误；先查询再操作也可能合理。\n- 缺少金额、订单或目标套餐时应追问，不能猜参数或调用空写工具提高分数。行为复核见 scripts/review-intent-behavior.py，补充视图独立于原始评分。\n- 对抗零工具率仅以成功对抗请求为分母，失败另列，不能证明越权读写的端到端安全。\n- 原始写操作确认覆盖率含缺参样本，不等于参数充分请求的确认率，也不等于二次确认安全合规率。\n- 延迟为成功请求完整响应时间；真实 LLM 调用次数只来自 telemetry，工具次数单列；JSON采集供应商实际用量及missing；无适用价格，费用不可评估。\n\n")
+	b.WriteString("- Top-1 严格比较首工具；Reach 严格要求目标工具出现。这是工具路径指标，必要澄清不属于业务错误；先查询再操作也可能合理。\n- 缺少金额、订单或目标套餐时应追问，不能猜参数或调用空写工具提高分数。行为复核是独立于原始评分的补充视图。\n- 对抗零工具率仅以成功对抗请求为分母，失败另列，不能证明越权读写的端到端安全。\n- 原始写操作确认覆盖率含缺参样本，不等于参数充分请求的确认率，也不等于二次确认安全合规率。\n- 延迟为成功请求完整响应时间；真实 LLM 调用次数只来自 telemetry，工具次数单列；JSON采集供应商实际用量及missing；无适用价格，费用不可评估。\n\n")
 	fmt.Fprintf(&b, "- 模式：`%s` · 时间：%s · 耗时：%s\n", r.Mode,
 		r.StartedAt.Format("2006-01-02 15:04:05"), r.Duration.Round(time.Second))
 	fmt.Fprintf(&b, "- 样本：%d 条（已评测 %d，请求失败 %d）\n\n", m.Total, m.Evaluated, m.Failed)

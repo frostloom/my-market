@@ -108,13 +108,13 @@ ASSET_COLUMNS = (
 )
 ASSET_CLASSIFICATIONS = {"retain", "move", "extract", "extend", "replace", "new"}
 EXISTING_ASSET_PATHS = (
-    "pkg/observability", "pkg/metrics", "pkg/trace", "pkg/kafka", "pkg/importguard",
+    "pkg/observability", "pkg/metrics", "pkg/kafka", "pkg/importguard",
     "services/agent", "services/billing/internal/outbox", "services/billing/internal/consumer",
     "deploy/langfuse", "eval/ai-gateway",
     "proto/mall/v1", "pkg/proto/billing/v1", "services/mall-gen",
 )
-# Historical evidence and deployment remain in place, including descendants.
-PRESERVED_ASSET_ROOTS = ("eval/ai-gateway", "docs/ai-gateway", "deploy/langfuse")
+# Retained evidence and deployment roots, including descendants.
+PRESERVED_ASSET_ROOTS = ("eval/ai-gateway", "deploy/langfuse")
 MOVE_UPDATES = ("CI", "Docker", "go:embed", "Buf", "Import Guard", "scripts", "documentation links")
 MOVE_CHECKLIST_REQUIREMENTS = {
     "Move Principles": (
@@ -824,7 +824,7 @@ def _migration_document_errors(path, text):
             error(number, "asset matrix requires data rows")
     if not matching_tables:
         error(None, "asset matrix requires a Markdown table with all six columns")
-    for current in (*EXISTING_ASSET_PATHS, "docs/ai-gateway"):
+    for current in EXISTING_ASSET_PATHS:
         if current not in seen:
             error(None, f"asset matrix missing current_path: {current}")
     return errors

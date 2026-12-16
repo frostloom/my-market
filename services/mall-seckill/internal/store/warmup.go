@@ -225,15 +225,3 @@ func (s *Store) endLocked(ctx context.Context, tx *gorm.DB, rdb redis.Cmdable, i
 	}
 	return owner, nil, nil
 }
-
-// metaStatus reports whether a warmup snapshot exists and is readable.
-func (s *Store) metaStatus(ctx context.Context, rdb redis.Cmdable, id uint64) (bool, error) {
-	_, err := rdb.HGet(ctx, seckill.MetaKey(id), "status").Result()
-	if errors.Is(err, redis.Nil) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return true, nil
-}

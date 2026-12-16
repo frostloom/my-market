@@ -20,9 +20,6 @@ type task9b1Fix2AckReceiver struct {
 	ackHadDL    bool
 }
 
-func (r *task9b1Fix2AckReceiver) Receive(context.Context, int32, time.Duration) ([]mallmq.Delivery, error) {
-	return nil, errors.New("unused")
-}
 func (r *task9b1Fix2AckReceiver) Ack(ctx context.Context, _ mallmq.Delivery) error {
 	r.acks++
 	r.ackCtxErr = ctx.Err()
@@ -32,7 +29,6 @@ func (r *task9b1Fix2AckReceiver) Ack(ctx context.Context, _ mallmq.Delivery) err
 	}
 	return r.ackErr
 }
-func (r *task9b1Fix2AckReceiver) Close() error { return nil }
 
 // TestTask9b1Fix2ProcessAndAckDeadlineFreshBudget proves the shared helper gives
 // a deadline event a 15s process child then a fresh, non-cancelled ~5s ACK child

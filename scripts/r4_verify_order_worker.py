@@ -4,7 +4,8 @@ import json,os,pathlib,re,secrets,subprocess,sys,time
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'scripts'))
 from r4_verify_common import Private,OWNER,PROJECT
-WORK=ROOT/'.superpowers/sdd/2026-11-29-商城RocketMQ与秒杀到期改价'
+WORK=ROOT/'tmp-r4-verify'/'order-worker'
+WORK.mkdir(parents=True,exist_ok=True)
 suffix=sys.argv[1] if len(sys.argv)>1 else 'final'
 assert re.fullmatch(r'[a-z0-9-]+',suffix)
 p=Private() # owner labels, env0600, SQL/Redis markers, never prints credentials
@@ -195,7 +196,7 @@ try:
   if rc:raise SystemExit(rc)
  log=WORK/('task-42-real-probe-'+suffix+'.jsonlog')
  ack_index=WORK/('task-433-ack-index-'+suffix+'.json')
- ack_env={**env,'TASK4B_RUN_ID':runid,'TASK4B_ACK_INDEX':str(ack_index)}
+ ack_env={**env,'TASK4B_RUN_ID':runid,'TASK4B_ACK_INDEX':str(ack_index),'TASK4B_WORK':str(WORK)}
  # The launcher records its OWN probe window (not the index's self-reported
  # time); the verifier later requires every ACK log/timestamp to fall inside it.
  probe_start_ms=now_ms()

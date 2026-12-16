@@ -1,8 +1,8 @@
 # 里程碑验收清单（spec/acceptance.md）
 
-> **ai-gateway 全量测试门禁口径（R2.6 固化）**：空闲机 + `CGO_ENABLED=0` 下，失败**名集合**与基线逐名恒等（taskbench 失败计数随机器负载漂移，空闲 ~80/满载可降至 ~17——只比集合不比数字；判据=「0 个基线之外的新增失败」）。
+> **AI 域测试门禁口径**：历史失败名基线门禁已随旧评测工具于 2026-12-16 清理移除；当前 CI 直接执行 AI 域 Go 测试与 `tools/verify` 脚本测试。
 
-> 每项可执行、可判定（命令级）；全绿才算里程碑完成。引用：[PRD.md](../PRD.md) §13。
+> 每项可执行、可判定（命令级）；全绿才算里程碑完成。引用：[总体设计](../superpowers/specs/2026-12-01-AI商城平台演进与多语言微服务-design.md)。
 
 ---
 
@@ -21,7 +21,7 @@
 
 ## R1 商城切片（goods/cart/order/bff）
 
-> 2026-11-18 回填：R1 已完成（11/11 勾选；5 项全实测——smoke-r1.sh 两遍 PASS + SQL 三表实证，6 项部分实测——取消/上限/超时/过期 token 等分支引用 T3-T6 单测报告证据；逐项核对表见 .superpowers/sdd/2026-11-18-R1-商城垂直切片/task-7-report.md）。
+> 2026-11-18 回填：R1 已完成（11/11 勾选；5 项全实测——smoke-r1.sh 两遍 PASS + SQL 三表实证，6 项部分实测——取消/上限/超时/过期 token 等分支引用 T3-T6 单测证据；原逐项核对表随历史工作区清理）。
 
 - [x] `deploy/compose` 新增 `--profile mall`（bff 18090 / goods 9111 / order 9112）一键起
 - [x] market 库按 db-schema.sql 建表（6 品类种子存在）
@@ -37,7 +37,7 @@
 
 ## R2 充值闭环
 
-> 2026-11-19 回填：R2 已完成（6/6 实测 PASS，证据表见 docs/plans/sdd-archive-R2/R2-ledger.md 与 task-4 报告；SMOKE R2 两遍 PASS）。
+> 2026-11-19 回填：R2 已完成（6/6 实测 PASS；原证据表已随旧计划清理，历史版本见 Git 历史）。
 
 - [x] billing 新增 Credit gRPC（billing.proto v1 扩展）：单测覆盖「正常入账 / ref 重复 no-op / 金额为正校验」
 - [x] 旧 403 端点**未被打开**（`curl POST :18080/portal/recharge` 仍 403）
@@ -48,7 +48,7 @@
 
 ## R2.5 月卡
 
-> 2026-11-19 回填：R2.5 已完成（4/4 达成，证据见 docs/plans/sdd-archive-R2.5/R2.5-ledger.md 与 task 报告；SMOKE R2.5 三轮 PASS，含免费窗口/超额 402/退订不退费）。
+> 2026-11-19 回填：R2.5 已完成（4/4 达成；原台账已随旧计划清理，SMOKE R2.5 三轮 PASS，含免费窗口/超额 402/退订不退费）。
 
 - [x] billing 新增 ActivateSubscription gRPC：幂等 ref、模拟月费校验、已有订阅=续一期（单测三分支）
 - [x] 混合单（general+月卡）支付后：general 行发货 done、月卡行订阅生效、订单 fulfilled

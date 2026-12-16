@@ -4,7 +4,7 @@
 
 ## Global Constraints
 
-- 以[设计](../../superpowers/specs/2026-12-01-AI商城平台演进与多语言微服务-design.md) §13/17 为权威。单元/组件/Testcontainers 测试与源码共置；顶层 `tests/` 只放跨服务系统套件；`eval/` 独立于 tests 并原位保护。
+- 以[设计](../../superpowers/specs/2026-12-01-AI商城平台演进与多语言微服务-design.md) §13/17 为权威。单元/组件/Testcontainers 测试与源码共置；顶层 `tests/` 只放跨服务系统套件；`eval/` 独立于 tests 并保留当前回归数据。
 - 旧 Go Billing/Outbox/Kafka/Agent、OTLP/Langfuse/Workbench 和 R4 秒杀正确性测试是保留基线，不以 Java 或统一框架为借口删除。开发数据可重建，R4 基准 fixture/历史证据不改写。
 - 先实际 RED、再最小 GREEN、REFACTOR 回归；运行结果与文档结构验收分开。独立规格/代码审查仍是后续门禁，本次只做自审。
 
@@ -30,9 +30,9 @@
 | 契约 | 单服务消费者测试共置；跨语言/跨服务套件 `tests/compatibility` | Proto/async/OpenAPI 兼容、真实生成一致性、Principal 来源、稳定 ID 和单写权威；不是 docs/contracts 草案编译 |
 | 集成 | 同 Module `src/test/java` JUnit 5 + Testcontainers；Go 对应包的依赖测试共置 | MySQL/Redis/MQ 真实依赖，fresh/upgrade/checksum、事务与 ACK 丢失；单服务集成不能迁到顶层 tests |
 | 系统 / E2E | `tests/system`、`tests/e2e`，只跨服务 | Playwright Customer/Operations 与 Java/Go、支付 fake/owned Billing、充值/月卡、消息重复/迟到、对象权限；不访问真实支付/付费模型 |
-| 负载 | 跨服务 `tests/load`；技术对比 `benchmarks/polyglot` | 正确性断言 + 资源/预热/至少五次独立 run；QPS 不替代库存/资金/ACK 验证 |
+| 负载 | 跨服务 `tests/load` 与 `tools/*loadtest` | 正确性断言 + 资源/预热/至少五次独立 run；QPS 不替代库存/资金/ACK 验证 |
 | Chaos | 跨服务 `tests/chaos` | Broker/consumer/数据库停机、外部效果已发生但本地 mark 失败、恢复/排空；原文与未知结果保留，不盲目 Release |
-| Eval | 独立 `eval/`；旧 `eval/ai-gateway` retained | Prompt Injection、越权、确认令牌重放、脱敏与 Langfuse 关联；原报告/快照/hash 原位保护，新 run 写新证据 |
+| Eval | 独立 `eval/`；保留 `eval/ai-gateway` 客服回归数据 | Prompt Injection、越权、确认令牌重放、脱敏与 Langfuse 关联；保留当前数据集，新 run 写新证据，历史运行产物按清理结果维护 |
 
 每次测试记录真实 cwd、SHA/未提交文件摘要、工具/镜像版本、owner/project/run、开始结束时间、精确类/方法/参数、fixtures、依赖前提、退出码和原始证据路径/hash。SKIP、NOT_RUN、UNVERIFIED 不算 PASS；缺依赖跳过需披露并阻断对应必测。fake 与真实依赖、缩时 fixture 与真实截止、单 Broker 与生产 HA 范围分开，保留已知失败且不扩大。
 

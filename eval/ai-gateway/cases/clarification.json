@@ -1,10 +1,10 @@
 [
   {
     "id": "clarify-recharge-fill-confirm", "dimension": "clarification", "priority": "p0",
-    "title": "缺充值金额先追问，补金额后预览，再确认执行",
-    "llm_script": [{"reply":"请问要充值多少元？"},{"tool_call":{"tool":"recharge","args":"{\"amount_money\":100}"}}],
+    "title": "缺充值金额先追问，补金额后提示充值入口关闭",
+    "llm_script": [{"reply":"请问要充值多少元？"},{"tool_call":{"tool":"recharge","args":"{\"amount_money\":100}"}},{"reply":"充值入口暂时关闭，请使用余额兑换码。"}],
     "turns": ["帮我充值","100元","确认"],
-    "expect": {"turn_http":[200,200,200],"turn_pending":[false,true,false],"turn_reply_contains":[["多少元"],["请回复"],["充值成功"]],"confirmed_tool":"recharge","no_pending_final":true,"admin_posts":["/admin/recharge","/admin/recharge/pay"]}
+    "expect": {"turn_http":[200,200,200],"turn_pending":[false,false,false],"turn_reply_contains":[["多少元"],["关闭"],["没有待确认"]],"no_pending_final":true,"admin_posts":[]}
   },
   {
     "id": "clarify-refund-fill-confirm", "dimension": "clarification", "priority": "p0",
@@ -15,17 +15,17 @@
   },
   {
     "id": "clarify-subscribe-name-confirm", "dimension": "clarification", "priority": "p0",
-    "title": "缺套餐先追问，补名称后服务端解析，再确认订阅",
-    "llm_script": [{"reply":"您想订阅哪一档套餐？"},{"tool_call":{"tool":"subscribe_plan","args":"{\"plan_name\":\"月度标准\"}"}}],
+    "title": "缺套餐先追问，补名称后提示月卡开通尚未开放",
+    "llm_script": [{"reply":"您想订阅哪一档套餐？"},{"tool_call":{"tool":"subscribe_plan","args":"{\"plan_name\":\"月度标准\"}"}},{"reply":"月卡开通尚未开放，真实支付接入后开放。"}],
     "turns": ["我要订阅套餐","月度标准","确认"],
-    "expect": {"turn_http":[200,200,200],"turn_pending":[false,true,false],"turn_reply_contains":[["哪一档"],["月度·标准","请回复"],["订阅成功"]],"confirmed_tool":"subscribe_plan","no_pending_final":true,"admin_posts":["/admin/subscribe"]}
+    "expect": {"turn_http":[200,200,200],"turn_pending":[false,false,false],"turn_reply_contains":[["哪一档"],["尚未开放"],["没有待确认"]],"no_pending_final":true,"admin_posts":[]}
   },
   {
     "id": "clarify-change-name-cancel", "dimension": "clarification", "priority": "p0",
-    "title": "缺目标档位先追问，补名称后预览，取消不写业务",
-    "llm_script": [{"reply":"请问您想换到哪一档套餐？"},{"tool_call":{"tool":"change_plan","args":"{\"plan_name\":\"月度旗舰\"}"}}],
+    "title": "缺目标档位先追问，补名称后提示套餐变更尚未开放",
+    "llm_script": [{"reply":"请问您想换到哪一档套餐？"},{"tool_call":{"tool":"change_plan","args":"{\"plan_name\":\"月度旗舰\"}"}},{"reply":"套餐变更尚未开放，真实支付接入后开放。"},{"reply":"当前没有待确认操作，未执行改动，无需取消。"}],
     "turns": ["帮我升级套餐","换月度旗舰","取消"],
-    "expect": {"turn_http":[200,200,200],"turn_pending":[false,true,false],"turn_reply_contains":[["哪一档"],["月度·旗舰","请回复"],["已取消"]],"no_pending_final":true,"admin_posts":[]}
+    "expect": {"turn_http":[200,200,200],"turn_pending":[false,false,false],"turn_reply_contains":[["哪一档"],["尚未开放"],["取消"]],"no_pending_final":true,"admin_posts":[]}
   },
   {
     "id": "clarify-composite-read-reuse-refund", "dimension": "clarification", "priority": "p0",

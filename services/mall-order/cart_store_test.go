@@ -53,7 +53,7 @@ func TestCart_UpsertMergeAndLimits(t *testing.T) {
 	if q, ok := cartQtyOf(t, v, 101); !ok || q != 3 {
 		t.Fatalf("合并后 qty = (%d, %v)，want (3, true)", q, ok)
 	}
-	v = mustAddCart(t, s, testTenantC, 112, 1)
+	mustAddCart(t, s, testTenantC, 112, 1)
 	v = mustAddCart(t, s, testTenantC, 113, 2)
 	if len(v.Items) != 3 {
 		t.Fatalf("行数 = %d，want 3", len(v.Items))

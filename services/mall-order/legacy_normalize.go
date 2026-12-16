@@ -46,16 +46,6 @@ type legacyTicketRow struct {
 
 func (legacyTicketRow) TableName() string { return "seckill_orders" }
 
-// legacy seckill_orders status vocabulary (mirrors the seckill authority).
-const (
-	legacyTicketQueued         int8 = 1
-	legacyTicketPendingPayment int8 = 2
-	legacyTicketPaid           int8 = 3
-	legacyTicketFulfilled      int8 = 4
-	legacyTicketTimeout        int8 = 5
-	legacyTicketCancelled      int8 = 6
-)
-
 // legacyCreateIntent is the strict projection of the original create-order intent
 // the seckill authority enqueued for one legacy voucher. Only the nine immutable
 // legacy fields are accepted; policy2 metadata must be absent (a legacy M source

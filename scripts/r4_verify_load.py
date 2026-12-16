@@ -7,6 +7,8 @@ if sys.argv[1:] not in ([], ['--transport-prewarm']):
  raise SystemExit('supported option: --transport-prewarm')
 transport_prewarm=bool(sys.argv[1:])
 p=Private();run='r4seed-'+secrets.token_hex(8)
+WORK=ROOT/'tmp-r4-verify'/'r4-load'
+WORK.mkdir(parents=True,exist_ok=True)
 # SQL seed requires fixed clock and own run. Call the tracked seed exactly.
 seed="SET @r4_run='"+run+"';SET @r4_now=NOW(3);\n"+(ROOT/'scripts/seed-seckill.sql').read_text()
 raw=p.sql(seed);print('seed SQL output:',raw,flush=True)
@@ -14,7 +16,7 @@ rows=[line.split('\t') for line in raw.strip().splitlines()];ids=[int(x[0]) for 
 for id in ids:p.ctl('warmup','-activity='+str(id))
 env=os.environ.copy();port=p.env.get('R4_SQL_PORT','23307');redis=p.env.get('R4_REDIS_PORT','26381')
 env.update(PYTHONUNBUFFERED='1',CGO_ENABLED='0',R4_VERIFY_PROJECT=PROJECT,R4_VERIFY_DSN=f"root:{p.env['MYSQL_ROOT_PASSWORD']}@tcp(127.0.0.1:{port})/ai_gateway?charset=utf8mb4&parseTime=true",R4_SQL_PORT=port,R4_REDIS_ADDR=f'127.0.0.1:{redis}',R4_REDIS_PORT=redis,R4_BFF_PORT=p.env.get('R4_BFF_PORT','28090'))
-report=ROOT/'.superpowers/sdd/2026-11-27-R4-秒杀系统'/('task-9-burst-'+run+'.json')
+report=WORK/('task-9-burst-'+run+'.json')
 cmd=['go','run','./tools/seckill-loadtest','-provision','-verify','-base='+p.base,'-activity='+str(activity),'-buyers=10000','-concurrency=10000','-report='+str(report)]
 if transport_prewarm:cmd.append('-transport-prewarm=true')
 print('COMMAND',' '.join(cmd),flush=True)

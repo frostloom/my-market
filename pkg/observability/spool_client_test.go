@@ -77,6 +77,7 @@ func TestDurableOriginalBytesAndClosedProof(t *testing.T) {
 	}
 	var forged VerifiedDurableSpool
 	raw, _ := json.Marshal(proof.Summary())
+	//lint:ignore SA9005 zero value must fail proof validation after JSON round-trip
 	_ = json.Unmarshal(raw, &forged)
 	if _, err := forged.ReadBatch(ctx, 1); err == nil {
 		t.Fatal("JSON minted proof")

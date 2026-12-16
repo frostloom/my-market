@@ -149,7 +149,6 @@ func DeltaGuardKey(requestID string) string { return fmt.Sprintf("billing:delta:
 func TopupGuardKey(refType, refID string) string {
 	return fmt.Sprintf("billing:topup:%s:%s", refType, refID)
 }
-func UsageKey(requestID string) string      { return fmt.Sprintf("usage:%s", requestID) }
 
 // ---------- Store ----------
 

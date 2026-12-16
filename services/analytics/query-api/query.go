@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 )
@@ -528,16 +527,6 @@ func firstValue(rows [][]string) (float64, bool) {
 		return 0, false
 	}
 	return value, true
-}
-
-// sortedNames returns metric names in a stable order, for diagnostics.
-func sortedNames() []string {
-	names := make([]string, 0, len(catalogue))
-	for name := range catalogue {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
 }
 
 // ---------- dimensioned projections ----------

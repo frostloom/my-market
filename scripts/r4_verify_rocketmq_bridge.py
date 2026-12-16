@@ -4,7 +4,8 @@ import os,pathlib,subprocess,sys
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'scripts'))
 from r4_verify_common import Private,OWNER,PROJECT
-WORK=ROOT/'.superpowers/sdd/2026-11-29-商城RocketMQ与秒杀到期改价'
+WORK=ROOT/'tmp-r4-verify'/'rocketmq-bridge'
+WORK.mkdir(parents=True,exist_ok=True)
 p=Private()
 # Private validates all project/owner labels and the SQL/Redis ownership markers.
 # Scope one-shot Java admin to two NORMAL business resources; no original topics,

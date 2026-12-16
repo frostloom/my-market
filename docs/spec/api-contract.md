@@ -1,6 +1,6 @@
 # mall-bff API 契约（spec/api-contract.md）
 
-> 依据 [PRD.md](../PRD.md) v0.5（D14/D15/D17/D18）。mall-bff 的对外 REST 契约；调用方为**商城 Web 双前端**（用户端 + 管理端，R6）；变更先改本文档。
+> 依据 Go 商城契约与 DDL（`docs/spec/db-schema.sql`）。mall-bff 的对外 REST 契约；调用方为商城前端与管理端；变更先改本文档。
 > 基地址：`http://<host>:18090/api/v1`
 
 ---

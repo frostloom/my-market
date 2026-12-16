@@ -31,7 +31,7 @@ compose 只起主服务（`--profile ai`）；消费者与 reconciler 目前由�
 redis_balance = ledger_column + pending_delta
 ```
 
-任何从账本列重建 Redis 的路径都必须在 `batch.behind(tenant)` 时**拒绝重建**，否则会把已扣的钱退回去（`rebuildCash` 的单点守卫就是为此而设，见 REVIEW-2026-11-21 H1/H2）。
+任何从账本列重建 Redis 的路径都必须在 `batch.behind(tenant)` 时**拒绝重建**，否则会把已扣的钱退回去（`rebuildCash` 的单点守卫就是为此而设）。
 
 ## 配置
 
@@ -56,4 +56,4 @@ redis_balance = ledger_column + pending_delta
 CGO_ENABLED=0 go test ./services/billing/... -count=1
 ```
 
-AI 域整体走失败名基线棘轮：`bash tools/verify/ci-gotest-baseline.sh tools/verify/ci-baseline-ai-gateway.txt`（只拒绝基线之外的新增失败）。
+AI 域统一由 Go 测试覆盖，CI 直接执行各域 `go test`。

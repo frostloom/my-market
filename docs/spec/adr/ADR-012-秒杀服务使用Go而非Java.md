@@ -16,7 +16,7 @@
 
 秒杀服务继续使用 Go，不迁移到 Java。
 
-- 秒杀服务路径：R4 合入后为 `services/commerce/seckill-service`（当前 R4 分支为 `services/mall-seckill`）
+- 秒杀服务路径：`services/mall-seckill`（R4 合入前规划文档曾列为 `services/commerce/seckill-service`）
 - 职责边界：Redis Lua 原子准入、活动库存预留、RocketMQ 异步落单、回补与对账
 - 不属于秒杀服务：普通商品、购物车、最终订单、支付、履约、售后（这些归 Java Trade）
 
@@ -75,7 +75,7 @@ R4 分支已有完整的 Go 秒杀实现：Redis Lua 脚本、RocketMQ 适配、
 |---|---|
 | 容器 | 1 CPU / 1 GiB / 512 PIDs，Go 与 Java 完全一致 |
 | 场景 | Redis Lua 准入（秒杀热路径），`POST /v1/admission` |
-| 共享实现 | 同一份 `contracts/admission.lua`，双方加载并校验 SHA |
+| 共享实现 | 同一份 Lua 准入实现，双方加载并校验 SHA（当时位于 `contracts/admission.lua`，已随历史基准清理移除，需要时从 Git 历史恢复） |
 | 负载 | 8 VU 与 16 VU，各 30 秒，closed model |
 | JWT | HS256，离线签发，有效期 1 小时 |
 | Go 运行时 | `GOMAXPROCS=1`、`GOMEMLIMIT=896MiB`、`GOGC=100` |

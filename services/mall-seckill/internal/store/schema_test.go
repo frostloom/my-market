@@ -785,12 +785,12 @@ exec "$TASK2_SCHEMA_TEST_BINARY" -test.run='^TestSchemaDockerSQLHelper$' -- "$@"
 	}
 }
 
-// The authoritative DDL, the additive migration and the committed plan must
-// describe the same outbox kind vocabulary, including the conflict-compensation
-// kind. A silent divergence here would mislead operators about a durable row.
+// The authoritative DDL and the additive migration must describe the same
+// outbox kind vocabulary, including the conflict-compensation kind. A silent
+// divergence here would mislead operators about a durable row.
 func TestOutboxKindCommentsStayConsistent(t *testing.T) {
 	const want = "COMMENT '1 create_order 2 restock 3 conflict_compensate'"
-	for _, name := range []string{"docs/spec/db-schema.sql", "scripts/alter-004-seckill-outbox.sql", "docs/superpowers/plans/2026-11-27-R4-秒杀系统.md"} {
+	for _, name := range []string{"docs/spec/db-schema.sql", "scripts/alter-004-seckill-outbox.sql"} {
 		data, err := os.ReadFile(filepath.Join(repository(t), name))
 		if err != nil {
 			t.Fatal(err)

@@ -679,9 +679,6 @@ func Handler(st *store.Store, log *slog.Logger, token string) http.Handler {
 	}, mux)
 }
 
-// enabledStatus 上架状态（status=0），portal 买家目录只列上架。
-var enabledStatus int8
-
 // parseDay 解析 YYYY-MM-DD 为当天零点；空/非法返回零值。
 func parseDay(s string) time.Time {
 	if s == "" {

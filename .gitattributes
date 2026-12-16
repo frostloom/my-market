@@ -1,41 +1,4 @@
-# Frozen evidence must retain exact bytes across Windows and Unix checkouts.
-# R2.6 审计修复：eval 规则自 services/ai-gateway/ 上移并重锚（原作用域已不覆盖顶层 eval/）
-eval/ai-gateway/paired-pilots/2026-10-17-jev-acceptance-v1/** -text
-eval/ai-gateway/paired-pilots/2026-10-17-four-task-retest-v1/** -text
-eval/ai-gateway/jev-offline-readiness/** -text
-eval/ai-gateway/baselines/2026-09-29-v1-v2/** -text
-eval/ai-gateway/experiments/2026-10-08/** -text
-eval/ai-gateway/experiments/2026-10-08-deepseek-flash/** -text
-eval/ai-gateway/experiments/2026-10-08-jev-fast-path/** -text
-eval/ai-gateway/behavior-review/** -text
-eval/ai-gateway/annotations/2026-10-09-intent-contract-v1/** -text
-eval/ai-gateway/reviews/2026-10-09-intent-offline-audit/** -text
+# 保留的回归评测数据保持原字节，避免 Windows checkout 转换换行。
+eval/ai-gateway/cases/** -text
 eval/ai-gateway/contracts/** -text
 eval/ai-gateway/intent-suite/** -text
-eval/ai-gateway/task-suites/2026-10-09-boundary-dev-v1/** -text
-eval/ai-gateway/task-suites/2026-10-11-read-fixtures-dev-v1/** -text
-eval/ai-gateway/task-definitions/2026-10-12-full-dev-v1/** -text
-eval/ai-gateway/runtime-profiles/2026-10-13-six-profiles-v1/** -text
-eval/ai-gateway/code-snapshots/** -text
-eval/ai-gateway/conversation-regressions/** -text
-eval/ai-gateway/conversation-regressions/2026-10-13-agent-local-v1/events.jsonl whitespace=cr-at-eol
-eval/ai-gateway/reviews/2026-10-13-answer-evidence-v1/** -text
-eval/ai-gateway/paired-pilots/2026-10-13-dev-v1/** -text
-eval/ai-gateway/paired-pilots/2026-10-14-four-task-v1/** -text whitespace=cr-at-eol
-eval/ai-gateway/paired-pilots/2026-10-14-full-preflight-v1/** -text
-eval/ai-gateway/paired-pilots/2026-10-15-langfuse-local-v1/** -text
-eval/ai-gateway/paired-pilots/2026-10-15-observed-preflight-v2/** -text
-eval/ai-gateway/paired-pilots/2026-10-15-langfuse-content-scores-v1/** -text
-eval/ai-gateway/langfuse-workbench/2026-10-15-v1/** -text whitespace=cr-at-eol
-eval/ai-gateway/paired-pilots/2026-10-16-langfuse-workbench-preflight-v3/** -text whitespace=cr-at-eol
-
-# Windows CRLF 修复（run 44662031308）：r26-canonical 垫片、冻结 manifest 的生成器/
-# exporter pin 与冻结 sources 哈希都要求脚本字节跨平台精确；-text 禁用 checkout 换行
-# 换算（仓库内字节即唯一真字节，LF 保持 LF）。tests/fixtures 与 helpers/*.go.txt 同受保护。
-tools/verify/** -text
-services/gateway/web/scripts/*.mjs -text
-# R2.7 承接 services/ai-gateway/.gitattributes（nested 规则随服务树拆分上移）
-tools/verify/langfuse-workbench.py whitespace=cr-at-eol
-
-# R2.7 审计预防性加固：冻结证据整树字节保护（新增冻结目录无需逐个补规则；langfuse-workbench 的 cr-at-eol 由嵌套文件叠加）
-eval/ai-gateway/** -text

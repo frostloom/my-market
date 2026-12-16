@@ -110,7 +110,7 @@ ASSET_COLUMNS = (
     "compatibility_updates", "verification_command",
 )
 EXISTING_ASSETS = (
-    "pkg/observability", "pkg/metrics", "pkg/trace", "pkg/kafka", "pkg/importguard",
+    "pkg/observability", "pkg/metrics", "pkg/kafka", "pkg/importguard",
     "services/agent", "services/billing/internal/outbox", "services/billing/internal/consumer",
     "deploy/langfuse", "eval/ai-gateway",
     "pkg/proto/billing/v1",
@@ -633,7 +633,7 @@ class PlatformPlanDocsTest(unittest.TestCase):
                     self.assertTrue((ROOT / cells[2]).exists(), f"matrix move target missing: {cells[2]}")
                 else:
                     self.assertTrue((ROOT / cells[0]).exists(), f"matrix path does not exist: {cells[0]}")
-                if cells[0] in ("eval/ai-gateway", "docs/ai-gateway", "deploy/langfuse"):
+                if cells[0] in ("eval/ai-gateway", "deploy/langfuse"):
                     self.assertEqual(cells[1], "retain")
                     self.assertEqual(cells[2], cells[0])
                 if cells[2] != cells[0]:
@@ -686,7 +686,7 @@ class PlatformPlanDocsTest(unittest.TestCase):
 
     def test_asset_matrix_protects_frozen_evidence_and_langfuse(self):
         text = ASSET_MATRIX.read_text(encoding="utf-8")
-        for current in ("eval/ai-gateway", "docs/ai-gateway", "deploy/langfuse"):
+        for current in ("eval/ai-gateway", "deploy/langfuse"):
             row = next(line for line in text.splitlines() if line.startswith(f"| `{current}` |"))
             cells = re.split(r"(?<!\\)\|", row)
             changed_target = cells.copy()

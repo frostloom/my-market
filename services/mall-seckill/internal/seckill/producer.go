@@ -75,13 +75,13 @@ func NewKafkaProducer(brokers []string, topic string, log *slog.Logger) *KafkaPr
 		log = slog.Default()
 	}
 	if p.topic == "" || len(brokers) == 0 {
-		p.configErr = errors.New("Kafka brokers and topic are required")
+		p.configErr = errors.New("kafka brokers and topic are required")
 	}
 	for _, broker := range brokers {
 		broker = strings.TrimSpace(broker)
 		host, port, err := net.SplitHostPort(broker)
 		if err != nil || host == "" || port == "" {
-			p.configErr = errors.New("Kafka broker must be host:port")
+			p.configErr = errors.New("kafka broker must be host:port")
 		}
 		p.brokers = append(p.brokers, broker)
 	}
@@ -96,7 +96,7 @@ func (p *KafkaProducer) Publish(ctx context.Context, key string, value []byte) e
 	if err := json.Unmarshal(value, &fields); err == nil {
 		for _, k := range []string{"event_id", "transport_version", "policy_version", "ordinary_price_cent", "discount_deadline_ms", "allocation_id", "promotion_version"} {
 			if _, ok := fields[k]; ok {
-				return &DefinitelyNotSentError{Cause: errors.New("Kafka rejects versioned transport metadata")}
+				return &DefinitelyNotSentError{Cause: errors.New("kafka rejects versioned transport metadata")}
 			}
 		}
 	}
@@ -185,5 +185,5 @@ func (p *KafkaProducer) Ping(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
-	return fmt.Errorf("Kafka topic readiness: %w", last)
+	return fmt.Errorf("kafka topic readiness: %w", last)
 }

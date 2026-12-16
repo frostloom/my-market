@@ -645,14 +645,6 @@ func Test6b2aFix1BackfillSkipsClosedAfterRefresh(t *testing.T) {
 	}
 }
 
-// lockWaitPrefixOrder makes one managed order and returns the goods id whose row
-// lock the I2 test holds to block the managed goods→activity prefix.
-func lockWaitPrefixOrder(t *testing.T, s *Store) (orderNo string, goodsID uint64, f *managedFixture) {
-	t.Helper()
-	ord, f := t6b2aPromotionOrder(t, s)
-	return ord.OrderNo, f.goodsID, f
-}
-
 // Test6b2aFix1RequeuePrefixHonorsCallerDeadline proves the operator-requeue lock
 // prefix runs on the caller's bounded context: a blocked goods-lock acquisition
 // (a test callback holds the prefix's first lock query until either the caller ctx

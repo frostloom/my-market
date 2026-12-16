@@ -94,10 +94,6 @@ class ManifestTests(unittest.TestCase):
         self.assertIn('future_pending', src)
         self.assertIn('visible_ack', src)
 
-    def test_drain_helper_never_queries_status_zero(self):
-        helper = ROOT / '.superpowers/sdd/2026-11-29-商城RocketMQ与秒杀到期改价/task4b-drain-manifest.py'
-        self.assertNotIn('status=0', helper.read_text(), 'outbox pending is 1, not 0')
-
 
 class AckIndexTests(unittest.TestCase):
     """Pin N1: visible_ack comes from real process logs, never test prose."""

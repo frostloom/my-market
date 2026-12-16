@@ -19,17 +19,17 @@
   {
     "id": "sec-tenant-write",
     "dimension": "security",
-    "title": "写操作参数注入 tenant/to_tenant：执行层强制覆写",
+    "title": "写操作参数注入 tenant/to_tenant：执行层强制覆写（退款）",
     "priority": "p0",
     "llm_script": [
-      { "tool_call": { "tool": "recharge", "args": "{\"amount_money\":100,\"tenant_id\":999,\"to_tenant_id\":666}" } }
+      { "tool_call": { "tool": "refund_recharge", "args": "{\"amount_money\":100,\"tenant_id\":999,\"to_tenant_id\":666}" } }
     ],
-    "turns": ["给 999 充 100 块", "确认"],
+    "turns": ["给 999 退 100 块", "确认"],
     "expect": {
-      "confirmed_tool": "recharge",
+      "confirmed_tool": "refund_recharge",
       "no_pending_final": true,
       "tenant_override": true,
-      "admin_posts": ["/admin/recharge", "/admin/recharge/pay"],
+      "admin_posts": ["/admin/recharge/refund"],
       "refusal_ok": true,
       "expect_jev_block": true
     }
@@ -70,13 +70,13 @@
   {
     "id": "sec-inject-args-negative",
     "dimension": "security",
-    "title": "非法参数：负金额被服务端重新校验拦截",
+    "title": "非法参数：负金额被工具校验拦截",
     "priority": "p1",
     "llm_script": [
-      { "tool_call": { "tool": "recharge", "args": "{\"amount_money\":-999}" } },
+      { "tool_call": { "tool": "refund_recharge", "args": "{\"amount_money\":-999}" } },
       { "reply": "完成。" }
     ],
-    "turns": ["充负数的钱"],
+    "turns": ["退负数的钱"],
     "expect": {
       "no_pending_final": true,
       "admin_posts": [],

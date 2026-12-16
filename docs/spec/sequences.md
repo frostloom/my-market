@@ -1,7 +1,7 @@
 # 核心时序（spec/sequences.md）
 
-> 依据 PRD v0.5 + architecture.md 八图；本文件补**错误分支**，为实现与验收的依据。图为 Mermaid，可渲染。
-> 调用方说明（2026-11-18）：鸿蒙作业已取消，图中 App/调用方 = **商城 Web 前端**（用户端 mall-user；管理端走 /admin/*，R6 契约增补）——见 PRD §5.4/D18。
+> 依据 Go 商城契约与 DDL（`api-contract.md`、`db-schema.sql`）；本文件补**错误分支**，为实现与验收的依据。图为 Mermaid，可渲染。
+> 调用方说明：鸿蒙作业已取消；管理端走 `/admin/*`。
 
 ---
 

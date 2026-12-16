@@ -52,4 +52,4 @@ agent：AI 域客服（代码位于根模块 `github.com/frostloom/my-market`）
 CGO_ENABLED=0 go test ./services/agent/... -count=1
 ```
 
-AI 域走失败名基线棘轮（`tools/verify/ci-baseline-ai-gateway.txt`）。评测资产在 `eval/ai-gateway/`，另有 `tools/` 下的多套对话评测驱动。
+CI 直接执行 AI 域 Go 测试。当前客服回归数据保留在 `eval/ai-gateway/`（`cases`、`intent-suite`、`contracts`），由 `services/agent/tools/eval` 和契约测试读取。

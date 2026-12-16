@@ -105,7 +105,7 @@ scheduling:
 	close(jobs)
 	wg.Wait()
 	close(errs)
-	for range errs {
+	if len(errs) > 0 {
 		for len(conns) > 0 {
 			(<-conns).Close()
 		}

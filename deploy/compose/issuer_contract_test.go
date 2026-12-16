@@ -10,19 +10,9 @@
 package compose_test
 
 import (
-	"os"
 	"regexp"
 	"testing"
 )
-
-func readFile(t *testing.T, path string) string {
-	t.Helper()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(raw)
-}
 
 // Fails if services verify a different issuer than the stack's Keycloak signs.
 func TestTheServiceIssuerMatchesTheStackKeycloakHostname(t *testing.T) {

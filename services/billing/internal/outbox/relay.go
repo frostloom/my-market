@@ -9,7 +9,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"sync"
 	"time"
 
 	"github.com/frostloom/my-market/pkg/metrics"
@@ -58,9 +57,6 @@ type Relay struct {
 	dlqProd Producer
 	cfg     Config
 	log     *slog.Logger
-
-	mu   sync.Mutex
-	last Stats
 }
 
 // NewRelay 建 relay。prod 投主 topic，dlqProd 投 DLQ topic。
@@ -147,17 +143,7 @@ func (r *Relay) FlushOnce(ctx context.Context) (Stats, error) {
 		st.Sent++
 	}
 	st.LastRunAt = time.Now()
-	r.mu.Lock()
-	r.last = st
-	r.mu.Unlock()
 	return st, nil
-}
-
-// Stats 返回最近一轮 flush 统计（/status 用）。
-func (r *Relay) Stats() Stats {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.last
 }
 
 // flush Run 内部包装：flush 出错（如 MySQL 不可达）只记日志，下轮再试。

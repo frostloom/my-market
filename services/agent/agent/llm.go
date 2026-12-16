@@ -91,7 +91,7 @@ type LLMClient struct {
 }
 
 // protoFromEnv 读取 AGENT_LLM_PROTOCOL（空则由 URL 推断）。
-// 用回调注入避免 internal/agent 反向依赖 config 包。
+// 用回调注入避免 agent 包反向依赖 config 包。
 var protoFromEnv = func() string { return "" }
 
 // maxTokensFromEnv 读取 AGENT_LLM_MAX_TOKENS（0 或缺省 = anthropicDefaultMaxTokens）。

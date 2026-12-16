@@ -31,7 +31,7 @@ func serverConfig(t *testing.T, v *Verifier) Config {
 	return Config{Verifier: v}
 }
 
-func callServer(t *testing.T, cfg Config, md metadata.MD, body any) (any, error, *handlerSeen) {
+func callServer(t *testing.T, cfg Config, md metadata.MD, body any) (any, *handlerSeen, error) {
 	t.Helper()
 	seen := &handlerSeen{}
 	ctx := context.Background()
@@ -40,7 +40,7 @@ func callServer(t *testing.T, cfg Config, md metadata.MD, body any) (any, error,
 	}
 	resp, err := UnaryServerInterceptor(cfg)(ctx, body,
 		&grpc.UnaryServerInfo{FullMethod: "/mall.v1.OrderService/GetOrder"}, unaryInvoker(seen))
-	return resp, err, seen
+	return resp, seen, err
 }
 
 // TestServerInterceptor is the task's bound RED/GREEN.
@@ -55,7 +55,7 @@ func TestServerInterceptor(t *testing.T) {
 	cfg := serverConfig(t, v)
 
 	// No token at all.
-	_, err, seen := callServer(t, cfg, nil, nil)
+	_, seen, err := callServer(t, cfg, nil, nil)
 	if status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("no token: code = %v, want Unauthenticated", status.Code(err))
 	}
@@ -64,7 +64,7 @@ func TestServerInterceptor(t *testing.T) {
 	}
 
 	// A valid service token from mall-bff.
-	_, err, seen = callServer(t, cfg,
+	_, seen, err = callServer(t, cfg,
 		AuthMetadata(key.sign(t, serviceClaims("mall-bff", v.now()))), nil)
 	if err != nil {
 		t.Fatalf("valid service token: %v", err)
@@ -102,7 +102,7 @@ func TestServerInterceptorAllowsAnonymousMethods(t *testing.T) {
 	}
 
 	// A business method is still protected.
-	_, err, seen := callServer(t, cfg, nil, nil)
+	_, seen, err := callServer(t, cfg, nil, nil)
 	if status.Code(err) != codes.Unauthenticated || seen.called {
 		t.Fatalf("business method with no token: code=%v called=%v", status.Code(err), seen.called)
 	}
@@ -115,7 +115,7 @@ func TestServerInterceptorRejectsWrongAudience(t *testing.T) {
 
 	claims := serviceClaims("mall-bff", v.now())
 	claims["aud"] = []string{"some-other-api"}
-	_, err, seen := callServer(t, serverConfig(t, v), AuthMetadata(key.sign(t, claims)), nil)
+	_, seen, err := callServer(t, serverConfig(t, v), AuthMetadata(key.sign(t, claims)), nil)
 	if status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("code = %v, want Unauthenticated", status.Code(err))
 	}
@@ -131,7 +131,7 @@ func TestServerInterceptorRejectsExpired(t *testing.T) {
 
 	claims := serviceClaims("mall-bff", v.now())
 	claims["exp"] = v.now().Add(-time.Minute).Unix()
-	_, err, seen := callServer(t, serverConfig(t, v), AuthMetadata(key.sign(t, claims)), nil)
+	_, seen, err := callServer(t, serverConfig(t, v), AuthMetadata(key.sign(t, claims)), nil)
 	if status.Code(err) != codes.Unauthenticated || seen.called {
 		t.Fatalf("code=%v called=%v, want Unauthenticated and no handler", status.Code(err), seen.called)
 	}
@@ -148,7 +148,7 @@ func TestServerInterceptorRejectsForgedServicePrincipal(t *testing.T) {
 
 	// Claims say mall-bff, but the signature is not the realm's.
 	forged := rogue.sign(t, serviceClaims("mall-bff", v.now()))
-	_, err, seen := callServer(t, serverConfig(t, v), AuthMetadata(forged), nil)
+	_, seen, err := callServer(t, serverConfig(t, v), AuthMetadata(forged), nil)
 	if status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("forged token: code = %v, want Unauthenticated", status.Code(err))
 	}
@@ -158,7 +158,7 @@ func TestServerInterceptorRejectsForgedServicePrincipal(t *testing.T) {
 
 	// And a valid token's service id comes from azp, not from anything the
 	// caller can set in the request body.
-	_, err, seen = callServer(t, serverConfig(t, v),
+	_, seen, err = callServer(t, serverConfig(t, v),
 		AuthMetadata(key.sign(t, serviceClaims("mall-bff", v.now()))),
 		map[string]any{"service_principal": "mall-order"})
 	if err != nil {
@@ -180,7 +180,7 @@ func TestServerInterceptorRejectsDuplicateAuthorization(t *testing.T) {
 		"authorization", "Bearer "+key.sign(t, serviceClaims("mall-bff", v.now())),
 		"authorization", "Bearer "+key.sign(t, serviceClaims("mall-order", v.now())),
 	)
-	_, err, seen := callServer(t, serverConfig(t, v), md, nil)
+	_, seen, err := callServer(t, serverConfig(t, v), md, nil)
 	if status.Code(err) != codes.Unauthenticated || seen.called {
 		t.Fatalf("code=%v called=%v, want Unauthenticated and no handler", status.Code(err), seen.called)
 	}
@@ -198,7 +198,7 @@ func TestServerInterceptorIgnoresBodyIdentity(t *testing.T) {
 		MerchantID     int64
 		ShopID         int64
 	}
-	_, err, seen := callServer(t, serverConfig(t, v),
+	_, seen, err := callServer(t, serverConfig(t, v),
 		AuthMetadata(key.sign(t, claimsFor("customer-1", v.now()))),
 		forged{BuyerSubjectID: "attacker", WorkspaceID: "ws-evil", MerchantID: 9, ShopID: 9})
 	if err != nil {
@@ -224,7 +224,7 @@ func TestServerInterceptorHumanTokenHasNoServiceIdentity(t *testing.T) {
 	claims["azp"] = "commerce-edge"
 	claims["preferred_username"] = "smoke-customer"
 
-	_, err, seen := callServer(t, serverConfig(t, v), AuthMetadata(key.sign(t, claims)), nil)
+	_, seen, err := callServer(t, serverConfig(t, v), AuthMetadata(key.sign(t, claims)), nil)
 	if err != nil {
 		t.Fatalf("valid human token: %v", err)
 	}
@@ -241,7 +241,7 @@ func TestServerInterceptorHumanTokenHasNoServiceIdentity(t *testing.T) {
 // verifier means the configuration is wrong, and failing closed is the only
 // safe reading.
 func TestServerInterceptorNilVerifierFailsClosed(t *testing.T) {
-	_, err, seen := callServer(t, Config{}, nil, nil)
+	_, seen, err := callServer(t, Config{}, nil, nil)
 	if status.Code(err) != codes.Unauthenticated || seen.called {
 		t.Fatalf("code=%v called=%v, want Unauthenticated and no handler", status.Code(err), seen.called)
 	}

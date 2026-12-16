@@ -32,7 +32,7 @@ type publicFace struct {
 
 var publicFaces = []publicFace{
 	// billing 数据层与 admin 观测面：agent 生产码直读属既有跨域债（ADR-011 入档），
-	// tools 评测基建与 channelintegration 通道鉴权测试为裁定 A 白名单三户。
+	// tools 工具入口与 channelintegration 通道鉴权测试为裁定 A 白名单户。
 	{prefix: "services/billing/store", owner: "services/billing/",
 		crossTree: []string{"services/agent/", "tools/", "services/billing/internal/channelintegration/"}},
 	{prefix: "services/billing/admin", owner: "services/billing/",
@@ -40,7 +40,7 @@ var publicFaces = []publicFace{
 	// router 公开位同法（mapping 裁定 D1：channelintegration 并入白名单机制）。
 	{prefix: "services/router/router", owner: "services/router/",
 		crossTree: []string{"services/agent/", "tools/", "services/billing/internal/channelintegration/"}},
-	// agent 运行时公开位同法；现存跨树户只有 tools 评测基建。
+	// agent 运行时公开位同法；tools 工具入口保留白名单。
 	{prefix: "services/agent/agent", owner: "services/agent/",
 		crossTree: []string{"tools/"}},
 }
