@@ -192,11 +192,19 @@ func TestFulfilmentWorkerIsFailClosed(t *testing.T) {
 
 	trade := read(t, root,
 		"services/commerce/trade-service/src/main/java/com/frostloom/market/trade/TradeConfiguration.java")
-	if !strings.Contains(trade, "PhysicalShipPort.unconfigured()") {
-		t.Fatal("the worker must use the refusing carrier, not a mock")
+	if !strings.Contains(trade, "PhysicalShipPort::unconfigured") {
+		t.Fatal("the worker must default to the refusing carrier, not a mock")
 	}
 	if strings.Contains(trade, "MockShippingClient") {
 		t.Fatal("MockShippingClient is test-only and must never be registered in production wiring")
+	}
+	shipping := read(t, root,
+		"services/commerce/trade-service/src/main/java/com/frostloom/market/trade/PhysicalShippingConfiguration.java")
+	if !strings.Contains(shipping, `@Value("${commerce.shipping.channel:none}")`) {
+		t.Fatal("the shipping carrier channel must default to none")
+	}
+	if !strings.Contains(shipping, `case "none" -> PhysicalShipPort.unconfigured();`) {
+		t.Fatal("the default shipping channel must select the refusing carrier")
 	}
 
 	// The control-plane token is a credential: it must come from the

@@ -23,7 +23,12 @@
 package compose_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -194,12 +199,57 @@ func TestConnectorInitUpdatesExistingConnectorWithConfigObject(t *testing.T) {
 		t.Error("analytics-connect-init sends the {name, config} wrapper to PUT /config")
 	}
 	for _, want := range []string{
-		`config=$$(printf '%s\n' "$$body" | sed -n`,
+		`config=$$(printf '%s\n' "$$body" | sed 's/^  },$$/  }/' | sed -n`,
 		`sed '1s/.*/{/; $$s/.*/}/'`,
 		`--data-binary "$$config" "http://connect:8083/connectors/$$name/config"`,
 	} {
 		if !strings.Contains(block, want) {
 			t.Errorf("analytics-connect-init does not extract the config object for PUT /config: missing %q", want)
+		}
+	}
+}
+
+// TestConnectorInitExtractsConfigFromConnectorJSON runs the same shell
+// pipeline against the committed connector files and against a wrapper with a
+// top-level key after "config", proving the PUT body is the config object.
+func TestConnectorInitExtractsConfigFromConnectorJSON(t *testing.T) {
+	block := section(t, compose(t), "analytics-connect-init")
+	const pipeline = `sed 's/^  },$/  }/' | sed -n '/^  "config": {$/,/^  }$/p' | sed '1s/.*/{/; $s/.*/}/'`
+	escaped := strings.ReplaceAll(pipeline, "$", "$$")
+	if !strings.Contains(block, escaped) {
+		t.Fatalf("analytics-connect-init does not contain the tested config extraction pipeline")
+	}
+	for _, name := range []string{"clickhouse-sink.json", "clickhouse-behavior-sink.json"} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "analytics", "connectors", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wrapper struct {
+			Config map[string]any `json:"config"`
+		}
+		if err := json.Unmarshal(raw, &wrapper); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		trimmed := strings.TrimSpace(string(raw))
+		if !strings.HasSuffix(trimmed, "  }\n}") {
+			t.Fatalf("%s: test expects two-space pretty JSON with config closing at column 2", name)
+		}
+		withTrailingKey := strings.TrimSuffix(trimmed, "  }\n}") +
+			"  },\n  \"extra\": true\n}\n"
+		for _, input := range []string{string(raw), withTrailingKey} {
+			cmd := exec.Command("sh", "-c", pipeline)
+			cmd.Stdin = bytes.NewReader([]byte(input))
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("%s extraction: %v", name, err)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(out, &got); err != nil {
+				t.Fatalf("%s extraction produced invalid JSON: %v\n%s", name, err, out)
+			}
+			if !reflect.DeepEqual(got, wrapper.Config) {
+				t.Fatalf("%s extracted config differs from the wrapper's config", name)
+			}
 		}
 	}
 }

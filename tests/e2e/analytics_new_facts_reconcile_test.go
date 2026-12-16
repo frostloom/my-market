@@ -275,19 +275,21 @@ func TestConversationFactsReconcileWithMySQL(t *testing.T) {
 	}
 	collectResp := post(t, client, collectorBase+"/v1/events:batch",
 		map[string]any{"events": []any{envelope}}, token)
-	if collectResp.StatusCode != http.StatusOK {
+	if collectResp.StatusCode != http.StatusOK && collectResp.StatusCode != http.StatusAccepted {
 		t.Fatalf("collect message observation: got %d, body %s",
 			collectResp.StatusCode, readBody(collectResp))
 	}
 	var accepted struct {
 		Accepted int `json:"accepted"`
+		Buffered int `json:"buffered"`
 	}
 	if err := json.NewDecoder(collectResp.Body).Decode(&accepted); err != nil {
 		t.Fatalf("decode collector response: %v", err)
 	}
 	collectResp.Body.Close()
-	if accepted.Accepted != 1 {
-		t.Fatalf("collector accepted = %d, want 1", accepted.Accepted)
+	if accepted.Accepted != 1 && accepted.Buffered != 1 {
+		t.Fatalf("collector accepted=%d buffered=%d, want one accepted or buffered event",
+			accepted.Accepted, accepted.Buffered)
 	}
 
 	count, unique, value := waitForRawFactField(t, "raw_behavior", "ConversationMessageSent",

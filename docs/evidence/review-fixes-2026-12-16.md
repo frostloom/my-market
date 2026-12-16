@@ -70,6 +70,25 @@ git diff --check
 
 以上命令均通过。
 
+## 后续主分支检查修复
+
+- `tools/buildcheck` 的 `TestFulfilmentWorkerIsFailClosed` 改为校验
+  `TradeConfiguration` 使用 `PhysicalShipPort::unconfigured` 方法引用，并校验
+  `PhysicalShippingConfiguration` 默认通道为 `none` 且选择拒绝履约的 carrier；
+  `make build-check` 恢复通过。
+- `TestConversationFactsReconcileWithMySQL` 接受 behavior-collector 的 `200` 已接受
+  与 `202` 已缓冲两种响应，并核对 `accepted=1` 或 `buffered=1`；本地重跑通过。
+- `analytics-connect-init` 提取 `config` 前先去掉结束行尾逗号，使顶层字段顺序变化
+  不影响 PUT 请求体；新增 `TestConnectorInitExtractsConfigFromConnectorJSON` 用真实
+  连接器 JSON 及其带后续顶层字段的变体执行同一管道并解析比对；本地重跑
+  `analytics-connect-init` 退出码 0。
+
+```text
+go test ./tools/buildcheck ./deploy/compose -count=1
+make build-check
+go test -tags e2e_analytics ./tests/e2e -run TestConversationFactsReconcileWithMySQL -count=1 -v
+```
+
 ## 保留边界
 
 - `deploy/kustomize/base/kustomization.yaml` 的 12 段反亲和 patch 保持逐 Deployment

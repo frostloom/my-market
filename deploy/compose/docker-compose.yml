@@ -1002,7 +1002,8 @@ services:
             "$$f")
           if curl -sf "http://connect:8083/connectors/$$name" >/dev/null; then
             # PUT /config 只接收 config 对象本身，带 name 的外层包装会被拒绝。
-            config=$$(printf '%s\n' "$$body" | sed -n '/^  "config": {$$/,/^  }$$/p' | sed '1s/.*/{/; $$s/.*/}/')
+            # 先去掉 config 结束行的尾逗号，使后续顶层字段不影响提取范围。
+            config=$$(printf '%s\n' "$$body" | sed 's/^  },$$/  }/' | sed -n '/^  "config": {$$/,/^  }$$/p' | sed '1s/.*/{/; $$s/.*/}/')
             curl -sf -X PUT -H 'Content-Type: application/json' --data-binary "$$config" "http://connect:8083/connectors/$$name/config"
           else
             curl -sf -X POST -H 'Content-Type: application/json' --data-binary "$$body" "http://connect:8083/connectors"
