@@ -33,6 +33,7 @@ type pendingAction struct {
 	IdemKey       string         `json:"idem_key"` // 幂等锚点：重试同一次确认不重复入账
 	TenantID      uint64         `json:"tenant_id"`
 	CommerceToken string         `json:"commerce_token,omitempty"` // 商城写操作的一次性确认令牌
+	ExpiresAt     *time.Time     `json:"expires_at,omitempty"`     // 预览过期时间；计费写操作为空
 }
 
 type session struct {
@@ -253,27 +254,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.log.Error("process failed",
 			"sid", req.SessionID, "tenant", tenantID,
 			"msg", truncate(req.Message, 60), "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]any{
-			"error":           err.Error(),
-			"telemetry":       stats,
-			"session_id":      req.SessionID,
-			"trace":           trace,
-			"pending_confirm": ses.PendingAction != nil,
-			"pending_preview": previewOf(ses.PendingAction),
-			"pending_tool":    toolOf(ses.PendingAction),
-		})
+		writeJSON(w, http.StatusInternalServerError, chatResponseBody(stats, req.SessionID, ses, map[string]any{
+			"error": err.Error(),
+			"trace": trace,
+		}))
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"telemetry":       stats,
-		"session_id":      req.SessionID,
-		"reply":           reply,
-		"trace":           trace,
-		"pending_confirm": ses.PendingAction != nil,
-		"pending_preview": previewOf(ses.PendingAction),
-		"pending_tool":    toolOf(ses.PendingAction),
-	})
+	writeJSON(w, http.StatusOK, chatResponseBody(stats, req.SessionID, ses, map[string]any{
+		"reply": reply,
+		"trace": trace,
+	}))
 }
 
 // resolveIdentity 解析请求身份，返回 requestIdentity；不 ok 时已写响应。
@@ -401,9 +392,71 @@ func toolOf(p *pendingAction) string {
 	return p.Tool
 }
 
+// pendingActionView is the public pending-action shape returned to clients.
+// Internal binding fields (confirmation token, idempotency key, tenant) never
+// leave the server; nil means no action is pending.
+func pendingActionView(p *pendingAction) map[string]any {
+	if p == nil {
+		return nil
+	}
+	view := map[string]any{
+		"tool":    p.Tool,
+		"args":    p.Args,
+		"preview": p.Preview,
+	}
+	if p.ExpiresAt != nil {
+		view["expires_at"] = p.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	return view
+}
+
+// chatResponseBody builds the shared chat response envelope so success and
+// process-error responses carry the same pending-action fields.
+func chatResponseBody(stats *TurnTelemetry, sessionID string, ses *session, fields map[string]any) map[string]any {
+	body := map[string]any{
+		"telemetry":       stats,
+		"session_id":      sessionID,
+		"pending_confirm": ses.PendingAction != nil,
+		"pending_preview": previewOf(ses.PendingAction),
+		"pending_tool":    toolOf(ses.PendingAction),
+		"pending_action":  pendingActionView(ses.PendingAction),
+	}
+	for key, value := range fields {
+		body[key] = value
+	}
+	return body
+}
+
+// expirePending clears a parked preview whose window has passed. A confirm or
+// cancel reply stops with an expiry notice; other messages continue as normal
+// dialogue with the stale pending cleared.
+func expirePending(ses *session, userMsg string, now time.Time) (expired *pendingAction, stopReply string) {
+	pa := ses.PendingAction
+	if pa == nil || pa.ExpiresAt == nil || !now.After(*pa.ExpiresAt) {
+		return nil, ""
+	}
+	ses.PendingAction = nil
+	switch classifyConfirmation(userMsg) {
+	case 1, -1:
+		reply := "这次预览已过期，没有做任何改动。如需办理，请重新提交申请以生成新的预览。"
+		ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
+		return pa, reply
+	default:
+		return pa, ""
+	}
+}
+
 // process 处理一条用户消息，返回答复 + 本次工具 trace。
 func (h *Handler) process(ctx context.Context, sessionID string, tenantID uint64, userMsg string, ses *session) (string, []traceItem, error) {
 	ses.History = append(ses.History, Message{Role: "user", Content: userMsg})
+
+	// 商城预览过期由服务端判定：清掉挂起项并审计，绝不执行过期操作。
+	if pa, stopReply := expirePending(ses, userMsg, time.Now()); pa != nil {
+		h.audit(ctx, sessionID, tenantID, "expire_confirmation", pa.Args, false, pa.Preview, "expired")
+		if stopReply != "" {
+			return stopReply, nil, nil
+		}
+	}
 
 	// 有挂起的写操作 → 先判定确认/取消（不依赖 LLM：完整词句匹配，避免幻觉误触发）。
 	if ses.PendingAction != nil {
@@ -717,13 +770,18 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 			var preview string
 			var commerceToken string
 			var resolvedArgs = args
+			var expiresAt *time.Time
 			var err error
 			if isCommerceWriteTool(name) {
 				runtime := commerceRuntimeFrom(ctx)
 				if runtime == nil {
 					err = errCommerceUnavailable
 				} else {
-					resolvedArgs, preview, commerceToken, err = previewCommerceWrite(ctx, runtime, name, args)
+					var previewExpiresAt time.Time
+					resolvedArgs, preview, commerceToken, previewExpiresAt, err = previewCommerceWrite(ctx, runtime, name, args)
+					if err == nil {
+						expiresAt = &previewExpiresAt
+					}
 				}
 			} else {
 				preview, err = h.previewTimedTool(ctx, name, args, tenantID)
@@ -759,6 +817,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 				IdemKey:       newIdemKey(name),
 				TenantID:      tenantID,
 				CommerceToken: commerceToken,
+				ExpiresAt:     expiresAt,
 			}
 			ses.PendingAction = pa
 			h.audit(ctx, sessionID, tenantID, name, args, false, preview, "pending_confirmation")
@@ -861,6 +920,9 @@ func trimHistory(hist []Message, max int) []Message {
 
 // audit 写一条审计（读写都记；写操作带确认标记 + 预览）。guard 可空（P3 Jev 决策 JSON）。
 func (h *Handler) audit(ctx context.Context, sessionID string, tenantID uint64, tool string, args map[string]any, confirmed bool, preview, result string, guard ...string) {
+	if h.st == nil {
+		return
+	}
 	raw, _ := json.Marshal(args)
 	guardStr := ""
 	if len(guard) > 0 {

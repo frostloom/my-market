@@ -76,7 +76,25 @@ type CommerceCoupon struct {
 // published catalog to any authenticated caller; adapters that do not implement
 // it leave the product search tools unavailable rather than guessing products.
 type CatalogReader interface {
-	Catalog(ctx context.Context) ([]CommerceProduct, error)
+	Catalog(ctx context.Context, query CatalogQuery) (CatalogPage, error)
+}
+
+// CatalogQuery are the server-side filters the catalog supports. Zero values
+// leave the corresponding filter unset.
+type CatalogQuery struct {
+	Query  string
+	ShopID int64
+	Kind   string
+	Sort   string
+	Limit  int
+	Offset int
+}
+
+// CatalogPage is one slice of the published catalog plus the total matches
+// before slicing, so the model can page through results.
+type CatalogPage struct {
+	Products []CommerceProduct
+	Total    int
 }
 
 // CommerceAfterSale is the after-sale state of one order.
@@ -186,25 +204,37 @@ func NewCommerceTools(cfg CommerceConfig) (*CommerceTools, error) {
 // Reader exposes the reader for wiring; it is not a tool.
 func (t *CommerceTools) Reader() CommerceReader { return t.reader }
 
-// SearchProducts is a read tool over the published catalog. An empty query
-// lists the catalog; otherwise names are matched case-insensitively.
-func (t *CommerceTools) SearchProducts(ctx context.Context, _ authcontext.Principal, query string) ([]CommerceProduct, error) {
+// SearchProducts is a read tool over the published catalog. Filters are sent
+// to trade's catalog read model so search, shop/kind filters, sorting and paging
+// all agree with the list and detail pages the buyer sees.
+func (t *CommerceTools) SearchProducts(ctx context.Context, _ authcontext.Principal, query CatalogQuery) (CatalogPage, error) {
 	catalog, ok := t.reader.(CatalogReader)
 	if !ok {
-		return nil, errors.New("commerce: this deployment has no product catalog")
+		return CatalogPage{}, errors.New("commerce: this deployment has no product catalog")
 	}
-	products, err := catalog.Catalog(ctx)
-	if err != nil {
-		return nil, err
+	query.Query = strings.TrimSpace(query.Query)
+	query.Kind = strings.ToUpper(strings.TrimSpace(query.Kind))
+	query.Sort = strings.ToLower(strings.TrimSpace(query.Sort))
+	if query.ShopID < 0 {
+		return CatalogPage{}, errors.New("shop_id 必须是正整数")
 	}
-	needle := strings.ToLower(strings.TrimSpace(query))
-	out := make([]CommerceProduct, 0, len(products))
-	for _, product := range products {
-		if needle == "" || strings.Contains(strings.ToLower(product.Name), needle) {
-			out = append(out, product)
-		}
+	if query.Limit < 0 || query.Limit > 100 {
+		return CatalogPage{}, errors.New("limit 必须是 1 到 100 之间的整数")
 	}
-	return out, nil
+	if query.Offset < 0 {
+		return CatalogPage{}, errors.New("offset 必须是非负整数")
+	}
+	switch query.Kind {
+	case "", "NONE", "CREDIT", "SUBSCRIPTION":
+	default:
+		return CatalogPage{}, errors.New("kind 只能是 NONE、CREDIT 或 SUBSCRIPTION")
+	}
+	switch query.Sort {
+	case "", "default", "newest", "price_asc", "price_desc":
+	default:
+		return CatalogPage{}, errors.New("sort 只能是 default、newest、price_asc 或 price_desc")
+	}
+	return catalog.Catalog(ctx, query)
 }
 
 // CompareProducts is a read tool that fetches the requested catalog products in
@@ -214,12 +244,12 @@ func (t *CommerceTools) CompareProducts(ctx context.Context, principal authconte
 	if !ok {
 		return nil, errors.New("commerce: this deployment has no product catalog")
 	}
-	products, err := catalog.Catalog(ctx)
+	page, err := catalog.Catalog(ctx, CatalogQuery{})
 	if err != nil {
 		return nil, err
 	}
-	byID := make(map[int64]CommerceProduct, len(products))
-	for _, product := range products {
+	byID := make(map[int64]CommerceProduct, len(page.Products))
+	for _, product := range page.Products {
 		byID[product.ID] = product
 	}
 	out := make([]CommerceProduct, 0, len(productIDs))

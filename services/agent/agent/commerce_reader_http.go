@@ -53,27 +53,34 @@ func NewHTTPCommerceReader(baseURL string, token TokenSource) *HTTPCommerceReade
 
 // do performs one authenticated request and decodes a 2xx JSON body.
 func (r *HTTPCommerceReader) do(ctx context.Context, method, path string, body any, out any) error {
+	_, err := r.doRequest(ctx, method, path, body, out)
+	return err
+}
+
+// doRequest is do that also returns the response headers, for endpoints whose
+// metadata (such as X-Total-Count) is not part of the JSON body.
+func (r *HTTPCommerceReader) doRequest(ctx context.Context, method, path string, body any, out any) (http.Header, error) {
 	if r.token == nil {
-		return fmt.Errorf("commerce reader: no token source")
+		return nil, fmt.Errorf("commerce reader: no token source")
 	}
 	token, err := r.token(ctx)
 	if err != nil {
-		return fmt.Errorf("commerce reader: buyer token: %w", err)
+		return nil, fmt.Errorf("commerce reader: buyer token: %w", err)
 	}
 	if strings.TrimSpace(token) == "" {
-		return fmt.Errorf("commerce reader: empty buyer token")
+		return nil, fmt.Errorf("commerce reader: empty buyer token")
 	}
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return fmt.Errorf("commerce reader: encode: %w", err)
+			return nil, fmt.Errorf("commerce reader: encode: %w", err)
 		}
 		reader = bytes.NewReader(raw)
 	}
 	request, err := http.NewRequestWithContext(ctx, method, r.base+path, reader)
 	if err != nil {
-		return fmt.Errorf("commerce reader: request: %w", err)
+		return nil, fmt.Errorf("commerce reader: request: %w", err)
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
 	if body != nil {
@@ -81,23 +88,22 @@ func (r *HTTPCommerceReader) do(ctx context.Context, method, path string, body a
 	}
 	response, err := r.cli.Do(request)
 	if err != nil {
-		return fmt.Errorf("commerce reader: %w", err)
+		return nil, fmt.Errorf("commerce reader: %w", err)
 	}
 	defer response.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	if err != nil {
-		return fmt.Errorf("commerce reader: read: %w", err)
+		return nil, fmt.Errorf("commerce reader: read: %w", err)
 	}
 	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return fmt.Errorf("commerce reader: %s %s → %d: %s", method, path, response.StatusCode, errorMessage(raw))
+		return nil, fmt.Errorf("commerce reader: %s %s → %d: %s", method, path, response.StatusCode, errorMessage(raw))
 	}
-	if out == nil || len(raw) == 0 {
-		return nil
+	if out != nil && len(raw) > 0 {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return nil, fmt.Errorf("commerce reader: decode %s: %w", path, err)
+		}
 	}
-	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("commerce reader: decode %s: %w", path, err)
-	}
-	return nil
+	return response.Header, nil
 }
 
 // errorMessage extracts a readable message from the service's error envelope.
@@ -160,23 +166,26 @@ func (r *HTTPCommerceReader) CartVersion(ctx context.Context, _ string) (int64, 
 // server answered with.
 //
 // The add request needs sku, product and shop. The tool's CartChangeCommand
-// names only the product id; in this release a product id is also its sku and
-// its shop is read from the offer the command was previewed against, so the
-// adapter resolves the shop by reading the cart's lines for the product first.
-// It never guesses a shop: a product not in the catalog is an error.
+// names only the product id; the offer's shop and sku are read from trade's
+// published catalog, falling back to the product id when skuId is absent. It
+// never guesses a shop: a product not in the catalog is an error.
 func (r *HTTPCommerceReader) ApplyCartChange(ctx context.Context, _ string, cmd CartChangeCommand) (string, error) {
-	shop, err := r.shopOfProduct(ctx, cmd.ProductID)
+	product, err := r.catalogProduct(ctx, cmd.ProductID)
 	if err != nil {
 		return "", err
+	}
+	sku := product.SKU
+	if sku == 0 {
+		sku = cmd.ProductID
 	}
 	body := map[string]any{
 		// Trade's AddLineRequest is (skuId, productId, shopId, quantity,
 		// operationId). Any other spelling decodes to null and the server
 		// defaults it to 0, which silently adds a zero-price line instead of
 		// failing — so the names are pinned by a test.
-		"skuId":     cmd.ProductID,
+		"skuId":     sku,
 		"productId": cmd.ProductID,
-		"shopId":    shop,
+		"shopId":    product.ShopID,
 		"quantity":  cmd.Quantity,
 		// The operation id is the server's idempotency key. It is derived from
 		// the confirmed command so a retry after an unknown outcome converges
@@ -190,51 +199,114 @@ func (r *HTTPCommerceReader) ApplyCartChange(ctx context.Context, _ string, cmd 
 	return strconv.FormatInt(view.CartVersion, 10), nil
 }
 
-// Catalog returns the published products the tool layer may recommend. It is
-// the read the model uses to choose a product; the write path re-reads the
-// shop for the chosen product rather than trusting a model-supplied one.
-func (r *HTTPCommerceReader) Catalog(ctx context.Context) ([]CommerceProduct, error) {
-	var products []struct {
-		ProductID int64  `json:"productId"`
-		ShopID    int64  `json:"shopId"`
-		Name      string `json:"name"`
-		PriceCent int64  `json:"priceCents"`
+// catalogProductView mirrors trade's ProductView as served by the catalog API.
+type catalogProductView struct {
+	ProductID          int64  `json:"productId"`
+	SKUID              int64  `json:"skuId"`
+	ShopID             int64  `json:"shopId"`
+	ShopName           string `json:"shopName"`
+	Name               string `json:"name"`
+	Spec               string `json:"spec"`
+	AIProduct          bool   `json:"aiProduct"`
+	EntitlementKind    string `json:"entitlementKind"`
+	EntitlementPlanRef string `json:"entitlementPlanRef"`
+	PriceCents         int64  `json:"priceCents"`
+	PriceVersion       int64  `json:"priceVersion"`
+	AvailableStock     int64  `json:"availableStock"`
+	ProductVersion     int64  `json:"productVersion"`
+}
+
+// Catalog returns one page of the published products the tool layer may
+// recommend. Filters and sorting are executed by trade's catalog read model;
+// the write path re-reads the offer for the chosen product rather than trusting
+// a model-supplied shop or sku.
+func (r *HTTPCommerceReader) Catalog(ctx context.Context, query CatalogQuery) (CatalogPage, error) {
+	values := url.Values{}
+	if q := strings.TrimSpace(query.Query); q != "" {
+		values.Set("q", q)
 	}
-	if err := r.do(ctx, http.MethodGet, "/api/catalog/products", nil, &products); err != nil {
-		return nil, err
+	if query.ShopID > 0 {
+		values.Set("shopId", strconv.FormatInt(query.ShopID, 10))
+	}
+	if kind := strings.TrimSpace(query.Kind); kind != "" {
+		values.Set("kind", kind)
+	}
+	if sort := strings.TrimSpace(query.Sort); sort != "" {
+		values.Set("sort", sort)
+	}
+	if query.Limit > 0 {
+		values.Set("limit", strconv.Itoa(query.Limit))
+	}
+	if query.Offset > 0 {
+		values.Set("offset", strconv.Itoa(query.Offset))
+	}
+	path := "/api/catalog/products"
+	if encoded := values.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	var products []catalogProductView
+	header, err := r.doRequest(ctx, http.MethodGet, path, nil, &products)
+	if err != nil {
+		return CatalogPage{}, err
 	}
 	out := make([]CommerceProduct, 0, len(products))
 	for _, product := range products {
-		out = append(out, CommerceProduct{ID: product.ProductID, ShopID: product.ShopID,
-			Name: product.Name, PriceCents: product.PriceCent})
+		out = append(out, CommerceProduct{
+			ID:                 product.ProductID,
+			SKU:                product.SKUID,
+			ShopID:             product.ShopID,
+			ShopName:           product.ShopName,
+			Name:               product.Name,
+			Spec:               product.Spec,
+			AIProduct:          product.AIProduct,
+			EntitlementKind:    product.EntitlementKind,
+			EntitlementPlanRef: product.EntitlementPlanRef,
+			PriceCents:         product.PriceCents,
+			PriceVersion:       product.PriceVersion,
+			AvailableStock:     product.AvailableStock,
+			ProductVersion:     product.ProductVersion,
+		})
 	}
-	return out, nil
+	total := len(out)
+	if raw := strings.TrimSpace(header.Get("X-Total-Count")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			total = n
+		}
+	}
+	return CatalogPage{Products: out, Total: total}, nil
 }
 
 // CommerceProduct is one published product.
 type CommerceProduct struct {
-	ID         int64  `json:"id"`
-	ShopID     int64  `json:"shopId"`
-	Name       string `json:"name"`
-	PriceCents int64  `json:"priceCents"`
+	ID                 int64  `json:"id"`
+	SKU                int64  `json:"skuId,omitempty"`
+	ShopID             int64  `json:"shopId"`
+	ShopName           string `json:"shopName,omitempty"`
+	Name               string `json:"name"`
+	Spec               string `json:"spec,omitempty"`
+	AIProduct          bool   `json:"aiProduct,omitempty"`
+	EntitlementKind    string `json:"entitlementKind,omitempty"`
+	EntitlementPlanRef string `json:"entitlementPlanRef,omitempty"`
+	PriceCents         int64  `json:"priceCents"`
+	PriceVersion       int64  `json:"priceVersion,omitempty"`
+	AvailableStock     int64  `json:"availableStock"`
+	ProductVersion     int64  `json:"productVersion,omitempty"`
 }
 
-// shopOfProduct reads the catalog and returns the product's shop.
-//
-// The catalog response is a bare JSON array of numeric fields (trade's
-// ProductView is `long productId, long skuId, long shopId, ...`), so the
-// decoder reads numbers and matches by value rather than by string form.
-func (r *HTTPCommerceReader) shopOfProduct(ctx context.Context, productID int64) (int64, error) {
-	products, err := r.Catalog(ctx)
+// catalogProduct reads the published catalog and returns the offer by product
+// id. The catalog response is a bare JSON array of numeric fields, so matching
+// is by numeric product id rather than by string form.
+func (r *HTTPCommerceReader) catalogProduct(ctx context.Context, productID int64) (CommerceProduct, error) {
+	page, err := r.Catalog(ctx, CatalogQuery{})
 	if err != nil {
-		return 0, err
+		return CommerceProduct{}, err
 	}
-	for _, product := range products {
+	for _, product := range page.Products {
 		if product.ID == productID {
-			return product.ShopID, nil
+			return product, nil
 		}
 	}
-	return 0, fmt.Errorf("commerce reader: product %d is not in the catalog", productID)
+	return CommerceProduct{}, fmt.Errorf("commerce reader: product %d is not in the catalog", productID)
 }
 
 // Order reads one of the buyer's orders.

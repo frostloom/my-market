@@ -15,6 +15,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/frostloom/my-market/libs/go/authcontext"
 )
@@ -52,9 +53,18 @@ func isCommerceTool(name string) bool      { return isCommerceReadTool(name) || 
 // verified buyer bearer and the deployment configured trade-service.
 func commerceToolDefinitions() []Tool {
 	return []Tool{
-		commerceToolDef(commerceSearchProducts, "搜索已发布商品目录；query 为商品名称关键词，留空返回全部商品。",
-			map[string]any{"query": map[string]any{"type": "string", "description": "商品名称关键词，可留空"}}, nil),
-		commerceToolDef(commerceCompareProducts, "按商品 ID 比较已发布商品的价格和名称。",
+		commerceToolDef(commerceSearchProducts, "搜索已发布商品目录；支持关键词、店铺、权益类型筛选与排序分页，返回价格、店铺、规格、库存等实时信息。",
+			map[string]any{
+				"query":   map[string]any{"type": "string", "description": "商品名称/规格/店铺关键词，可留空"},
+				"shop_id": map[string]any{"type": "integer", "description": "店铺 ID，可选，正整数"},
+				"kind": map[string]any{"type": "string", "enum": []string{"NONE", "CREDIT", "SUBSCRIPTION"},
+					"description": "权益类型，可选"},
+				"sort": map[string]any{"type": "string", "enum": []string{"default", "newest", "price_asc", "price_desc"},
+					"description": "排序方式，可选"},
+				"limit":  map[string]any{"type": "integer", "description": "每页数量，1 到 100，可选"},
+				"offset": map[string]any{"type": "integer", "description": "偏移量，非负整数，可选"},
+			}, nil),
+		commerceToolDef(commerceCompareProducts, "按商品 ID 比较已发布商品的价格、库存、店铺、规格和权益。",
 			map[string]any{"product_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "要比较的商品 ID 列表"}}, []string{"product_ids"}),
 		commerceToolDef(commerceGetOrder, "查询当前买家一笔订单的状态。",
 			map[string]any{"order_id": map[string]any{"type": "string", "description": "订单号"}}, []string{"order_id"}),
@@ -140,7 +150,11 @@ func (h *Handler) billingToolAllowed(ctx context.Context, name string) bool {
 	return true
 }
 
-const commerceEnabledPrompt = `【商城工具】本轮已携带买家身份，可使用 search_products、compare_products、get_order、get_after_sale、get_coupons 只读工具，以及 add_to_cart、request_after_sale 写工具。商品、订单、优惠券、购物车和售后数据只用工具返回；写工具只生成预览，用户明确回复确认后才执行。`
+const commerceEnabledPrompt = `【商城工具】本轮已携带买家身份，可使用 search_products、compare_products、get_order、get_after_sale、get_coupons 只读工具，以及 add_to_cart、request_after_sale 写工具。
+- 推荐：用 search_products 按用户预算/用途筛选（query、shop_id、kind、sort、limit、offset）；只推荐本轮工具返回的商品，不编造目录条目；有 2 个及以上候选时先用 compare_products 比较；摘要价格、店铺、规格/权益、库存；用户条件不足时先问一个简短澄清问题；结果给出总数时可按 offset/limit 继续翻页。
+- 规则问答：平台、购物、支付、优惠券、售后规则使用 search_platform_knowledge（可用时）并引用 [KB-xxx]；余额、订单、库存、价格和资格只用本轮实时工具返回。
+- 写操作：add_to_cart 只在用户选定商品或明确要求时调用；预览不是执行，用户回复「确认」后才执行，「取消」中止；预览 5 分钟内有效，购物车版本变化即失效，失效后需重新预览；同一时间只保留一个待确认操作；不声称订单、支付或退款已完成；request_after_sale 只创建售后申请。
+- 默认简洁回答。`
 
 const commerceUnavailablePrompt = `【商城工具】本轮没有携带商城买家登录令牌，商城工具不可用。用户要求购物车、订单、优惠券或售后操作时，说明需要以商城买家身份登录后再试，不要编造结果。`
 
@@ -198,11 +212,15 @@ func runCommerceRead(ctx context.Context, runtime *CommerceRuntime, name string,
 	tools := runtime.Tools()
 	switch name {
 	case commerceSearchProducts:
-		products, err := tools.SearchProducts(ctx, principal, stringArg(args, "query"))
+		query, err := catalogQueryArg(args)
 		if err != nil {
 			return "", err
 		}
-		return formatProducts(products, "没有找到匹配的商品。"), nil
+		page, err := tools.SearchProducts(ctx, principal, query)
+		if err != nil {
+			return "", err
+		}
+		return formatProductPage(page, query, "没有找到匹配的商品。"), nil
 	case commerceCompareProducts:
 		ids, err := int64SliceArg(args, "product_ids")
 		if err != nil || len(ids) == 0 {
@@ -255,24 +273,86 @@ func runCommerceRead(ctx context.Context, runtime *CommerceRuntime, name string,
 	}
 }
 
+func catalogQueryArg(args map[string]any) (CatalogQuery, error) {
+	query := CatalogQuery{
+		Query: strings.TrimSpace(stringArg(args, "query")),
+		Kind:  strings.TrimSpace(stringArg(args, "kind")),
+		Sort:  strings.TrimSpace(stringArg(args, "sort")),
+	}
+	if raw, ok := args["shop_id"]; ok && raw != nil {
+		n, valid := int64Arg(args, "shop_id")
+		if !valid || n <= 0 {
+			return CatalogQuery{}, errors.New("shop_id 必须是正整数")
+		}
+		query.ShopID = n
+	}
+	if raw, ok := args["limit"]; ok && raw != nil {
+		n, valid := int64Arg(args, "limit")
+		if !valid || n < 1 || n > 100 {
+			return CatalogQuery{}, errors.New("limit 必须是 1 到 100 之间的整数")
+		}
+		query.Limit = int(n)
+	}
+	if raw, ok := args["offset"]; ok && raw != nil {
+		n, valid := int64Arg(args, "offset")
+		if !valid || n < 0 {
+			return CatalogQuery{}, errors.New("offset 必须是非负整数")
+		}
+		query.Offset = int(n)
+	}
+	return query, nil
+}
+
 func formatProducts(products []CommerceProduct, empty string) string {
 	if len(products) == 0 {
 		return empty
 	}
 	lines := make([]string, 0, len(products))
 	for _, product := range products {
-		lines = append(lines, fmt.Sprintf("商品 %d：%s，价格 %.2f 元，店铺 %d",
-			product.ID, product.Name, float64(product.PriceCents)/100, product.ShopID))
+		var b strings.Builder
+		fmt.Fprintf(&b, "商品 %d：%s，价格 %.2f 元，店铺 %d", product.ID, product.Name, float64(product.PriceCents)/100, product.ShopID)
+		if product.ShopName != "" {
+			fmt.Fprintf(&b, "（%s）", product.ShopName)
+		}
+		if product.Spec != "" {
+			fmt.Fprintf(&b, "，规格 %s", product.Spec)
+		}
+		if product.EntitlementKind != "" {
+			if product.EntitlementPlanRef != "" {
+				fmt.Fprintf(&b, "，权益 %s（%s）", product.EntitlementKind, product.EntitlementPlanRef)
+			} else {
+				fmt.Fprintf(&b, "，权益 %s", product.EntitlementKind)
+			}
+		}
+		if product.AIProduct {
+			b.WriteString("，AI 商品")
+		}
+		fmt.Fprintf(&b, "，库存 %d", product.AvailableStock)
+		if product.ProductVersion > 0 {
+			fmt.Fprintf(&b, "，商品版本 %d", product.ProductVersion)
+		}
+		lines = append(lines, b.String())
 	}
 	return strings.Join(lines, "\n")
 }
 
+func formatProductPage(page CatalogPage, query CatalogQuery, empty string) string {
+	text := formatProducts(page.Products, empty)
+	if page.Total > len(page.Products) || query.Limit > 0 || query.Offset > 0 {
+		if len(page.Products) == 0 {
+			return fmt.Sprintf("%s共 %d 件商品。", text, page.Total)
+		}
+		return fmt.Sprintf("%s\n共 %d 件商品，当前返回 %d 件（offset=%d）。", text, page.Total, len(page.Products), query.Offset)
+	}
+	return text
+}
+
 // previewCommerceWrite resolves the model's request against live trade state
-// and returns the resolved args, preview text and confirmation token.
-func previewCommerceWrite(ctx context.Context, runtime *CommerceRuntime, name string, args map[string]any) (map[string]any, string, string, error) {
+// and returns the resolved args, preview text, confirmation token and expiry.
+func previewCommerceWrite(ctx context.Context, runtime *CommerceRuntime, name string, args map[string]any) (map[string]any, string, string, time.Time, error) {
 	principal, err := commercePrincipal(runtime)
 	if err != nil {
-		return nil, "", "", err
+		return nil, "", "", time.Time{}, err
 	}
 	tools := runtime.Tools()
 	switch name {
@@ -280,28 +360,28 @@ func previewCommerceWrite(ctx context.Context, runtime *CommerceRuntime, name st
 		productID, okProduct := int64Arg(args, "product_id")
 		quantity, okQuantity := int64Arg(args, "quantity")
 		if !okProduct || !okQuantity || productID <= 0 || quantity <= 0 {
-			return nil, "", "", errors.New("商品 ID 和数量必须是正整数")
+			return nil, "", "", time.Time{}, errors.New("商品 ID 和数量必须是正整数")
 		}
 		version, err := tools.Reader().CartVersion(ctx, principal.SubjectID)
 		if err != nil {
-			return nil, "", "", err
+			return nil, "", "", time.Time{}, err
 		}
 		cmd := CartChangeCommand{ProductID: productID, Quantity: quantity, CartVersion: version}
 		preview, err := tools.PreviewCartChange(ctx, principal, cmd)
 		if err != nil {
-			return nil, "", "", err
+			return nil, "", "", time.Time{}, err
 		}
 		resolved := map[string]any{"product_id": productID, "quantity": quantity, "cart_version": version}
-		return resolved, preview.Preview, preview.Token, nil
+		return resolved, preview.Preview, preview.Token, preview.ExpiresAt, nil
 	case commerceRequestAfterSale:
 		lineID, okLine := int64Arg(args, "line_id")
 		quantity, okQuantity := int64Arg(args, "quantity")
 		reason := strings.TrimSpace(stringArg(args, "reason"))
 		if !okLine || !okQuantity || lineID <= 0 || quantity <= 0 {
-			return nil, "", "", errors.New("订单行 ID 和数量必须是正整数")
+			return nil, "", "", time.Time{}, errors.New("订单行 ID 和数量必须是正整数")
 		}
 		if reason == "" {
-			return nil, "", "", errors.New("请填写售后原因")
+			return nil, "", "", time.Time{}, errors.New("请填写售后原因")
 		}
 		cmd := AfterSaleCommand{
 			LineID: lineID, Quantity: quantity, Reason: reason,
@@ -309,14 +389,14 @@ func previewCommerceWrite(ctx context.Context, runtime *CommerceRuntime, name st
 		}
 		preview, err := tools.PreviewAfterSaleRequest(ctx, principal, cmd)
 		if err != nil {
-			return nil, "", "", err
+			return nil, "", "", time.Time{}, err
 		}
 		resolved := map[string]any{
 			"line_id": lineID, "quantity": quantity, "reason": reason, "operation_id": cmd.OperationID,
 		}
-		return resolved, preview.Preview, preview.Token, nil
+		return resolved, preview.Preview, preview.Token, preview.ExpiresAt, nil
 	default:
-		return nil, "", "", fmt.Errorf("未知商城写工具 %s", name)
+		return nil, "", "", time.Time{}, fmt.Errorf("未知商城写工具 %s", name)
 	}
 }
 

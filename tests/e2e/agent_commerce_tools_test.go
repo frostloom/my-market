@@ -85,14 +85,19 @@ func TestAgentCommerceToolsDriveTrade(t *testing.T) {
 	// Pick a real published product rather than a hardcoded id: the catalog is
 	// deployment data, and a test that names a fixed product only runs on the
 	// stack that happened to seed it.
-	catalog, err := reader.Catalog(ctx)
+	page, err := reader.Catalog(ctx, agent.CatalogQuery{})
 	if err != nil {
 		t.Fatalf("Catalog: %v", err)
 	}
-	if len(catalog) == 0 {
+	if len(page.Products) == 0 {
 		t.Skip("the catalog is empty: nothing to add")
 	}
-	product := catalog[0].ID
+	offer := page.Products[0]
+	product := offer.ID
+	sku := offer.SKU
+	if sku == 0 {
+		sku = product
+	}
 	quantityOf := func(lines []agent.CartLine, sku int64) int64 {
 		for _, line := range lines {
 			if line.SKU == sku {
@@ -122,8 +127,8 @@ func TestAgentCommerceToolsDriveTrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Cart after add: %v", err)
 	}
-	if got, want := quantityOf(afterLines, product), quantityOf(before, product)+1; got != want {
-		t.Fatalf("cart line for sku %d is %d, want %d (lines: %+v)", product, got, want, afterLines)
+	if got, want := quantityOf(afterLines, sku), quantityOf(before, sku)+1; got != want {
+		t.Fatalf("cart line for sku %d is %d, want %d (lines: %+v)", sku, got, want, afterLines)
 	}
 	// Replaying the same token must be refused: one preview, one execution.
 	if _, err := tools.ConfirmCartChange(ctx, principal, preview.Token, cmd); err == nil {

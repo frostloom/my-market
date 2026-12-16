@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -35,11 +36,12 @@ func TestBuyerTokenFromRequestUsesDedicatedHeader(t *testing.T) {
 }
 
 type fakeTradeServer struct {
-	mu          sync.Mutex
-	authHeaders []string
-	paths       []string
-	cartVersion int64
-	cartBodies  []map[string]any
+	mu             sync.Mutex
+	authHeaders    []string
+	paths          []string
+	catalogQueries []map[string]string
+	cartVersion    int64
+	cartBodies     []map[string]any
 }
 
 func (f *fakeTradeServer) handler() http.Handler {
@@ -57,7 +59,31 @@ func (f *fakeTradeServer) handler() http.Handler {
 	})
 	mux.HandleFunc("/api/catalog/products", func(w http.ResponseWriter, r *http.Request) {
 		record(w, r)
-		_, _ = io.WriteString(w, `[{"productId":101,"skuId":101,"shopId":7,"name":"模型A","priceCents":1990},{"productId":102,"skuId":102,"shopId":8,"name":"模型B","priceCents":2990}]`)
+		query := r.URL.Query()
+		flat := map[string]string{}
+		for key := range query {
+			flat[key] = query.Get(key)
+		}
+		f.mu.Lock()
+		f.catalogQueries = append(f.catalogQueries, flat)
+		f.mu.Unlock()
+		products := []map[string]any{
+			{"productId": 101, "skuId": 1011, "shopId": 7, "shopName": "店铺甲", "name": "模型A", "spec": "500ml",
+				"aiProduct": true, "entitlementKind": "CREDIT", "entitlementPlanRef": "plan-credit-1000",
+				"priceCents": 1990, "priceVersion": 2, "availableStock": 5, "productVersion": 3},
+			{"productId": 102, "skuId": 1022, "shopId": 8, "shopName": "店铺乙", "name": "模型B", "spec": "",
+				"aiProduct": false, "entitlementKind": "NONE", "entitlementPlanRef": "",
+				"priceCents": 2990, "priceVersion": 1, "availableStock": 9, "productVersion": 1},
+		}
+		needle := strings.ToLower(strings.TrimSpace(query.Get("q")))
+		out := make([]map[string]any, 0, len(products))
+		for _, product := range products {
+			if needle == "" || strings.Contains(strings.ToLower(product["name"].(string)), needle) {
+				out = append(out, product)
+			}
+		}
+		w.Header().Set("X-Total-Count", strconv.Itoa(len(out)))
+		_ = json.NewEncoder(w).Encode(out)
 	})
 	mux.HandleFunc("/api/cart", func(w http.ResponseWriter, r *http.Request) {
 		record(w, r)
@@ -152,12 +178,12 @@ func TestCommerceWritePreviewConfirmsOnceAcrossRequests(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCommerceRuntime: %v", err)
 	}
-	resolved, preview, confirmation, err := previewCommerceWrite(ctx, previewRuntime, commerceAddToCart, map[string]any{"product_id": float64(101), "quantity": float64(2)})
+	resolved, preview, confirmation, expiresAt, err := previewCommerceWrite(ctx, previewRuntime, commerceAddToCart, map[string]any{"product_id": float64(101), "quantity": float64(2)})
 	if err != nil {
 		t.Fatalf("preview add_to_cart: %v", err)
 	}
-	if !strings.Contains(preview, "101") || confirmation == "" {
-		t.Fatalf("preview=%q token=%q", preview, confirmation)
+	if !strings.Contains(preview, "101") || confirmation == "" || expiresAt.IsZero() {
+		t.Fatalf("preview=%q token=%q expires=%v", preview, confirmation, expiresAt)
 	}
 
 	pa := &pendingAction{Tool: commerceAddToCart, Args: resolved, Preview: preview, CommerceToken: confirmation}
@@ -192,7 +218,7 @@ func TestCommerceAfterSalePreviewAndConfirm(t *testing.T) {
 	ctx := context.Background()
 	runtime, _ := NewCommerceRuntime(server.URL, token)
 
-	resolved, preview, confirmation, err := previewCommerceWrite(ctx, runtime, commerceRequestAfterSale,
+	resolved, preview, confirmation, _, err := previewCommerceWrite(ctx, runtime, commerceRequestAfterSale,
 		map[string]any{"line_id": float64(77), "quantity": float64(1), "reason": "不想要了"})
 	if err != nil {
 		t.Fatalf("preview after-sale: %v", err)
@@ -232,7 +258,7 @@ func TestCommerceToolsStayClosedWithoutBuyer(t *testing.T) {
 	if _, err := runCommerceRead(context.Background(), nil, commerceGetCoupons, nil); !errors.Is(err, errCommerceUnavailable) {
 		t.Fatalf("read without runtime err = %v", err)
 	}
-	if _, _, _, err := previewCommerceWrite(context.Background(), nil, commerceAddToCart, nil); !errors.Is(err, errCommerceUnavailable) {
+	if _, _, _, _, err := previewCommerceWrite(context.Background(), nil, commerceAddToCart, nil); !errors.Is(err, errCommerceUnavailable) {
 		t.Fatalf("preview without runtime err = %v", err)
 	}
 	if _, err := confirmCommerceWrite(context.Background(), nil, &pendingAction{Tool: commerceAddToCart}); !errors.Is(err, errCommerceUnavailable) {
