@@ -84,7 +84,7 @@ func parseAuditHistoryQuery(w http.ResponseWriter, r *http.Request) (store.Audit
 		writeErr(w, http.StatusBadRequest, "session_id is too long")
 		return q, false
 	}
-	if utf8.RuneCountInString(q.Tool) > 32 {
+	if utf8.RuneCountInString(q.Tool) > store.AuditHistoryMaxTool {
 		writeErr(w, http.StatusBadRequest, "tool is too long")
 		return q, false
 	}

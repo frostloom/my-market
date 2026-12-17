@@ -121,6 +121,28 @@ func TestAuditHistoryWorkspaceScopeRolesFiltersAndPagination(t *testing.T) {
 	}
 }
 
+func TestAuditHistoryToolFilterAcceptsRemoteToolName(t *testing.T) {
+	s, done := newTestStore(t)
+	defer done()
+	ctx := context.Background()
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	buyer := "hist-remote-buyer-" + suffix
+	const remoteTool = "subagent__knowledge__knowledge_answer"
+	if err := s.RecordAudit(ctx, "sid-remote-"+suffix, 0, remoteTool, `{"query":"优惠券"}`, false, "", "规则见 [KB-016]", "success", "", buyer); err != nil {
+		t.Fatalf("RecordAudit(remote tool): %v", err)
+	}
+	page, err := s.ListSubjectAuditHistory(ctx, buyer, AuditHistoryQuery{Tool: remoteTool})
+	if err != nil {
+		t.Fatalf("remote tool history: %v", err)
+	}
+	if len(page.Items) != 1 || page.Items[0].Tool != remoteTool {
+		t.Fatalf("remote tool history = %+v, want one %s item", page.Items, remoteTool)
+	}
+	if _, err := s.ListSubjectAuditHistory(ctx, buyer, AuditHistoryQuery{Tool: strings.Repeat("a", AuditHistoryMaxTool+1)}); !errors.Is(err, ErrAuditHistoryQuery) {
+		t.Fatalf("oversized tool filter err = %v, want ErrAuditHistoryQuery", err)
+	}
+}
+
 func TestAuditHistorySubjectScopeAndCitationStripping(t *testing.T) {
 	s, done := newTestStore(t)
 	defer done()

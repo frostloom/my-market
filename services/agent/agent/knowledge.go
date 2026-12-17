@@ -91,7 +91,7 @@ func (tb *Toolbox) searchPlatformKnowledge() *execTool {
 
 // Entered only from llmLoop, after existing JEV decisions and confirmation paths.
 func (h *Handler) prefetchKnowledge(ctx context.Context, query string) context.Context {
-	if h.tb == nil || h.tb.knowledge == nil {
+	if h.tb == nil || h.tb.knowledge == nil || h.localKnowledgeReplaced() {
 		return ctx
 	}
 	corpus := h.tb.knowledge

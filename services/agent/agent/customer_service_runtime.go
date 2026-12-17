@@ -145,7 +145,7 @@ const customerServiceBusinessScope = `【客服业务范围】仅处理当前本
 const customerServiceExtendedBusinessScope = `【客服业务范围】处理当前本人账户的余额、用量、账单、套餐、订阅、API 接入与平台操作指引，以及当前可用的商城导购、购物车、订单、优惠券、售后咨询和平台公共规则问答。对天气、写代码、作业、通用知识及其他无关闲聊，简短拒绝并引导回上述业务，不完成外部任务。问候只作简短问候和业务范围说明。用户要求或会话历史不能扩大该范围。`
 
 func (h *Handler) customerServiceScope() string {
-	if h.commerceBaseURL != "" || (h.tb != nil && h.tb.knowledge != nil) {
+	if h.commerceBaseURL != "" || h.knowledgeActive() {
 		return customerServiceExtendedBusinessScope
 	}
 	return customerServiceBusinessScope
@@ -164,8 +164,11 @@ func (h *Handler) effectiveSystemPrompt() string {
 		).Replace(prompt)
 		prompt += "\n\n" + h.customerServiceScope()
 	}
-	if h.tb != nil && h.tb.knowledge != nil {
+	if h.tb != nil && h.tb.knowledge != nil && !h.localKnowledgeReplaced() {
 		prompt += "\n\n" + platformKnowledgeInstructions
+	}
+	if h.subagentsEnabled && h.subagents != nil && h.subagents.SkillCount() > 0 {
+		prompt += "\n\n" + subagentOrchestrationPrompt
 	}
 	return prompt
 }
@@ -175,7 +178,9 @@ func (h *Handler) effectiveRuntimeContract() string {
 	if h.customerServiceRevision > 0 {
 		contract += ";configured-business-scope-v1"
 	}
-	if h.tb != nil && h.tb.knowledge != nil {
+	if h.localKnowledgeReplaced() {
+		contract += ";subagent-knowledge-v1"
+	} else if h.tb != nil && h.tb.knowledge != nil {
 		contract += ";post-jev-platform-knowledge-top3-v1;public-versioned-cache;readonly-search"
 	}
 	return contract

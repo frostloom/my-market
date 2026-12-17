@@ -1,0 +1,244 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/frostloom/my-market/pkg/a2a"
+	corpus "github.com/frostloom/my-market/services/agent/internal/knowledge"
+	"github.com/frostloom/my-market/services/agent/subagents/knowledge"
+)
+
+func mapGetter(values map[string]string) func(string) string {
+	return func(key string) string { return values[key] }
+}
+
+func TestLoadConfigRequiresControlTokenAndKnowledgeCorpus(t *testing.T) {
+	corpusDir := "../../knowledge/platform"
+	for _, tc := range []struct {
+		name   string
+		values map[string]string
+	}{
+		{
+			name:   "missing control token",
+			values: map[string]string{"AGENT_KNOWLEDGE_DIR": corpusDir},
+		},
+		{
+			name:   "missing corpus default dir",
+			values: map[string]string{"CONTROL_PLANE_TOKEN": "internal-token"},
+		},
+		{
+			name: "empty corpus dir",
+			values: map[string]string{
+				"CONTROL_PLANE_TOKEN": "internal-token",
+				"AGENT_KNOWLEDGE_DIR": t.TempDir(),
+			},
+		},
+		{
+			name: "invalid enabled flag",
+			values: map[string]string{
+				"CONTROL_PLANE_TOKEN":     "internal-token",
+				"AGENT_KNOWLEDGE_ENABLED": "yes",
+				"AGENT_KNOWLEDGE_DIR":     corpusDir,
+			},
+		},
+		{
+			name: "knowledge disabled",
+			values: map[string]string{
+				"CONTROL_PLANE_TOKEN":     "internal-token",
+				"AGENT_KNOWLEDGE_ENABLED": "0",
+				"AGENT_KNOWLEDGE_DIR":     corpusDir,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := loadConfig(mapGetter(tc.values)); err == nil {
+				t.Fatal("expected configuration error")
+			}
+		})
+	}
+
+	cfg, err := loadConfig(mapGetter(map[string]string{
+		"CONTROL_PLANE_TOKEN": "internal-token",
+		"AGENT_KNOWLEDGE_DIR": corpusDir,
+	}))
+	if err != nil {
+		t.Fatalf("load defaults config: %v", err)
+	}
+	if cfg.port != "9106" || cfg.publicURL != "http://127.0.0.1:9106/a2a/knowledge" {
+		t.Fatalf("defaults port=%q publicURL=%q", cfg.port, cfg.publicURL)
+	}
+	if cfg.controlToken != "internal-token" || !bytes.Equal(cfg.secret, a2a.DeriveSecret("internal-token")) {
+		t.Fatalf("control token/secret not configured from defaults")
+	}
+	if cfg.corpus == nil {
+		t.Fatal("corpus not loaded")
+	}
+
+	cfg, err = loadConfig(mapGetter(map[string]string{
+		"CONTROL_PLANE_TOKEN":     "internal-token",
+		"AGENT_A2A_SECRET":        "explicit-secret",
+		"SUBAGENTS_PORT":          "9200",
+		"SUBAGENTS_PUBLIC_URL":    "http://subagents:9200/a2a/knowledge",
+		"AGENT_KNOWLEDGE_ENABLED": "1",
+		"AGENT_KNOWLEDGE_DIR":     corpusDir,
+		"AGENT_LLM_API_KEY":       "llm-key",
+	}))
+	if err != nil {
+		t.Fatalf("load explicit config: %v", err)
+	}
+	if cfg.port != "9200" || cfg.publicURL != "http://subagents:9200/a2a/knowledge" {
+		t.Fatalf("explicit port=%q publicURL=%q", cfg.port, cfg.publicURL)
+	}
+	if !bytes.Equal(cfg.secret, []byte("explicit-secret")) {
+		t.Fatalf("explicit secret not used")
+	}
+	if cfg.corpus == nil || cfg.llmAPIKey != "llm-key" {
+		t.Fatalf("explicit config incomplete: %+v", cfg)
+	}
+}
+
+type stubAnswerer struct {
+	calls   int
+	query   string
+	channel string
+}
+
+func (s *stubAnswerer) Answer(_ context.Context, query string, hits []corpus.Hit, channel string) (string, error) {
+	s.calls++
+	s.query = query
+	s.channel = channel
+	return "优惠券规则见 [KB-016]。", nil
+}
+
+func TestSubagentsHandlerServesCardAndKnowledgeTask(t *testing.T) {
+	cfg, err := loadConfig(mapGetter(map[string]string{
+		"CONTROL_PLANE_TOKEN": "internal-token",
+		"AGENT_KNOWLEDGE_DIR": "../../knowledge/platform",
+	}))
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	answerer := &stubAnswerer{}
+	handler, err := newSubagentsHandler(cfg, a2a.NewMemoryTaskStore(), answerer)
+	if err != nil {
+		t.Fatalf("build handler: %v", err)
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	ctx := context.Background()
+	httpClient := server.Client()
+
+	resp, err := httpClient.Get(server.URL + "/healthz")
+	if err != nil {
+		t.Fatalf("healthz: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(body) != `{"ok":true,"svc":"subagents"}` {
+		t.Fatalf("healthz status=%d body=%q", resp.StatusCode, body)
+	}
+
+	baseURL := server.URL + "/a2a/knowledge"
+	if _, err := a2a.FetchCard(ctx, httpClient, baseURL, ""); err == nil {
+		t.Fatal("card fetch without token succeeded")
+	}
+	card, err := a2a.FetchCard(ctx, httpClient, baseURL, cfg.controlToken)
+	if err != nil {
+		t.Fatalf("fetch card: %v", err)
+	}
+	if card.ID != knowledge.AgentID || len(card.Skills) != 1 || card.Skills[0].ID != knowledge.SkillAnswer {
+		t.Fatalf("card = %+v", card)
+	}
+
+	now := time.Now()
+	caller := a2a.CallerContext{
+		SessionID:   "sid-subagent",
+		SubjectID:   "actor-1",
+		WorkspaceID: 7,
+		Source:      "browser",
+		IssuedAt:    now.Unix(),
+		ExpiresAt:   now.Add(5 * time.Minute).Unix(),
+	}
+	input := json.RawMessage(`{"query":"优惠券怎么用"}`)
+
+	noToken := a2a.NewClient(baseURL, "", cfg.secret, httpClient)
+	if _, err := noToken.SendMessage(ctx, caller, knowledge.SkillAnswer, input); !isRPCError(err, a2a.RPCUnauthorized) {
+		t.Fatalf("missing token err = %v, want RPCUnauthorized", err)
+	}
+	badSecret := a2a.NewClient(baseURL, cfg.controlToken, []byte("wrong-secret"), httpClient)
+	if _, err := badSecret.SendMessage(ctx, caller, knowledge.SkillAnswer, input); !isRPCError(err, a2a.RPCUnauthorized) {
+		t.Fatalf("bad signature err = %v, want RPCUnauthorized", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tasks/get","params":{"task_id":"any"}}`))
+	if err != nil {
+		t.Fatalf("build unauthenticated rpc: %v", err)
+	}
+	req.Header.Set(a2a.HeaderControlToken, cfg.controlToken)
+	rawResp, err := httpClient.Do(req)
+	if err != nil {
+		t.Fatalf("unauthenticated rpc: %v", err)
+	}
+	var envelope struct {
+		Error *a2a.RPCError `json:"error"`
+	}
+	if err := json.NewDecoder(rawResp.Body).Decode(&envelope); err != nil {
+		rawResp.Body.Close()
+		t.Fatalf("decode rpc error: %v", err)
+	}
+	rawResp.Body.Close()
+	if envelope.Error == nil || envelope.Error.Code != a2a.RPCUnauthorized {
+		t.Fatalf("missing caller context response = %+v", envelope.Error)
+	}
+
+	client := a2a.NewClient(baseURL, cfg.controlToken, cfg.secret, httpClient)
+	task, err := client.SendMessage(ctx, caller, knowledge.SkillAnswer, input)
+	if err != nil {
+		t.Fatalf("send message: %v", err)
+	}
+	if task.ID == "" || task.State != a2a.TaskCompleted || task.AgentID != knowledge.AgentID ||
+		task.Skill != knowledge.SkillAnswer || len(task.Artifacts) != 1 ||
+		task.Artifacts[0].Name != knowledge.AnswerArtifact {
+		t.Fatalf("task = %+v", task)
+	}
+	var output struct {
+		Answer  string `json:"answer"`
+		Matched bool   `json:"matched"`
+	}
+	if err := json.Unmarshal(task.Artifacts[0].Data, &output); err != nil {
+		t.Fatalf("decode artifact: %v", err)
+	}
+	if output.Answer != "优惠券规则见 [KB-016]。" || !output.Matched {
+		t.Fatalf("artifact output = %+v", output)
+	}
+	if answerer.calls != 1 || answerer.query != "优惠券怎么用" || answerer.channel != "browser" {
+		t.Fatalf("answerer = %+v", answerer)
+	}
+
+	got, err := client.GetTask(ctx, caller, task.ID)
+	if err != nil {
+		t.Fatalf("get task: %v", err)
+	}
+	if got.ID != task.ID || got.State != a2a.TaskCompleted || len(got.Artifacts) != 1 ||
+		got.Artifacts[0].Name != knowledge.AnswerArtifact {
+		t.Fatalf("get task = %+v", got)
+	}
+	otherCaller := caller
+	otherCaller.SessionID = "other-session"
+	if _, err := client.GetTask(ctx, otherCaller, task.ID); !isRPCError(err, a2a.RPCTaskNotFound) {
+		t.Fatalf("cross-session get task err = %v, want RPCTaskNotFound", err)
+	}
+}
+
+func isRPCError(err error, code int) bool {
+	var rpcErr *a2a.RPCError
+	return errors.As(err, &rpcErr) && rpcErr.Code == code
+}

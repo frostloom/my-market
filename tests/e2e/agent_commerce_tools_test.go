@@ -583,6 +583,57 @@ func TestAgentBrowserChatContract(t *testing.T) {
 	}
 }
 
+// TestAgentKnowledgeSubagentContract drives a knowledge question through the
+// gateway with the A2A path enabled and, when the admin token is set, reads the
+// admin audit timeline to confirm the knowledge subagent completed a task.
+func TestAgentKnowledgeSubagentContract(t *testing.T) {
+	gatewayURL := strings.TrimRight(os.Getenv("MARKET_E2E_GATEWAY_URL"), "/")
+	token := os.Getenv("MARKET_E2E_BUYER_TOKEN")
+	if gatewayURL == "" || token == "" {
+		t.Skip("MARKET_E2E_GATEWAY_URL and MARKET_E2E_BUYER_TOKEN are required")
+	}
+	client := &http.Client{Timeout: 60 * time.Second}
+	raw := agentE2EMustDo(t, client, http.MethodPost, gatewayURL+"/api/ai/assistant/chat", token,
+		agentE2EJSONBody(t, map[string]any{"message": "优惠券怎么用"}), nil, http.StatusOK)
+	var out map[string]any
+	agentE2EDecode(t, raw, &out)
+	reply, _ := out["reply"].(string)
+	if strings.TrimSpace(reply) == "" {
+		t.Fatalf("knowledge chat has an empty reply: %s", raw)
+	}
+	if strings.Contains(reply, "KB-") {
+		t.Fatalf("knowledge chat exposed a citation: %q", reply)
+	}
+
+	adminToken := os.Getenv("MARKET_E2E_ADMIN_TOKEN")
+	if adminToken == "" {
+		t.Log("MARKET_E2E_ADMIN_TOKEN is not set: skipping admin audit assertion")
+		return
+	}
+	sessionID, _ := out["session_id"].(string)
+	if sessionID == "" {
+		t.Fatalf("knowledge chat has no session_id: %s", raw)
+	}
+	eventsURL := fmt.Sprintf("%s/admin/agent-events?session_id=%s&agent_id=knowledge",
+		gatewayURL, url.QueryEscape(sessionID))
+	auditRaw := agentE2EMustDo(t, client, http.MethodGet, eventsURL, "", nil,
+		map[string]string{"X-Admin-Token": adminToken}, http.StatusOK)
+	var page struct {
+		Items []struct {
+			EventType string `json:"event_type"`
+			AgentID   string `json:"agent_id"`
+			SessionID string `json:"session_id"`
+		} `json:"items"`
+	}
+	agentE2EDecode(t, auditRaw, &page)
+	for _, item := range page.Items {
+		if item.EventType == "task.completed" && item.AgentID == "knowledge" {
+			return
+		}
+	}
+	t.Fatalf("admin agent-events has no knowledge task.completed for session %s: %s", sessionID, auditRaw)
+}
+
 func agentE2EJSONBody(t *testing.T, v any) []byte {
 	t.Helper()
 	raw, err := json.Marshal(v)

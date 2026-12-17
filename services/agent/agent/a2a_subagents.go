@@ -1,0 +1,448 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/frostloom/my-market/pkg/a2a"
+)
+
+const (
+	subagentUnavailableReply   = "该能力暂不可用，请稍后重试。"
+	subagentInvalidParamsReply = "错误：参数不符合技能要求"
+	// subagentHTTPTimeout covers a subagent turn that may spend up to
+	// llmHTTPTimeout waiting on its own LLM call plus retrieval overhead.
+	subagentHTTPTimeout = llmHTTPTimeout + 30*time.Second
+	subagentCardTimeout = 5 * time.Second
+)
+
+const subagentOrchestrationPrompt = `【子 Agent 调度】直接回答仅用于问候、能力或简单澄清；规则、流程、价格、库存、订单、售后、账户/余额/套餐/账单必须调用对应子 Agent；只传结构化字段，不传原始对话历史；子 Agent 不可用时说明暂不可用，不编造结果。`
+
+type subagentEntry struct {
+	baseURL string
+	card    a2a.AgentCard
+	client  *a2a.Client
+}
+
+// SubagentRegistry holds registered remote agent cards and exposes their skills
+// as main-agent tools.
+type SubagentRegistry struct {
+	mu            sync.RWMutex
+	internalToken string
+	secret        []byte
+	client        *http.Client
+	cardTimeout   time.Duration
+	entries       map[string]*subagentEntry
+	order         []string
+}
+
+func NewSubagentRegistry(internalToken string, secret []byte) *SubagentRegistry {
+	return &SubagentRegistry{
+		internalToken: internalToken,
+		secret:        append([]byte(nil), secret...),
+		client:        &http.Client{Timeout: subagentHTTPTimeout},
+		cardTimeout:   subagentCardTimeout,
+		entries:       map[string]*subagentEntry{},
+	}
+}
+
+func (r *SubagentRegistry) cardContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	timeout := r.cardTimeout
+	if timeout <= 0 {
+		timeout = subagentCardTimeout
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
+func normalizeSubagentBaseURL(raw string) string {
+	return strings.TrimRight(strings.TrimSpace(raw), "/")
+}
+
+// Register fetches and validates the card at baseURL and stores it by card ID.
+func (r *SubagentRegistry) Register(ctx context.Context, baseURL string) error {
+	baseURL = normalizeSubagentBaseURL(baseURL)
+	if baseURL == "" {
+		return errors.New("a2a: subagent base URL is required")
+	}
+	registerCtx, cancel := r.cardContext(ctx)
+	defer cancel()
+	card, err := a2a.FetchCard(registerCtx, r.client, baseURL, r.internalToken)
+	if err != nil {
+		return err
+	}
+	if err := a2a.ValidateCard(card); err != nil {
+		return err
+	}
+	entry := &subagentEntry{
+		baseURL: baseURL,
+		card:    card,
+		client:  a2a.NewClient(baseURL, r.internalToken, r.secret, r.client),
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.entries[card.ID]; !exists {
+		r.order = append(r.order, card.ID)
+	}
+	r.entries[card.ID] = entry
+	return nil
+}
+
+// Sync registers every configured base URL that is not registered yet,
+// retrying URLs that failed at startup, then refreshes registered cards.
+func (r *SubagentRegistry) Sync(ctx context.Context, baseURLs []string) error {
+	r.mu.RLock()
+	registered := make(map[string]bool, len(r.entries))
+	for _, entry := range r.entries {
+		if entry != nil {
+			registered[entry.baseURL] = true
+		}
+	}
+	r.mu.RUnlock()
+
+	var errs []error
+	for _, raw := range baseURLs {
+		baseURL := normalizeSubagentBaseURL(raw)
+		if baseURL == "" || registered[baseURL] {
+			continue
+		}
+		if err := r.Register(ctx, baseURL); err != nil {
+			errs = append(errs, fmt.Errorf("register subagent %s: %w", baseURL, err))
+			continue
+		}
+		registered[baseURL] = true
+	}
+	if err := r.Refresh(ctx); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// Refresh re-fetches every registered card. Failed entries keep their previous
+// card and all failures are returned together. A card whose ID changed is
+// rejected so tool names and registry keys stay aligned.
+func (r *SubagentRegistry) Refresh(ctx context.Context) error {
+	type target struct {
+		id      string
+		baseURL string
+	}
+	r.mu.RLock()
+	targets := make([]target, 0, len(r.order))
+	for _, id := range r.order {
+		if entry := r.entries[id]; entry != nil {
+			targets = append(targets, target{id: id, baseURL: entry.baseURL})
+		}
+	}
+	r.mu.RUnlock()
+
+	var errs []error
+	for _, tg := range targets {
+		targetCtx, cancel := r.cardContext(ctx)
+		card, err := a2a.FetchCard(targetCtx, r.client, tg.baseURL, r.internalToken)
+		cancel()
+		if err == nil {
+			err = a2a.ValidateCard(card)
+		}
+		if err == nil && card.ID != tg.id {
+			err = fmt.Errorf("card id changed from %q to %q", tg.id, card.ID)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("refresh subagent %s: %w", tg.id, err))
+			continue
+		}
+		r.mu.Lock()
+		if entry := r.entries[tg.id]; entry != nil {
+			entry.card = card
+			entry.client = a2a.NewClient(tg.baseURL, r.internalToken, r.secret, r.client)
+		}
+		r.mu.Unlock()
+	}
+	return errors.Join(errs...)
+}
+
+func remoteSkillToolName(agentID, skillID string) string {
+	return "subagent__" + sanitizeToolNamePart(agentID) + "__" + sanitizeToolNamePart(skillID)
+}
+
+func sanitizeToolNamePart(value string) string {
+	var b strings.Builder
+	for _, r := range value {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
+}
+
+// Tools builds main-agent tool definitions from every registered skill.
+func (r *SubagentRegistry) Tools() []Tool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	tools := make([]Tool, 0)
+	for _, id := range r.order {
+		entry := r.entries[id]
+		if entry == nil {
+			continue
+		}
+		for _, skill := range entry.card.Skills {
+			var tool Tool
+			tool.Type = "function"
+			tool.Function.Name = remoteSkillToolName(entry.card.ID, skill.ID)
+			display := skill.DisplayName
+			if display == "" {
+				display = skill.Name
+			}
+			if display == "" {
+				display = skill.ID
+			}
+			description := display
+			if skill.Description != "" {
+				description += "：" + skill.Description
+			}
+			description += "。只传结构化字段，不传原始对话历史。"
+			tool.Function.Description = description
+			tool.Function.Parameters = skill.InputSchema
+			tools = append(tools, tool)
+		}
+	}
+	return tools
+}
+
+func (r *SubagentRegistry) ToolTarget(name string) (agentID, skillID string, ok bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, id := range r.order {
+		entry := r.entries[id]
+		if entry == nil {
+			continue
+		}
+		for _, skill := range entry.card.Skills {
+			if remoteSkillToolName(entry.card.ID, skill.ID) == name {
+				return entry.card.ID, skill.ID, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+func (r *SubagentRegistry) ReplacedLocalTools() map[string]bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	replaced := map[string]bool{}
+	for _, id := range r.order {
+		entry := r.entries[id]
+		if entry == nil {
+			continue
+		}
+		for _, skill := range entry.card.Skills {
+			if skill.ReplacesLocalTool != "" {
+				replaced[skill.ReplacesLocalTool] = true
+			}
+		}
+	}
+	return replaced
+}
+
+func (r *SubagentRegistry) HasLocalReplacement(toolName string) bool {
+	if toolName == "" {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, id := range r.order {
+		entry := r.entries[id]
+		if entry == nil {
+			continue
+		}
+		for _, skill := range entry.card.Skills {
+			if skill.ReplacesLocalTool == toolName {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (r *SubagentRegistry) HasRegisteredSkill(agentID, skillID string) bool {
+	_, ok := r.skillDefinition(agentID, skillID)
+	return ok
+}
+
+func (r *SubagentRegistry) AgentCount() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	count := 0
+	for _, id := range r.order {
+		if r.entries[id] != nil {
+			count++
+		}
+	}
+	return count
+}
+
+func (r *SubagentRegistry) SkillCount() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	count := 0
+	for _, id := range r.order {
+		if entry := r.entries[id]; entry != nil {
+			count += len(entry.card.Skills)
+		}
+	}
+	return count
+}
+
+func (r *SubagentRegistry) skillDefinition(agentID, skillID string) (a2a.Skill, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	entry := r.entries[agentID]
+	if entry == nil {
+		return a2a.Skill{}, false
+	}
+	for _, skill := range entry.card.Skills {
+		if skill.ID == skillID {
+			return skill, true
+		}
+	}
+	return a2a.Skill{}, false
+}
+
+func (r *SubagentRegistry) Invoke(ctx context.Context, caller a2a.CallerContext, agentID, skillID string, input json.RawMessage) (*a2a.Task, error) {
+	r.mu.RLock()
+	entry := r.entries[agentID]
+	var client *a2a.Client
+	found := false
+	if entry != nil {
+		client = entry.client
+		for _, skill := range entry.card.Skills {
+			if skill.ID == skillID {
+				found = true
+				break
+			}
+		}
+	}
+	r.mu.RUnlock()
+	if entry == nil || !found || client == nil {
+		return nil, fmt.Errorf("a2a: unknown subagent skill %s/%s", agentID, skillID)
+	}
+	return client.SendMessage(ctx, caller, skillID, input)
+}
+
+func (h *Handler) SetSubagents(enabled bool, registry *SubagentRegistry) {
+	h.subagentsEnabled = enabled
+	h.subagents = registry
+}
+
+// localKnowledgeReplaced reports whether an enabled registered skill replaces
+// the local platform knowledge tool.
+func (h *Handler) localKnowledgeReplaced() bool {
+	return h.subagentsEnabled && h.subagents != nil && h.subagents.HasLocalReplacement(platformKnowledgeToolName)
+}
+
+// knowledgeActive reports whether this turn has any platform knowledge source:
+// the local corpus or a remote skill replacing the local tool.
+func (h *Handler) knowledgeActive() bool {
+	return (h.tb != nil && h.tb.knowledge != nil) || h.localKnowledgeReplaced()
+}
+
+func callerContextForTurn(ctx context.Context, sessionID string, tenantID uint64) a2a.CallerContext {
+	now := time.Now()
+	caller := a2a.CallerContext{
+		SessionID:   sessionID,
+		WorkspaceID: tenantID,
+		IssuedAt:    now.Unix(),
+		ExpiresAt:   now.Add(5 * time.Minute).Unix(),
+	}
+	if identity, ok := requestIdentityFrom(ctx); ok {
+		caller.SubjectID = identity.ActorSubjectID
+		caller.Source = identity.Source
+		if identity.WorkspaceAccess != nil && identity.WorkspaceAccess.Role != "" {
+			caller.Roles = []string{identity.WorkspaceAccess.Role}
+		}
+	}
+	if stats := turnTelemetry(ctx); stats != nil {
+		caller.TraceID = stats.LangfuseTraceID
+	}
+	return caller
+}
+
+type subagentToolOutcome struct {
+	toolResult string
+	reply      string
+}
+
+func (h *Handler) runSubagentTool(ctx context.Context, sessionID string, tenantID uint64, tc ToolCall, args map[string]any, name, agentID, skillID string, trace *[]traceItem) subagentToolOutcome {
+	started := time.Now()
+	skill, ok := h.subagents.skillDefinition(agentID, skillID)
+	if !ok {
+		return h.subagentFailure(ctx, sessionID, tenantID, tc, args, name, started, trace)
+	}
+	raw := json.RawMessage(strings.TrimSpace(tc.Function.Arguments))
+	if len(raw) == 0 {
+		raw = json.RawMessage("{}")
+	}
+	if err := a2a.ValidateObject(skill.InputSchema, raw); err != nil {
+		result := subagentInvalidParamsReply
+		h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "failure")
+		*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "subagent", Outcome: "failure", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
+		return subagentToolOutcome{toolResult: result}
+	}
+	caller := callerContextForTurn(ctx, sessionID, tenantID)
+	task, err := h.subagents.Invoke(ctx, caller, agentID, skillID, raw)
+	if err != nil {
+		return h.subagentFailure(ctx, sessionID, tenantID, tc, args, name, started, trace)
+	}
+	switch task.State {
+	case a2a.TaskCompleted:
+		result, err := subagentTaskResult(skill, task)
+		if err != nil {
+			return h.subagentFailure(ctx, sessionID, tenantID, tc, args, name, started, trace)
+		}
+		h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "success")
+		*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "subagent", Outcome: "success", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
+		return subagentToolOutcome{toolResult: result}
+	case a2a.TaskInputRequired:
+		reply := strings.TrimSpace(task.StatusMessage)
+		if reply == "" {
+			reply = "请补充必要信息后再试。"
+		}
+		h.audit(ctx, sessionID, tenantID, name, args, false, "", reply, "clarification")
+		*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: reply, Phase: "subagent", Outcome: "clarification", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
+		return subagentToolOutcome{reply: reply}
+	default:
+		return h.subagentFailure(ctx, sessionID, tenantID, tc, args, name, started, trace)
+	}
+}
+
+func (h *Handler) subagentFailure(ctx context.Context, sessionID string, tenantID uint64, tc ToolCall, args map[string]any, name string, started time.Time, trace *[]traceItem) subagentToolOutcome {
+	reply := subagentUnavailableReply
+	h.audit(ctx, sessionID, tenantID, name, args, false, "", reply, "failure")
+	*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: reply, Phase: "subagent", Outcome: "failure", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
+	return subagentToolOutcome{reply: reply}
+}
+
+func subagentTaskResult(skill a2a.Skill, task *a2a.Task) (string, error) {
+	if task == nil || len(task.Artifacts) != 1 {
+		return "", errors.New("a2a: task must return exactly one artifact")
+	}
+	artifact := task.Artifacts[0]
+	if err := a2a.ValidateObject(skill.OutputSchema, artifact.Data); err != nil {
+		return "", err
+	}
+	return string(artifact.Data), nil
+}
+
+func (h *Handler) blockReplacedLocalTool(ctx context.Context, sessionID string, tenantID uint64, tc ToolCall, args map[string]any, name string, trace *[]traceItem) string {
+	started := time.Now()
+	result := "错误：工具 " + name + " 已由子 Agent 替代，不能直接调用"
+	h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "failure")
+	*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "read", Outcome: "failure", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
+	return result
+}
