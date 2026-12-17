@@ -17,6 +17,16 @@ public interface AfterSaleHistory {
     /** The buyer's requests, newest first. */
     List<Entry> forSubject(String subjectId, int limit);
 
+    /**
+     * One buyer's requests for one order (checkout id), newest first.
+     *
+     * <p>The default keeps test doubles that model only a subject-wide table
+     * source-compatible; production filters by the order's lines in SQL.
+     */
+    default List<Entry> forSubjectOrder(String subjectId, long orderId, int limit) {
+        return forSubject(subjectId, limit);
+    }
+
     /** One of the buyer's requests, or empty when it is not theirs. */
     Optional<Entry> findForSubject(long requestId, String subjectId);
 

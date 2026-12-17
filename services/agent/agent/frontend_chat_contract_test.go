@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	goredis "github.com/redis/go-redis/v9"
+
 	"github.com/frostloom/my-market/libs/go/authcontext"
 	"github.com/frostloom/my-market/services/billing/store"
 )
@@ -354,7 +356,7 @@ func TestFrontendBrowserJWTWorkspaceRoleGatingAndToolset(t *testing.T) {
 		}},
 	}
 
-	t.Run("owner gets billing read write and commerce tools", func(t *testing.T) {
+	t.Run("owner gets billing read write tools", func(t *testing.T) {
 		llm := &frontendRecordingLLM{reply: "好的，已收到。"}
 		h.llm = llm
 		w, out := postFrontendChat(t, h, map[string]any{"message": "查余额"}, map[string]string{
@@ -368,9 +370,14 @@ func TestFrontendBrowserJWTWorkspaceRoleGatingAndToolset(t *testing.T) {
 		if calls != 1 {
 			t.Fatalf("llm calls = %d, want 1", calls)
 		}
-		for _, name := range []string{"get_balance", "recharge", "search_products", "add_to_cart"} {
+		for _, name := range []string{"get_balance", "recharge"} {
 			if !tools[name] {
 				t.Fatalf("owner tools missing %s: %v", name, tools)
+			}
+		}
+		for _, name := range []string{"search_products", "add_to_cart"} {
+			if tools[name] {
+				t.Fatalf("workspace tools must not include commerce tool %s: %v", name, tools)
 			}
 		}
 		sessionID, _ := out["session_id"].(string)
@@ -400,13 +407,13 @@ func TestFrontendBrowserJWTWorkspaceRoleGatingAndToolset(t *testing.T) {
 		if calls != 1 {
 			t.Fatalf("llm calls = %d, want 1", calls)
 		}
-		for _, name := range []string{"get_balance", "search_products", "add_to_cart"} {
-			if !tools[name] {
-				t.Fatalf("developer tools missing %s: %v", name, tools)
-			}
+		if !tools["get_balance"] {
+			t.Fatalf("developer tools missing get_balance: %v", tools)
 		}
-		if tools["recharge"] {
-			t.Fatalf("developer tools must not include recharge: %v", tools)
+		for _, name := range []string{"recharge", "search_products", "add_to_cart"} {
+			if tools[name] {
+				t.Fatalf("developer tools must not include %s: %v", name, tools)
+			}
 		}
 		_ = out
 	})
@@ -669,5 +676,258 @@ func TestFrontendBrowserJWTExpiredPendingCannotConfirm(t *testing.T) {
 	}
 	if got := frontendCartWriteCount(fake); got != 0 {
 		t.Fatalf("cart writes after second confirm = %d, want 0", got)
+	}
+}
+
+// Fails if a Billing authorization outage is reported as a membership refusal:
+// the frontend retries 503 but shows a forbidden state for 403.
+func TestFrontendBrowserJWTWorkspaceAuthorizationUnavailableIs503(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"billing server error", http.StatusInternalServerError, `{"error":"db down"}`},
+		{"billing unauthorized", http.StatusUnauthorized, `{"error":"invalid control token"}`},
+		{"billing invalid response", http.StatusOK, `not-json`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			adminSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer adminSrv.Close()
+			h := &Handler{
+				tb:          NewToolbox(NewAdminClientWithToken(adminSrv.URL, "")),
+				log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+				jwtVerifier: newFrontendJWTVerifier("eyJ.valid.sig", "buyer-1"),
+			}
+			w, out := postFrontendChat(t, h, map[string]any{"message": "查余额"}, map[string]string{
+				"Authorization":        "Bearer eyJ.valid.sig",
+				"X-Agent-Workspace-ID": "7",
+			})
+			if w.Code != http.StatusServiceUnavailable {
+				t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+			}
+			if out["error"] != "workspace authorization unavailable" {
+				t.Fatalf("error = %v, want workspace authorization unavailable", out["error"])
+			}
+		})
+	}
+
+	t.Run("billing unreachable", func(t *testing.T) {
+		adminSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		adminSrv.Close()
+		h := &Handler{
+			tb:          NewToolbox(NewAdminClientWithToken(adminSrv.URL, "")),
+			log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+			jwtVerifier: newFrontendJWTVerifier("eyJ.valid.sig", "buyer-1"),
+		}
+		w, out := postFrontendChat(t, h, map[string]any{"message": "查余额"}, map[string]string{
+			"Authorization":        "Bearer eyJ.valid.sig",
+			"X-Agent-Workspace-ID": "7",
+		})
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+		}
+		if out["error"] != "workspace authorization unavailable" {
+			t.Fatalf("error = %v, want workspace authorization unavailable", out["error"])
+		}
+	})
+}
+
+// Fails if browser JWT error responses leak diagnostics or omit session state
+// needed to recover from a 500.
+func TestFrontendBrowserJWTErrorsOmitDiagnosticsAndKeepSession(t *testing.T) {
+	h, _, _, done := newAgentHandler(t)
+	defer done()
+	token := testBuyerJWT("buyer-1")
+	h.jwtVerifier = newFrontendJWTVerifier(token, "buyer-1")
+	h.llm = &frontendRecordingLLM{reply: "ok"}
+
+	t.Run("empty message error has no telemetry", func(t *testing.T) {
+		w, out := postFrontendChat(t, h, map[string]any{"message": "   "}, map[string]string{
+			"Authorization": "Bearer " + token,
+		})
+		if w.Code != http.StatusBadRequest || out["error"] != "message 不能为空" {
+			t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+		}
+		for _, hidden := range []string{"trace", "telemetry"} {
+			if _, present := out[hidden]; present {
+				t.Fatalf("browser error exposes %s: %s", hidden, w.Body.String())
+			}
+		}
+	})
+
+	t.Run("malformed json error has no telemetry", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/chat", strings.NewReader("{"))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode: %v body=%s", err, w.Body.String())
+		}
+		if w.Code != http.StatusBadRequest || out["error"] != "bad json body" {
+			t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+		}
+		for _, hidden := range []string{"trace", "telemetry"} {
+			if _, present := out[hidden]; present {
+				t.Fatalf("browser error exposes %s: %s", hidden, w.Body.String())
+			}
+		}
+	})
+
+	t.Run("session read failure keeps session and pending fields", func(t *testing.T) {
+		broken := goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1", DialTimeout: 50 * time.Millisecond, MaxRetries: 0})
+		defer broken.Close()
+		h.rdb = broken
+		w, out := postFrontendChat(t, h, map[string]any{"session_id": "sid_err", "message": "你好"}, map[string]string{
+			"Authorization": "Bearer " + token,
+		})
+		if w.Code != http.StatusInternalServerError || out["error"] != "session 读取失败" {
+			t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+		}
+		if out["session_id"] != "sid_err" {
+			t.Fatalf("session_id = %v, want sid_err", out["session_id"])
+		}
+		for _, key := range []string{"pending_confirm", "pending_preview", "pending_tool", "pending_action"} {
+			if _, present := out[key]; !present {
+				t.Fatalf("500 body missing %s: %s", key, w.Body.String())
+			}
+		}
+		for _, hidden := range []string{"trace", "telemetry"} {
+			if _, present := out[hidden]; present {
+				t.Fatalf("browser 500 exposes %s: %s", hidden, w.Body.String())
+			}
+		}
+	})
+}
+
+func TestFrontendBrowserJWTAcceptsLowercaseBearerScheme(t *testing.T) {
+	h, _, _, done := newAgentHandler(t)
+	defer done()
+	token := testBuyerJWT("buyer-1")
+	h.jwtVerifier = newFrontendJWTVerifier(token, "buyer-1")
+	h.llm = &frontendRecordingLLM{reply: "好的"}
+	w, out := postFrontendChat(t, h, map[string]any{"message": "你好"}, map[string]string{
+		"Authorization": "bearer " + token,
+	})
+	if w.Code != http.StatusOK || out["reply"] != "好的" {
+		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+	}
+}
+
+type failingChatLLM struct {
+	err error
+}
+
+func (f failingChatLLM) Chat(context.Context, []Message, []Tool) (*Message, error) {
+	return nil, f.err
+}
+
+// Fails if browser JWT 500 responses expose internal upstream/Redis errors in
+// JSON or SSE bodies.
+func TestFrontendBrowserJWTProcessErrorsAreRedacted(t *testing.T) {
+	secret := "upstream http://llm.internal:8080/secret 401 token=top-secret"
+	t.Run("json", func(t *testing.T) {
+		h, _, _, done := newAgentHandler(t)
+		defer done()
+		token := testBuyerJWT("buyer-1")
+		h.jwtVerifier = newFrontendJWTVerifier(token, "buyer-1")
+		h.llm = failingChatLLM{err: errors.New(secret)}
+
+		w, out := postFrontendChat(t, h, map[string]any{"message": "你好"}, map[string]string{
+			"Authorization": "Bearer " + token,
+		})
+		if w.Code != http.StatusInternalServerError || out["error"] != "服务暂不可用，请稍后重试。" {
+			t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+		}
+		for _, leak := range []string{"llm.internal", "top-secret", "trace", "telemetry"} {
+			if strings.Contains(w.Body.String(), leak) {
+				t.Fatalf("browser 500 leaked %q: %s", leak, w.Body.String())
+			}
+		}
+	})
+
+	t.Run("sse", func(t *testing.T) {
+		h, _, _, done := newAgentHandler(t)
+		defer done()
+		token := testBuyerJWT("buyer-1")
+		h.jwtVerifier = newFrontendJWTVerifier(token, "buyer-1")
+		h.llm = failingChatLLM{err: errors.New(secret)}
+
+		raw, _ := json.Marshal(map[string]any{"message": "你好", "stream": true})
+		req := httptest.NewRequest(http.MethodPost, "/chat", bytes.NewReader(raw))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		body := w.Body.String()
+		if !strings.Contains(body, "服务暂不可用，请稍后重试。") {
+			t.Fatalf("SSE error body missing safe message: %s", body)
+		}
+		for _, leak := range []string{"llm.internal", "top-secret", "trace", "telemetry"} {
+			if strings.Contains(body, leak) {
+				t.Fatalf("browser SSE leaked %q: %s", leak, body)
+			}
+		}
+	})
+}
+
+// Fails if a forged X-Agent-Internal header disables browser diagnostic
+// stripping on pre-identity errors.
+func TestForgedInternalHeaderDoesNotExposeBrowserTelemetry(t *testing.T) {
+	h := &Handler{internalToken: "real-internal-secret"}
+	token := testBuyerJWT("buyer-1")
+	for _, header := range []string{"forged", "real-internal-secret"} {
+		req := httptest.NewRequest(http.MethodPost, "/chat", strings.NewReader("{"))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Agent-Internal", header)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("header %q status = %d, body = %s", header, w.Code, w.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode: %v body=%s", err, w.Body.String())
+		}
+		_, hasTelemetry := out["telemetry"]
+		if header == "forged" && hasTelemetry {
+			t.Fatalf("forged internal header exposed telemetry: %s", w.Body.String())
+		}
+		if header == "real-internal-secret" && !hasTelemetry {
+			t.Fatalf("valid internal token lost admin telemetry: %s", w.Body.String())
+		}
+	}
+}
+
+// Fails if an oversized client session_id reaches MySQL/Redis and fails later
+// as a 500 instead of returning 400 before storage.
+func TestFrontendBrowserJWTSessionIDLengthIsValidated(t *testing.T) {
+	h, _, _, done := newAgentHandler(t)
+	defer done()
+	token := testBuyerJWT("buyer-1")
+	h.jwtVerifier = newFrontendJWTVerifier(token, "buyer-1")
+	h.llm = &frontendRecordingLLM{reply: "ok"}
+
+	w, out := postFrontendChat(t, h, map[string]any{
+		"session_id": strings.Repeat("会", 65),
+		"message":    "你好",
+	}, map[string]string{
+		"Authorization": "Bearer " + token,
+	})
+	if w.Code != http.StatusBadRequest || out["error"] != "session_id 长度不能超过 64 个字符" {
+		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+	}
+	for _, hidden := range []string{"trace", "telemetry"} {
+		if _, present := out[hidden]; present {
+			t.Fatalf("browser error exposes %s: %s", hidden, w.Body.String())
+		}
 	}
 }

@@ -117,8 +117,17 @@ class ReviewPersistenceTest {
                         return Optional.empty();
                     }
                 });
-        reports = new ReportService(governance, (type, id, version) -> "evidence:" + type + ":" + id
-                + ":v" + version, memberships, governance);
+        reports = new ReportService(governance, new com.frostloom.market.governance.EvidenceStore() {
+            @Override
+            public String snapshot(String type, long id, long version) {
+                return "evidence:" + type + ":" + id + ":v" + version;
+            }
+
+            @Override
+            public long shopIdFor(String type, long id) {
+                return SHOP;
+            }
+        }, memberships, governance);
     }
 
     @AfterAll

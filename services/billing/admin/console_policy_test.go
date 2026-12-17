@@ -52,3 +52,14 @@ func TestModelCreationRequiresExplicitPricing(t *testing.T) {
 		}
 	}
 }
+
+func TestPortalModelsRequiresGET(t *testing.T) {
+	h := Handler(nil, slog.Default(), "test")
+	r := httptest.NewRequest(http.MethodPost, "/portal/models", strings.NewReader(`{}`))
+	r.Header.Set("X-Control-Token", "test")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusMethodNotAllowed || !strings.Contains(w.Body.String(), "GET required") {
+		t.Fatalf("status = %d body = %s, want 405 GET required", w.Code, w.Body.String())
+	}
+}

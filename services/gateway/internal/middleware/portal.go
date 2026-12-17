@@ -18,6 +18,7 @@ func PortalSession(base string, billing *client.Billing, controlToken string) gi
 	legacy := APIKey(billing)
 	hc := &http.Client{Timeout: 3 * time.Second}
 	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
 		token, err := c.Cookie("agw_user")
 		if err != nil || token == "" {
 			legacy(c)
@@ -38,12 +39,20 @@ func PortalSession(base string, billing *client.Billing, controlToken string) gi
 			return
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			abort(c, 401, "登录已过期，请重新登录")
+			return
+		}
+		if resp.StatusCode != http.StatusOK {
+			abort(c, 503, "authentication unavailable")
+			return
+		}
 		var me struct {
 			TenantID int64  `json:"tenant_id"`
 			APIKeyID int64  `json:"api_key_id"`
 			Role     string `json:"role"`
 		}
-		if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&me) != nil || me.Role != "user" || me.TenantID <= 0 || me.APIKeyID <= 0 {
+		if json.NewDecoder(resp.Body).Decode(&me) != nil || me.Role != "user" || me.TenantID <= 0 || me.APIKeyID <= 0 {
 			abort(c, 401, "登录已过期，请重新登录")
 			return
 		}
@@ -60,6 +69,9 @@ func PortalSession(base string, billing *client.Billing, controlToken string) gi
 func BrowserSameOrigin() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
+		if strings.HasPrefix(path, "/api/ai") || path == "/portal/chat" {
+			c.Header("Cache-Control", "no-store")
+		}
 		browser := strings.HasPrefix(path, "/auth/") || strings.HasPrefix(path, "/admin/") || strings.HasPrefix(path, "/portal/") || strings.HasPrefix(path, "/api/ai/")
 		if browser && c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead && c.Request.Method != http.MethodOptions {
 			if origin := c.GetHeader("Origin"); origin != "" {

@@ -63,9 +63,9 @@ type Plan struct {
 	PriceMoney      int64  `gorm:"not null"`           // 月费（元，模拟价）
 	ValidityDays    int    `gorm:"not null"`           // 计费周期天数（续费/改套餐周期）
 	RefreshHours    int    `gorm:"not null;default:5"` // 额度滚动窗口小时数（每 N 小时刷新，未用不累积）
-	WindowQuotaCent int64  `gorm:"not null;default:0" json:"WindowQuotaCent,omitempty"`
-	WeekQuotaCent   int64  `gorm:"not null;default:0" json:"WeekQuotaCent,omitempty"`
-	CycleQuotaCent  int64  `gorm:"not null;default:0" json:"CycleQuotaCent,omitempty"`
+	WindowQuotaCent int64  `gorm:"not null;default:0" json:"WindowQuotaCent"`
+	WeekQuotaCent   int64  `gorm:"not null;default:0" json:"WeekQuotaCent"`
+	CycleQuotaCent  int64  `gorm:"not null;default:0" json:"CycleQuotaCent"`
 	AllowedModels   string `gorm:"type:text"`          // JSON model_id array; empty/[] retains legacy unrestricted rights.
 	TierQuota       string `gorm:"type:json;not null"` // 每窗口每档次 token 额度 {"轻量":2000000,...}
 	Status          int8   `gorm:"not null;default:0"` // 0=active 1=disabled
@@ -247,7 +247,7 @@ func checkedLedgerBalance(initial, topups, pending, settled int64) (int64, error
 
 // ListPlans 套餐目录（全部，含下架，供 admin 管理）。
 func (s *Store) ListPlans(ctx context.Context) ([]Plan, error) {
-	var rows []Plan
+	rows := make([]Plan, 0)
 	err := s.db.WithContext(ctx).Order("id ASC").Find(&rows).Error
 	return rows, err
 }
@@ -320,7 +320,7 @@ func (s *Store) ListTopups(ctx context.Context, tenantID uint64, limit int) ([]T
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
-	var rows []Topup
+	rows := make([]Topup, 0)
 	err := s.db.WithContext(ctx).
 		Where("tenant_id = ?", tenantID).
 		Order("id DESC").Limit(limit).Find(&rows).Error
@@ -343,18 +343,18 @@ func (s *Store) ListRechargeOrders(ctx context.Context, tenantID uint64, limit i
 
 // MeView 用户自助页 / AI 客服「查一下」一次拉取的数据。金额单位分（=元/100）。
 type MeView struct {
-	MoneyAllowance     []MoneyAllowance `json:"money_allowance,omitempty"`
-	Balance            int64            `json:"balance"`                 // 实时可用（Redis 投影，分）
-	BalanceCent        int64            `json:"balance_cent"`            // 同上，显式声明单位为分（展示端 /100 显示元）
-	LedgerBalance      int64            `json:"ledger_balance"`          // 账本口径（权威，分）
-	Consistent         bool             `json:"consistent"`              // 两者是否一致
-	Subscription       *Subscription    `json:"subscription"`            // 生效中的定期订阅（可空）
-	Allowance          []TierRemain     `json:"allowance,omitempty"`     // 订阅各档次每窗口剩余额度（token，活跃订阅才非空）
-	RefreshHours       int              `json:"refresh_hours,omitempty"` // 额度滚动窗口小时数（活跃订阅套餐的；展示「每 N 小时刷新」）
-	Plans              []Plan           `json:"plans"`                   // 套餐目录
-	Consumption        []DayStat        `json:"consumption"`             // 近 7 天消耗（分/日）
-	ConsumptionByModel []ModelStat      `json:"consumption_by_model"`    // 近 7 天按模型消耗
-	Topups             []Topup          `json:"topups"`                  // 最近入账流水
+	MoneyAllowance     []MoneyAllowance `json:"money_allowance"`
+	Balance            int64            `json:"balance"`              // 实时可用（Redis 投影，分）
+	BalanceCent        int64            `json:"balance_cent"`         // 同上，显式声明单位为分（展示端 /100 显示元）
+	LedgerBalance      int64            `json:"ledger_balance"`       // 账本口径（权威，分）
+	Consistent         bool             `json:"consistent"`           // 两者是否一致
+	Subscription       *Subscription    `json:"subscription"`         // 生效中的定期订阅（可空）
+	Allowance          []TierRemain     `json:"allowance"`            // 订阅各档次每窗口剩余额度（token，活跃订阅才非空）
+	RefreshHours       int              `json:"refresh_hours"`        // 额度滚动窗口小时数（活跃订阅套餐的；展示「每 N 小时刷新」）
+	Plans              []Plan           `json:"plans"`                // 套餐目录
+	Consumption        []DayStat        `json:"consumption"`          // 近 7 天消耗（分/日）
+	ConsumptionByModel []ModelStat      `json:"consumption_by_model"` // 近 7 天按模型消耗
+	Topups             []Topup          `json:"topups"`               // 最近入账流水
 }
 
 // MeOverview 用户视角总览（portal /portal/me 与 agent 读工具共用）。
@@ -591,7 +591,7 @@ func (s *Store) ConsumptionByModel(ctx context.Context, tenantID uint64, days in
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ModelStat
+	out := make([]ModelStat, 0)
 	for rows.Next() {
 		var r ModelStat
 		if err := rows.Scan(&r.Model, &r.Vendor, &r.CostCent, &r.InputTokens, &r.OutputTokens, &r.Calls); err != nil {
@@ -1604,7 +1604,7 @@ func (s *Store) RecordSession(ctx context.Context, sessionID string, tenantID, a
 	// A plain Keycloak subject has no workspace (tenant_id=0); bind the session
 	// to that verified subject so another buyer cannot resume it. Workspace
 	// sessions record each member's subject as well and stay member-private.
-	if actorSubjectID != "" && owner.ActorSubjectID != "" && owner.ActorSubjectID != actorSubjectID {
+	if owner.ActorSubjectID != actorSubjectID {
 		return ErrSessionTenantMismatch
 	}
 	return db.Model(&AgentSession{}).Where("session_id = ? AND tenant_id = ?", sessionID, tenantID).Update("last_active_at", now).Error

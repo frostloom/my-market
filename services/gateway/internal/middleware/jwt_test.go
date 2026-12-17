@@ -123,3 +123,42 @@ func TestJWTAuthLeavesUnauthenticatedRequestToLaterMiddleware(t *testing.T) {
 		t.Fatalf("verifier calls = %d, want 0", v.calls)
 	}
 }
+
+// Contract: every /api/ai/* response, including auth refusals, is no-store.
+func TestAIAuthFailuresAreNoStore(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cases := []struct {
+		name     string
+		verifier JWTParser
+		auth     string
+		wantCode int
+	}{
+		{"missing jwt", &ginVerifier{}, "", http.StatusUnauthorized},
+		{"invalid jwt", &ginVerifier{err: authcontext.ErrInvalidToken}, "Bearer " + jwtShaped, http.StatusUnauthorized},
+		{"service account", &ginVerifier{principal: authcontext.Principal{SubjectID: "svc-1", ServiceAccount: true}}, "Bearer " + jwtShaped, http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := gin.New()
+			r.Use(BrowserSameOrigin())
+			g := r.Group("/api/ai")
+			g.Use(JWTAuth(tc.verifier))
+			g.Use(RequireUserPrincipal())
+			g.GET("/me", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+			req := httptest.NewRequest(http.MethodGet, "/api/ai/me", nil)
+			if tc.auth != "" {
+				req.Header.Set("Authorization", tc.auth)
+			}
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+
+			if rec.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.wantCode)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+				t.Fatalf("Cache-Control = %q, want no-store", got)
+			}
+		})
+	}
+}

@@ -7,6 +7,7 @@ import com.frostloom.market.trade.checkout.ForbiddenException;
 import com.frostloom.market.trade.checkout.PreviewStaleException;
 import com.frostloom.market.trade.inventory.InsufficientStockException;
 import com.frostloom.market.trade.inventory.OptimisticLockException;
+import com.frostloom.market.trade.fulfillment.BillingRefusalException;
 import com.frostloom.market.trade.fulfillment.ExternalOutcomeUnknownException;
 import com.frostloom.market.trade.payment.AmountMismatchException;
 import com.frostloom.market.trade.payment.ForbiddenCheckoutException;
@@ -15,10 +16,17 @@ import com.frostloom.market.trade.payment.PaymentChannelRefusalException;
 import com.frostloom.market.trade.payment.StaleLeaseException;
 import com.frostloom.market.trade.payment.StaleQuoteException;
 import java.util.NoSuchElementException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 
 /**
  * Turns the domain's typed refusals into HTTP.
@@ -131,6 +139,26 @@ public class TradeExceptionHandler {
         return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST", refusal.getMessage());
     }
 
+    /** A query or path parameter is not the declared type, e.g. shopId=abc. */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ErrorBody> typeMismatch(MethodArgumentTypeMismatchException mismatch) {
+        return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST",
+                "invalid " + mismatch.getName() + ": " + mismatch.getValue());
+    }
+
+    /** A required query parameter is absent. */
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ErrorBody> missingParameter(MissingServletRequestParameterException missing) {
+        return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST",
+                "missing parameter: " + missing.getParameterName());
+    }
+
+    /** A malformed or unreadable JSON request body stays inside the Java error envelope. */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ErrorBody> unreadableBody(HttpMessageNotReadableException unreadable) {
+        return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "malformed request body");
+    }
+
     /** A state the caller should not have reached; the request is out of order. */
     @ExceptionHandler(IllegalStateException.class)
     public ResponseEntity<ErrorBody> illegalState(IllegalStateException refusal) {
@@ -153,6 +181,36 @@ public class TradeExceptionHandler {
     @ExceptionHandler(InvalidCallbackSignatureException.class)
     public ResponseEntity<ErrorBody> badSignature(InvalidCallbackSignatureException refusal) {
         return error(HttpStatus.UNAUTHORIZED, "INVALID_CALLBACK_SIGNATURE", refusal.getMessage());
+    }
+
+    /** Billing refused an entitlement grant/reversal; the client must not retry blindly. */
+    @ExceptionHandler(BillingRefusalException.class)
+    public ResponseEntity<ErrorBody> billingRefusal(BillingRefusalException refusal) {
+        return error(HttpStatus.CONFLICT, "BILLING_REFUSAL", refusal.getMessage());
+    }
+
+    /** A method the route does not accept stays inside the Java error envelope. */
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ErrorBody> methodNotSupported(HttpRequestMethodNotSupportedException refused) {
+        return error(HttpStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", refused.getMessage());
+    }
+
+    /** An unsupported request media type stays inside the Java error envelope. */
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ErrorBody> mediaTypeNotSupported(HttpMediaTypeNotSupportedException refused) {
+        return error(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", refused.getMessage());
+    }
+
+    /** An unknown path answers the Java 404 envelope rather than Spring's default body. */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ErrorBody> noResource(NoResourceFoundException missing) {
+        return error(HttpStatus.NOT_FOUND, "NOT_FOUND", "not found");
+    }
+
+    /** A duplicate key or constraint conflict answers 409 without leaking SQL detail. */
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ErrorBody> dataConflict(DataIntegrityViolationException conflict) {
+        return error(HttpStatus.CONFLICT, "CONFLICT", "request conflicts with stored state");
     }
 
     /**

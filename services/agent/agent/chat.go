@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	goredis "github.com/redis/go-redis/v9"
 
@@ -196,7 +197,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Stream    bool   `json:"stream"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad json body")
+		h.writeErrForRequest(w, r, http.StatusBadRequest, "bad json body")
 		return
 	}
 
@@ -209,8 +210,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if h.commerceBaseURL != "" {
 		buyerToken, hasBuyer := BuyerTokenFromRequest(r)
-		if identity.JWT && identity.BearerToken != "" {
-			buyerToken, hasBuyer = identity.BearerToken, true
+		if identity.JWT {
+			if identity.WorkspaceAccess == nil && identity.BearerToken != "" {
+				buyerToken, hasBuyer = identity.BearerToken, true
+			} else {
+				buyerToken, hasBuyer = "", false
+			}
 		}
 		if hasBuyer {
 			secret := h.commerceConfirmationSecret
@@ -232,11 +237,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	req.Message = strings.TrimSpace(req.Message)
 	if req.Message == "" {
-		writeErr(w, http.StatusBadRequest, "message 不能为空")
+		writeErrForContext(ctx, w, http.StatusBadRequest, "message 不能为空")
 		return
 	}
 	if req.SessionID == "" {
 		req.SessionID = newSessionID()
+	} else if utf8.RuneCountInString(req.SessionID) > 64 {
+		writeErrForContext(ctx, w, http.StatusBadRequest, "session_id 长度不能超过 64 个字符")
+		return
 	}
 	observedTurn.BindIdentity(tenantID, req.SessionID)
 	observedTurn.Input(req.Message)
@@ -244,16 +252,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := h.st.RecordSession(ctx, req.SessionID, tenantID, apiKeyID, identity.ActorSubjectID); err != nil {
 		h.log.Error("record session", "err", err)
 		if errors.Is(err, store.ErrSessionTenantMismatch) {
-			writeErr(w, http.StatusForbidden, "无权访问该客服会话")
+			writeErrForContext(ctx, w, http.StatusForbidden, "无权访问该客服会话")
 		} else {
-			writeErr(w, http.StatusServiceUnavailable, "会话服务暂不可用")
+			writeErrForContext(ctx, w, http.StatusServiceUnavailable, "会话服务暂不可用")
 		}
 		return
 	}
 
 	ses, err := h.loadSession(ctx, req.SessionID)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "session 读取失败")
+		writeJSONForRequest(ctx, w, http.StatusInternalServerError, chatResponseBodyForRequest(
+			ctx, stats, req.SessionID, &session{}, map[string]any{
+				"error": "session 读取失败",
+				"trace": nil,
+			}))
 		return
 	}
 
@@ -302,15 +314,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.log.Error("process failed",
 			"sid", req.SessionID, "tenant", tenantID,
 			"msg", truncate(req.Message, 60), "err", err)
+		errorBody := err.Error()
+		if isBrowserUserTurn(ctx) {
+			errorBody = "服务暂不可用，请稍后重试。"
+		}
 		if sse != nil {
 			h.finishSSE(ctx, sse, citationFilter, w, stats, http.StatusInternalServerError, req.SessionID, ses, map[string]any{
-				"error": err.Error(),
+				"error": errorBody,
 				"trace": trace,
 			})
 			return
 		}
 		writeJSONForRequest(ctx, w, http.StatusInternalServerError, chatResponseBodyForRequest(ctx, stats, req.SessionID, ses, map[string]any{
-			"error": err.Error(),
+			"error": errorBody,
 			"trace": trace,
 		}))
 		return
@@ -394,7 +410,7 @@ func (h *Handler) resolveIdentity(w http.ResponseWriter, r *http.Request, wantTe
 			tid = h.defaultTenant
 		}
 		if tid == 0 {
-			writeErr(w, http.StatusBadRequest, "管理员会话缺少目标租户（请选择租户）")
+			h.writeErrForRequest(w, r, http.StatusBadRequest, "管理员会话缺少目标租户（请选择租户）")
 			return requestIdentity{}, false
 		}
 		return requestIdentity{TenantID: tid, Source: "agent_admin", ActorSubjectID: strings.TrimSpace(r.Header.Get("X-Agent-Subject"))}, true
@@ -403,32 +419,36 @@ func (h *Handler) resolveIdentity(w http.ResponseWriter, r *http.Request, wantTe
 	// ---- 2) Keycloak 浏览器 JWT ----
 	if token, ok := jwtBearer(r); ok {
 		if h.jwtVerifier == nil {
-			writeErr(w, http.StatusUnauthorized, "jwt authentication unavailable")
+			h.writeErrForRequest(w, r, http.StatusUnauthorized, "jwt authentication unavailable")
 			return requestIdentity{}, false
 		}
 		principal, err := h.jwtVerifier.Verify(r.Context(), token)
 		if err != nil || principal.SubjectID == "" || principal.ServiceAccount {
-			writeErr(w, http.StatusUnauthorized, "invalid token")
+			h.writeErrForRequest(w, r, http.StatusUnauthorized, "invalid token")
 			return requestIdentity{}, false
 		}
 		identity := requestIdentity{ActorSubjectID: principal.SubjectID, Source: "browser", JWT: true, BearerToken: token}
 		if ws := strings.TrimSpace(r.Header.Get("X-Agent-Workspace-ID")); ws != "" {
 			workspaceID, err := strconv.ParseUint(ws, 10, 64)
 			if err != nil || workspaceID == 0 {
-				writeErr(w, http.StatusBadRequest, "invalid workspace id")
+				h.writeErrForRequest(w, r, http.StatusBadRequest, "invalid workspace id")
 				return requestIdentity{}, false
 			}
 			if h.tb == nil || h.tb.admin == nil {
-				writeErr(w, http.StatusServiceUnavailable, "workspace authorization unavailable")
+				h.writeErrForRequest(w, r, http.StatusServiceUnavailable, "workspace authorization unavailable")
 				return requestIdentity{}, false
 			}
 			access, err := h.tb.admin.WorkspaceAccess(r.Context(), workspaceID, principal.SubjectID)
 			if err != nil {
-				writeErr(w, http.StatusForbidden, "工作空间不可用或无权访问")
+				if errors.Is(err, errWorkspaceAuthorizationUnavailable) {
+					h.writeErrForRequest(w, r, http.StatusServiceUnavailable, "workspace authorization unavailable")
+				} else {
+					h.writeErrForRequest(w, r, http.StatusForbidden, "工作空间不可用或无权访问")
+				}
 				return requestIdentity{}, false
 			}
 			if !access.CanUseAI {
-				writeErr(w, http.StatusForbidden, "当前工作空间角色不能使用 AI")
+				h.writeErrForRequest(w, r, http.StatusForbidden, "当前工作空间角色不能使用 AI")
 				return requestIdentity{}, false
 			}
 			identity.TenantID = workspaceID
@@ -440,7 +460,7 @@ func (h *Handler) resolveIdentity(w http.ResponseWriter, r *http.Request, wantTe
 	// ---- 3) 租户 key 路径 ----
 	key := extractKey(r)
 	if key == "" {
-		writeErr(w, http.StatusUnauthorized, "missing api key（请带租户 API key）")
+		h.writeErrForRequest(w, r, http.StatusUnauthorized, "missing api key（请带租户 API key）")
 		return requestIdentity{}, false
 	}
 	sum := sha256.Sum256([]byte(key))
@@ -449,11 +469,11 @@ func (h *Handler) resolveIdentity(w http.ResponseWriter, r *http.Request, wantTe
 	resp, err := h.billing.ValidateAPIKey(authCtx, hex.EncodeToString(sum[:]))
 	if err != nil {
 		h.log.Error("agent auth validate", "err", err)
-		writeErr(w, http.StatusServiceUnavailable, "billing 鉴权服务不可用")
+		h.writeErrForRequest(w, r, http.StatusServiceUnavailable, "billing 鉴权服务不可用")
 		return requestIdentity{}, false
 	}
 	if resp == nil || !resp.Valid {
-		writeErr(w, http.StatusUnauthorized, "invalid api key")
+		h.writeErrForRequest(w, r, http.StatusUnauthorized, "invalid api key")
 		return requestIdentity{}, false
 	}
 	return requestIdentity{
@@ -468,10 +488,11 @@ func (h *Handler) resolveIdentity(w http.ResponseWriter, r *http.Request, wantTe
 // through to extractKey instead.
 func jwtBearer(r *http.Request) (string, bool) {
 	header := r.Header.Get("Authorization")
-	if !strings.HasPrefix(header, "Bearer ") {
+	const prefix = "Bearer "
+	if len(header) <= len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) {
 		return "", false
 	}
-	token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+	token := strings.TrimSpace(header[len(prefix):])
 	if strings.Count(token, ".") != 2 || !strings.HasPrefix(token, "eyJ") {
 		return "", false
 	}
@@ -503,9 +524,13 @@ func pendingActionView(p *pendingAction) map[string]any {
 	if p == nil {
 		return nil
 	}
+	args := p.Args
+	if args == nil {
+		args = map[string]any{}
+	}
 	view := map[string]any{
 		"tool":    p.Tool,
-		"args":    p.Args,
+		"args":    args,
 		"preview": p.Preview,
 	}
 	if p.ExpiresAt != nil {
@@ -603,8 +628,12 @@ func (h *Handler) process(ctx context.Context, sessionID string, tenantID uint64
 			reply := result
 			if err != nil {
 				if isCommerceWriteTool(pa.Tool) {
+					if h.log != nil {
+						h.log.Error("commerce confirmation failed", "tool", pa.Tool, "err", err)
+					}
 					if errors.Is(err, ErrConfirmationTokenExpired) || errors.Is(err, ErrConfirmationTokenUsed) ||
-						errors.Is(err, ErrConfirmationTokenMismatch) || errors.Is(err, ErrCartVersionChanged) {
+						errors.Is(err, ErrConfirmationTokenMismatch) || errors.Is(err, ErrCartVersionChanged) ||
+						errors.Is(err, ErrConfirmationConsumed) {
 						reply = commerceErrorReply(err)
 					} else {
 						ses.PendingAction = pa
@@ -827,7 +856,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 		for _, tc := range msg.ToolCalls {
 			name := tc.Function.Name
 			var args map[string]any
-			if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil {
+			if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil || args == nil {
 				args = map[string]any{}
 			}
 
@@ -1186,8 +1215,9 @@ var readTools = map[string]bool{
 // ---------- 小工具 ----------
 
 func extractKey(r *http.Request) string {
-	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
-		return strings.TrimPrefix(h, "Bearer ")
+	const prefix = "Bearer "
+	if h := r.Header.Get("Authorization"); len(h) > len(prefix) && strings.EqualFold(h[:len(prefix)], prefix) {
+		return strings.TrimSpace(h[len(prefix):])
 	}
 	return r.Header.Get("api-key")
 }
@@ -1241,4 +1271,22 @@ func (tw *telemetryWriter) Unwrap() http.ResponseWriter { return tw.ResponseWrit
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]any{"error": msg})
+}
+
+// writeErrForRequest writes a pre-identity error without diagnostics for the
+// browser JWT surface. Only a matched internal token is treated as admin
+// traffic; any other request carrying an Authorization JWT is a browser turn.
+func (h *Handler) writeErrForRequest(w http.ResponseWriter, r *http.Request, code int, msg string) {
+	includeTelemetry := true
+	internal := r != nil && h.internalToken != "" && subtleEqual(r.Header.Get("X-Agent-Internal"), h.internalToken)
+	if r != nil && !internal {
+		if _, ok := jwtBearer(r); ok {
+			includeTelemetry = false
+		}
+	}
+	writeJSONResponse(w, code, map[string]any{"error": msg}, includeTelemetry)
+}
+
+func writeErrForContext(ctx context.Context, w http.ResponseWriter, code int, msg string) {
+	writeJSONForRequest(ctx, w, code, map[string]any{"error": msg})
 }

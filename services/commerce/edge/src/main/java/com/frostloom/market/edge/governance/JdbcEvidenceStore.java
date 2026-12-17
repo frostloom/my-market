@@ -41,6 +41,27 @@ public final class JdbcEvidenceStore implements EvidenceStore {
         };
     }
 
+    @Override
+    public long shopIdFor(String targetType, long targetId) {
+        return switch (targetType == null ? "" : targetType) {
+            case "REVIEW" -> requireShop("SELECT shop_id FROM review WHERE id = ?",
+                    targetId, "review");
+            case "MESSAGE" -> requireShop("SELECT c.shop_id FROM conversation_message m"
+                    + " JOIN conversation c ON c.id = m.conversation_id WHERE m.id = ?",
+                    targetId, "message");
+            default -> throw new IllegalArgumentException(
+                    "unknown report target type: " + targetType);
+        };
+    }
+
+    private long requireShop(String sql, long targetId, String kind) {
+        Long shopId = jdbc.query(sql, rs -> rs.next() ? rs.getLong(1) : null, targetId);
+        if (shopId == null) {
+            throw new IllegalArgumentException("no " + kind + " " + targetId);
+        }
+        return shopId;
+    }
+
     /**
      * A review at the version the reporter saw.
      *

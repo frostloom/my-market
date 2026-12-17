@@ -10,4 +10,7 @@ package com.frostloom.market.governance;
 public interface EvidenceStore {
 
     String snapshot(String targetType, long targetId, long contentVersion);
+
+    /** The shop that owns the reported content; derived from the target row. */
+    long shopIdFor(String targetType, long targetId);
 }

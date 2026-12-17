@@ -44,8 +44,8 @@ func TestAIChatProxyStreamsSSE(t *testing.T) {
 	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
 		t.Fatalf("Content-Type = %q", ct)
 	}
-	if cc := w.Header().Get("Cache-Control"); cc != "no-cache" {
-		t.Fatalf("Cache-Control = %q, want no-cache", cc)
+	if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", cc)
 	}
 	if w.Body.String() != sse {
 		t.Fatalf("body = %q, want %q", w.Body.String(), sse)

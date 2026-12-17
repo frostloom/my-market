@@ -151,11 +151,16 @@ public final class CheckoutService {
         if (cartVersion != null && cartVersion != current) {
             throw new PreviewStaleException("the cart changed");
         }
-        return buildPreview(subjectId, current, shipping, List.copyOf(couponIds),
-                beneficiaryWorkspaceId);
+        return buildPreview(subjectId, current, shipping, couponIds, beneficiaryWorkspaceId);
     }
 
     public Checkout confirm(String subjectId, long previewId, String previewHash, String idemKey) {
+        if (idemKey == null || idemKey.isBlank()) {
+            throw new IllegalArgumentException("a checkout confirm needs an idempotency key");
+        }
+        if (previewHash == null || previewHash.isBlank()) {
+            throw new IllegalArgumentException("a checkout confirm needs a preview hash");
+        }
         Optional<Checkout> existing = checkouts.findByIdemKey(subjectId, idemKey);
         if (existing.isPresent()) {
             return existing.get();
@@ -221,6 +226,9 @@ public final class CheckoutService {
             // rows are how it finds the holds to commit (or, on close, to
             // release).
             return transactions.inTransaction(() -> {
+                if (!checkouts.consumePreview(previewId, subjectId)) {
+                    throw new PreviewStaleException("preview " + previewId + " was already confirmed");
+                }
                 Checkout stored = checkouts.save(checkout, subjectId, idemKey,
                         snapshot.quoteVersion(), snapshot.shipping(), reservationByLine,
                         live.discountCents(), live.couponIds());
@@ -244,11 +252,29 @@ public final class CheckoutService {
         }
     }
 
+    private static List<Long> normalizeCouponIds(List<Long> couponIds) {
+        if (couponIds == null || couponIds.isEmpty()) {
+            return List.of();
+        }
+        java.util.LinkedHashSet<Long> unique = new java.util.LinkedHashSet<>();
+        for (Long couponId : couponIds) {
+            if (couponId == null) {
+                throw new IllegalArgumentException("coupon id is required");
+            }
+            if (couponId <= 0) {
+                throw new IllegalArgumentException("coupon id must be positive");
+            }
+            unique.add(couponId);
+        }
+        return List.copyOf(unique);
+    }
+
     private CheckoutPreview buildPreview(String subjectId, long cartVersion, ShippingSelection shipping,
             List<Long> couponIds, Long beneficiaryWorkspaceId) {
         if (beneficiaryWorkspaceId != null && beneficiaryWorkspaceId <= 0) {
             throw new IllegalArgumentException("beneficiaryWorkspaceId must be positive");
         }
+        couponIds = normalizeCouponIds(couponIds);
         List<CartLine> cartLines = carts.linesFor(subjectId);
         if (cartLines.isEmpty()) {
             throw new IllegalArgumentException("the cart is empty");
@@ -279,6 +305,10 @@ public final class CheckoutService {
         for (int i = 0; i < cartLines.size(); i++) {
             CartLine cartLine = cartLines.get(i);
             SellableOfferSnapshot offer = resolved.get(i);
+            long shopId = offers.sellable(offer.productId())
+                    .map(OfferReader.CatalogueEntry::shopId)
+                    .filter(id -> id > 0)
+                    .orElse(cartLine.shopId());
             long beneficiary = 0L;
             if (offer.entitlementKind() != EntitlementKind.NONE) {
                 if (resolvedWorkspace == null) {
@@ -287,7 +317,7 @@ public final class CheckoutService {
                 beneficiary = resolvedWorkspace;
             }
             lines.add(new PreviewLine(checkouts.nextId(), cartLine.skuId(), cartLine.productId(),
-                    cartLine.shopId(),
+                    shopId,
                     cartLine.quantity(), offer.priceCents(), allocated[i], offer.entitlementPlanRef(),
                     offer.entitlementKind(), beneficiary));
             planRefs.put(cartLine.skuId(), offer.entitlementPlanRef());

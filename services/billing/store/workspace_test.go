@@ -158,3 +158,142 @@ func TestReserveAttributionFlowsToSettleAndUsageViews(t *testing.T) {
 		t.Fatalf("by key = %+v", byKey)
 	}
 }
+
+func TestWorkspaceReservedPersonalNameAndLongSubject(t *testing.T) {
+	s, done := newTestStore(t)
+	defer done()
+	ctx := context.Background()
+	owner := fmt.Sprintf("owner-%d", time.Now().UnixNano())
+	for _, name := range []string{"personal:victim", "Personal:victim"} {
+		if _, err := s.CreateOrganizationWorkspace(ctx, owner, name); !errors.Is(err, ErrWorkspaceInvalid) {
+			t.Fatalf("reserved workspace name %q err = %v, want ErrWorkspaceInvalid", name, err)
+		}
+	}
+	longSubject := fmt.Sprintf("%064d", time.Now().UnixNano())[:64]
+	personal, err := s.EnsurePersonalWorkspace(ctx, longSubject)
+	if err != nil {
+		t.Fatalf("long subject personal workspace: %v", err)
+	}
+	if len(personal.Name) > 64 {
+		t.Fatalf("personal workspace name length = %d, want <= 64", len(personal.Name))
+	}
+}
+
+func TestWorkspaceUnknownReturnsNotFound(t *testing.T) {
+	s, done := newTestStore(t)
+	defer done()
+	ctx := context.Background()
+	owner := fmt.Sprintf("owner-%d", time.Now().UnixNano())
+	const unknown uint64 = 999999999
+	if _, err := s.WorkspaceAccessFor(ctx, unknown, owner); !errors.Is(err, ErrWorkspaceNotFound) {
+		t.Fatalf("access unknown workspace err = %v, want ErrWorkspaceNotFound", err)
+	}
+	if _, err := s.ListWorkspaceMembers(ctx, unknown, owner); !errors.Is(err, ErrWorkspaceNotFound) {
+		t.Fatalf("members unknown workspace err = %v, want ErrWorkspaceNotFound", err)
+	}
+}
+
+func TestWorkspaceKeyStatusAndMissingKey(t *testing.T) {
+	s, done := newTestStore(t)
+	defer done()
+	ctx := context.Background()
+	owner := fmt.Sprintf("owner-%d", time.Now().UnixNano())
+	org, err := s.CreateOrganizationWorkspace(ctx, owner, "org-keys-"+owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, key, err := s.CreateWorkspaceAPIKey(ctx, org.WorkspaceID, owner, "key-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetWorkspaceAPIKeyStatus(ctx, org.WorkspaceID, owner, key.ID, 2); !errors.Is(err, ErrWorkspaceInvalid) {
+		t.Fatalf("invalid status err = %v, want ErrWorkspaceInvalid", err)
+	}
+	if err := s.SetWorkspaceAPIKeyStatus(ctx, org.WorkspaceID, owner, key.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteWorkspaceAPIKey(ctx, org.WorkspaceID, owner, key.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetWorkspaceAPIKeyStatus(ctx, org.WorkspaceID, owner, key.ID, 0); !errors.Is(err, ErrWorkspaceKeyMissing) {
+		t.Fatalf("revived deleted key err = %v, want ErrWorkspaceKeyMissing", err)
+	}
+	if err := s.DeleteWorkspaceAPIKey(ctx, org.WorkspaceID, owner, key.ID); err != nil {
+		t.Fatalf("repeated delete err = %v, want nil", err)
+	}
+	if err := s.DeleteWorkspaceAPIKey(ctx, org.WorkspaceID, owner, 999999999); !errors.Is(err, ErrWorkspaceKeyMissing) {
+		t.Fatalf("missing key delete err = %v, want ErrWorkspaceKeyMissing", err)
+	}
+}
+
+func TestWorkspaceKeyNameIsUniquePerWorkspace(t *testing.T) {
+	s, done := newTestStore(t)
+	defer done()
+	ctx := context.Background()
+	owner := fmt.Sprintf("owner-%d", time.Now().UnixNano())
+	org, err := s.CreateOrganizationWorkspace(ctx, owner, "org-keynames-"+owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, first, err := s.CreateWorkspaceAPIKey(ctx, org.WorkspaceID, owner, "shared-name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.CreateWorkspaceAPIKey(ctx, org.WorkspaceID, owner, "shared-name"); !errors.Is(err, ErrWorkspaceKeyNameUsed) {
+		t.Fatalf("duplicate key name err = %v, want ErrWorkspaceKeyNameUsed", err)
+	}
+	if err := s.SetWorkspaceAPIKeyStatus(ctx, org.WorkspaceID, owner, first.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.CreateWorkspaceAPIKey(ctx, org.WorkspaceID, owner, "shared-name"); !errors.Is(err, ErrWorkspaceKeyNameUsed) {
+		t.Fatalf("disabled duplicate key name err = %v, want ErrWorkspaceKeyNameUsed", err)
+	}
+	if err := s.DeleteWorkspaceAPIKey(ctx, org.WorkspaceID, owner, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.CreateWorkspaceAPIKey(ctx, org.WorkspaceID, owner, "shared-name"); err != nil {
+		t.Fatalf("reuse deleted key name: %v", err)
+	}
+}
+
+func TestWorkspaceMemberValidationRunsAfterAuthorization(t *testing.T) {
+	s, done := newTestStore(t)
+	defer done()
+	ctx := context.Background()
+	owner := fmt.Sprintf("owner-%d", time.Now().UnixNano())
+	outsider := fmt.Sprintf("outsider-%d", time.Now().UnixNano())
+	org, err := s.CreateOrganizationWorkspace(ctx, owner, "org-auth-order-"+owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddWorkspaceMember(ctx, org.WorkspaceID, outsider, "bad subject", "BAD"); !errors.Is(err, ErrWorkspaceForbidden) {
+		t.Fatalf("outsider invalid member err = %v, want ErrWorkspaceForbidden", err)
+	}
+	if err := s.UpdateWorkspaceMemberRole(ctx, org.WorkspaceID, outsider, "bad subject", "BAD"); !errors.Is(err, ErrWorkspaceForbidden) {
+		t.Fatalf("outsider invalid role err = %v, want ErrWorkspaceForbidden", err)
+	}
+	if err := s.RemoveWorkspaceMember(ctx, org.WorkspaceID, outsider, "bad subject"); !errors.Is(err, ErrWorkspaceForbidden) {
+		t.Fatalf("outsider invalid subject err = %v, want ErrWorkspaceForbidden", err)
+	}
+	if err := s.SetWorkspaceAPIKeyStatus(ctx, org.WorkspaceID, outsider, 1, 9); !errors.Is(err, ErrWorkspaceForbidden) {
+		t.Fatalf("outsider invalid status err = %v, want ErrWorkspaceForbidden", err)
+	}
+	const unknown uint64 = 999999999
+	if err := s.AddWorkspaceMember(ctx, unknown, owner, "bad subject", "BAD"); !errors.Is(err, ErrWorkspaceNotFound) {
+		t.Fatalf("unknown workspace member err = %v, want ErrWorkspaceNotFound", err)
+	}
+}
+
+func TestAuditHistoryArgsNormalizeToObjectOrNull(t *testing.T) {
+	for _, raw := range []string{`[1,2]`, `"text"`, `123`, `true`, `{bad`} {
+		if got := string(normalizeAuditHistoryArgs(raw)); got != "null" {
+			t.Fatalf("args %q normalized to %s, want null", raw, got)
+		}
+	}
+	if got := string(normalizeAuditHistoryArgs(`{"a":1}`)); got != `{"a":1}` {
+		t.Fatalf("object args normalized to %s", got)
+	}
+	if got := string(normalizeAuditHistoryArgs("")); got != "{}" {
+		t.Fatalf("empty args normalized to %s, want {}", got)
+	}
+}

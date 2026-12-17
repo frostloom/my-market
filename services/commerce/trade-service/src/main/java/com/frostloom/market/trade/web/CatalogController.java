@@ -138,9 +138,10 @@ public class CatalogController {
             long priceCents, long priceVersion, long availableStock, long productVersion) {
 
         static ProductView of(OfferReader.CatalogueEntry entry) {
+            String planRef = entry.entitlementPlanRef() == null ? "" : entry.entitlementPlanRef();
             return new ProductView(entry.productId(), entry.skuId(), entry.shopId(),
                     entry.shopName(), entry.name(), entry.spec(), entry.aiProduct(),
-                    entry.entitlementKind().name(), entry.entitlementPlanRef(),
+                    entry.entitlementKind().name(), planRef,
                     entry.priceCents(), entry.priceVersion(), entry.availableStock(),
                     entry.productVersion());
         }

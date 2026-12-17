@@ -209,6 +209,48 @@ class AfterSaleAuthorizationTest {
                 .andExpect(status().isForbidden());
     }
 
+    /** Fails if a missing or unknown decision reaches the enum as a 500. */
+    @Test
+    void aMissingOrUnknownDecisionIsA400() throws Exception {
+        mvc.perform(post("/api/after-sales/" + store.requestId + "/decision")
+                        .header("Authorization", "Bearer " + MERCHANT_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expectedVersion\":1}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("BAD_REQUEST"));
+
+        mvc.perform(post("/api/after-sales/" + store.requestId + "/decision")
+                        .header("Authorization", "Bearer " + MERCHANT_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"MAYBE\",\"expectedVersion\":1}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("BAD_REQUEST"));
+    }
+
+    /** Fails if a requested after-sale without a reason reaches the database. */
+    @Test
+    void aRequestWithoutAReasonIsA400() throws Exception {
+        mvc.perform(post("/api/orders/lines/" + LINE_ID + "/after-sales")
+                        .header("Authorization", "Bearer " + BUYER_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"quantity\":1,\"operationId\":\"op-1\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("BAD_REQUEST"));
+    }
+
+    /** Fails if a replayed request reports REQUESTED while the stored row moved on. */
+    @Test
+    void aRequestReturnsThePersistedStatus() throws Exception {
+        store.status = "REFUNDING";
+
+        mvc.perform(post("/api/orders/lines/" + LINE_ID + "/after-sales")
+                        .header("Authorization", "Bearer " + BUYER_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"quantity\":1,\"reason\":\"坏了\",\"operationId\":\"op-1\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("REFUNDING"));
+    }
+
     /** The store the decision acts on, recording the status it was moved to. */
     static final class AfterSaleStore implements AfterSaleRepository, PaidLinePort {
         final long requestId = 1L;

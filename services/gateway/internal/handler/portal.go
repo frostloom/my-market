@@ -138,7 +138,7 @@ func RegisterPortal(g *gin.RouterGroup, billingAdminBase, agentBase string, log 
 		resp, err := chatHTTP.Do(req)
 		if err != nil {
 			log.Error("portal chat", "err", err)
-			c.JSON(http.StatusBadGateway, gin.H{"error": "agent 不可达"})
+			c.JSON(http.StatusBadGateway, gin.H{"error": "agent unreachable"})
 			return
 		}
 		defer resp.Body.Close()

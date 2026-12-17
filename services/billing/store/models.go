@@ -81,7 +81,7 @@ func (s *Store) ListModels(ctx context.Context, vendor string, status *int8) ([]
 	if status != nil {
 		q = q.Where("status = ?", *status)
 	}
-	var rows []Model
+	rows := make([]Model, 0)
 	err := q.Order("vendor ASC, id ASC").Find(&rows).Error
 	return rows, err
 }

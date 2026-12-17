@@ -36,6 +36,9 @@ const jwtPrefix = "eyJ"
 // the rejection would vanish.
 func JWTAuth(verifier JWTParser) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/api/ai") {
+			c.Header("Cache-Control", "no-store")
+		}
 		token, isJWT := jwtFrom(c)
 		if !isJWT {
 			c.Next()
@@ -43,7 +46,7 @@ func JWTAuth(verifier JWTParser) gin.HandlerFunc {
 		}
 		principal, err := verifier.Verify(c.Request.Context(), token)
 		if err != nil {
-			abort(c, http.StatusUnauthorized, "invalid token")
+			abort(c, http.StatusUnauthorized, "unauthorized")
 			return
 		}
 		c.Request = c.Request.WithContext(authcontext.WithPrincipal(c.Request.Context(), principal))

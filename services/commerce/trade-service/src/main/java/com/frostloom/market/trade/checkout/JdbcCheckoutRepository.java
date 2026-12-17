@@ -96,6 +96,13 @@ public final class JdbcCheckoutRepository implements CheckoutRepository, AutoClo
         return rows.stream().findFirst().map(codec::decodePreview);
     }
 
+    @Override
+    public boolean consumePreview(long previewId, String subjectId) {
+        return jdbc.update("UPDATE checkout_preview SET consumed_at = CURRENT_TIMESTAMP"
+                + " WHERE id = ? AND subject_id = ? AND consumed_at IS NULL",
+                previewId, subjectId) == 1;
+    }
+
     // ---- the checkout ----
 
     @Override

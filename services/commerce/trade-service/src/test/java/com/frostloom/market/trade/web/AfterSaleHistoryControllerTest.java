@@ -73,7 +73,7 @@ class AfterSaleHistoryControllerTest {
         history.put(entry(41, 7, "buyer-1", "SUCCEEDED"));
         history.put(entry(42, 7, "buyer-2", "REQUESTED"));
 
-        var list = controller.mine(caller("buyer-1"), 25).getBody();
+        var list = controller.mine(caller("buyer-1"), 25, null).getBody();
         assertEquals(1, list.size());
         assertEquals(41L, list.get(0).requestId());
         assertEquals("SUCCEEDED", list.get(0).status());
@@ -89,6 +89,22 @@ class AfterSaleHistoryControllerTest {
                 () -> controller.myRequest(caller("buyer-1"), 42));
         assertThrows(NoSuchElementException.class,
                 () -> controller.myRequest(caller("buyer-1"), 99));
+    }
+
+    /**
+     * Fails if the buyer's order-scoped list ignores the order id or accepts a
+     * non-positive one.
+     */
+    @Test
+    void anOrderScopedListPassesTheOrderToHistory() {
+        history.put(entry(41, 7, "buyer-1", "REQUESTED"));
+
+        var list = controller.mine(caller("buyer-1"), 25, 42L).getBody();
+        assertTrue(list.isEmpty());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> controller.mine(caller("buyer-1"), 25, 0L));
+        assertEquals(List.of("subject-order:buyer-1:42:25"), history.reads);
     }
 
     /**
@@ -133,6 +149,12 @@ class AfterSaleHistoryControllerTest {
                     .filter(e -> e.subjectId().equals(subjectId))
                     .limit(limit)
                     .toList();
+        }
+
+        @Override
+        public List<Entry> forSubjectOrder(String subjectId, long orderId, int limit) {
+            reads.add("subject-order:" + subjectId + ":" + orderId + ":" + limit);
+            return List.of();
         }
 
         @Override

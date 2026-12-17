@@ -64,10 +64,6 @@ public final class JdbcDeliveryStore {
      */
     public Optional<Delivery> confirm(String subjectId, long orderId, long lineId,
             String commandKey) {
-        Optional<Delivery> replay = findDelivery(orderId, lineId, commandKey);
-        if (replay.isPresent()) {
-            return replay;
-        }
         List<Task> tasks = jdbc.query(
                 "SELECT t.id, t.state, e.shipment_ref, c.subject_id FROM fulfillment_task t"
                         + " JOIN checkout c ON c.id = t.order_id"
@@ -82,6 +78,10 @@ public final class JdbcDeliveryStore {
         if (!task.buyerSubjectId().equals(subjectId)) {
             throw new com.frostloom.market.trade.checkout.ForbiddenException(
                     "order " + orderId + " line " + lineId + " does not belong to " + subjectId);
+        }
+        Optional<Delivery> replay = findDelivery(orderId, lineId, commandKey);
+        if (replay.isPresent()) {
+            return replay;
         }
         if ("DELIVERED".equals(task.state())) {
             // Already delivered — by an earlier command whose key we do not

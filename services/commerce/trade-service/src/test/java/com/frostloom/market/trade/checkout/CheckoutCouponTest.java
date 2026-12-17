@@ -233,6 +233,41 @@ class CheckoutCouponTest {
 
     // ---- fakes ----
 
+    /**
+     * Fails if duplicate coupon ids are quoted twice. The preview would show a
+     * discount twice and the confirm would lock the same coupon twice.
+     */
+    @Test
+    void duplicateCouponIdsAreAppliedOnce() {
+        carts.seed("subject-1", SHOP_A, 101L, 1L, 1L, "c1");
+        offers.offer(101L, 1L, 5000L, null);
+        coupons.offer("subject-1", 55L, 1000L);
+
+        CheckoutPreview preview = service.previewWithCoupons("subject-1", carts.versionFor("subject-1"),
+                List.of(55L, 55L), SHIPPING, "preview-1");
+
+        assertEquals(4800L, preview.payableCents(), "the coupon discounts once");
+        assertEquals(List.of(55L), preview.couponIds(), "duplicates collapse to one");
+        Checkout checkout = service.confirm("subject-1", preview.previewId(), preview.hash(),
+                "confirm-1");
+        assertEquals(1, coupons.locks.size(), "one coupon, one lock");
+        assertEquals(4800L, checkout.payableCents());
+    }
+
+    /** Fails if a null or non-positive coupon id reaches the quote as a 500. */
+    @Test
+    void invalidCouponIdsAreA400() {
+        carts.seed("subject-1", SHOP_A, 101L, 1L, 1L, "c1");
+        offers.offer(101L, 1L, 5000L, null);
+
+        assertThrows(IllegalArgumentException.class, () -> service.previewWithCoupons(
+                "subject-1", carts.versionFor("subject-1"),
+                java.util.Arrays.asList(55L, null), SHIPPING, "preview-1"));
+        assertThrows(IllegalArgumentException.class, () -> service.previewWithCoupons(
+                "subject-1", carts.versionFor("subject-1"),
+                List.of(0L), SHIPPING, "preview-1"));
+    }
+
     static final class FakeCoupons implements CouponPort {
         private final Map<String, Long> bySubjectAndCoupon = new HashMap<>();
         final List<Lock> locks = new ArrayList<>();
@@ -342,6 +377,7 @@ class CheckoutCouponTest {
         private final Map<String, Checkout> byIdem = new HashMap<>();
         private final Map<Long, PreviewSnapshot> previews = new HashMap<>();
         private final Map<Long, Long> discounts = new HashMap<>();
+        private final java.util.Set<Long> consumedPreviews = new java.util.HashSet<>();
         private long nextId = 1;
         boolean failNextSave;
 
@@ -358,6 +394,11 @@ class CheckoutCouponTest {
         @Override
         public Optional<PreviewSnapshot> findPreview(long previewId) {
             return Optional.ofNullable(previews.get(previewId));
+        }
+
+        @Override
+        public boolean consumePreview(long previewId, String subjectId) {
+            return consumedPreviews.add(previewId);
         }
 
         @Override

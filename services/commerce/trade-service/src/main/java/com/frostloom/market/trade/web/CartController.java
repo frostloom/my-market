@@ -70,7 +70,31 @@ public class CartController {
     public ResponseEntity<CartView> add(PrincipalContext principal,
             @RequestBody AddLineRequest request) {
         String subject = principal.subjectId();
-        carts.add(subject, request.sku(), request.product(), request.shop(), request.quantity(),
+        long skuId = request.sku();
+        long productId = request.product();
+        if (skuId <= 0 || productId <= 0) {
+            throw new IllegalArgumentException("skuId and productId must be positive");
+        }
+        if (skuId != productId) {
+            throw new IllegalArgumentException("skuId must match productId");
+        }
+        SellableOfferSnapshot offer = offers.offerFor(productId)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "product " + productId + " is not sellable"));
+        java.util.Optional<OfferReader.CatalogueEntry> entry = offers.sellable(productId);
+        long shopId;
+        if (entry.isPresent()) {
+            shopId = entry.get().shopId();
+        } else if (offers.sellable().isEmpty()) {
+            // Test or priced-only readers that have no catalogue rows.
+            shopId = request.shop();
+        } else {
+            shopId = 0;
+        }
+        if (shopId <= 0) {
+            throw new IllegalArgumentException("shopId must be positive");
+        }
+        carts.add(subject, offer.skuId(), offer.productId(), shopId, request.quantity(),
                 request.operationId());
         return ResponseEntity.ok(viewOf(subject));
     }
@@ -80,6 +104,9 @@ public class CartController {
     public ResponseEntity<CartView> setQuantity(PrincipalContext principal,
             @PathVariable long skuId, @RequestBody SetQuantityRequest request) {
         String subject = principal.subjectId();
+        if (request.quantity() == null) {
+            throw new IllegalArgumentException("quantity is required");
+        }
         carts.setQuantity(subject, skuId, request.quantity());
         return ResponseEntity.ok(viewOf(subject));
     }
@@ -177,7 +204,7 @@ public class CartController {
         }
     }
 
-    /** A quantity change; zero removes the line. */
-    public record SetQuantityRequest(int quantity, String subjectId) {
+    /** A quantity change; zero removes the line, omission is invalid. */
+    public record SetQuantityRequest(Integer quantity, String subjectId) {
     }
 }

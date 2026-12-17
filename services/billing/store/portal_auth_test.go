@@ -126,3 +126,29 @@ func TestChatSessionTenantIsolation(t *testing.T) {
 		t.Fatal("same tenant cannot resume after login", err)
 	}
 }
+
+func TestChatSessionIdentityBinding(t *testing.T) {
+	s, close := newTestStore(t)
+	defer close()
+	ctx := context.Background()
+	sid := fmt.Sprintf("bound-%d", time.Now().UnixNano())
+	if err := s.RecordSession(ctx, sid, 21, 1, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordSession(ctx, sid, 21, 2, "bob"); err == nil {
+		t.Fatal("another subject resumed the session")
+	}
+	if err := s.RecordSession(ctx, sid, 21, 2); err == nil {
+		t.Fatal("actorless credential resumed a subject-bound session")
+	}
+	if err := s.RecordSession(ctx, sid, 21, 1, "alice"); err != nil {
+		t.Fatalf("owner cannot resume: %v", err)
+	}
+	legacy := fmt.Sprintf("legacy-%d", time.Now().UnixNano())
+	if err := s.RecordSession(ctx, legacy, 22, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordSession(ctx, legacy, 22, 4, "mallory"); err == nil {
+		t.Fatal("subject credential resumed an actorless session")
+	}
+}

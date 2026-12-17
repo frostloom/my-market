@@ -2,6 +2,8 @@ package com.frostloom.market.trade;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.Nested;
@@ -190,7 +192,19 @@ class TradeSecurityTest {
          */
         @Test
         void theCartStillNeedsAToken() throws Exception {
-            authenticated.perform(get("/api/cart")).andExpect(status().isUnauthorized());
+            authenticated.perform(get("/api/cart"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"))
+                    .andExpect(jsonPath("$.error.message").value("unauthorized"));
+        }
+
+        @Test
+        void theCatalogWithoutATokenCarriesTheJavaErrorEnvelope() throws Exception {
+            authenticated.perform(get("/api/catalog/products"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"))
+                    .andExpect(jsonPath("$.error.message").value("unauthorized"));
         }
     }
 }

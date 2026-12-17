@@ -147,11 +147,18 @@ func TestHTTPReaderOnlyRequestsAfterSale(t *testing.T) {
 // so GetOrder and GetAfterSale — which delegates to it — both die. This test
 // speaks the server's actual shape, not the shape the type wished for.
 func TestHTTPReaderReadsTheOrderTheServerSends(t *testing.T) {
+	var paths []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/orders/42" {
-			t.Errorf("path = %q, want /api/orders/42", r.URL.Path)
+		paths = append(paths, r.URL.RequestURI())
+		switch r.URL.Path {
+		case "/api/orders/42":
+			_, _ = io.WriteString(w, `{"orderId":42,"subjectId":"subject-1","payableCents":6770,"quoteVersion":2,"status":"PAID","createdAt":"2026-12-09T08:03:04Z","lines":[{"lineId":55,"skuId":11,"productId":10,"shopId":7,"quantity":1,"unitPriceCents":6770,"allocatedCents":6770,"fulfilmentState":"DELIVERED","productName":"p"}],"merchantOrderIds":[291]}`)
+		case "/api/me/after-sales":
+			_, _ = io.WriteString(w, `[{"requestId":9,"lineId":99,"status":"REJECTED"},{"requestId":8,"lineId":55,"status":"REFUNDING"},{"requestId":7,"lineId":55,"status":"REQUESTED"}]`)
+		default:
+			t.Errorf("unexpected path %q", r.URL.RequestURI())
+			http.NotFound(w, r)
 		}
-		_, _ = io.WriteString(w, `{"orderId":42,"subjectId":"subject-1","payableCents":6770,"quoteVersion":2,"status":"PAID","createdAt":"2026-12-09T08:03:04Z","lines":[],"merchantOrderIds":[291]}`)
 	}))
 	defer server.Close()
 	reader := NewHTTPCommerceReader(server.URL, func(context.Context) (string, error) { return "buyer-token", nil })
@@ -168,7 +175,33 @@ func TestHTTPReaderReadsTheOrderTheServerSends(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AfterSales: %v", err)
 	}
-	if afterSale.OrderID != "42" || afterSale.Status != "PAID" {
-		t.Fatalf("after-sale read %+v, want the order's own id and status", afterSale)
+	if afterSale.OrderID != "42" || afterSale.Status != "REFUNDING" {
+		t.Fatalf("after-sale read %+v, want the order's newest after-sale status REFUNDING", afterSale)
+	}
+	if len(paths) != 3 || paths[2] != "/api/me/after-sales?orderId=42&limit=100" {
+		t.Fatalf("paths = %v, want order then order-scoped buyer after-sale list", paths)
+	}
+}
+
+func TestHTTPReaderReportsNoAfterSaleAsNone(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/orders/42":
+			_, _ = io.WriteString(w, `{"orderId":42,"status":"PAID","lines":[{"lineId":55}]}`)
+		case "/api/me/after-sales":
+			_, _ = io.WriteString(w, `[{"requestId":9,"lineId":99,"status":"REFUNDING"}]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	reader := NewHTTPCommerceReader(server.URL, func(context.Context) (string, error) { return "buyer-token", nil })
+
+	afterSale, err := reader.AfterSales(context.Background(), "subject-1", "42")
+	if err != nil {
+		t.Fatalf("AfterSales: %v", err)
+	}
+	if afterSale.Status != "NONE" {
+		t.Fatalf("after-sale read %+v, want NONE when no line has a request", afterSale)
 	}
 }

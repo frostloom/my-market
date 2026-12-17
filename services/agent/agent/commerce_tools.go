@@ -40,6 +40,7 @@ var (
 	ErrConfirmationTokenExpired  = errors.New("commerce: the token has expired")
 	ErrConfirmationTokenUsed     = errors.New("commerce: the token was already used")
 	ErrConfirmationTokenStore    = errors.New("commerce: confirmation usage store is unavailable")
+	ErrConfirmationConsumed      = errors.New("commerce: confirmation was consumed before execution failed")
 	ErrCartVersionChanged        = errors.New("commerce: the cart changed since the preview")
 )
 
@@ -80,6 +81,12 @@ type CommerceCoupon struct {
 // it leave the product search tools unavailable rather than guessing products.
 type CatalogReader interface {
 	Catalog(ctx context.Context, query CatalogQuery) (CatalogPage, error)
+}
+
+// CatalogProductReader is the optional single-product lookup used to validate
+// a write preview against the exact published offer rather than a catalog page.
+type CatalogProductReader interface {
+	Product(ctx context.Context, productID int64) (CommerceProduct, error)
 }
 
 // CatalogQuery are the server-side filters the catalog supports. Zero values
@@ -270,23 +277,23 @@ func (t *CommerceTools) SearchProducts(ctx context.Context, _ authcontext.Princi
 	query.Kind = strings.ToUpper(strings.TrimSpace(query.Kind))
 	query.Sort = strings.ToLower(strings.TrimSpace(query.Sort))
 	if query.ShopID < 0 {
-		return CatalogPage{}, errors.New("shop_id 必须是正整数")
+		return CatalogPage{}, commerceUserErrorf("shop_id 必须是正整数")
 	}
 	if query.Limit < 0 || query.Limit > 100 {
-		return CatalogPage{}, errors.New("limit 必须是 1 到 100 之间的整数")
+		return CatalogPage{}, commerceUserErrorf("limit 必须是 1 到 100 之间的整数")
 	}
 	if query.Offset < 0 {
-		return CatalogPage{}, errors.New("offset 必须是非负整数")
+		return CatalogPage{}, commerceUserErrorf("offset 必须是非负整数")
 	}
 	switch query.Kind {
 	case "", "NONE", "CREDIT", "SUBSCRIPTION":
 	default:
-		return CatalogPage{}, errors.New("kind 只能是 NONE、CREDIT 或 SUBSCRIPTION")
+		return CatalogPage{}, commerceUserErrorf("kind 只能是 NONE、CREDIT 或 SUBSCRIPTION")
 	}
 	switch query.Sort {
 	case "", "default", "newest", "price_asc", "price_desc":
 	default:
-		return CatalogPage{}, errors.New("sort 只能是 default、newest、price_asc 或 price_desc")
+		return CatalogPage{}, commerceUserErrorf("sort 只能是 default、newest、price_asc 或 price_desc")
 	}
 	return catalog.Catalog(ctx, query)
 }
@@ -345,7 +352,7 @@ func (t *CommerceTools) PreviewCartChange(ctx context.Context, principal authcon
 		return ConfirmationToken{}, fmt.Errorf("%w: preview=%d current=%d", ErrCartVersionChanged, cmd.CartVersion, current)
 	}
 	if cmd.Quantity <= 0 || cmd.ProductID <= 0 {
-		return ConfirmationToken{}, errors.New("commerce: quantity and product must be positive")
+		return ConfirmationToken{}, commerceUserErrorf("商品 ID 和数量必须是正整数")
 	}
 	expires := t.now().Add(ConfirmationTTL)
 	token := t.issue(principal.SubjectID, "cart_change", cmd, cmd.CartVersion, expires)
@@ -376,12 +383,16 @@ func (t *CommerceTools) ConfirmCartChange(ctx context.Context, principal authcon
 	}
 	current, err := t.reader.CartVersion(ctx, principal.SubjectID)
 	if err != nil {
-		return "", fmt.Errorf("commerce: read cart version: %w", err)
+		return "", fmt.Errorf("%w: commerce: read cart version: %w", ErrConfirmationConsumed, err)
 	}
 	if current != cmd.CartVersion {
 		return "", fmt.Errorf("%w: confirmed=%d current=%d", ErrCartVersionChanged, cmd.CartVersion, current)
 	}
-	return t.reader.ApplyCartChange(ctx, principal.SubjectID, cmd)
+	updated, err := t.reader.ApplyCartChange(ctx, principal.SubjectID, cmd)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrConfirmationConsumed, err)
+	}
+	return updated, nil
 }
 
 // PreviewAfterSaleRequest previews filing an after-sale request.
@@ -393,10 +404,10 @@ func (t *CommerceTools) ConfirmCartChange(ctx context.Context, principal authcon
 // claim than the one the user saw.
 func (t *CommerceTools) PreviewAfterSaleRequest(_ context.Context, principal authcontext.Principal, cmd AfterSaleCommand) (ConfirmationToken, error) {
 	if cmd.LineID <= 0 || cmd.Quantity <= 0 {
-		return ConfirmationToken{}, errors.New("commerce: line and quantity must be positive")
+		return ConfirmationToken{}, commerceUserErrorf("订单行 ID 和数量必须是正整数")
 	}
 	if strings.TrimSpace(cmd.Reason) == "" {
-		return ConfirmationToken{}, errors.New("commerce: an after-sale needs a reason")
+		return ConfirmationToken{}, commerceUserErrorf("请填写售后原因")
 	}
 	if strings.TrimSpace(cmd.OperationID) == "" {
 		return ConfirmationToken{}, errors.New("commerce: an after-sale needs an operation id")
@@ -420,14 +431,18 @@ func (t *CommerceTools) ConfirmAfterSaleRequest(ctx context.Context, principal a
 	if token == "" {
 		return "", ErrConfirmationTokenRequired
 	}
-	if err := t.redeemAny(ctx, principal.SubjectID, "after_sale_request", cmd, token); err != nil {
-		return "", err
-	}
 	writer, ok := t.reader.(AfterSaleWriter)
 	if !ok {
 		return "", errors.New("commerce: this deployment cannot file after-sale requests")
 	}
-	return writer.RequestAfterSale(ctx, principal.SubjectID, cmd)
+	if err := t.redeemAny(ctx, principal.SubjectID, "after_sale_request", cmd, token); err != nil {
+		return "", err
+	}
+	requestID, err := writer.RequestAfterSale(ctx, principal.SubjectID, cmd)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrConfirmationConsumed, err)
+	}
+	return requestID, nil
 }
 
 // issue builds a token: subject + tool + command hash + version + expiry +

@@ -96,6 +96,9 @@ public final class PaymentService {
      */
     public long beginPayment(long checkoutId, String subjectId, Money confirmedAmount, long quoteVersion,
             String idemKey) {
+        if (idemKey == null || idemKey.isBlank()) {
+            throw new IllegalArgumentException("a payment command needs an idempotency key");
+        }
         var existing = payments.findByIdemKey(subjectId, idemKey);
         if (existing.isPresent()) {
             return existing.get().tradeId();

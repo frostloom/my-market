@@ -127,6 +127,20 @@ class DeliveryPersistenceTest {
     }
 
     /**
+     * Fails if another buyer replaying the original command key reads the
+     * delivery. Ownership is checked before the replay lookup.
+     */
+    @Test
+    void anotherBuyerCannotReplayTheCommandKey() throws SQLException {
+        long orderId = order("deliver-replay-other", "SHIPPED");
+        long lineId = line(orderId, 1);
+        deliveries.confirm(BUYER, orderId, lineId, "confirm-1").orElseThrow();
+
+        assertThrows(com.frostloom.market.trade.checkout.ForbiddenException.class,
+                () -> deliveries.confirm(OTHER, orderId, lineId, "confirm-1"));
+    }
+
+    /**
      * Fails if an already-delivered line answers with nothing on a new key. The
      * buyer may reload the page and confirm again; the fact is the same.
      */

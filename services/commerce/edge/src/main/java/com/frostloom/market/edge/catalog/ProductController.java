@@ -92,7 +92,16 @@ public class ProductController {
             throw new ForbiddenException(principal.subjectId()
                     + " is not a platform operator; only an operator may review a product");
         }
-        products.review(productId, ReviewDecision.valueOf(request.decision()),
+        if (request.decision() == null || request.decision().isBlank()) {
+            throw new IllegalArgumentException("decision is required");
+        }
+        ReviewDecision decision;
+        try {
+            decision = ReviewDecision.valueOf(request.decision().trim());
+        } catch (IllegalArgumentException unknown) {
+            throw new IllegalArgumentException("unknown decision: " + request.decision());
+        }
+        products.review(productId, decision,
                 principal.subjectId(), request.expectedVersion());
         return ResponseEntity.ok(view(productId));
     }

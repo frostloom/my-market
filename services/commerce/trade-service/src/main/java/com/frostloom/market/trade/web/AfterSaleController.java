@@ -50,7 +50,7 @@ public class AfterSaleController {
         long requestId = afterSales.requestAfterSale(principal.subjectId(), lineId,
                 request.quantity(), request.reason(), request.operationId());
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(new RequestView(requestId, lineId, "REQUESTED"));
+                .body(new RequestView(requestId, lineId, afterSales.requestStatus(requestId)));
     }
 
     /**
@@ -63,7 +63,7 @@ public class AfterSaleController {
     @PostMapping("/after-sales/{requestId}/decision")
     public ResponseEntity<RequestView> decide(PrincipalContext principal,
             @PathVariable long requestId, @RequestBody DecisionRequest request) {
-        AfterSaleDecision decision = AfterSaleDecision.valueOf(request.decision());
+        AfterSaleDecision decision = parseDecision(request.decision());
         afterSales.merchantDecision(principal.subjectId(), requestId, decision,
                 request.expectedVersion());
         return ResponseEntity.ok(new RequestView(requestId, 0L,
@@ -88,6 +88,17 @@ public class AfterSaleController {
         }
         afterSales.executeRefund(requestId, request.generation());
         return ResponseEntity.ok(new RequestView(requestId, 0L, "SUCCEEDED"));
+    }
+
+    private static AfterSaleDecision parseDecision(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new IllegalArgumentException("decision is required");
+        }
+        try {
+            return AfterSaleDecision.valueOf(raw.trim());
+        } catch (IllegalArgumentException unknown) {
+            throw new IllegalArgumentException("unknown decision: " + raw);
+        }
     }
 
     /** An after-sale command; {@code subjectId} is accepted and ignored. */

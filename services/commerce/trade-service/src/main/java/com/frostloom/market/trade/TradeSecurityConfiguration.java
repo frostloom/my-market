@@ -1,6 +1,8 @@
 package com.frostloom.market.trade;
 
 import com.frostloom.market.security.PrincipalContext;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +57,13 @@ class TradeSecurityConfiguration {
                 });
 
         if (canVerifyTokens) {
+            http.exceptionHandling(exceptions -> exceptions
+                    .authenticationEntryPoint((request, response, failure) ->
+                            writeSecurityError(response, HttpServletResponse.SC_UNAUTHORIZED,
+                                    "UNAUTHORIZED", "unauthorized"))
+                    .accessDeniedHandler((request, response, failure) ->
+                            writeSecurityError(response, HttpServletResponse.SC_FORBIDDEN,
+                                    "FORBIDDEN", "forbidden")));
             // The converter is what turns the verified Jwt into a
             // PrincipalContext. Without it Spring maps only scopes, so every
             // caller arrives with no authorities.
@@ -62,6 +71,16 @@ class TradeSecurityConfiguration {
                     jwt.jwtAuthenticationConverter(new TradePrincipalConverter())));
         }
         return http.build();
+    }
+
+    /** Security refusals use the same Java error envelope as the controllers. */
+    private static void writeSecurityError(HttpServletResponse response, int status,
+            String code, String message) throws IOException {
+        response.setStatus(status);
+        response.setContentType("application/json;charset=UTF-8");
+        response.setHeader("Cache-Control", "no-store");
+        response.getWriter().write("{\"error\":{\"code\":\"" + code + "\",\"message\":\""
+                + message + "\"}}");
     }
 
     /**

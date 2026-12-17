@@ -70,6 +70,7 @@ class CheckoutPersistenceTest {
         "db/migration/V9__cart.sql",
         "db/migration/V10__checkout_reservation.sql",
         "db/migration/V12__checkout_coupon.sql",
+        "db/migration/V19__preview_consumption.sql",
     };
 
     private static final String[] COMMERCE_MIGRATIONS = {

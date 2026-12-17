@@ -117,8 +117,64 @@ func commerceUnavailable() string {
 	return "这项操作需要你以商城买家的身份登录后再试；当前会话没有可验证的买家身份，我没有做任何改动。"
 }
 
+var errCommerceUpstream = errors.New("commerce: upstream request failed")
+
+// commerceUserError is a validation failure whose message is safe to show to
+// the buyer. Reader and upstream detail stays in Error() for logs.
+type commerceUserError struct {
+	message string
+}
+
+func (e *commerceUserError) Error() string { return e.message }
+
+func commerceUserErrorf(format string, args ...any) error {
+	return &commerceUserError{message: fmt.Sprintf(format, args...)}
+}
+
+// commerceUpstreamError keeps the HTTP path, status and response body for
+// logs/admin diagnostics while exposing only the domain message or a generic
+// status sentence to the buyer.
+type commerceUpstreamError struct {
+	Method  string
+	Path    string
+	Status  int
+	Message string
+	Body    string
+}
+
+func (e *commerceUpstreamError) Unwrap() error { return errCommerceUpstream }
+
+func (e *commerceUpstreamError) Error() string {
+	detail := e.Message
+	if detail == "" {
+		detail = e.Body
+	}
+	return fmt.Sprintf("commerce reader: %s %s → %d: %s", e.Method, e.Path, e.Status, detail)
+}
+
+func (e *commerceUpstreamError) userMessage() string {
+	if message := strings.TrimSpace(e.Message); message != "" {
+		if len(message) > 200 {
+			return message[:200]
+		}
+		return message
+	}
+	switch {
+	case e.Status == 404:
+		return "没有找到对应的商城记录。"
+	case e.Status == 403:
+		return "无权执行该商城操作。"
+	case e.Status == 409:
+		return "商城数据已变化，请刷新后重试。"
+	case e.Status >= 400 && e.Status < 500:
+		return "商城请求未能完成，请检查输入后重试。"
+	default:
+		return "商城服务暂不可用，请稍后重试。"
+	}
+}
+
 // commerceErrorReply turns a tool failure into a user-facing sentence without
-// leaking internal detail. The tool layer's errors are already domain-level.
+// leaking internal transport or storage detail.
 func commerceErrorReply(err error) string {
 	if err == nil {
 		return ""
@@ -137,5 +193,19 @@ func commerceErrorReply(err error) string {
 	if errors.Is(err, ErrCartVersionChanged) {
 		return "购物车已变化，请重新预览后再确认。"
 	}
-	return fmt.Sprintf("操作没有完成：%s", err.Error())
+	if errors.Is(err, ErrConfirmationConsumed) {
+		return "本次确认已失效，操作可能已经提交。请先查看当前状态；如需继续，请重新预览后再确认。"
+	}
+	var userErr *commerceUserError
+	if errors.As(err, &userErr) {
+		return userErr.message
+	}
+	var upstreamErr *commerceUpstreamError
+	if errors.As(err, &upstreamErr) {
+		return upstreamErr.userMessage()
+	}
+	if errors.Is(err, errCommerceUpstream) {
+		return "商城服务暂不可用，请稍后重试。"
+	}
+	return "操作没有完成，请稍后重试。"
 }

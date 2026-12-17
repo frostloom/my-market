@@ -78,6 +78,7 @@ class CustomerControllerTest {
      */
     @Test
     void anAddLandsInTheVerifiedBuyersCart() {
+        offers.offer(11L, 1990L);
         cartController.add(buyer("subject-1"),
                 new CartController.AddLineRequest(11L, 11L, 7L, 2, "op-1", "forged"));
 
@@ -92,6 +93,7 @@ class CustomerControllerTest {
      */
     @Test
     void theCartViewCarriesTheVersion() {
+        offers.offer(11L, 1990L);
         cartController.add(buyer("subject-1"),
                 new CartController.AddLineRequest(11L, 11L, 7L, 1, "op-1", null));
         long version = carts.versionFor("subject-1");
@@ -109,10 +111,10 @@ class CustomerControllerTest {
      */
     @Test
     void theCartViewCarriesTheFieldsThePageRenders() {
-        cartController.add(buyer("subject-1"),
-                new CartController.AddLineRequest(11L, 11L, 7L, 2, "op-1", null));
         offers.offer(11L, 1990L);
         offers.name(11L, "机械键盘");
+        cartController.add(buyer("subject-1"),
+                new CartController.AddLineRequest(11L, 11L, 7L, 2, "op-1", null));
 
         CartController.CartView view = cartController.view(buyer("subject-1")).getBody();
 
@@ -129,9 +131,9 @@ class CustomerControllerTest {
     /** A cart with only AI lines has nothing to ship and quotes no shipping fee. */
     @Test
     void aDigitalOnlyCartCarriesNoShippingFee() {
+        offers.creditOffer(12L, 1990L, "plan-credit-1000");
         cartController.add(buyer("subject-1"),
                 new CartController.AddLineRequest(12L, 12L, 7L, 2, "op-1", null));
-        offers.creditOffer(12L, 1990L, "plan-credit-1000");
 
         CartController.CartView view = cartController.view(buyer("subject-1")).getBody();
 
@@ -164,8 +166,35 @@ class CustomerControllerTest {
      */
     @Test
     void anAddNeedsTheClientsCommandKey() {
+        offers.offer(11L, 1990L);
         assertThrows(IllegalArgumentException.class, () -> cartController.add(buyer("subject-1"),
                 new CartController.AddLineRequest(11L, 11L, 7L, 1, null, null)));
+    }
+
+    /** Fails if an add trusts client ids instead of the sellable catalog offer. */
+    @Test
+    void anAddMustNameAMatchingSellableProduct() {
+        offers.offer(11L, 1990L);
+
+        assertThrows(IllegalArgumentException.class, () -> cartController.add(
+                buyer("subject-1"), new CartController.AddLineRequest(null, null, 7L, 1, "op-1", null)));
+        assertThrows(IllegalArgumentException.class, () -> cartController.add(
+                buyer("subject-1"), new CartController.AddLineRequest(11L, 12L, 7L, 1, "op-1", null)));
+        assertThrows(IllegalArgumentException.class, () -> cartController.add(
+                buyer("subject-1"), new CartController.AddLineRequest(99L, 99L, 7L, 1, "op-1", null)));
+        assertTrue(carts.linesFor("subject-1").isEmpty());
+    }
+
+    /** Fails if a cart quantity patch omitting quantity deletes the line. */
+    @Test
+    void aQuantityPatchNeedsAnExplicitQuantity() {
+        offers.offer(11L, 1990L);
+        cartController.add(buyer("subject-1"),
+                new CartController.AddLineRequest(11L, 11L, 7L, 2, "op-1", null));
+
+        assertThrows(IllegalArgumentException.class, () -> cartController.setQuantity(
+                buyer("subject-1"), 11L, new CartController.SetQuantityRequest(null, null)));
+        assertEquals(2, carts.linesFor("subject-1").get(0).quantity());
     }
 
     /**
@@ -427,6 +456,7 @@ class CustomerControllerTest {
         private final Map<Long, Checkout> byId = new HashMap<>();
         private final Map<String, Checkout> byIdem = new HashMap<>();
         private final Map<Long, PreviewSnapshot> previews = new HashMap<>();
+        private final java.util.Set<Long> consumedPreviews = new java.util.HashSet<>();
         private long nextId = 1;
 
         @Override
@@ -442,6 +472,11 @@ class CustomerControllerTest {
         @Override
         public Optional<PreviewSnapshot> findPreview(long previewId) {
             return Optional.ofNullable(previews.get(previewId));
+        }
+
+        @Override
+        public boolean consumePreview(long previewId, String subjectId) {
+            return consumedPreviews.add(previewId);
         }
 
         @Override

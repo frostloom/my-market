@@ -30,12 +30,19 @@ func APIKey(b *client.Billing) gin.HandlerFunc {
 		authStart := time.Now()
 		resp, err := b.ValidateAPIKey(ctx, hash)
 		metrics.RequestHop("auth", time.Since(authStart))
-		if err != nil || resp == nil || !resp.Valid {
+		if err != nil || resp == nil {
+			abort(c, http.StatusServiceUnavailable, "billing authentication unavailable")
+			return
+		}
+		if !resp.Valid {
 			abort(c, http.StatusUnauthorized, "invalid api key")
 			return
 		}
 		c.Set("tenant_id", resp.TenantId)
 		c.Set("api_key_id", resp.ApiKeyId)
+		if c.GetHeader("Authorization") == "" {
+			c.Request.Header.Set("Authorization", "Bearer "+key)
+		}
 		c.Next()
 	}
 }

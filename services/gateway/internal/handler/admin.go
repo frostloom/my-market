@@ -107,9 +107,8 @@ func RegisterAdmin(g *gin.RouterGroup, billingAdminBase, routerBase, reconcilerB
 	})
 	g.GET("/plans", func(c *gin.Context) { proxyJSON(c, billingAdminBase+"/admin/plans", log) })
 	g.POST("/plans", func(c *gin.Context) {
-		body, err := io.ReadAll(c.Request.Body)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "读取套餐失败"})
+		body, ok := readAdminBody(c, 64<<10)
+		if !ok {
 			return
 		}
 		proxy(c, http.MethodPost, billingAdminBase+"/admin/plans", body, log)
@@ -143,7 +142,10 @@ func RegisterAdmin(g *gin.RouterGroup, billingAdminBase, routerBase, reconcilerB
 		proxyJSON(c, billingAdminBase+"/admin/providers", log)
 	})
 	g.POST("/channels", func(c *gin.Context) {
-		body, _ := io.ReadAll(c.Request.Body)
+		body, ok := readAdminBody(c, 64<<10)
+		if !ok {
+			return
+		}
 		proxy(c, http.MethodPost, billingAdminBase+"/admin/providers", body, log)
 	})
 	g.DELETE("/channels", func(c *gin.Context) {
@@ -155,7 +157,11 @@ func RegisterAdmin(g *gin.RouterGroup, billingAdminBase, routerBase, reconcilerB
 	g.Any("/models", func(c *gin.Context) {
 		var body []byte
 		if c.Request.Method == http.MethodPost {
-			body, _ = io.ReadAll(c.Request.Body)
+			var ok bool
+			body, ok = readAdminBody(c, 64<<10)
+			if !ok {
+				return
+			}
 		}
 		target := billingAdminBase + "/admin/models"
 		if c.Request.Method == http.MethodGet {
@@ -164,11 +170,17 @@ func RegisterAdmin(g *gin.RouterGroup, billingAdminBase, routerBase, reconcilerB
 		proxy(c, c.Request.Method, target, body, log)
 	})
 	g.POST("/models/status", func(c *gin.Context) {
-		body, _ := io.ReadAll(c.Request.Body)
+		body, ok := readAdminBody(c, 64<<10)
+		if !ok {
+			return
+		}
 		proxy(c, http.MethodPost, billingAdminBase+"/admin/models/status", body, log)
 	})
 	g.POST("/models/price", func(c *gin.Context) {
-		body, _ := io.ReadAll(c.Request.Body)
+		body, ok := readAdminBody(c, 64<<10)
+		if !ok {
+			return
+		}
 		proxy(c, http.MethodPost, billingAdminBase+"/admin/models/price", body, log)
 	})
 
@@ -224,9 +236,9 @@ func RegisterAdmin(g *gin.RouterGroup, billingAdminBase, routerBase, reconcilerB
 // agent 内部超时长：DeepSeek 多轮 tool loop 可能远超 5s。
 func RegisterAdminChat(g *gin.RouterGroup, agentBase, internalToken string, defaultTenant uint64, log *slog.Logger) {
 	g.POST("/chat", func(c *gin.Context) {
-		body, err := io.ReadAll(c.Request.Body)
+		body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
 		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "read body failed"})
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request body too large"})
 			return
 		}
 		// 目标租户：body.tenant_id > 查询参数 > 默认
@@ -261,12 +273,25 @@ func RegisterAdminChat(g *gin.RouterGroup, agentBase, internalToken string, defa
 		resp, err := chatHTTP.Do(req)
 		if err != nil {
 			log.Error("admin chat", "err", err)
-			c.JSON(http.StatusBadGateway, gin.H{"error": "agent 不可达"})
+			c.JSON(http.StatusBadGateway, gin.H{"error": "agent unreachable"})
 			return
 		}
 		defer resp.Body.Close()
 		writeAgentChatResponse(c, resp)
 	})
+}
+
+// readAdminBody bounds admin proxy request bodies and answers 413 on overflow.
+func readAdminBody(c *gin.Context, max int64) ([]byte, bool) {
+	if c.Request.Body == nil || c.Request.Body == http.NoBody {
+		return nil, true
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, max))
+	if err != nil {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request body too large"})
+		return nil, false
+	}
+	return body, true
 }
 
 func proxyJSON(c *gin.Context, target string, log *slog.Logger) {
@@ -338,6 +363,11 @@ func proxyWithClient(c *gin.Context, method, target string, body []byte, log *sl
 			c.Writer.Header().Add(k, v)
 		}
 	}
-	b, _ := io.ReadAll(resp.Body)
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		log.Error("admin proxy response", "target", target, "err", err)
+		c.JSON(http.StatusBadGateway, gin.H{"error": "upstream unreachable"})
+		return
+	}
 	c.Data(resp.StatusCode, "application/json", b)
 }

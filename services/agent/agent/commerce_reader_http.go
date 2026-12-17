@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -61,26 +62,26 @@ func (r *HTTPCommerceReader) do(ctx context.Context, method, path string, body a
 // metadata (such as X-Total-Count) is not part of the JSON body.
 func (r *HTTPCommerceReader) doRequest(ctx context.Context, method, path string, body any, out any) (http.Header, error) {
 	if r.token == nil {
-		return nil, fmt.Errorf("commerce reader: no token source")
+		return nil, fmt.Errorf("%w: no token source", errCommerceUpstream)
 	}
 	token, err := r.token(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("commerce reader: buyer token: %w", err)
+		return nil, fmt.Errorf("%w: buyer token: %w", errCommerceUpstream, err)
 	}
 	if strings.TrimSpace(token) == "" {
-		return nil, fmt.Errorf("commerce reader: empty buyer token")
+		return nil, fmt.Errorf("%w: empty buyer token", errCommerceUpstream)
 	}
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return nil, fmt.Errorf("commerce reader: encode: %w", err)
+			return nil, fmt.Errorf("%w: encode: %w", errCommerceUpstream, err)
 		}
 		reader = bytes.NewReader(raw)
 	}
 	request, err := http.NewRequestWithContext(ctx, method, r.base+path, reader)
 	if err != nil {
-		return nil, fmt.Errorf("commerce reader: request: %w", err)
+		return nil, fmt.Errorf("%w: request: %w", errCommerceUpstream, err)
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
 	if body != nil {
@@ -88,37 +89,46 @@ func (r *HTTPCommerceReader) doRequest(ctx context.Context, method, path string,
 	}
 	response, err := r.cli.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("commerce reader: %w", err)
+		return nil, fmt.Errorf("%w: %w", errCommerceUpstream, err)
 	}
 	defer response.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	if err != nil {
-		return nil, fmt.Errorf("commerce reader: read: %w", err)
+		return nil, fmt.Errorf("%w: read: %w", errCommerceUpstream, err)
 	}
 	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return nil, fmt.Errorf("commerce reader: %s %s → %d: %s", method, path, response.StatusCode, errorMessage(raw))
+		message, _ := errorEnvelopeMessage(raw)
+		return nil, &commerceUpstreamError{
+			Method: method, Path: path, Status: response.StatusCode,
+			Message: message, Body: truncateResponseBody(raw),
+		}
 	}
 	if out != nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {
-			return nil, fmt.Errorf("commerce reader: decode %s: %w", path, err)
+			return nil, fmt.Errorf("%w: decode %s: %w", errCommerceUpstream, path, err)
 		}
 	}
 	return response.Header, nil
 }
 
-// errorMessage extracts a readable message from the service's error envelope.
-func errorMessage(raw []byte) string {
+// errorEnvelopeMessage extracts the domain message from trade's JSON error
+// envelope. Other bodies stay in the detail field and are never shown to buyers.
+func errorEnvelopeMessage(raw []byte) (string, bool) {
 	var envelope struct {
 		Error struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if json.Unmarshal(raw, &envelope) == nil && envelope.Error.Message != "" {
-		return envelope.Error.Message
+	if json.Unmarshal(raw, &envelope) == nil && strings.TrimSpace(envelope.Error.Message) != "" {
+		return strings.TrimSpace(envelope.Error.Message), true
 	}
+	return "", false
+}
+
+func truncateResponseBody(raw []byte) string {
 	trimmed := strings.TrimSpace(string(raw))
-	if len(trimmed) > 200 {
-		trimmed = trimmed[:200]
+	if len(trimmed) > 512 {
+		trimmed = trimmed[:512]
 	}
 	return trimmed
 }
@@ -251,21 +261,7 @@ func (r *HTTPCommerceReader) Catalog(ctx context.Context, query CatalogQuery) (C
 	}
 	out := make([]CommerceProduct, 0, len(products))
 	for _, product := range products {
-		out = append(out, CommerceProduct{
-			ID:                 product.ProductID,
-			SKU:                product.SKUID,
-			ShopID:             product.ShopID,
-			ShopName:           product.ShopName,
-			Name:               product.Name,
-			Spec:               product.Spec,
-			AIProduct:          product.AIProduct,
-			EntitlementKind:    product.EntitlementKind,
-			EntitlementPlanRef: product.EntitlementPlanRef,
-			PriceCents:         product.PriceCents,
-			PriceVersion:       product.PriceVersion,
-			AvailableStock:     product.AvailableStock,
-			ProductVersion:     product.ProductVersion,
-		})
+		out = append(out, product.commerceProduct())
 	}
 	total := len(out)
 	if raw := strings.TrimSpace(header.Get("X-Total-Count")); raw != "" {
@@ -293,10 +289,44 @@ type CommerceProduct struct {
 	ProductVersion     int64  `json:"productVersion,omitempty"`
 }
 
-// catalogProduct reads the published catalog and returns the offer by product
-// id. The catalog response is a bare JSON array of numeric fields, so matching
-// is by numeric product id rather than by string form.
-func (r *HTTPCommerceReader) catalogProduct(ctx context.Context, productID int64) (CommerceProduct, error) {
+func (p catalogProductView) commerceProduct() CommerceProduct {
+	return CommerceProduct{
+		ID:                 p.ProductID,
+		SKU:                p.SKUID,
+		ShopID:             p.ShopID,
+		ShopName:           p.ShopName,
+		Name:               p.Name,
+		Spec:               p.Spec,
+		AIProduct:          p.AIProduct,
+		EntitlementKind:    p.EntitlementKind,
+		EntitlementPlanRef: p.EntitlementPlanRef,
+		PriceCents:         p.PriceCents,
+		PriceVersion:       p.PriceVersion,
+		AvailableStock:     p.AvailableStock,
+		ProductVersion:     p.ProductVersion,
+	}
+}
+
+// Product reads one published offer by product id from the catalog detail
+// endpoint. Unknown or unsellable products are reported as a user-facing error.
+func (r *HTTPCommerceReader) Product(ctx context.Context, productID int64) (CommerceProduct, error) {
+	if productID <= 0 {
+		return CommerceProduct{}, commerceUserErrorf("商品 ID 必须是正整数")
+	}
+	var view catalogProductView
+	err := r.do(ctx, http.MethodGet, "/api/catalog/products/"+strconv.FormatInt(productID, 10), nil, &view)
+	if err != nil {
+		var upstream *commerceUpstreamError
+		if errors.As(err, &upstream) && upstream.Status == http.StatusNotFound {
+			return CommerceProduct{}, commerceUserErrorf("商品 %d 不存在或暂不可售", productID)
+		}
+		return CommerceProduct{}, err
+	}
+	if view.ProductID == productID {
+		return view.commerceProduct(), nil
+	}
+	// Older trade deployments and test doubles only serve the list endpoint;
+	// fall back to scanning the published catalog when detail is absent.
 	page, err := r.Catalog(ctx, CatalogQuery{})
 	if err != nil {
 		return CommerceProduct{}, err
@@ -306,7 +336,13 @@ func (r *HTTPCommerceReader) catalogProduct(ctx context.Context, productID int64
 			return product, nil
 		}
 	}
-	return CommerceProduct{}, fmt.Errorf("commerce reader: product %d is not in the catalog", productID)
+	return CommerceProduct{}, commerceUserErrorf("商品 %d 不存在或暂不可售", productID)
+}
+
+// catalogProduct returns the published offer by product id. The write path
+// re-reads the offer from trade rather than trusting model-supplied shop or sku.
+func (r *HTTPCommerceReader) catalogProduct(ctx context.Context, productID int64) (CommerceProduct, error) {
+	return r.Product(ctx, productID)
 }
 
 // Order reads one of the buyer's orders.
@@ -317,14 +353,28 @@ func (r *HTTPCommerceReader) catalogProduct(ctx context.Context, productID int64
 // here, so both read tools would be dead while their unit tests, which never
 // call Order, stayed green.
 func (r *HTTPCommerceReader) Order(ctx context.Context, _ string, orderID string) (CommerceOrder, error) {
-	var view struct {
-		OrderID int64  `json:"orderId"`
-		Status  string `json:"status"`
-	}
-	if err := r.do(ctx, http.MethodGet, "/api/orders/"+url.PathEscape(orderID), nil, &view); err != nil {
+	view, err := r.orderView(ctx, orderID)
+	if err != nil {
 		return CommerceOrder{}, err
 	}
 	return CommerceOrder{ID: strconv.FormatInt(view.OrderID, 10), Status: view.Status}, nil
+}
+
+// orderView is trade's OrderView subset used by order and after-sale reads.
+type orderView struct {
+	OrderID int64  `json:"orderId"`
+	Status  string `json:"status"`
+	Lines   []struct {
+		LineID int64 `json:"lineId"`
+	} `json:"lines"`
+}
+
+func (r *HTTPCommerceReader) orderView(ctx context.Context, orderID string) (orderView, error) {
+	var view orderView
+	if err := r.do(ctx, http.MethodGet, "/api/orders/"+url.PathEscape(orderID), nil, &view); err != nil {
+		return orderView{}, err
+	}
+	return view, nil
 }
 
 // Coupons reads the buyer's coupon instances from trade's welfare endpoint.
@@ -350,15 +400,35 @@ func (r *HTTPCommerceReader) Coupons(ctx context.Context, subjectID string) ([]C
 
 // AfterSales reads the after-sale state of one order.
 //
-// Trade does not expose a per-order after-sale GET in this release; the buyer
-// requests one against a line and reads the order's status. The tool layer
-// therefore reports the order's own status as the after-sale state.
+// Trade files after-sale requests against order lines and serves the buyer's
+// requests newest first on /api/me/after-sales (entries carry lineId, not
+// orderId). The reader matches the order's line ids against that list and
+// reports the newest request's status, or NONE when no line has a request.
 func (r *HTTPCommerceReader) AfterSales(ctx context.Context, _ string, orderID string) (CommerceAfterSale, error) {
-	order, err := r.Order(ctx, "", orderID)
+	order, err := r.orderView(ctx, orderID)
 	if err != nil {
 		return CommerceAfterSale{}, err
 	}
-	return CommerceAfterSale{OrderID: order.ID, Status: order.Status}, nil
+	var entries []struct {
+		LineID int64  `json:"lineId"`
+		Status string `json:"status"`
+	}
+	path := "/api/me/after-sales?orderId=" + strconv.FormatInt(order.OrderID, 10) + "&limit=100"
+	if err := r.do(ctx, http.MethodGet, path, nil, &entries); err != nil {
+		return CommerceAfterSale{}, err
+	}
+	lineIDs := make(map[int64]struct{}, len(order.Lines))
+	for _, line := range order.Lines {
+		lineIDs[line.LineID] = struct{}{}
+	}
+	status := "NONE"
+	for _, entry := range entries {
+		if _, ok := lineIDs[entry.LineID]; ok {
+			status = entry.Status
+			break
+		}
+	}
+	return CommerceAfterSale{OrderID: strconv.FormatInt(order.OrderID, 10), Status: status}, nil
 }
 
 // RequestAfterSale files the buyer's after-sale request against one line.
