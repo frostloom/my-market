@@ -424,7 +424,11 @@ func (h *Handler) resolveIdentity(w http.ResponseWriter, r *http.Request, wantTe
 			}
 			access, err := h.tb.admin.WorkspaceAccess(r.Context(), workspaceID, principal.SubjectID)
 			if err != nil {
-				writeErr(w, http.StatusForbidden, "工作空间不可用或无权访问")
+				if errors.Is(err, errWorkspaceAuthorizationUnavailable) {
+					writeErr(w, http.StatusServiceUnavailable, "workspace authorization unavailable")
+				} else {
+					writeErr(w, http.StatusForbidden, "工作空间不可用或无权访问")
+				}
 				return requestIdentity{}, false
 			}
 			if !access.CanUseAI {

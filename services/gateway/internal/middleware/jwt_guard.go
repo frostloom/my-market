@@ -13,6 +13,7 @@ import (
 // requests cannot enter the Keycloak-backed surface by accident.
 func RequireUserPrincipal() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
 		principal, ok := authcontext.PrincipalFrom(c.Request.Context())
 		if !ok || principal.SubjectID == "" {
 			abort(c, http.StatusUnauthorized, "unauthorized")
@@ -22,7 +23,6 @@ func RequireUserPrincipal() gin.HandlerFunc {
 			abort(c, http.StatusForbidden, "service account cannot access this route")
 			return
 		}
-		c.Header("Cache-Control", "no-store")
 		c.Next()
 	}
 }
@@ -34,6 +34,7 @@ func RequirePlatformRole(roles ...string) gin.HandlerFunc {
 		allowed[role] = struct{}{}
 	}
 	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
 		principal, ok := authcontext.PrincipalFrom(c.Request.Context())
 		if !ok || principal.SubjectID == "" {
 			abort(c, http.StatusUnauthorized, "unauthorized")
@@ -45,7 +46,6 @@ func RequirePlatformRole(roles ...string) gin.HandlerFunc {
 		}
 		for _, role := range principal.PlatformRoles {
 			if _, ok := allowed[role]; ok {
-				c.Header("Cache-Control", "no-store")
 				c.Next()
 				return
 			}

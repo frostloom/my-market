@@ -100,6 +100,18 @@ class TradeExceptionHandlerTest {
         assertEquals("BAD_REQUEST", body(response).get("error").get("code").asText());
     }
 
+    /** A non-numeric query or path parameter stays inside the Java error shape. */
+    @Test
+    void aMalformedParameterIsA400WithErrorBody() throws Exception {
+        var mismatch = new org.springframework.web.method.annotation.MethodArgumentTypeMismatchException(
+                "abc", Long.class, "shopId", null, new NumberFormatException("abc"));
+        ResponseEntity<TradeExceptionHandler.ErrorBody> response = handler.typeMismatch(mismatch);
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals("BAD_REQUEST", body(response).get("error").get("code").asText());
+        assertEquals("invalid shopId: abc", body(response).get("error").get("message").asText());
+    }
+
     /**
      * Fails if a missing resource is a 500. An unknown order id is a 404.
      */

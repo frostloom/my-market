@@ -114,7 +114,7 @@ func newSSEWriter(w http.ResponseWriter) *sseWriter { return &sseWriter{w: w} }
 func (s *sseWriter) start() error {
 	h := s.w.Header()
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
-	h.Set("Cache-Control", "no-cache")
+	h.Set("Cache-Control", "no-store")
 	h.Set("Connection", "keep-alive")
 	h.Set("X-Accel-Buffering", "no")
 	s.w.WriteHeader(http.StatusOK)

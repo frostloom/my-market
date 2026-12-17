@@ -671,3 +671,62 @@ func TestFrontendBrowserJWTExpiredPendingCannotConfirm(t *testing.T) {
 		t.Fatalf("cart writes after second confirm = %d, want 0", got)
 	}
 }
+
+// Fails if a Billing authorization outage is reported as a membership refusal:
+// the frontend retries 503 but shows a forbidden state for 403.
+func TestFrontendBrowserJWTWorkspaceAuthorizationUnavailableIs503(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"billing server error", http.StatusInternalServerError, `{"error":"db down"}`},
+		{"billing unauthorized", http.StatusUnauthorized, `{"error":"invalid control token"}`},
+		{"billing invalid response", http.StatusOK, `not-json`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			adminSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer adminSrv.Close()
+			h := &Handler{
+				tb:          NewToolbox(NewAdminClientWithToken(adminSrv.URL, "")),
+				log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+				jwtVerifier: newFrontendJWTVerifier("eyJ.valid.sig", "buyer-1"),
+			}
+			w, out := postFrontendChat(t, h, map[string]any{"message": "查余额"}, map[string]string{
+				"Authorization":        "Bearer eyJ.valid.sig",
+				"X-Agent-Workspace-ID": "7",
+			})
+			if w.Code != http.StatusServiceUnavailable {
+				t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+			}
+			if out["error"] != "workspace authorization unavailable" {
+				t.Fatalf("error = %v, want workspace authorization unavailable", out["error"])
+			}
+		})
+	}
+
+	t.Run("billing unreachable", func(t *testing.T) {
+		adminSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		adminSrv.Close()
+		h := &Handler{
+			tb:          NewToolbox(NewAdminClientWithToken(adminSrv.URL, "")),
+			log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+			jwtVerifier: newFrontendJWTVerifier("eyJ.valid.sig", "buyer-1"),
+		}
+		w, out := postFrontendChat(t, h, map[string]any{"message": "查余额"}, map[string]string{
+			"Authorization":        "Bearer eyJ.valid.sig",
+			"X-Agent-Workspace-ID": "7",
+		})
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+		}
+		if out["error"] != "workspace authorization unavailable" {
+			t.Fatalf("error = %v, want workspace authorization unavailable", out["error"])
+		}
+	})
+}

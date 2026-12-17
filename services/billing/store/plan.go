@@ -247,7 +247,7 @@ func checkedLedgerBalance(initial, topups, pending, settled int64) (int64, error
 
 // ListPlans 套餐目录（全部，含下架，供 admin 管理）。
 func (s *Store) ListPlans(ctx context.Context) ([]Plan, error) {
-	var rows []Plan
+	rows := make([]Plan, 0)
 	err := s.db.WithContext(ctx).Order("id ASC").Find(&rows).Error
 	return rows, err
 }
@@ -320,7 +320,7 @@ func (s *Store) ListTopups(ctx context.Context, tenantID uint64, limit int) ([]T
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
-	var rows []Topup
+	rows := make([]Topup, 0)
 	err := s.db.WithContext(ctx).
 		Where("tenant_id = ?", tenantID).
 		Order("id DESC").Limit(limit).Find(&rows).Error
@@ -591,7 +591,7 @@ func (s *Store) ConsumptionByModel(ctx context.Context, tenantID uint64, days in
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ModelStat
+	out := make([]ModelStat, 0)
 	for rows.Next() {
 		var r ModelStat
 		if err := rows.Scan(&r.Model, &r.Vendor, &r.CostCent, &r.InputTokens, &r.OutputTokens, &r.Calls); err != nil {

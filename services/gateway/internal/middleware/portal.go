@@ -18,6 +18,7 @@ func PortalSession(base string, billing *client.Billing, controlToken string) gi
 	legacy := APIKey(billing)
 	hc := &http.Client{Timeout: 3 * time.Second}
 	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
 		token, err := c.Cookie("agw_user")
 		if err != nil || token == "" {
 			legacy(c)
@@ -60,6 +61,9 @@ func PortalSession(base string, billing *client.Billing, controlToken string) gi
 func BrowserSameOrigin() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
+		if strings.HasPrefix(path, "/api/ai") || path == "/portal/chat" {
+			c.Header("Cache-Control", "no-store")
+		}
 		browser := strings.HasPrefix(path, "/auth/") || strings.HasPrefix(path, "/admin/") || strings.HasPrefix(path, "/portal/") || strings.HasPrefix(path, "/api/ai/")
 		if browser && c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead && c.Request.Method != http.MethodOptions {
 			if origin := c.GetHeader("Origin"); origin != "" {

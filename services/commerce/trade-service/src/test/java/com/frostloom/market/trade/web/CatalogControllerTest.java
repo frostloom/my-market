@@ -32,6 +32,7 @@ class CatalogControllerTest {
         assertEquals("店铺 A", first.shopName());
         assertEquals("500ml", first.spec());
         assertEquals("NONE", first.entitlementKind());
+        assertEquals("", first.entitlementPlanRef());
         assertEquals(1990L, first.priceCents());
         assertEquals(1L, first.priceVersion());
         assertEquals(9L, first.availableStock());

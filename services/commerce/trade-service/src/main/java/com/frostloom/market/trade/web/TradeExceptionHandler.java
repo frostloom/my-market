@@ -19,6 +19,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 /**
  * Turns the domain's typed refusals into HTTP.
@@ -129,6 +130,13 @@ public class TradeExceptionHandler {
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ErrorBody> badRequest(IllegalArgumentException refusal) {
         return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST", refusal.getMessage());
+    }
+
+    /** A query or path parameter is not the declared type, e.g. shopId=abc. */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ErrorBody> typeMismatch(MethodArgumentTypeMismatchException mismatch) {
+        return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST",
+                "invalid " + mismatch.getName() + ": " + mismatch.getValue());
     }
 
     /** A state the caller should not have reached; the request is out of order. */

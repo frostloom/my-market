@@ -26,9 +26,13 @@ func RegisterAI(g *gin.RouterGroup, billingAdminBase, agentBase string, log *slo
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 			return
 		}
+		roles := principal.PlatformRoles
+		if roles == nil {
+			roles = []string{}
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"subject_id":      principal.SubjectID,
-			"platform_roles":  principal.PlatformRoles,
+			"platform_roles":  roles,
 			"service_account": principal.ServiceAccount,
 		})
 	})
@@ -166,7 +170,7 @@ func writeAgentChatResponse(c *gin.Context, resp *http.Response) {
 	contentType := resp.Header.Get("Content-Type")
 	if strings.HasPrefix(strings.ToLower(contentType), "text/event-stream") {
 		c.Header("Content-Type", contentType)
-		c.Header("Cache-Control", "no-cache")
+		c.Header("Cache-Control", "no-store")
 		c.Header("X-Accel-Buffering", "no")
 		c.Status(resp.StatusCode)
 		c.Writer.Flush()

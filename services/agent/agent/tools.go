@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -20,6 +21,18 @@ import (
 	"github.com/frostloom/my-market/services/agent/internal/knowledge"
 	"github.com/frostloom/my-market/services/billing/store"
 )
+
+// errWorkspaceAuthorizationUnavailable marks Billing access-check failures
+// that are not a membership refusal (transport, 5xx, invalid response), so the
+// chat route can answer 503 instead of misreporting 403.
+var errWorkspaceAuthorizationUnavailable = errors.New("workspace authorization unavailable")
+
+type billingHTTPError struct {
+	status  int
+	message string
+}
+
+func (e *billingHTTPError) Error() string { return e.message }
 
 // ---------- billing admin HTTP 客户端（agent 的工具操作面） ----------
 
@@ -57,11 +70,15 @@ func (c *AdminClient) WorkspaceAccess(ctx context.Context, workspaceID uint64, s
 	req.Header.Set("X-Market-Subject", subject)
 	raw, err := c.do(req)
 	if err != nil {
-		return nil, err
+		var httpErr *billingHTTPError
+		if errors.As(err, &httpErr) && (httpErr.status == http.StatusForbidden || httpErr.status == http.StatusNotFound) {
+			return nil, err
+		}
+		return nil, errWorkspaceAuthorizationUnavailable
 	}
 	var access store.WorkspaceAccess
 	if err := json.Unmarshal(raw, &access); err != nil {
-		return nil, fmt.Errorf("workspace access response invalid")
+		return nil, errWorkspaceAuthorizationUnavailable
 	}
 	return &access, nil
 }
@@ -109,9 +126,9 @@ func (c *AdminClient) do(req *http.Request) ([]byte, error) {
 		}
 		_ = json.Unmarshal(raw, &e)
 		if e.Error != "" {
-			return nil, fmt.Errorf("%s", e.Error)
+			return nil, &billingHTTPError{status: resp.StatusCode, message: e.Error}
 		}
-		return nil, fmt.Errorf("billing HTTP %d", resp.StatusCode)
+		return nil, &billingHTTPError{status: resp.StatusCode, message: fmt.Sprintf("billing HTTP %d", resp.StatusCode)}
 	}
 	return raw, nil
 }
