@@ -600,8 +600,60 @@ class CheckoutAllocationTest {
         }
     }
 
+    /** Fails if confirm reaches the store with a null/blank command key or hash. */
+    @Test
+    void confirmRequiresACommandKeyAndPreviewHash() {
+        String subject = "subject-1";
+        carts.seed(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        offers.offer(101L, 1L, 1990L, null);
+        CheckoutPreview preview = service.preview(subject, carts.versionFor(subject), SHIPPING);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.confirm(subject, preview.previewId(), preview.hash(), " "));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.confirm(subject, preview.previewId(), null, "confirm-1"));
+        assertEquals(0, checkouts.count(), "no checkout is written");
+    }
+
+    /**
+     * Fails if the preview and merchant order trust the cart line's stored
+     * shopId instead of the catalog's current offer. A forged cart row must not
+     * attribute the sale to another shop.
+     */
+    @Test
+    void previewUsesTheCatalogShopNotTheStoredCartShop() {
+        String subject = "subject-1";
+        carts.seed(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        offers.offer(101L, 1L, 1990L, null);
+        offers.catalogShop(101L, SHOP_B);
+
+        CheckoutPreview preview = service.preview(subject, carts.versionFor(subject), SHIPPING);
+        assertEquals(SHOP_B, preview.lines().get(0).shopId());
+        Checkout checkout = service.confirm(subject, preview.previewId(), preview.hash(), "confirm-1");
+        assertEquals(SHOP_B, checkout.merchantOrders().get(0).shopId());
+    }
+
     static final class InMemoryOffers implements OfferReader {
         private final Map<Long, SellableOfferSnapshot> bySku = new HashMap<>();
+        private final Map<Long, Long> catalogShops = new HashMap<>();
+
+        void catalogShop(long productId, long shopId) {
+            catalogShops.put(productId, shopId);
+        }
+
+        @Override
+        public java.util.Optional<CatalogueEntry> sellable(long productId) {
+            Long shopId = catalogShops.get(productId);
+            if (shopId == null) {
+                return java.util.Optional.empty();
+            }
+            SellableOfferSnapshot offer = bySku.values().stream()
+                    .filter(o -> o.productId() == productId).findFirst().orElse(null);
+            long skuId = offer == null ? productId : offer.skuId();
+            return java.util.Optional.of(new CatalogueEntry(productId, skuId, shopId, "shop", "p",
+                    "", false, EntitlementKind.NONE, "", offer == null ? 0 : offer.priceCents(),
+                    1, 10, 1));
+        }
 
         void offer(long productId, long skuId, long priceCents, String entitlementPlanRef) {
             bySku.put(skuId, new SellableOfferSnapshot(productId, skuId, priceCents, entitlementPlanRef,

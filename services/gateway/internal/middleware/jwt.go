@@ -46,7 +46,7 @@ func JWTAuth(verifier JWTParser) gin.HandlerFunc {
 		}
 		principal, err := verifier.Verify(c.Request.Context(), token)
 		if err != nil {
-			abort(c, http.StatusUnauthorized, "invalid token")
+			abort(c, http.StatusUnauthorized, "unauthorized")
 			return
 		}
 		c.Request = c.Request.WithContext(authcontext.WithPrincipal(c.Request.Context(), principal))

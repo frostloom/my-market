@@ -6,8 +6,11 @@ import com.frostloom.market.merchant.OptimisticLockException;
 import java.util.NoSuchElementException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 /**
  * Turns the domain's typed refusals into HTTP for the merchant endpoints.
@@ -59,6 +62,26 @@ public class EdgeExceptionHandler {
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ErrorBody> badRequest(IllegalArgumentException refusal) {
         return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST", refusal.getMessage());
+    }
+
+    /** A query or path parameter is not the declared type. */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ErrorBody> typeMismatch(MethodArgumentTypeMismatchException mismatch) {
+        return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST",
+                "invalid " + mismatch.getName() + ": " + mismatch.getValue());
+    }
+
+    /** A required query parameter is absent. */
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ErrorBody> missingParameter(MissingServletRequestParameterException missing) {
+        return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST",
+                "missing parameter: " + missing.getParameterName());
+    }
+
+    /** A malformed JSON request body stays inside the Java error envelope. */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ErrorBody> unreadableBody(HttpMessageNotReadableException unreadable) {
+        return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "malformed request body");
     }
 
     /** A missing resource: an unknown product or application. */

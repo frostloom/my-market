@@ -97,6 +97,9 @@ public class CheckoutController {
     @PostMapping("/confirm")
     public ResponseEntity<OrderView> confirm(PrincipalContext principal,
             @RequestBody ConfirmRequest request) {
+        if (request.previewId() == null || request.previewId() <= 0) {
+            throw new IllegalArgumentException("previewId must be positive");
+        }
         Checkout checkout = checkouts.confirm(principal.subjectId(), request.previewId(),
                 request.previewHash(), request.operationId());
         return ResponseEntity.status(HttpStatus.CREATED).body(OrderView.of(checkout));

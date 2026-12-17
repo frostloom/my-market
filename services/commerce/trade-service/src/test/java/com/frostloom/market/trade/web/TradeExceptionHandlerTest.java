@@ -189,4 +189,26 @@ class TradeExceptionHandlerTest {
         assertEquals("WORKSPACE_AUTHORITY_UNAVAILABLE",
                 body(response).get("error").get("code").asText());
     }
+    /** A missing query parameter and a malformed body stay in the Java 400 envelope. */
+    @Test
+    void missingParametersAndMalformedBodiesAreA400WithErrorBody() throws Exception {
+        var missing = new org.springframework.web.bind.MissingServletRequestParameterException(
+                "skuId", "long");
+        ResponseEntity<TradeExceptionHandler.ErrorBody> missingResponse =
+                handler.missingParameter(missing);
+        assertEquals(HttpStatus.BAD_REQUEST, missingResponse.getStatusCode());
+        assertEquals("BAD_REQUEST", body(missingResponse).get("error").get("code").asText());
+        assertEquals("missing parameter: skuId",
+                body(missingResponse).get("error").get("message").asText());
+
+        var unreadable = new org.springframework.http.converter.HttpMessageNotReadableException(
+                "bad json", (org.springframework.http.HttpInputMessage) null);
+        ResponseEntity<TradeExceptionHandler.ErrorBody> unreadableResponse =
+                handler.unreadableBody(unreadable);
+        assertEquals(HttpStatus.BAD_REQUEST, unreadableResponse.getStatusCode());
+        assertEquals("BAD_REQUEST", body(unreadableResponse).get("error").get("code").asText());
+        assertEquals("malformed request body",
+                body(unreadableResponse).get("error").get("message").asText());
+    }
+
 }

@@ -70,7 +70,15 @@ public class CartController {
     public ResponseEntity<CartView> add(PrincipalContext principal,
             @RequestBody AddLineRequest request) {
         String subject = principal.subjectId();
-        carts.add(subject, request.sku(), request.product(), request.shop(), request.quantity(),
+        long productId = request.product();
+        long shopId = offers.sellable(productId)
+                .map(OfferReader.CatalogueEntry::shopId)
+                .filter(id -> id > 0)
+                .orElse(request.shop());
+        if (shopId <= 0) {
+            throw new IllegalArgumentException("shopId must be positive");
+        }
+        carts.add(subject, request.sku(), productId, shopId, request.quantity(),
                 request.operationId());
         return ResponseEntity.ok(viewOf(subject));
     }

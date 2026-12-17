@@ -67,4 +67,25 @@ class EdgeExceptionHandlerTest {
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
         assertEquals("WORKSPACE_AUTHORITY_UNAVAILABLE", response.getBody().error().code());
     }
+    @Test
+    void malformedParametersAndBodiesAreBadRequests() {
+        var mismatch = new org.springframework.web.method.annotation.MethodArgumentTypeMismatchException(
+                "abc", Long.class, "shopId", null, new NumberFormatException("abc"));
+        var typeResponse = handler.typeMismatch(mismatch);
+        assertEquals(HttpStatus.BAD_REQUEST, typeResponse.getStatusCode());
+        assertEquals("invalid shopId: abc", typeResponse.getBody().error().message());
+
+        var missing = new org.springframework.web.bind.MissingServletRequestParameterException(
+                "shopId", "long");
+        var missingResponse = handler.missingParameter(missing);
+        assertEquals(HttpStatus.BAD_REQUEST, missingResponse.getStatusCode());
+        assertEquals("missing parameter: shopId", missingResponse.getBody().error().message());
+
+        var unreadable = new org.springframework.http.converter.HttpMessageNotReadableException(
+                "bad json", (org.springframework.http.HttpInputMessage) null);
+        var bodyResponse = handler.unreadableBody(unreadable);
+        assertEquals(HttpStatus.BAD_REQUEST, bodyResponse.getStatusCode());
+        assertEquals("malformed request body", bodyResponse.getBody().error().message());
+    }
+
 }

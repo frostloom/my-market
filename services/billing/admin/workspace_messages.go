@@ -66,7 +66,7 @@ func RegisterMessageHistory(mux *http.ServeMux, st *store.Store, log *slog.Logge
 				writeErr(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			workspaceError(w, err)
+			workspaceError(w, log, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, page)

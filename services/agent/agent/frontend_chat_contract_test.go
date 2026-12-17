@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	goredis "github.com/redis/go-redis/v9"
+
 	"github.com/frostloom/my-market/libs/go/authcontext"
 	"github.com/frostloom/my-market/services/billing/store"
 )
@@ -354,7 +356,7 @@ func TestFrontendBrowserJWTWorkspaceRoleGatingAndToolset(t *testing.T) {
 		}},
 	}
 
-	t.Run("owner gets billing read write and commerce tools", func(t *testing.T) {
+	t.Run("owner gets billing read write tools", func(t *testing.T) {
 		llm := &frontendRecordingLLM{reply: "好的，已收到。"}
 		h.llm = llm
 		w, out := postFrontendChat(t, h, map[string]any{"message": "查余额"}, map[string]string{
@@ -368,9 +370,14 @@ func TestFrontendBrowserJWTWorkspaceRoleGatingAndToolset(t *testing.T) {
 		if calls != 1 {
 			t.Fatalf("llm calls = %d, want 1", calls)
 		}
-		for _, name := range []string{"get_balance", "recharge", "search_products", "add_to_cart"} {
+		for _, name := range []string{"get_balance", "recharge"} {
 			if !tools[name] {
 				t.Fatalf("owner tools missing %s: %v", name, tools)
+			}
+		}
+		for _, name := range []string{"search_products", "add_to_cart"} {
+			if tools[name] {
+				t.Fatalf("workspace tools must not include commerce tool %s: %v", name, tools)
 			}
 		}
 		sessionID, _ := out["session_id"].(string)
@@ -400,13 +407,13 @@ func TestFrontendBrowserJWTWorkspaceRoleGatingAndToolset(t *testing.T) {
 		if calls != 1 {
 			t.Fatalf("llm calls = %d, want 1", calls)
 		}
-		for _, name := range []string{"get_balance", "search_products", "add_to_cart"} {
-			if !tools[name] {
-				t.Fatalf("developer tools missing %s: %v", name, tools)
-			}
+		if !tools["get_balance"] {
+			t.Fatalf("developer tools missing get_balance: %v", tools)
 		}
-		if tools["recharge"] {
-			t.Fatalf("developer tools must not include recharge: %v", tools)
+		for _, name := range []string{"recharge", "search_products", "add_to_cart"} {
+			if tools[name] {
+				t.Fatalf("developer tools must not include %s: %v", name, tools)
+			}
 		}
 		_ = out
 	})
@@ -729,4 +736,87 @@ func TestFrontendBrowserJWTWorkspaceAuthorizationUnavailableIs503(t *testing.T) 
 			t.Fatalf("error = %v, want workspace authorization unavailable", out["error"])
 		}
 	})
+}
+
+// Fails if browser JWT error responses leak diagnostics or omit session state
+// needed to recover from a 500.
+func TestFrontendBrowserJWTErrorsOmitDiagnosticsAndKeepSession(t *testing.T) {
+	h, _, _, done := newAgentHandler(t)
+	defer done()
+	token := testBuyerJWT("buyer-1")
+	h.jwtVerifier = newFrontendJWTVerifier(token, "buyer-1")
+	h.llm = &frontendRecordingLLM{reply: "ok"}
+
+	t.Run("empty message error has no telemetry", func(t *testing.T) {
+		w, out := postFrontendChat(t, h, map[string]any{"message": "   "}, map[string]string{
+			"Authorization": "Bearer " + token,
+		})
+		if w.Code != http.StatusBadRequest || out["error"] != "message 不能为空" {
+			t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+		}
+		for _, hidden := range []string{"trace", "telemetry"} {
+			if _, present := out[hidden]; present {
+				t.Fatalf("browser error exposes %s: %s", hidden, w.Body.String())
+			}
+		}
+	})
+
+	t.Run("malformed json error has no telemetry", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/chat", strings.NewReader("{"))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode: %v body=%s", err, w.Body.String())
+		}
+		if w.Code != http.StatusBadRequest || out["error"] != "bad json body" {
+			t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+		}
+		for _, hidden := range []string{"trace", "telemetry"} {
+			if _, present := out[hidden]; present {
+				t.Fatalf("browser error exposes %s: %s", hidden, w.Body.String())
+			}
+		}
+	})
+
+	t.Run("session read failure keeps session and pending fields", func(t *testing.T) {
+		broken := goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1", DialTimeout: 50 * time.Millisecond, MaxRetries: 0})
+		defer broken.Close()
+		h.rdb = broken
+		w, out := postFrontendChat(t, h, map[string]any{"session_id": "sid_err", "message": "你好"}, map[string]string{
+			"Authorization": "Bearer " + token,
+		})
+		if w.Code != http.StatusInternalServerError || out["error"] != "session 读取失败" {
+			t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+		}
+		if out["session_id"] != "sid_err" {
+			t.Fatalf("session_id = %v, want sid_err", out["session_id"])
+		}
+		for _, key := range []string{"pending_confirm", "pending_preview", "pending_tool", "pending_action"} {
+			if _, present := out[key]; !present {
+				t.Fatalf("500 body missing %s: %s", key, w.Body.String())
+			}
+		}
+		for _, hidden := range []string{"trace", "telemetry"} {
+			if _, present := out[hidden]; present {
+				t.Fatalf("browser 500 exposes %s: %s", hidden, w.Body.String())
+			}
+		}
+	})
+}
+
+func TestFrontendBrowserJWTAcceptsLowercaseBearerScheme(t *testing.T) {
+	h, _, _, done := newAgentHandler(t)
+	defer done()
+	token := testBuyerJWT("buyer-1")
+	h.jwtVerifier = newFrontendJWTVerifier(token, "buyer-1")
+	h.llm = &frontendRecordingLLM{reply: "好的"}
+	w, out := postFrontendChat(t, h, map[string]any{"message": "你好"}, map[string]string{
+		"Authorization": "bearer " + token,
+	})
+	if w.Code != http.StatusOK || out["reply"] != "好的" {
+		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+	}
 }

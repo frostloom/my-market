@@ -184,6 +184,24 @@ class ProductControllerTest {
                 catalog.findById(id).orElseThrow().status());
     }
 
+    /** Fails if a missing or unknown review decision reaches the enum as a 500. */
+    @Test
+    void reviewRejectsAMissingOrUnknownDecision() {
+        catalog.grant("owner-1", 7L);
+        long id = controller.create(principal("owner-1", "merchant-user"),
+                new ProductController.CreateProductRequest(7L, "保温杯", "500ml", 1990L, false,
+                        null, null, null)).getBody().productId();
+        controller.submit(principal("owner-1", "merchant-user"), id,
+                new ProductController.VersionRequest(1L));
+
+        assertThrows(IllegalArgumentException.class, () -> controller.review(
+                principal("operator-1", "platform-operator"), id,
+                new ProductController.ReviewRequest(null, 2L)));
+        assertThrows(IllegalArgumentException.class, () -> controller.review(
+                principal("operator-1", "platform-operator"), id,
+                new ProductController.ReviewRequest("MAYBE", 2L)));
+    }
+
     /**
      * Fails if an operator can publish without naming the version they saw. Two
      * reviewers on one screen must not both approve.

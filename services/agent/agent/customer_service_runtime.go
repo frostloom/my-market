@@ -45,7 +45,7 @@ func (d *DynamicHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if d.base.log != nil {
 			d.base.log.Error("customer service configuration unavailable")
 		}
-		writeErr(w, http.StatusServiceUnavailable, "客服配置暂不可用，请联系管理员或稍后重试")
+		writeErrForRequest(w, r, http.StatusServiceUnavailable, "客服配置暂不可用，请联系管理员或稍后重试")
 		return
 	}
 	handler.ServeHTTP(w, r)

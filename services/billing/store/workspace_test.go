@@ -158,3 +158,70 @@ func TestReserveAttributionFlowsToSettleAndUsageViews(t *testing.T) {
 		t.Fatalf("by key = %+v", byKey)
 	}
 }
+
+func TestWorkspaceReservedPersonalNameAndLongSubject(t *testing.T) {
+	s, done := newTestStore(t)
+	defer done()
+	ctx := context.Background()
+	owner := fmt.Sprintf("owner-%d", time.Now().UnixNano())
+	for _, name := range []string{"personal:victim", "Personal:victim"} {
+		if _, err := s.CreateOrganizationWorkspace(ctx, owner, name); !errors.Is(err, ErrWorkspaceInvalid) {
+			t.Fatalf("reserved workspace name %q err = %v, want ErrWorkspaceInvalid", name, err)
+		}
+	}
+	longSubject := fmt.Sprintf("%064d", time.Now().UnixNano())[:64]
+	personal, err := s.EnsurePersonalWorkspace(ctx, longSubject)
+	if err != nil {
+		t.Fatalf("long subject personal workspace: %v", err)
+	}
+	if len(personal.Name) > 64 {
+		t.Fatalf("personal workspace name length = %d, want <= 64", len(personal.Name))
+	}
+}
+
+func TestWorkspaceUnknownReturnsNotFound(t *testing.T) {
+	s, done := newTestStore(t)
+	defer done()
+	ctx := context.Background()
+	owner := fmt.Sprintf("owner-%d", time.Now().UnixNano())
+	const unknown uint64 = 999999999
+	if _, err := s.WorkspaceAccessFor(ctx, unknown, owner); !errors.Is(err, ErrWorkspaceNotFound) {
+		t.Fatalf("access unknown workspace err = %v, want ErrWorkspaceNotFound", err)
+	}
+	if _, err := s.ListWorkspaceMembers(ctx, unknown, owner); !errors.Is(err, ErrWorkspaceNotFound) {
+		t.Fatalf("members unknown workspace err = %v, want ErrWorkspaceNotFound", err)
+	}
+}
+
+func TestWorkspaceKeyStatusAndMissingKey(t *testing.T) {
+	s, done := newTestStore(t)
+	defer done()
+	ctx := context.Background()
+	owner := fmt.Sprintf("owner-%d", time.Now().UnixNano())
+	org, err := s.CreateOrganizationWorkspace(ctx, owner, "org-keys-"+owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, key, err := s.CreateWorkspaceAPIKey(ctx, org.WorkspaceID, owner, "key-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetWorkspaceAPIKeyStatus(ctx, org.WorkspaceID, owner, key.ID, 2); !errors.Is(err, ErrWorkspaceInvalid) {
+		t.Fatalf("invalid status err = %v, want ErrWorkspaceInvalid", err)
+	}
+	if err := s.SetWorkspaceAPIKeyStatus(ctx, org.WorkspaceID, owner, key.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteWorkspaceAPIKey(ctx, org.WorkspaceID, owner, key.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetWorkspaceAPIKeyStatus(ctx, org.WorkspaceID, owner, key.ID, 0); !errors.Is(err, ErrWorkspaceKeyMissing) {
+		t.Fatalf("revived deleted key err = %v, want ErrWorkspaceKeyMissing", err)
+	}
+	if err := s.DeleteWorkspaceAPIKey(ctx, org.WorkspaceID, owner, key.ID); err != nil {
+		t.Fatalf("repeated delete err = %v, want nil", err)
+	}
+	if err := s.DeleteWorkspaceAPIKey(ctx, org.WorkspaceID, owner, 999999999); !errors.Is(err, ErrWorkspaceKeyMissing) {
+		t.Fatalf("missing key delete err = %v, want ErrWorkspaceKeyMissing", err)
+	}
+}

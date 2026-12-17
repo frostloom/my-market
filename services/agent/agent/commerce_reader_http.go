@@ -317,14 +317,28 @@ func (r *HTTPCommerceReader) catalogProduct(ctx context.Context, productID int64
 // here, so both read tools would be dead while their unit tests, which never
 // call Order, stayed green.
 func (r *HTTPCommerceReader) Order(ctx context.Context, _ string, orderID string) (CommerceOrder, error) {
-	var view struct {
-		OrderID int64  `json:"orderId"`
-		Status  string `json:"status"`
-	}
-	if err := r.do(ctx, http.MethodGet, "/api/orders/"+url.PathEscape(orderID), nil, &view); err != nil {
+	view, err := r.orderView(ctx, orderID)
+	if err != nil {
 		return CommerceOrder{}, err
 	}
 	return CommerceOrder{ID: strconv.FormatInt(view.OrderID, 10), Status: view.Status}, nil
+}
+
+// orderView is trade's OrderView subset used by order and after-sale reads.
+type orderView struct {
+	OrderID int64  `json:"orderId"`
+	Status  string `json:"status"`
+	Lines   []struct {
+		LineID int64 `json:"lineId"`
+	} `json:"lines"`
+}
+
+func (r *HTTPCommerceReader) orderView(ctx context.Context, orderID string) (orderView, error) {
+	var view orderView
+	if err := r.do(ctx, http.MethodGet, "/api/orders/"+url.PathEscape(orderID), nil, &view); err != nil {
+		return orderView{}, err
+	}
+	return view, nil
 }
 
 // Coupons reads the buyer's coupon instances from trade's welfare endpoint.
@@ -350,15 +364,34 @@ func (r *HTTPCommerceReader) Coupons(ctx context.Context, subjectID string) ([]C
 
 // AfterSales reads the after-sale state of one order.
 //
-// Trade does not expose a per-order after-sale GET in this release; the buyer
-// requests one against a line and reads the order's status. The tool layer
-// therefore reports the order's own status as the after-sale state.
+// Trade files after-sale requests against order lines and serves the buyer's
+// requests newest first on /api/me/after-sales (entries carry lineId, not
+// orderId). The reader matches the order's line ids against that list and
+// reports the newest request's status, or NONE when no line has a request.
 func (r *HTTPCommerceReader) AfterSales(ctx context.Context, _ string, orderID string) (CommerceAfterSale, error) {
-	order, err := r.Order(ctx, "", orderID)
+	order, err := r.orderView(ctx, orderID)
 	if err != nil {
 		return CommerceAfterSale{}, err
 	}
-	return CommerceAfterSale{OrderID: order.ID, Status: order.Status}, nil
+	var entries []struct {
+		LineID int64  `json:"lineId"`
+		Status string `json:"status"`
+	}
+	if err := r.do(ctx, http.MethodGet, "/api/me/after-sales?limit=100", nil, &entries); err != nil {
+		return CommerceAfterSale{}, err
+	}
+	lineIDs := make(map[int64]struct{}, len(order.Lines))
+	for _, line := range order.Lines {
+		lineIDs[line.LineID] = struct{}{}
+	}
+	status := "NONE"
+	for _, entry := range entries {
+		if _, ok := lineIDs[entry.LineID]; ok {
+			status = entry.Status
+			break
+		}
+	}
+	return CommerceAfterSale{OrderID: strconv.FormatInt(order.OrderID, 10), Status: status}, nil
 }
 
 // RequestAfterSale files the buyer's after-sale request against one line.

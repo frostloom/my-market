@@ -18,8 +18,10 @@ import java.util.NoSuchElementException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 
 /**
  * Turns the domain's typed refusals into HTTP.
@@ -137,6 +139,19 @@ public class TradeExceptionHandler {
     public ResponseEntity<ErrorBody> typeMismatch(MethodArgumentTypeMismatchException mismatch) {
         return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST",
                 "invalid " + mismatch.getName() + ": " + mismatch.getValue());
+    }
+
+    /** A required query parameter is absent. */
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ErrorBody> missingParameter(MissingServletRequestParameterException missing) {
+        return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST",
+                "missing parameter: " + missing.getParameterName());
+    }
+
+    /** A malformed or unreadable JSON request body stays inside the Java error envelope. */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ErrorBody> unreadableBody(HttpMessageNotReadableException unreadable) {
+        return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "malformed request body");
     }
 
     /** A state the caller should not have reached; the request is out of order. */

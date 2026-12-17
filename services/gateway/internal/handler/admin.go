@@ -224,9 +224,9 @@ func RegisterAdmin(g *gin.RouterGroup, billingAdminBase, routerBase, reconcilerB
 // agent 内部超时长：DeepSeek 多轮 tool loop 可能远超 5s。
 func RegisterAdminChat(g *gin.RouterGroup, agentBase, internalToken string, defaultTenant uint64, log *slog.Logger) {
 	g.POST("/chat", func(c *gin.Context) {
-		body, err := io.ReadAll(c.Request.Body)
+		body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
 		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "read body failed"})
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request body too large"})
 			return
 		}
 		// 目标租户：body.tenant_id > 查询参数 > 默认

@@ -87,6 +87,9 @@ public final class AfterSaleService {
         if (commandKey == null || commandKey.isBlank()) {
             throw new IllegalArgumentException("an after-sale command needs an idempotency key");
         }
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("an after-sale request needs a reason");
+        }
         PaidLinePort.Line line = lines.findLine(orderLineId)
                 .orElseThrow(() -> new IllegalStateException("no order line " + orderLineId));
         if (!line.subjectId().equals(subjectId)) {
@@ -112,6 +115,11 @@ public final class AfterSaleService {
                 reserved + refunded, quantity);
         return requests.reserveAndCreate(orderLineId, subjectId, line.shopId(), quantity, reason,
                 commandKey, reserved + refunded, refundCents);
+    }
+
+    /** The current persisted state of an after-sale request. */
+    public String requestStatus(long requestId) {
+        return requests.find(requestId).map(AfterSaleRepository.Request::status).orElse("REQUESTED");
     }
 
     /**

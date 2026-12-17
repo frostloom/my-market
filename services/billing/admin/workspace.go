@@ -24,18 +24,32 @@ func parseWorkspaceID(r *http.Request) (uint64, bool) {
 	return id, err == nil && id > 0
 }
 
-func workspaceError(w http.ResponseWriter, err error) {
+func workspaceActor(w http.ResponseWriter, r *http.Request) (string, bool) {
+	subject := workspaceSubject(r)
+	if subject == "" {
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return "", false
+	}
+	return subject, true
+}
+
+func workspaceError(w http.ResponseWriter, log *slog.Logger, err error) {
 	switch {
 	case errors.Is(err, store.ErrWorkspaceInvalid):
 		writeErr(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, store.ErrWorkspaceForbidden):
 		writeErr(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, store.ErrWorkspaceNotFound):
+	case errors.Is(err, store.ErrWorkspaceNotFound), errors.Is(err, store.ErrWorkspaceKeyMissing):
 		writeErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, store.ErrWorkspaceConflict), errors.Is(err, store.ErrAccountNameTaken):
 		writeErr(w, http.StatusConflict, err.Error())
-	default:
+	case errors.Is(err, store.ErrWorkspaceKeyLimit):
 		writeErr(w, http.StatusBadRequest, err.Error())
+	default:
+		if log != nil {
+			log.Error("workspace request failed", "err", err)
+		}
+		writeErr(w, http.StatusInternalServerError, "workspace request failed")
 	}
 }
 
@@ -45,16 +59,19 @@ func workspaceError(w http.ResponseWriter, err error) {
 // key name) and never replace the actor identity.
 func RegisterWorkspaces(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
 	mux.HandleFunc("/ai/workspaces", func(w http.ResponseWriter, r *http.Request) {
-		subject := workspaceSubject(r)
+		subject, ok := workspaceActor(w, r)
+		if !ok {
+			return
+		}
 		switch r.Method {
 		case http.MethodGet:
 			if _, err := st.EnsurePersonalWorkspace(r.Context(), subject); err != nil {
-				workspaceError(w, err)
+				workspaceError(w, log, err)
 				return
 			}
 			rows, err := st.ListWorkspaces(r.Context(), subject)
 			if err != nil {
-				workspaceError(w, err)
+				workspaceError(w, log, err)
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"items": rows})
@@ -67,7 +84,7 @@ func RegisterWorkspaces(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
 			}
 			row, err := st.CreateOrganizationWorkspace(r.Context(), subject, in.Name)
 			if err != nil {
-				workspaceError(w, err)
+				workspaceError(w, log, err)
 				return
 			}
 			writeJSON(w, http.StatusOK, row)
@@ -86,9 +103,13 @@ func RegisterWorkspaces(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
 			writeErr(w, http.StatusBadRequest, "invalid workspace id")
 			return
 		}
-		access, err := st.WorkspaceAccessFor(r.Context(), id, workspaceSubject(r))
+		subject, ok := workspaceActor(w, r)
+		if !ok {
+			return
+		}
+		access, err := st.WorkspaceAccessFor(r.Context(), id, subject)
 		if err != nil {
-			workspaceError(w, err)
+			workspaceError(w, log, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, access)
@@ -104,9 +125,13 @@ func RegisterWorkspaces(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
 			writeErr(w, http.StatusBadRequest, "invalid workspace id")
 			return
 		}
-		access, err := st.WorkspaceAccessFor(r.Context(), id, workspaceSubject(r))
+		subject, ok := workspaceActor(w, r)
+		if !ok {
+			return
+		}
+		access, err := st.WorkspaceAccessFor(r.Context(), id, subject)
 		if err != nil {
-			workspaceError(w, err)
+			workspaceError(w, log, err)
 			return
 		}
 		view, err := st.MeOverview(r.Context(), id)
@@ -124,12 +149,15 @@ func RegisterWorkspaces(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
 			writeErr(w, http.StatusBadRequest, "invalid workspace id")
 			return
 		}
-		actor := workspaceSubject(r)
+		actor, ok := workspaceActor(w, r)
+		if !ok {
+			return
+		}
 		switch r.Method {
 		case http.MethodGet:
 			rows, err := st.ListWorkspaceMembers(r.Context(), id, actor)
 			if err != nil {
-				workspaceError(w, err)
+				workspaceError(w, log, err)
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"items": rows})
@@ -142,7 +170,7 @@ func RegisterWorkspaces(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
 				return
 			}
 			if err := st.AddWorkspaceMember(r.Context(), id, actor, strings.TrimSpace(in.SubjectID), in.Role); err != nil {
-				workspaceError(w, err)
+				workspaceError(w, log, err)
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -157,7 +185,10 @@ func RegisterWorkspaces(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
 			writeErr(w, http.StatusBadRequest, "invalid workspace id")
 			return
 		}
-		actor := workspaceSubject(r)
+		actor, ok := workspaceActor(w, r)
+		if !ok {
+			return
+		}
 		member := strings.TrimSpace(r.PathValue("subject"))
 		switch r.Method {
 		case http.MethodPatch:
@@ -168,13 +199,13 @@ func RegisterWorkspaces(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
 				return
 			}
 			if err := st.UpdateWorkspaceMemberRole(r.Context(), id, actor, member, in.Role); err != nil {
-				workspaceError(w, err)
+				workspaceError(w, log, err)
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		case http.MethodDelete:
 			if err := st.RemoveWorkspaceMember(r.Context(), id, actor, member); err != nil {
-				workspaceError(w, err)
+				workspaceError(w, log, err)
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -189,12 +220,15 @@ func RegisterWorkspaces(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
 			writeErr(w, http.StatusBadRequest, "invalid workspace id")
 			return
 		}
-		actor := workspaceSubject(r)
+		actor, ok := workspaceActor(w, r)
+		if !ok {
+			return
+		}
 		switch r.Method {
 		case http.MethodGet:
 			rows, err := st.ListWorkspaceAPIKeys(r.Context(), id, actor)
 			if err != nil {
-				workspaceError(w, err)
+				workspaceError(w, log, err)
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"items": rows})
@@ -207,7 +241,7 @@ func RegisterWorkspaces(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
 			}
 			plain, row, err := st.CreateWorkspaceAPIKey(r.Context(), id, actor, in.Name)
 			if err != nil {
-				workspaceError(w, err)
+				workspaceError(w, log, err)
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"key": plain, "item": row})
@@ -227,11 +261,14 @@ func RegisterWorkspaces(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
 			writeErr(w, http.StatusBadRequest, "invalid key id")
 			return
 		}
-		actor := workspaceSubject(r)
+		actor, ok := workspaceActor(w, r)
+		if !ok {
+			return
+		}
 		switch r.Method {
 		case http.MethodDelete:
 			if err := st.DeleteWorkspaceAPIKey(r.Context(), id, actor, keyID); err != nil {
-				workspaceError(w, err)
+				workspaceError(w, log, err)
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -254,14 +291,26 @@ func RegisterWorkspaces(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
 			writeErr(w, http.StatusBadRequest, "invalid key id")
 			return
 		}
+		actor, ok := workspaceActor(w, r)
+		if !ok {
+			return
+		}
 		var in struct {
-			Status int8 `json:"status"`
+			Status *int8 `json:"status"`
 		}
 		if !parseBody(w, r, &in) {
 			return
 		}
-		if err := st.SetWorkspaceAPIKeyStatus(r.Context(), id, workspaceSubject(r), keyID, in.Status); err != nil {
-			workspaceError(w, err)
+		if in.Status == nil {
+			writeErr(w, http.StatusBadRequest, "status is required")
+			return
+		}
+		if *in.Status != 0 && *in.Status != 1 {
+			writeErr(w, http.StatusBadRequest, "status must be 0 or 1")
+			return
+		}
+		if err := st.SetWorkspaceAPIKeyStatus(r.Context(), id, actor, keyID, *in.Status); err != nil {
+			workspaceError(w, log, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -278,15 +327,18 @@ func RegisterWorkspaces(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
 			return
 		}
 		days, _ := strconv.Atoi(r.URL.Query().Get("days"))
-		actor := workspaceSubject(r)
+		actor, ok := workspaceActor(w, r)
+		if !ok {
+			return
+		}
 		byActor, err := st.WorkspaceUsageByActor(r.Context(), id, actor, days)
 		if err != nil {
-			workspaceError(w, err)
+			workspaceError(w, log, err)
 			return
 		}
 		byKey, err := st.WorkspaceUsageByKey(r.Context(), id, actor, days)
 		if err != nil {
-			workspaceError(w, err)
+			workspaceError(w, log, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"by_actor": byActor, "by_key": byKey})

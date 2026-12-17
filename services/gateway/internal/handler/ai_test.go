@@ -484,3 +484,26 @@ func TestAIModelsAndPlansProxyToBillingWithoutSubject(t *testing.T) {
 		})
 	}
 }
+
+func TestAdminChatRejectsOversizedBodyBeforeProxy(t *testing.T) {
+	called := false
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	router := gin.New()
+	group := router.Group("/api/ai/admin")
+	RegisterAdminChat(group, upstream.URL, "internal", 1, slog.Default())
+	req := httptest.NewRequest(http.MethodPost, "/api/ai/admin/chat", strings.NewReader(strings.Repeat("x", 64<<10+1)))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413, body=%s", w.Code, w.Body.String())
+	}
+	if called {
+		t.Fatal("oversized admin chat body was forwarded upstream")
+	}
+}
