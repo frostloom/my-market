@@ -1,7 +1,7 @@
 {
-  "git_sha": "0425cbe5d8871c63a3ff2d9e7ac3f4f25cd11054",
-  "schema_sha256": "db78195d16c5156f6628ca5ae297a4eef5bf0e350af3d5f684b991e3ad7a3a85",
-  "proto_sha256": "79b423c758097301676328417ab8d8d219730c2d1338a87b48cf6e04f820a026",
+  "git_sha": "3b4b233c54ab730c0924cdb568e8ad4bec73cca5",
+  "schema_sha256": "729d95e151fff616ad4dc4f9085955ab66f636fa5ee9dab846ede26c1777781e",
+  "proto_sha256": "8052ffa6bae6ea361e68d60850104e72745b90267341fc2d50e7bdee88f73e9f",
   "go_sum_sha256": "2119bb7e3e0c04cff674aa4db7b58576f24ccad8c6519bc9aa9daa0f10b51722",
   "docker_image_digests": {
     "my-market-r4-verify/billing:2281bf55-refreeze": "sha256:fc240ede2c7341bb663dd7bf4d8dc1d99e637bbe6535361f466ef8d300e6cb91",
