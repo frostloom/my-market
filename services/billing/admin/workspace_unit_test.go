@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/frostloom/my-market/services/billing/store"
 )
 
 func TestWorkspaceErrorsAndBodyLimits(t *testing.T) {
@@ -29,6 +31,13 @@ func TestWorkspaceErrorsAndBodyLimits(t *testing.T) {
 			t.Fatal("oversized body accepted")
 		}
 		if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "request body too large") {
+			t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+		}
+	})
+	t.Run("duplicate key name is 409", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		workspaceError(w, log, store.ErrWorkspaceKeyNameUsed)
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "密钥名称已存在") {
 			t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
 		}
 	})

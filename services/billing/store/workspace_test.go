@@ -225,3 +225,33 @@ func TestWorkspaceKeyStatusAndMissingKey(t *testing.T) {
 		t.Fatalf("missing key delete err = %v, want ErrWorkspaceKeyMissing", err)
 	}
 }
+
+func TestWorkspaceKeyNameIsUniquePerWorkspace(t *testing.T) {
+	s, done := newTestStore(t)
+	defer done()
+	ctx := context.Background()
+	owner := fmt.Sprintf("owner-%d", time.Now().UnixNano())
+	org, err := s.CreateOrganizationWorkspace(ctx, owner, "org-keynames-"+owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, first, err := s.CreateWorkspaceAPIKey(ctx, org.WorkspaceID, owner, "shared-name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.CreateWorkspaceAPIKey(ctx, org.WorkspaceID, owner, "shared-name"); !errors.Is(err, ErrWorkspaceKeyNameUsed) {
+		t.Fatalf("duplicate key name err = %v, want ErrWorkspaceKeyNameUsed", err)
+	}
+	if err := s.SetWorkspaceAPIKeyStatus(ctx, org.WorkspaceID, owner, first.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.CreateWorkspaceAPIKey(ctx, org.WorkspaceID, owner, "shared-name"); !errors.Is(err, ErrWorkspaceKeyNameUsed) {
+		t.Fatalf("disabled duplicate key name err = %v, want ErrWorkspaceKeyNameUsed", err)
+	}
+	if err := s.DeleteWorkspaceAPIKey(ctx, org.WorkspaceID, owner, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.CreateWorkspaceAPIKey(ctx, org.WorkspaceID, owner, "shared-name"); err != nil {
+		t.Fatalf("reuse deleted key name: %v", err)
+	}
+}

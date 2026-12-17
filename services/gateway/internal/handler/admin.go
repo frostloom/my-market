@@ -261,7 +261,7 @@ func RegisterAdminChat(g *gin.RouterGroup, agentBase, internalToken string, defa
 		resp, err := chatHTTP.Do(req)
 		if err != nil {
 			log.Error("admin chat", "err", err)
-			c.JSON(http.StatusBadGateway, gin.H{"error": "agent 不可达"})
+			c.JSON(http.StatusBadGateway, gin.H{"error": "agent unreachable"})
 			return
 		}
 		defer resp.Body.Close()

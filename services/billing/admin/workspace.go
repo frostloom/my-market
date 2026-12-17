@@ -41,7 +41,8 @@ func workspaceError(w http.ResponseWriter, log *slog.Logger, err error) {
 		writeErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, store.ErrWorkspaceNotFound), errors.Is(err, store.ErrWorkspaceKeyMissing):
 		writeErr(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, store.ErrWorkspaceConflict), errors.Is(err, store.ErrAccountNameTaken):
+	case errors.Is(err, store.ErrWorkspaceConflict), errors.Is(err, store.ErrAccountNameTaken),
+		errors.Is(err, store.ErrWorkspaceKeyNameUsed):
 		writeErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrWorkspaceKeyLimit):
 		writeErr(w, http.StatusBadRequest, err.Error())

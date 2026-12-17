@@ -28,12 +28,13 @@ const (
 )
 
 var (
-	ErrWorkspaceInvalid    = errors.New("工作空间参数无效")
-	ErrWorkspaceNotFound   = errors.New("工作空间不存在")
-	ErrWorkspaceForbidden  = errors.New("无权访问该工作空间")
-	ErrWorkspaceConflict   = errors.New("工作空间记录冲突")
-	ErrWorkspaceKeyLimit   = errors.New("密钥数量已达上限")
-	ErrWorkspaceKeyMissing = errors.New("密钥不存在")
+	ErrWorkspaceInvalid     = errors.New("工作空间参数无效")
+	ErrWorkspaceNotFound    = errors.New("工作空间不存在")
+	ErrWorkspaceForbidden   = errors.New("无权访问该工作空间")
+	ErrWorkspaceConflict    = errors.New("工作空间记录冲突")
+	ErrWorkspaceKeyLimit    = errors.New("密钥数量已达上限")
+	ErrWorkspaceKeyMissing  = errors.New("密钥不存在")
+	ErrWorkspaceKeyNameUsed = errors.New("密钥名称已存在")
 )
 
 const personalWorkspacePrefix = "personal:"
@@ -395,7 +396,7 @@ func (s *Store) CreateWorkspaceAPIKey(ctx context.Context, workspaceID uint64, a
 			return err
 		}
 		var tenant Tenant
-		if err := tx.First(&tenant, workspaceID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&tenant, workspaceID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrWorkspaceNotFound
 			}
@@ -403,6 +404,16 @@ func (s *Store) CreateWorkspaceAPIKey(ctx context.Context, workspaceID uint64, a
 		}
 		if tenant.Status != 0 {
 			return ErrWorkspaceForbidden
+		}
+		var sameName APIKey
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("tenant_id = ? AND name = ? AND name <> ? AND status <> ?", workspaceID, name, browserKeyName, deletedAPIKeyStatus).
+			First(&sameName).Error
+		if err == nil {
+			return ErrWorkspaceKeyNameUsed
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
 		}
 		var n int64
 		if err := tx.Model(&APIKey{}).Where("tenant_id = ? AND name <> ? AND status <> ?", workspaceID, browserKeyName, deletedAPIKeyStatus).Count(&n).Error; err != nil {

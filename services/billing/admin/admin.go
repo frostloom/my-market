@@ -446,6 +446,10 @@ func Handler(st *store.Store, log *slog.Logger, token string) http.Handler {
 
 	// GET /portal/models?vendor= 买家目录：只列上架。
 	mux.HandleFunc("/portal/models", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeErr(w, http.StatusMethodNotAllowed, "GET required")
+			return
+		}
 		rows, err := st.ListSupportedModels(r.Context(), r.URL.Query().Get("vendor"))
 		if err != nil {
 			log.Error("portal models", "err", err)

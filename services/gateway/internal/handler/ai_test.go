@@ -507,3 +507,21 @@ func TestAdminChatRejectsOversizedBodyBeforeProxy(t *testing.T) {
 		t.Fatal("oversized admin chat body was forwarded upstream")
 	}
 }
+
+func TestAdminChatAgentUnreachableUsesContractError(t *testing.T) {
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	agentURL := agent.URL
+	agent.Close()
+	router := gin.New()
+	group := router.Group("/api/ai/admin")
+	RegisterAdminChat(group, agentURL, "internal", 1, slog.Default())
+	req := httptest.NewRequest(http.MethodPost, "/api/ai/admin/chat", strings.NewReader(`{"message":"hi"}`))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", w.Code)
+	}
+	if strings.TrimSpace(w.Body.String()) != `{"error":"agent unreachable"}` {
+		t.Fatalf("body = %s, want agent unreachable envelope", w.Body.String())
+	}
+}

@@ -82,3 +82,21 @@ func TestPortalChatForwardsBuyerTokenOnItsOwnHeader(t *testing.T) {
 		t.Fatalf("authorization=%q buyer=%q", gotAuth, gotBuyer)
 	}
 }
+
+func TestPortalChatAgentUnreachableUsesContractError(t *testing.T) {
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	agentURL := agent.URL
+	agent.Close()
+	router := gin.New()
+	RegisterPortal(router.Group("/portal"), agentURL, agentURL, slog.Default())
+	req := httptest.NewRequest("POST", "/portal/chat", strings.NewReader(`{"message":"hi"}`))
+	req.Header.Set("Authorization", "Bearer sk-tenant")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", w.Code)
+	}
+	if strings.TrimSpace(w.Body.String()) != `{"error":"agent unreachable"}` {
+		t.Fatalf("body = %s, want agent unreachable envelope", w.Body.String())
+	}
+}
