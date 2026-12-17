@@ -39,7 +39,7 @@ agent：AI 域客服（代码位于根模块 `github.com/frostloom/my-market`）
 | `SUBAGENTS_PORT` | `9106` | subagents 监听端口 |
 | `SUBAGENTS_PUBLIC_URL` | `http://127.0.0.1:9106/a2a/knowledge` | 写入 Agent Card 的公开地址；compose 置 `http://subagents:9106/a2a/knowledge` |
 
-subagents 进程读取 `CONTROL_PLANE_TOKEN`、`MYSQL_DSN`、`REDIS_ADDR`/`REDIS_PASSWORD`、`AGENT_LLM_*`、`AGENT_KNOWLEDGE_ENABLED`/`AGENT_KNOWLEDGE_DIR`、`AGENT_A2A_SECRET`。知识子进程要求 `AGENT_KNOWLEDGE_ENABLED=1` 且语料可加载，否则启动失败。
+subagents 进程读取 `CONTROL_PLANE_TOKEN`、`MYSQL_DSN`、`REDIS_ADDR`/`REDIS_PASSWORD`、`AGENT_LLM_*`、`AGENT_KNOWLEDGE_ENABLED`/`AGENT_KNOWLEDGE_DIR`、`AGENT_A2A_SECRET`。知识子进程要求 `AGENT_KNOWLEDGE_ENABLED=1` 且语料可加载，否则启动失败；启动时自动迁移 `agent_tasks` 与 `agent_action_events` 表。
 
 子 Agent 任务与审计写入 Billing 管理的 `agent_tasks` 与 `agent_action_events` 表，管理端通过 Gateway `GET /admin/agent-events`（`X-Admin-Token`，支持 `session_id`、`agent_id`、`event_type` 等过滤）读取时间线。
 
@@ -58,7 +58,7 @@ Compose 默认 `AGENT_A2A_ENABLED=0`，不改变既有部署行为；需要走�
 
 ### 数据库升级说明
 
-A2A 任务的远程工具名最长超过旧字段宽度，`agent_audit_log.tool` 已扩为 `VARCHAR(64)`（GORM 模型与 `services/billing/scripts/schema.sql` 同步）。新库与 dev 库由 billing 启动时的 AutoMigrate 更新；既有旧库在升级前手工执行：
+A2A 任务的远程工具名最长超过旧字段宽度，`agent_audit_log.tool` 已扩为 `VARCHAR(64)`（GORM 模型与 `services/billing/scripts/schema.sql` 同步）。新库与 dev 库由 billing 启动时的全量 AutoMigrate 或 subagents 启动时的任务表 AutoMigrate 更新；既有旧库在升级前手工执行：
 
 ```sql
 ALTER TABLE agent_audit_log MODIFY tool VARCHAR(64) NOT NULL;

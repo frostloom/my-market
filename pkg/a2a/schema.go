@@ -257,6 +257,26 @@ func checkJSONType(typ string, value any) error {
 	return nil
 }
 
+func decodeStrictJSON(raw []byte, out any) error {
+	return decodeStrictJSONReader(bytes.NewReader(raw), out)
+}
+
+func decodeStrictJSONReader(r io.Reader, out any) error {
+	dec := json.NewDecoder(r)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(out); err != nil {
+		return err
+	}
+	var trailing json.RawMessage
+	if err := dec.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return errors.New("unexpected trailing JSON value")
+		}
+		return err
+	}
+	return nil
+}
+
 func decodeJSONValue(raw json.RawMessage) (any, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {

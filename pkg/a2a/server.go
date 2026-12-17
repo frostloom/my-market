@@ -126,7 +126,7 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	var request rpcRequest
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+	if err := decodeStrictJSONReader(r.Body, &request); err != nil {
 		writeRPCError(w, nil, RPCInvalidRequest, "invalid request")
 		return
 	}
@@ -256,6 +256,24 @@ func (s *Server) handleSendMessage(ctx context.Context, caller CallerContext, ra
 		} else {
 			state = TaskCompleted
 		}
+	}
+	if !validTaskState(state) {
+		persistCtx, cancel := taskPersistenceContext(ctx)
+		defer cancel()
+		failed, failErr := s.failTask(persistCtx, task, meta, "invalid_output", fmt.Sprintf("invalid task state %q", state))
+		if failErr != nil {
+			return nil, &RPCError{Code: RPCInternalError, Message: "save failed task: " + failErr.Error()}
+		}
+		return failed, nil
+	}
+	if state == TaskCompleted && len(result.Artifacts) == 0 {
+		persistCtx, cancel := taskPersistenceContext(ctx)
+		defer cancel()
+		failed, failErr := s.failTask(persistCtx, task, meta, "invalid_output", "completed task requires at least one artifact")
+		if failErr != nil {
+			return nil, &RPCError{Code: RPCInternalError, Message: "save failed task: " + failErr.Error()}
+		}
+		return failed, nil
 	}
 	task.State = state
 	task.StatusMessage = result.StatusMessage
@@ -410,11 +428,19 @@ func (s *Server) newEvent(eventType string, task Task, meta TaskMeta, detail jso
 	}
 }
 
+func validTaskState(state TaskState) bool {
+	switch state {
+	case TaskSubmitted, TaskWorking, TaskInputRequired, TaskCompleted, TaskCanceled, TaskFailed, TaskRejected:
+		return true
+	}
+	return false
+}
+
 func decodeParams(raw json.RawMessage, out any) error {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return errors.New("params are required")
 	}
-	return json.Unmarshal(raw, out)
+	return decodeStrictJSON(raw, out)
 }
 
 func newTaskID() (string, error) {

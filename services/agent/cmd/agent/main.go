@@ -309,9 +309,7 @@ func configureSubagents(h *agent.Handler, log *slog.Logger, get func(string) str
 			urls = append(urls, baseURL)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	syncErr := registry.Sync(ctx, urls)
-	cancel()
+	syncErr := registry.Sync(context.Background(), urls)
 	if syncErr != nil {
 		log.Error("register subagents failed", "err", syncErr)
 	}
@@ -328,9 +326,7 @@ func configureSubagents(h *agent.Handler, log *slog.Logger, get func(string) str
 			case <-stopCh:
 				return
 			case <-ticker.C:
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				syncErr := registry.Sync(ctx, urls)
-				cancel()
+				syncErr := registry.Sync(context.Background(), urls)
 				if syncErr != nil {
 					log.Error("sync subagents failed", "err", syncErr)
 				}

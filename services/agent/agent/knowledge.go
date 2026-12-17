@@ -110,9 +110,6 @@ func (h *Handler) prefetchKnowledge(ctx context.Context, query string) context.C
 // buildMessages copies history; replace old knowledge only in the outbound copy,
 // preserving stored audit history and assistant/tool pairing.
 func (h *Handler) knowledgeMessages(ctx context.Context, messages []Message) []Message {
-	if h.localKnowledgeReplaced() {
-		return messages
-	}
 	state := knowledgeObservationState(ctx)
 	version := ""
 	if state != nil {

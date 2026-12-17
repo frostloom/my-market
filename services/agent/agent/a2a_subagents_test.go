@@ -646,6 +646,104 @@ func TestSubagentRegistryRefreshRejectsChangedCardID(t *testing.T) {
 	}
 }
 
+func TestSubagentRegistrySyncUsesPerURLTimeout(t *testing.T) {
+	answerer := &a2aFakeAnswerer{answer: "优惠券规则见 [KB-016]。"}
+	svc := knowledgeagent.NewService(testPlatformKnowledge(t), answerer)
+	card := svc.Card("http://subagent.test/a2a/knowledge")
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(slow.Close)
+	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/.well-known/agent-card.json") {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(card)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(fast.Close)
+
+	registry := NewSubagentRegistry(testA2AControlToken, testA2ASecret())
+	registry.cardTimeout = 100 * time.Millisecond
+	start := time.Now()
+	err := registry.Sync(context.Background(), []string{slow.URL + "/a2a/knowledge", fast.URL + "/a2a/knowledge"})
+	elapsed := time.Since(start)
+	if err == nil || !strings.Contains(err.Error(), "register subagent") {
+		t.Fatalf("Sync error = %v, want slow first URL registration failure", err)
+	}
+	if !registry.HasRegisteredSkill(knowledgeagent.AgentID, knowledgeagent.SkillAnswer) {
+		t.Fatalf("second URL not registered after slow first URL: %v", err)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("Sync took %v, want per-URL timeout near 100ms", elapsed)
+	}
+}
+
+func TestKnowledgeMessagesScrubHistoricalLocalResultsWhenReplacedBySubagent(t *testing.T) {
+	answerer := &a2aFakeAnswerer{answer: "优惠券规则见 [KB-016]。"}
+	ts, _ := newTestKnowledgeSubagentServer(t, a2a.NewMemoryTaskStore(), answerer)
+	registry := registerKnowledgeSubagent(t, ts.URL+"/a2a/knowledge")
+	h := &Handler{tb: NewToolbox(nil)}
+	h.SetSubagents(true, registry)
+	if !h.localKnowledgeReplaced() {
+		t.Fatal("local knowledge replacement not active")
+	}
+	raw, err := json.Marshal(map[string]any{
+		"status":         "ok",
+		"hits":           []map[string]any{{"document_id": "KB-016", "content": "旧本地规则"}},
+		"corpus_version": "old-version",
+	})
+	if err != nil {
+		t.Fatalf("marshal old result: %v", err)
+	}
+	call := toolCallMsg("old_call", platformKnowledgeToolName, `{"query":"优惠券"}`)
+	history := []Message{*call, {Role: "tool", ToolCallID: "old_call", Content: string(raw)}, {Role: "user", Content: "优惠券怎么用"}}
+	outbound := append([]Message(nil), history...)
+	out := h.knowledgeMessages(context.Background(), outbound)
+	if len(out) != len(history) {
+		t.Fatalf("messages = %d, want %d", len(out), len(history))
+	}
+	if len(out[0].ToolCalls) != 1 || out[0].ToolCalls[0].ID != "old_call" {
+		t.Fatalf("tool call pairing lost: %+v", out[0])
+	}
+	if out[1].Role != "tool" || out[1].ToolCallID != "old_call" || out[1].Content != `{"status":"unavailable","hits":[]}` {
+		t.Fatalf("historical local result not scrubbed: %+v", out[1])
+	}
+	if strings.Contains(out[0].Content, knowledgeContextMarker) {
+		t.Fatalf("prefetch injected while local knowledge replaced: %q", out[0].Content)
+	}
+	if history[1].Content != string(raw) {
+		t.Fatal("stored history mutated")
+	}
+}
+
+func TestSubagentTaskResultRequiresSingleArtifact(t *testing.T) {
+	skill := a2a.Skill{
+		OutputSchema: map[string]any{
+			"type":                 "object",
+			"additionalProperties": false,
+			"required":             []string{"answer"},
+			"properties":           map[string]any{"answer": map[string]any{"type": "string"}},
+		},
+	}
+	data := json.RawMessage(`{"answer":"ok"}`)
+	if got, err := subagentTaskResult(skill, &a2a.Task{Artifacts: []a2a.Artifact{{Data: data}}}); err != nil || got != string(data) {
+		t.Fatalf("single artifact result = %q, %v", got, err)
+	}
+	for name, task := range map[string]*a2a.Task{
+		"no artifacts":    {},
+		"two artifacts":   {Artifacts: []a2a.Artifact{{Data: data}, {Data: data}}},
+		"invalid content": {Artifacts: []a2a.Artifact{{Data: json.RawMessage(`{"wrong":true}`)}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := subagentTaskResult(skill, task); err == nil {
+				t.Fatal("expected artifact validation error")
+			}
+		})
+	}
+}
+
 func TestSubagentInvalidParamsSkipsInvokeAndContinuesLoop(t *testing.T) {
 	h, _, db, done := newAgentHandler(t)
 	defer done()

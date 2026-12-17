@@ -166,6 +166,10 @@ func main() {
 		os.Exit(1)
 	}
 	st := store.NewStore(db, rdb)
+	if err := st.AutoMigrateAgentTasks(); err != nil {
+		log.Error("migrate agent tasks", "err", err)
+		os.Exit(1)
+	}
 	llm := agent.NewLLMClient(cfg.llmBaseURL, cfg.llmAPIKey, cfg.llmModel)
 	handler, err := newSubagentsHandler(cfg, subagents.NewTaskStore(st), &llmAnswerer{llm: llm})
 	if err != nil {

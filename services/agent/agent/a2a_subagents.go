@@ -19,6 +19,7 @@ const (
 	// subagentHTTPTimeout covers a subagent turn that may spend up to
 	// llmHTTPTimeout waiting on its own LLM call plus retrieval overhead.
 	subagentHTTPTimeout = llmHTTPTimeout + 30*time.Second
+	subagentCardTimeout = 5 * time.Second
 )
 
 const subagentOrchestrationPrompt = `【子 Agent 调度】直接回答仅用于问候、能力或简单澄清；规则、流程、价格、库存、订单、售后、账户/余额/套餐/账单必须调用对应子 Agent；只传结构化字段，不传原始对话历史；子 Agent 不可用时说明暂不可用，不编造结果。`
@@ -36,6 +37,7 @@ type SubagentRegistry struct {
 	internalToken string
 	secret        []byte
 	client        *http.Client
+	cardTimeout   time.Duration
 	entries       map[string]*subagentEntry
 	order         []string
 }
@@ -45,8 +47,17 @@ func NewSubagentRegistry(internalToken string, secret []byte) *SubagentRegistry 
 		internalToken: internalToken,
 		secret:        append([]byte(nil), secret...),
 		client:        &http.Client{Timeout: subagentHTTPTimeout},
+		cardTimeout:   subagentCardTimeout,
 		entries:       map[string]*subagentEntry{},
 	}
+}
+
+func (r *SubagentRegistry) cardContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	timeout := r.cardTimeout
+	if timeout <= 0 {
+		timeout = subagentCardTimeout
+	}
+	return context.WithTimeout(ctx, timeout)
 }
 
 func normalizeSubagentBaseURL(raw string) string {
@@ -59,7 +70,9 @@ func (r *SubagentRegistry) Register(ctx context.Context, baseURL string) error {
 	if baseURL == "" {
 		return errors.New("a2a: subagent base URL is required")
 	}
-	card, err := a2a.FetchCard(ctx, r.client, baseURL, r.internalToken)
+	registerCtx, cancel := r.cardContext(ctx)
+	defer cancel()
+	card, err := a2a.FetchCard(registerCtx, r.client, baseURL, r.internalToken)
 	if err != nil {
 		return err
 	}
@@ -129,7 +142,9 @@ func (r *SubagentRegistry) Refresh(ctx context.Context) error {
 
 	var errs []error
 	for _, tg := range targets {
-		card, err := a2a.FetchCard(ctx, r.client, tg.baseURL, r.internalToken)
+		targetCtx, cancel := r.cardContext(ctx)
+		card, err := a2a.FetchCard(targetCtx, r.client, tg.baseURL, r.internalToken)
+		cancel()
 		if err == nil {
 			err = a2a.ValidateCard(card)
 		}
@@ -414,15 +429,14 @@ func (h *Handler) subagentFailure(ctx context.Context, sessionID string, tenantI
 }
 
 func subagentTaskResult(skill a2a.Skill, task *a2a.Task) (string, error) {
-	if task == nil || len(task.Artifacts) == 0 {
-		return "", errors.New("a2a: task returned no artifacts")
+	if task == nil || len(task.Artifacts) != 1 {
+		return "", errors.New("a2a: task must return exactly one artifact")
 	}
-	for _, artifact := range task.Artifacts {
-		if err := a2a.ValidateObject(skill.OutputSchema, artifact.Data); err != nil {
-			return "", err
-		}
+	artifact := task.Artifacts[0]
+	if err := a2a.ValidateObject(skill.OutputSchema, artifact.Data); err != nil {
+		return "", err
 	}
-	return string(task.Artifacts[0].Data), nil
+	return string(artifact.Data), nil
 }
 
 func (h *Handler) blockReplacedLocalTool(ctx context.Context, sessionID string, tenantID uint64, tc ToolCall, args map[string]any, name string, trace *[]traceItem) string {

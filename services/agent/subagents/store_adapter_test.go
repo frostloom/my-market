@@ -78,6 +78,51 @@ func newTestStore(t *testing.T) *store.Store {
 	return st
 }
 
+func TestAutoMigrateAgentTasksCreatesTables(t *testing.T) {
+	admin, err := sql.Open("mysql", testMySQLHost)
+	if err != nil {
+		t.Skipf("open mysql admin: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	if err := admin.PingContext(ctx); err != nil {
+		cancel()
+		admin.Close()
+		t.Skipf("mysql not available at %s: %v", testMySQLHost, err)
+	}
+	dbName := fmt.Sprintf("ai_gateway_task_migrate_%d", time.Now().UnixNano())
+	if _, err := admin.ExecContext(ctx, "CREATE DATABASE `"+dbName+"` CHARACTER SET utf8mb4"); err != nil {
+		cancel()
+		admin.Close()
+		t.Skipf("create test db: %v", err)
+	}
+	cancel()
+	t.Cleanup(func() {
+		dropCtx, dropCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer dropCancel()
+		_, _ = admin.ExecContext(dropCtx, "DROP DATABASE `"+dbName+"`")
+		admin.Close()
+	})
+	dsn := testMySQLHost + dbName + "?charset=utf8mb4&parseTime=True&loc=Local"
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
+	if err != nil {
+		t.Fatalf("open fresh db: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("get sql db: %v", err)
+	}
+	t.Cleanup(func() { sqlDB.Close() })
+	st := store.NewStore(db, nil)
+	if err := st.AutoMigrateAgentTasks(); err != nil {
+		t.Fatalf("AutoMigrateAgentTasks: %v", err)
+	}
+	for _, table := range []any{&store.AgentTask{}, &store.AgentActionEvent{}} {
+		if !db.Migrator().HasTable(table) {
+			t.Fatalf("table %T missing after AutoMigrateAgentTasks", table)
+		}
+	}
+}
+
 func TestTaskStoreRoundTripAndNotFound(t *testing.T) {
 	st := newTestStore(t)
 	ts := NewTaskStore(st)

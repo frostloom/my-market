@@ -195,6 +195,11 @@ func (s *Store) AutoMigrate() error {
 		&AgentTask{}, &AgentActionEvent{})
 }
 
+// AutoMigrateAgentTasks creates or updates the A2A task and audit event tables.
+func (s *Store) AutoMigrateAgentTasks() error {
+	return s.db.AutoMigrate(&AgentTask{}, &AgentActionEvent{})
+}
+
 // ---------- 预占（核心） ----------
 
 // Reserve 预占额度。幂等：同一 request_id 只扣一次、只落一行。

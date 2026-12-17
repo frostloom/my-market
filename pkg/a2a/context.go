@@ -67,7 +67,7 @@ func VerifyCallerContext(secret []byte, payload, signature string, now time.Time
 		return zero, errors.New("a2a: invalid caller context payload")
 	}
 	var c CallerContext
-	if err := json.Unmarshal(raw, &c); err != nil {
+	if err := decodeStrictJSON(raw, &c); err != nil {
 		return zero, errors.New("a2a: invalid caller context payload")
 	}
 	if c.ExpiresAt < now.Unix() {

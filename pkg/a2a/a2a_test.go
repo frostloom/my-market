@@ -3,6 +3,8 @@ package a2a
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -769,6 +771,121 @@ func TestServerValidationFailuresAndCancelLifecycle(t *testing.T) {
 			t.Fatalf("second cancel error = %+v", again.Error)
 		}
 	})
+}
+
+func TestServerRejectsUnknownFieldsAndTrailingJSON(t *testing.T) {
+	env := newTestEnv(t, nil)
+	caller := testCaller("sess-strict", 1)
+	cases := []struct {
+		name     string
+		body     string
+		wantCode int
+	}{
+		{"request unknown field", `{"jsonrpc":"2.0","id":1,"method":"tasks/get","params":{"task_id":"task_missing"},"extra":true}`, RPCInvalidRequest},
+		{"request trailing json", `{"jsonrpc":"2.0","id":1,"method":"tasks/get","params":{"task_id":"task_missing"}}{"extra":1}`, RPCInvalidRequest},
+		{"params unknown field", `{"jsonrpc":"2.0","id":1,"method":"tasks/get","params":{"task_id":"task_missing","history":[]}}`, RPCInvalidParams},
+		{"params trailing json", `{"jsonrpc":"2.0","id":1,"method":"tasks/get","params":{"task_id":"task_missing"}}{"task_id":"other"}`, RPCInvalidRequest},
+		{"send params unknown field", `{"jsonrpc":"2.0","id":1,"method":"message/send","params":{"agent_id":"demo","skill":"demo.echo","message":{"role":"user","parts":[{"type":"data","data":{"text":"hi"}}]},"messages":[]}}`, RPCInvalidParams},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, resp := doRPC(t, env.httpURL, env.token, &caller, env.secret, tc.body)
+			if resp.Error == nil || resp.Error.Code != tc.wantCode {
+				t.Fatalf("error = %+v, want code %d", resp.Error, tc.wantCode)
+			}
+		})
+	}
+	var params GetTaskParams
+	if err := decodeParams(json.RawMessage(`{"task_id":"task_missing"}{"task_id":"other"}`), &params); err == nil {
+		t.Fatal("decodeParams accepted trailing JSON")
+	}
+	if err := decodeParams(json.RawMessage(`{"task_id":"task_missing","extra":true}`), &params); err == nil {
+		t.Fatal("decodeParams accepted unknown field")
+	}
+}
+
+func signRawCallerPayload(secret, raw []byte) (string, string) {
+	payload := base64.RawURLEncoding.EncodeToString(raw)
+	mac := hmac.New(sha256.New, secret)
+	_, _ = mac.Write([]byte(payload))
+	return payload, hex.EncodeToString(mac.Sum(nil))
+}
+
+func TestCallerContextRejectsUnknownFieldsAndTrailingJSON(t *testing.T) {
+	secret := DeriveSecret("control-token")
+	now := time.Now()
+	caller := testCaller("sess-strict-context", 1)
+	valid, err := json.Marshal(caller)
+	if err != nil {
+		t.Fatalf("marshal caller: %v", err)
+	}
+	var callerMap map[string]any
+	if err := json.Unmarshal(valid, &callerMap); err != nil {
+		t.Fatalf("unmarshal caller map: %v", err)
+	}
+	callerMap["extra"] = true
+	withUnknown, err := json.Marshal(callerMap)
+	if err != nil {
+		t.Fatalf("marshal unknown caller: %v", err)
+	}
+	withTrailing := append(append([]byte(nil), valid...), []byte(`{"extra":1}`)...)
+	for name, raw := range map[string][]byte{
+		"unknown field": withUnknown,
+		"trailing json": withTrailing,
+	} {
+		t.Run(name, func(t *testing.T) {
+			payload, sig := signRawCallerPayload(secret, raw)
+			if _, err := VerifyCallerContext(secret, payload, sig, now); err == nil {
+				t.Fatal("accepted non-canonical caller context payload")
+			}
+		})
+	}
+	payload, sig := signRawCallerPayload(secret, valid)
+	if _, err := VerifyCallerContext(secret, payload, sig, now); err != nil {
+		t.Fatalf("valid caller context rejected: %v", err)
+	}
+}
+
+func TestServerRejectsInvalidStateAndMissingCompletedArtifacts(t *testing.T) {
+	caller := testCaller("sess-invalid-state", 3)
+	cases := []struct {
+		name    string
+		result  SkillResult
+		wantMsg string
+	}{
+		{"invalid state", SkillResult{State: TaskState("bogus")}, `invalid task state "bogus"`},
+		{"completed without artifacts", SkillResult{State: TaskCompleted}, "completed task requires at least one artifact"},
+		{"default completed without artifacts", SkillResult{}, "completed task requires at least one artifact"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newTestEnv(t, map[string]SkillHandler{
+				"demo.echo": func(ctx context.Context, req SkillRequest) (SkillResult, error) {
+					return tc.result, nil
+				},
+			})
+			_, resp := doRPC(t, env.httpURL, env.token, &caller, env.secret, rpcBody(t, "message/send", SendMessageParams{
+				Skill:   "demo.echo",
+				Message: MessageRPCData(`{"text":"hello"}`),
+			}))
+			if resp.Error != nil {
+				t.Fatalf("unexpected rpc error: %+v", resp.Error)
+			}
+			var task Task
+			if err := json.Unmarshal(resp.Result, &task); err != nil {
+				t.Fatalf("decode task: %v", err)
+			}
+			if task.State != TaskFailed || task.Error == nil || task.Error.Code != "invalid_output" || !strings.Contains(task.Error.Message, tc.wantMsg) {
+				t.Fatalf("task = %+v, want failed invalid_output containing %q", task, tc.wantMsg)
+			}
+			if hasEvent(env.store.Events(), "task.completed", task.ID) {
+				t.Fatalf("invalid result recorded task.completed: %+v", env.store.Events())
+			}
+			if !hasEvent(env.store.Events(), "task.failed", task.ID) {
+				t.Fatalf("missing task.failed event: %+v", env.store.Events())
+			}
+		})
+	}
 }
 
 func MessageRPCData(data string) Message {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -21,6 +22,8 @@ const (
 )
 
 const noMatchAnswer = "未找到可核实的平台规则。"
+
+var answerCitationPattern = regexp.MustCompile(`\s*[\[【](KB-\d+)(?::\d+)?[\]】]`)
 
 var inputSchema = map[string]any{
 	"type":                 "object",
@@ -137,6 +140,7 @@ func (s *Service) Handle(ctx context.Context, req a2a.SkillRequest) (a2a.SkillRe
 	if err != nil {
 		return a2a.SkillResult{}, err
 	}
+	answer = sanitizeAnswerCitations(answer, result.Hits)
 	if strings.TrimSpace(answer) == "" {
 		return a2a.SkillResult{}, errors.New("知识回答为空")
 	}
@@ -151,6 +155,20 @@ func (s *Service) Handle(ctx context.Context, req a2a.SkillRequest) (a2a.SkillRe
 		Answer:    answer,
 		Matched:   true,
 		Citations: citations,
+	})
+}
+
+func sanitizeAnswerCitations(answer string, hits []corpus.Hit) string {
+	allowed := make(map[string]bool, len(hits))
+	for _, hit := range hits {
+		allowed[hit.DocumentID] = true
+	}
+	return answerCitationPattern.ReplaceAllStringFunc(answer, func(marker string) string {
+		match := answerCitationPattern.FindStringSubmatch(marker)
+		if len(match) == 2 && allowed[match[1]] {
+			return marker
+		}
+		return ""
 	})
 }
 

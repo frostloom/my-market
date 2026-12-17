@@ -127,6 +127,42 @@ func TestKnowledgeHandleRejectsRawHistoryOrUnknownFields(t *testing.T) {
 	}
 }
 
+func TestKnowledgeHandleStripsUnbackedCitationMarkers(t *testing.T) {
+	c := testCorpus(t)
+	search, err := c.Search("优惠券怎么用")
+	if err != nil || len(search.Hits) == 0 {
+		t.Fatalf("seed search: %+v %v", search, err)
+	}
+	validID := search.Hits[0].DocumentID
+	fake := &fakeAnswerer{answer: "优惠券规则见 [" + validID + "] 与编造 [KB-999]，参考【KB-888】。"}
+	svc := NewService(c, fake)
+	res, err := svc.Handle(context.Background(), a2a.SkillRequest{
+		Input:  json.RawMessage(`{"query":"优惠券怎么用"}`),
+		Caller: a2a.CallerContext{Source: "admin"},
+	})
+	if err != nil {
+		t.Fatalf("handle: %v", err)
+	}
+	var out struct {
+		Answer string `json:"answer"`
+	}
+	if err := json.Unmarshal(answerArtifact(t, res).Data, &out); err != nil {
+		t.Fatalf("decode artifact: %v", err)
+	}
+	want := "优惠券规则见 [" + validID + "] 与编造，参考。"
+	if out.Answer != want {
+		t.Fatalf("answer = %q, want %q", out.Answer, want)
+	}
+
+	fake.answer = "[KB-999]【KB-888】"
+	if _, err := svc.Handle(context.Background(), a2a.SkillRequest{
+		Input:  json.RawMessage(`{"query":"优惠券怎么用"}`),
+		Caller: a2a.CallerContext{Source: "browser"},
+	}); err == nil {
+		t.Fatal("answer containing only fabricated citations was accepted")
+	}
+}
+
 func TestKnowledgeHandleNoMatchSkipsAnswerer(t *testing.T) {
 	fake := &fakeAnswerer{answer: "不应调用"}
 	svc := NewService(testCorpus(t), fake)
