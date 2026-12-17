@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -240,6 +241,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	reply, trace, err := h.process(ctx, req.SessionID, tenantID, req.Message, ses)
 	observedTurn.Output(reply)
 	observedTurn.Error(err)
+	if isBrowserUserTurn(ctx) {
+		reply = browserVisibleReply(reply)
+		scrubBrowserReplyHistory(ses)
+	}
 	// 成功也必须落盘：写工具挂起的 pending_action、多轮历史都在这。
 	// 只在错误时保存会导致确认流程在下一请求丢失（挂起状态没了）。
 	if saveErr := h.saveSession(ctx, req.SessionID, ses); saveErr != nil {
@@ -254,14 +259,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.log.Error("process failed",
 			"sid", req.SessionID, "tenant", tenantID,
 			"msg", truncate(req.Message, 60), "err", err)
-		writeJSON(w, http.StatusInternalServerError, chatResponseBody(stats, req.SessionID, ses, map[string]any{
+		writeJSONForRequest(ctx, w, http.StatusInternalServerError, chatResponseBodyForRequest(ctx, stats, req.SessionID, ses, map[string]any{
 			"error": err.Error(),
 			"trace": trace,
 		}))
 		return
 	}
 
-	writeJSON(w, http.StatusOK, chatResponseBody(stats, req.SessionID, ses, map[string]any{
+	writeJSONForRequest(ctx, w, http.StatusOK, chatResponseBodyForRequest(ctx, stats, req.SessionID, ses, map[string]any{
 		"reply": reply,
 		"trace": trace,
 	}))
@@ -427,6 +432,17 @@ func chatResponseBody(stats *TurnTelemetry, sessionID string, ses *session, fiel
 	return body
 }
 
+// chatResponseBodyForRequest keeps the final result and pending confirmation
+// for ordinary browser pages, while admin/legacy callers keep diagnostics.
+func chatResponseBodyForRequest(ctx context.Context, stats *TurnTelemetry, sessionID string, ses *session, fields map[string]any) map[string]any {
+	body := chatResponseBody(stats, sessionID, ses, fields)
+	if isBrowserUserTurn(ctx) {
+		delete(body, "trace")
+		delete(body, "telemetry")
+	}
+	return body
+}
+
 // expirePending clears a parked preview whose window has passed. A confirm or
 // cancel reply stops with an expiry notice; other messages continue as normal
 // dialogue with the stale pending cleared.
@@ -560,6 +576,29 @@ func round2(f float64) float64 {
 	return float64(int(f*100+0.5)) / 100
 }
 
+// browserCitationPattern removes knowledge-base reference markers from replies
+// shown on ordinary user pages. Admins receive the full reply with citations.
+var browserCitationPattern = regexp.MustCompile(`\s*[\[【]KB-\d+(?::\d+)?[\]】]`)
+
+func isBrowserUserTurn(ctx context.Context) bool {
+	identity, ok := requestIdentityFrom(ctx)
+	return ok && identity.Source == "browser"
+}
+
+func browserVisibleReply(reply string) string {
+	return strings.TrimSpace(browserCitationPattern.ReplaceAllString(reply, ""))
+}
+
+func scrubBrowserReplyHistory(ses *session) {
+	if ses == nil || len(ses.History) == 0 {
+		return
+	}
+	last := len(ses.History) - 1
+	if ses.History[last].Role == "assistant" {
+		ses.History[last].Content = browserVisibleReply(ses.History[last].Content)
+	}
+}
+
 // sanitizeReply 防御性清洗：剔除独占「⚙ 工具名」行、压缩连续空行（M9 输出格式修复的后备）。
 // 正常 LLM 遵循 prompt 规则不会产生这些；这里兜底偶发回显工具调用痕迹。
 func sanitizeReply(s string) string {
@@ -606,6 +645,9 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 		messages := buildMessages(ses, pending, v, h.effectiveSystemPrompt())
 		if commercePrompt := h.commercePrompt(ctx); commercePrompt != "" {
 			messages[0].Content += "\n\n" + commercePrompt
+		}
+		if channelPrompt := replyChannelPrompt(ctx, h.tb != nil && h.tb.knowledge != nil); channelPrompt != "" {
+			messages[0].Content += "\n\n" + channelPrompt
 		}
 		if repair != "" {
 			messages[0].Content += "\n【纠正】" + repair
@@ -1065,13 +1107,21 @@ func jsonString(v any) string {
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
+	writeJSONResponse(w, code, v, true)
+}
+
+func writeJSONForRequest(ctx context.Context, w http.ResponseWriter, code int, v any) {
+	writeJSONResponse(w, code, v, !isBrowserUserTurn(ctx))
+}
+
+func writeJSONResponse(w http.ResponseWriter, code int, v any, includeTelemetry bool) {
 	if tw, ok := w.(*telemetryWriter); ok {
 		tw.status = code
 		if body, ok := v.(map[string]any); ok {
 			tw.pending, _ = body["pending_confirm"].(bool)
 		}
 		tw.stats.TotalLatencyMS = float64(time.Since(tw.started)) / float64(time.Millisecond)
-		if body, ok := v.(map[string]any); ok {
+		if body, ok := v.(map[string]any); ok && includeTelemetry {
 			body["telemetry"] = tw.stats
 		}
 	}

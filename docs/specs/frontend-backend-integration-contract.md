@@ -77,10 +77,10 @@ Billing `store.workspaceAccess` 按成员角色返回能力；`/api/ai/workspace
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `telemetry` | object | 本轮遥测：`total_latency_ms`、`turn_stage`、`llm_calls`、`jev_enabled`、`jev_calls`、`jev_errors`、`jev_blocked`、`jev_short_circuit`、`reply_repairs`、`knowledge_*`、`runtime`（`model`、`prompt_sha256`、`contract_sha256`、`customer_service_revision` 等）及 token 用量字段；前端可按需展示，默认作为诊断信息 |
+| `telemetry` | object | 本轮遥测：`total_latency_ms`、`turn_stage`、`llm_calls`、`jev_enabled`、`jev_calls`、`jev_errors`、`jev_blocked`、`jev_short_circuit`、`reply_repairs`、`knowledge_*`、`runtime`（`model`、`prompt_sha256`、`contract_sha256`、`customer_service_revision` 等）及 token 用量字段；仅管理员/旧门户响应返回，浏览器 JWT 路由（`/api/ai/assistant/chat`、`/api/ai/workspaces/:id/chat`）省略该字段 |
 | `session_id` | string | 会话 ID；后续轮次原样回传 |
-| `reply` | string | 面向用户的回答；确认/取消/过期/无待确认确认均通过该字段返回 |
-| `trace` | array \| null | 工具审计摘要数组；无工具或短路路径可能为 `null`，前端按空数组处理 |
+| `reply` | string | 面向用户的回答；浏览器 JWT 路由返回前已清理 `[KB-xxx]` 引用标记，普通用户页面直接展示该结果；确认/取消/过期/无待确认确认均通过该字段返回 |
+| `trace` | array \| null | 工具审计摘要数组；普通浏览器 JWT 路由省略该字段，管理员/旧门户保留；无工具或短路路径可能为 `null`，前端按空数组处理 |
 | `pending_confirm` | boolean | 是否存在待确认写操作 |
 | `pending_preview` | string | 待确认预览文本；无待确认时为 `""` |
 | `pending_tool` | string | 待确认工具名；无待确认时为 `""` |
@@ -111,9 +111,11 @@ Billing `store.workspaceAccess` 按成员角色返回能力；`/api/ai/workspace
 
 服务端在会话中保存 `ConfirmationToken`、`IdemKey` 与 `TenantID`；`pending_action` 只包含上表公开字段。
 
+普通用户页面只展示 `reply` 与确认卡片（`pending_action`）：浏览器 JWT 路由（`/api/ai/assistant/chat`、`/api/ai/workspaces/:id/chat`）的响应省略 `trace` 与 `telemetry`，服务端同时移除回复中的 `[KB-xxx]` 引用标记。管理员页面（`/admin/chat`、`/api/ai/admin/chat`）及旧门户继续保留 `trace`、`telemetry` 与资料编号，供管理员查看调用过程和引用。
+
 ### 2.3 响应示例
 
-> 以下示例展示字段结构与关键取值；实际 `telemetry` 包含完整 `TurnTelemetry` 字段（零值字段也会输出），示例为简洁省略了部分零值字段。
+> 以下示例展示字段结构与关键取值；`telemetry`/`trace` 字段用于说明管理员与旧门户响应，浏览器 JWT 用户路由不返回这两个字段。实际 `telemetry` 包含完整 `TurnTelemetry` 字段（零值字段也会输出），示例为简洁省略了部分零值字段。
 
 **预览响应（加购，`pending_action` 带 `expires_at`）**
 
@@ -283,7 +285,7 @@ Billing `store.workspaceAccess` 按成员角色返回能力；`/api/ai/workspace
 - **工作空间对话**：发送前调用 `/api/ai/workspaces/:id/access` 检查 `can_use_ai`；为假展示无权访问；403 展示无权状态；503 展示服务暂不可用并可重试；确认/取消沿用同一工作空间路径。
 - **加载与超时**：网关聊天客户端超时 10 分钟（`chatHTTP`），Agent 单次 LLM 调用超时 180 秒且单轮最多 5 次工具迭代。前端请求超时设置不低于 10 分钟（建议 600–660 秒）；加载期间提供取消按钮并阻止重复发送。对确认请求不做自动重试：若响应丢失，重新读取购物车/售后状态核对结果，再决定是否重新预览。
 - **禁止乐观写**：加购成功以具体购物车接口刷新为准；售后申请成功后刷新订单/售后列表；聊天响应只作为结果提示，不用本地猜测替换后端状态。
-- **`trace` 展示（可选）**：折叠面板按 `phase`/`outcome`/`tool`/`preview`/`result`/`duration_ms` 展示；`trace=null` 按空处理；不展示 `telemetry.runtime` 中的内部路径或哈希。
+- **`trace` 与引用展示**：普通用户页面只展示 `reply` 与确认卡片，不展示 `trace`、`telemetry`、`[KB-xxx]` 引用、工具名或调用过程；浏览器 JWT 响应也不返回这些诊断字段。管理员页面使用管理员聊天接口时，可按 `phase`/`outcome`/`tool`/`preview`/`result`/`duration_ms` 折叠展示 `trace` 与 `telemetry` 诊断，并保留资料编号；不展示 `telemetry.runtime` 中的内部路径或哈希。
 
 ## 4. 商品目录契约
 
@@ -388,7 +390,7 @@ Trade-service 提供已发布商品的只读目录，任何已登录买家（有
 | Java Trade/Edge | `{"error":{"code":"BAD_REQUEST","message":"..."}}` | `message = error.message`；`code = error.code` |
 | 网关认证中间件 | `{"error":{"message":"unauthorized","type":"authentication_error"}}` | `message = error.message`；`code` 用状态映射（`UNAUTHORIZED`/`FORBIDDEN`），可附带 `type` 信息 |
 | Go Gateway/Billing/Agent | `{"error":"..."}` | `message = error`；`code` 由 HTTP 状态映射或响应上下文补充（如 `errors.Is` 无法获取时用状态码） |
-| Agent 处理中 500 | `error` 为字符串，同时含 `session_id`、`telemetry`、`trace`、`pending_*` | `message = error`；保留整个响应供会话/卡片恢复 |
+| Agent 处理中 500 | `error` 为字符串，同时含 `session_id`、`pending_*`；管理员/旧门户含 `telemetry`、`trace`，浏览器 JWT 路由省略这两个诊断字段 | `message = error`；保留响应供会话/卡片恢复 |
 | 旧 BFF | `{"code":"...","message":"..."}` | 直接使用 `code`、`message` |
 
 无 body 错误、网络错误与非 JSON 响应：
@@ -433,7 +435,7 @@ Trade-service 提供已发布商品的只读目录，任何已登录买家（有
 **聊天与确认**
 
 - [ ] 首次聊天返回新 `session_id`；空 `message`（含纯空白）返回 400。
-- [ ] 商城只读问题返回 `trace`（`phase=read`、`outcome=success`）和基于实时目录的回答。
+- [ ] 商城只读问题在浏览器 JWT 响应中返回基于实时目录的回答，`reply` 不含 `[KB-xxx]`，响应不含 `trace`/`telemetry`；管理员聊天响应保留 `trace`、`telemetry` 与资料编号。
 - [ ] 加购/售后请求返回 `pending_confirm=true`、`pending_action` 含 `tool/args/preview/expires_at`（UTC RFC3339），响应不含 `ConfirmationToken`/`IdemKey`/`TenantID`。
 - [ ] 同一 `session_id` 发送 `"确认"` 执行一次成功；再次发送 `"确认"` 返回无待确认回复且 `pending_action=null`。
 - [ ] 同一 `session_id` 发送 `"取消"` 清除挂起且无写入；响应 `pending_confirm=false`。
@@ -441,7 +443,7 @@ Trade-service 提供已发布商品的只读目录，任何已登录买家（有
 - [ ] 预览后修改购物车（另一标签页加购）再确认：返回重新预览指引并清除挂起。
 - [ ] 挂起期间请求新的写操作：返回已有预览提醒，原 `pending_action` 保留。
 - [ ] 计费写预览 `pending_action` 省略 `expires_at`；商城预览包含 `expires_at`。
-- [ ] 模拟 Agent 处理 500：响应包含 `error`、`session_id`、`telemetry`、`trace` 与 `pending_*`，前端可继续会话。
+- [ ] 模拟 Agent 处理 500：浏览器 JWT 响应包含 `error`、`session_id` 与 `pending_*`，不含 `trace`/`telemetry`；管理员/旧门户保留 `telemetry`/`trace`；前端可继续会话。
 
 **目录与 AI 路由**
 

@@ -71,6 +71,34 @@ func (r *frontendRecordingLLM) snapshot() (int, map[string]bool) {
 	return r.calls, set
 }
 
+// frontendKnowledgeToolLLM offers a public knowledge tool call first and then
+// checks that the tool result was returned before producing a cited reply.
+type frontendKnowledgeToolLLM struct {
+	mu        sync.Mutex
+	calls     int
+	tools     map[string]bool
+	sawResult bool
+}
+
+func (l *frontendKnowledgeToolLLM) Chat(_ context.Context, msgs []Message, tools []Tool) (*Message, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.calls++
+	if l.calls == 1 {
+		l.tools = map[string]bool{}
+		for _, tool := range tools {
+			l.tools[tool.Function.Name] = true
+		}
+		return toolCallMsg("call_1", platformKnowledgeToolName, `{"query":"优惠券怎么用"}`), nil
+	}
+	for _, msg := range msgs {
+		if msg.Role == "tool" && msg.ToolCallID == "call_1" && strings.Contains(msg.Content, "hits") {
+			l.sawResult = true
+		}
+	}
+	return contentMsg("优惠券规则见 [KB-016]。"), nil
+}
+
 func postFrontendChat(t *testing.T, h *Handler, body map[string]any, headers map[string]string) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
 	raw, err := json.Marshal(body)
@@ -158,13 +186,10 @@ func TestFrontendBrowserJWTBuyerCommerceReadFlow(t *testing.T) {
 	if !strings.Contains(reply, "101") {
 		t.Fatalf("reply = %q, want recommended product", reply)
 	}
-	trace, _ := out["trace"].([]any)
-	if len(trace) != 1 {
-		t.Fatalf("trace = %v, want one search_products item", out["trace"])
-	}
-	item, _ := trace[0].(map[string]any)
-	if item["tool"] != "search_products" || item["phase"] != "read" || item["outcome"] != "success" {
-		t.Fatalf("trace[0] = %v, want search_products read success", item)
+	for _, hidden := range []string{"trace", "telemetry"} {
+		if _, present := out[hidden]; present {
+			t.Fatalf("browser response exposes %s: %s", hidden, w.Body.String())
+		}
 	}
 	assertFrontendNoPending(t, out, w.Body.String())
 
@@ -203,54 +228,71 @@ func TestFrontendBrowserJWTBuyerCommerceReadFlow(t *testing.T) {
 	}
 }
 
-// Fails if a plain browser buyer is offered no public knowledge tool or is
-// blocked from executing it because they have no workspace membership.
+// Fails if a plain browser buyer is offered no public knowledge tool, is
+// blocked from executing it, or receives citations/process diagnostics.
 func TestFrontendBrowserJWTPlainBuyerCanSearchKnowledge(t *testing.T) {
 	h, _, _, done := newAgentHandler(t)
 	defer done()
 	h.tb.SetKnowledge(testPlatformKnowledge(t))
 	token := testBuyerJWT("buyer-1")
 	h.jwtVerifier = newFrontendJWTVerifier(token, "buyer-1")
+	llm := &frontendKnowledgeToolLLM{}
+	h.llm = llm
 
-	recording := &frontendRecordingLLM{reply: "优惠券规则见 [KB-016]。"}
-	h.llm = recording
 	w, out := postFrontendChat(t, h, map[string]any{"message": "优惠券怎么用"}, map[string]string{
 		"Authorization": "Bearer " + token,
 	})
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
 	}
-	calls, tools := recording.snapshot()
-	if calls != 1 {
-		t.Fatalf("llm calls = %d, want 1", calls)
+	reply, _ := out["reply"].(string)
+	if reply != "优惠券规则见。" {
+		t.Fatalf("reply = %q, want result with citation stripped for browser user", reply)
 	}
-	if !tools[platformKnowledgeToolName] {
-		t.Fatalf("plain buyer tools missing %s: %v", platformKnowledgeToolName, tools)
+	for _, hidden := range []string{"trace", "telemetry"} {
+		if _, present := out[hidden]; present {
+			t.Fatalf("browser response exposes %s: %s", hidden, w.Body.String())
+		}
+	}
+	llm.mu.Lock()
+	calls, tools, sawResult := llm.calls, llm.tools, llm.sawResult
+	llm.mu.Unlock()
+	if calls != 2 || !tools[platformKnowledgeToolName] || !sawResult {
+		t.Fatalf("llm calls=%d tools=%v sawResult=%v, want offered and executed knowledge tool", calls, tools, sawResult)
 	}
 	for _, name := range []string{"get_balance", "recharge"} {
 		if tools[name] {
 			t.Fatalf("plain buyer tools must not include %s: %v", name, tools)
 		}
 	}
-	_ = out
 
-	h.llm = &scriptedLLM{steps: []*Message{
+	// Fails if browser users see citations or process fields while the admin
+	// page is supposed to keep them.
+	adminH, _, _, adminDone := newAgentHandler(t)
+	defer adminDone()
+	adminH.tb.SetKnowledge(testPlatformKnowledge(t))
+	adminH.internalToken = "test-internal"
+	adminH.llm = &scriptedLLM{steps: []*Message{
 		toolCallMsg("call_1", platformKnowledgeToolName, `{"query":"优惠券怎么用"}`),
 		contentMsg("优惠券规则见 [KB-016]。"),
 	}}
-	w, out = postFrontendChat(t, h, map[string]any{"message": "优惠券怎么用"}, map[string]string{
-		"Authorization": "Bearer " + token,
+	aw, aout := postFrontendChat(t, adminH, map[string]any{"message": "优惠券怎么用"}, map[string]string{
+		"X-Agent-Internal": "test-internal",
+		"X-Agent-Tenant":   "42",
 	})
-	if w.Code != http.StatusOK {
-		t.Fatalf("tool status = %d, body = %s", w.Code, w.Body.String())
+	if aw.Code != http.StatusOK {
+		t.Fatalf("admin status = %d, body = %s", aw.Code, aw.Body.String())
 	}
-	trace, _ := out["trace"].([]any)
-	if len(trace) != 1 {
-		t.Fatalf("trace = %v, want one knowledge tool item", out["trace"])
+	areply, _ := aout["reply"].(string)
+	if !strings.Contains(areply, "[KB-016]") {
+		t.Fatalf("admin reply = %q, want retained citation", areply)
 	}
-	item, _ := trace[0].(map[string]any)
-	if item["tool"] != platformKnowledgeToolName || item["outcome"] != "success" {
-		t.Fatalf("trace[0] = %v, want successful knowledge search", item)
+	atrace, _ := aout["trace"].([]any)
+	if len(atrace) != 1 {
+		t.Fatalf("admin trace = %v, want one knowledge tool item", aout["trace"])
+	}
+	if _, ok := aout["telemetry"].(map[string]any); !ok {
+		t.Fatalf("admin response missing telemetry: %s", aw.Body.String())
 	}
 }
 
