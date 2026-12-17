@@ -285,6 +285,12 @@ services:
       MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
       MARKET_OIDC_JWKS_URI: ${MARKET_OIDC_JWKS_URI:-http://keycloak:8080/realms/my-market/protocol/openid-connect/certs}
       MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
+      # A2A 子 Agent：默认关闭，保持既有单 Agent 行为；置 1 后向 AGENT_SUBAGENTS 注册子 Agent Card
+      AGENT_A2A_ENABLED: ${AGENT_A2A_ENABLED:-0}
+      AGENT_SUBAGENTS: ${AGENT_SUBAGENTS:-http://subagents:9106/a2a/knowledge}
+      AGENT_SUBAGENTS_REFRESH_INTERVAL: ${AGENT_SUBAGENTS_REFRESH_INTERVAL:-5m}
+      # 调用者上下文签名密钥；留空时由 CONTROL_PLANE_TOKEN 派生，多副本共享
+      AGENT_A2A_SECRET: ${AGENT_A2A_SECRET:-}
     ports:
       - "9105:9105"
     depends_on:
@@ -295,8 +301,55 @@ services:
       redis:
         condition: service_healthy
         required: false
+      subagents:
+        condition: service_started
+        required: false
     healthcheck:
       test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:9105/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  # 子 Agent 进程：当前挂载 /a2a/knowledge（平台知识子 Agent）。
+  # 仅由主 Agent 经内部 A2A 调用，入口要求 X-Control-Token 与签名 CallerContext。
+  # 镜像复用 go-service.Dockerfile，内置 /knowledge/platform 语料。
+  subagents:
+    profiles: [ai]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/go-service.Dockerfile
+      args: { SVC: services/agent/cmd/subagents }
+    image: my-market/agent-subagents:local
+    restart: unless-stopped
+    environment:
+      LISTEN_HOST: 0.0.0.0
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?CONTROL_PLANE_TOKEN is required - see deploy/compose/.env.example}
+      SUBAGENTS_PORT: "9106"
+      SUBAGENTS_PUBLIC_URL: http://subagents:9106/a2a/knowledge
+      MYSQL_DSN: root:${MYSQL_ROOT_PASSWORD:-root}@tcp(mysql:3306)/ai_gateway?charset=utf8mb4&parseTime=True&loc=Local
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      # 知识子进程强制启用语料，缺失或非法时启动失败
+      AGENT_KNOWLEDGE_ENABLED: "1"
+      AGENT_KNOWLEDGE_DIR: ${AGENT_KNOWLEDGE_DIR:-/knowledge/platform}
+      # 留空时知识子 Agent 可启动，命中后无法生成回答（与 agent 同口径）
+      AGENT_LLM_API_KEY: ${AGENT_LLM_API_KEY:-}
+      AGENT_LLM_BASE_URL: ${AGENT_LLM_BASE_URL:-https://api.deepseek.com}
+      AGENT_LLM_MODEL: ${AGENT_LLM_MODEL:-deepseek-flash}
+      # 与主 Agent 共享同一签名密钥；留空由 CONTROL_PLANE_TOKEN 派生
+      AGENT_A2A_SECRET: ${AGENT_A2A_SECRET:-}
+    ports:
+      - "9106:9106"
+    depends_on:
+      mysql:
+        condition: service_healthy
+        required: false
+      redis:
+        condition: service_healthy
+        required: false
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:9106/healthz"]
       interval: 10s
       timeout: 3s
       retries: 12

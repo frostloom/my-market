@@ -6,6 +6,8 @@ agent：AI 域客服（代码位于根模块 `github.com/frostloom/my-market`）
 
 `:9105` HTTP。`/healthz` 供 compose 探活。
 
+子 Agent 进程（`cmd/subagents`）监听 `:9106` HTTP：`/healthz` 与 `/a2a/knowledge`（JSON-RPC 2.0），镜像 `my-market/agent-subagents:local`。
+
 ## 安全模型
 
 这是本服务最重要的一条设计约束：
@@ -24,6 +26,43 @@ agent：AI 域客服（代码位于根模块 `github.com/frostloom/my-market`）
 | 快路径（fast_path） | 无需 LLM 的确定性意图（如查余额），直接走 billing 读 |
 | LLM 路由 | function calling 选择工具，带上下文预过滤（context_prefilter） |
 | 澄清（clarification） | 意图不明确时反问，而不是猜 |
+| A2A 子 Agent（`AGENT_A2A_ENABLED=1`） | 启动时拉取 `AGENT_SUBAGENTS` 的 Agent Card，把远程 skill 以 `subagent__<agent>__<skill>` 工具暴露给 LLM；主 Agent 构造签名 `CallerContext` 调用子 Agent，浏览器端继续剥离引用、`trace` 与 `telemetry` |
+
+### A2A 与子 Agent 配置
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `AGENT_A2A_ENABLED` | `0` | 主 Agent 开关：`0` 保持单 Agent 路径，`1` 注册子 Agent 并将远程 skill 暴露给 LLM；其他值启动失败 |
+| `AGENT_SUBAGENTS` | `http://subagents:9106/a2a/knowledge`（compose） | 子 Agent 基础 URL 白名单，逗号分隔 |
+| `AGENT_SUBAGENTS_REFRESH_INTERVAL` | `5m` | 定时刷新子 Agent Card；刷新失败保留上一份有效 Card |
+| `AGENT_A2A_SECRET` | 空 | `CallerContext` HMAC 密钥；留空时由 `CONTROL_PLANE_TOKEN` 派生，主 Agent 与 subagents 必须同值 |
+| `SUBAGENTS_PORT` | `9106` | subagents 监听端口 |
+| `SUBAGENTS_PUBLIC_URL` | `http://127.0.0.1:9106/a2a/knowledge` | 写入 Agent Card 的公开地址；compose 置 `http://subagents:9106/a2a/knowledge` |
+
+subagents 进程读取 `CONTROL_PLANE_TOKEN`、`MYSQL_DSN`、`REDIS_ADDR`/`REDIS_PASSWORD`、`AGENT_LLM_*`、`AGENT_KNOWLEDGE_ENABLED`/`AGENT_KNOWLEDGE_DIR`、`AGENT_A2A_SECRET`。知识子进程要求 `AGENT_KNOWLEDGE_ENABLED=1` 且语料可加载，否则启动失败。
+
+子 Agent 任务与审计写入 Billing 管理的 `agent_tasks` 与 `agent_action_events` 表，管理端通过 Gateway `GET /admin/agent-events`（`X-Admin-Token`，支持 `session_id`、`agent_id`、`event_type` 等过滤）读取时间线。
+
+### 本地启动
+
+```bash
+# 主 Agent（:9105）
+CONTROL_PLANE_TOKEN=<token> AGENT_LLM_API_KEY=<key> go run ./services/agent/cmd/agent
+
+# 知识子 Agent（:9106）；AGENT_KNOWLEDGE_ENABLED=1 必填
+CONTROL_PLANE_TOKEN=<token> AGENT_KNOWLEDGE_ENABLED=1 AGENT_LLM_API_KEY=<key> \
+  go run ./services/agent/cmd/subagents
+```
+
+Compose 默认 `AGENT_A2A_ENABLED=0`，不改变既有部署行为；需要走子 Agent 时在 `.env` 置 `AGENT_A2A_ENABLED=1` 并重建 agent（compose 同时起 `subagents` 服务）。
+
+### 数据库升级说明
+
+A2A 任务的远程工具名最长超过旧字段宽度，`agent_audit_log.tool` 已扩为 `VARCHAR(64)`（GORM 模型与 `services/billing/scripts/schema.sql` 同步）。新库与 dev 库由 billing 启动时的 AutoMigrate 更新；既有旧库在升级前手工执行：
+
+```sql
+ALTER TABLE agent_audit_log MODIFY tool VARCHAR(64) NOT NULL;
+```
 
 ## LLM 配置
 
@@ -50,6 +89,16 @@ agent：AI 域客服（代码位于根模块 `github.com/frostloom/my-market`）
 
 ```bash
 CGO_ENABLED=0 go test ./services/agent/... -count=1
+go vet -tags 'e2e_agent_commerce,e2e_commerce,e2e_analytics' ./tests/e2e/
 ```
 
 CI 直接执行 AI 域 Go 测试。当前客服回归数据保留在 `eval/ai-gateway/`（`cases`、`intent-suite`、`contracts`），由 `services/agent/tools/eval` 和契约测试读取。
+
+真实链路契约测试（需要已重建的本地栈与买家 JWT）：
+
+```bash
+MARKET_E2E_GATEWAY_URL=http://127.0.0.1:18080 \
+MARKET_E2E_BUYER_TOKEN="$TOKEN" \
+MARKET_E2E_ADMIN_TOKEN="$ADMIN_TOKEN" \
+go test -tags e2e_agent_commerce ./tests/e2e -run '^TestAgentKnowledgeSubagentContract$' -count=1 -v
+```
