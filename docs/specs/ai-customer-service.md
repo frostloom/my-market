@@ -49,7 +49,7 @@ Agent Handler
 | 顺序 | 层 | 源文件 | 追加条件 | 控制内容 |
 |---:|---|---|---|---|
 | 1 | `systemPrompt` | `services/agent/agent/prompt.go` | 每轮必有 | 客服角色、8 条业务规则：金额与账户数据只来自本轮工具、只读/写工具边界、预览确认、退款/订阅口径、一次一个工具、回答长度与不编造数据。 |
-| 2 | 正式版替换 + `customerServiceBusinessScope` | `services/agent/agent/customer_service_runtime.go` | `customerServiceRevision > 0`（加载到 Billing 客服配置） | `strings.NewReplacer` 把基础提示词改为正式口径：关闭充值/月卡开通/改套餐入口、退款口径、月卡消耗金额额度、禁止模拟执行成功；再追加业务范围，限制为本人账户余额、用量、账单、套餐、订阅、API 接入与平台指引，并引导无关闲聊回到业务。 |
+| 2 | 正式版替换 + `customerServiceBusinessScope` / `customerServiceExtendedBusinessScope` | `services/agent/agent/customer_service_runtime.go` | `customerServiceRevision > 0`（加载到 Billing 客服配置） | `strings.NewReplacer` 把基础提示词改为正式口径：关闭充值/月卡开通/改套餐入口、退款口径、月卡消耗金额额度、禁止模拟执行成功；再追加业务范围：默认覆盖本人账户余额、用量、账单、套餐、订阅、API 接入与平台指引，配置商城工具或知识库时覆盖商城导购、购物车、订单、优惠券、售后咨询与平台公共规则问答，并引导无关闲聊回到业务。 |
 | 3 | `platformKnowledgeInstructions` | `services/agent/agent/knowledge.go` | `tb.knowledge != nil`（安装知识语料） | 平台规则只作参考、不授权操作；优先使用本轮预取的最多 3 段资料，可调用只读 `search_platform_knowledge` 补查；规则回答标注 `[KB-xxx]`；账户余额、订阅、价格与可用性使用本轮业务工具；不展示内部路径、工具 JSON 或版本散列。 |
 | 4 | `commerceEnabledPrompt` / `commerceUnavailablePrompt` | `services/agent/agent/commerce_chat.go` | `COMMERCE_TRADE_URL` 已配置时每轮追加（Compose 默认 `http://trade-service:8080`）；本轮有买家身份追加 enabled，无买家身份追加 unavailable | enabled：声明商城只读/写工具、推荐筛选与比较规则、规则问答引用知识库、写操作仅预览需确认、5 分钟过期与购物车版本失效、一个待确认操作、售后只创建申请。unavailable：说明需要买家身份登录后使用商城功能。`COMMERCE_TRADE_URL` 为空时本轮不追加商城提示。 |
 | 5 | `buildMessages` 安全/JEV/待确认段 | `services/agent/agent/chat.go`（`buildMessages`） | 每轮构造消息时 | `v.Warn` 为真追加 `【安全模式】` 提示；`v.Hint` 非空追加意图预判或安全提醒（来源：`guard.go` 的 `decideVerdict`、`policy.go` 的 `decideRoutingVerdict`）；存在挂起操作追加 `【待确认操作】`，要求只引导回复「确认」或「取消」。 |
@@ -138,7 +138,7 @@ Agent 启动开关（`services/agent/cmd/agent/knowledge.go`）：
 | 环境变量 | 取值 | 行为 |
 |---|---|---|
 | `AGENT_KNOWLEDGE_ENABLED` | 空或 `0` | 保持关闭，恢复历史运行契约；`search_platform_knowledge` 工具、知识提示和预取上下文均不安装 |
-| `AGENT_KNOWLEDGE_ENABLED` | `1` | 启动时加载 `AGENT_KNOWLEDGE_DIR`（默认相对进程工作目录 `knowledge/platform`）；语料非法时启动失败 |
+| `AGENT_KNOWLEDGE_ENABLED` | `1` | 启动时加载 `AGENT_KNOWLEDGE_DIR`（默认相对进程工作目录 `knowledge/platform`；镜像内置 `/knowledge/platform`，Compose/K8s 默认指向该目录）；语料非法时启动失败 |
 | 其他值 | — | 启动失败并提示必须为 0 或 1 |
 
 ### 3.4 文档目录
@@ -181,7 +181,7 @@ Agent 启动开关（`services/agent/cmd/agent/knowledge.go`）：
 4. 运行知识库与 Agent 相关知识用例：
    - `go test ./services/agent/internal/knowledge -count=1`
    - `go test ./services/agent/agent -run 'TestKnowledge|TestPending|TestExpired' -count=1`（Agent 对话用例需要本地 MySQL/Redis，缺失时按测试跳过逻辑处理）。
-5. 部署时设置 `AGENT_KNOWLEDGE_ENABLED=1` 并重启 Agent 进程以加载新语料；Compose/K8s 默认 `COMMERCE_TRADE_URL=http://trade-service:8080`（见 `deploy/compose/.env.example`、`deploy/compose/docker-compose.yml` 与 `deploy/kustomize/base/configmap.yaml`），商城工具与商城提示词随买家身份启用。manifest 哈希变化即生成新的语料版本，旧检索缓存与旧工具结果自动失效。
+5. 镜像构建将 `services/agent/knowledge/platform` 内置到 `/knowledge/platform`；Compose 与 K8s 默认传入 `AGENT_KNOWLEDGE_ENABLED=1`、`AGENT_KNOWLEDGE_DIR=/knowledge/platform`（见 `deploy/compose/.env.example`、`deploy/compose/docker-compose.yml` 与 `deploy/kustomize/base/deployment-platform.yaml`）。更新语料后重新构建并重启 Agent 加载新版本；Compose 默认使用 `COMMERCE_TRADE_URL=http://trade-service:8080`，在 `.env` 中显式写 `COMMERCE_TRADE_URL=` 可关闭商城工具。manifest 哈希变化即生成新的语料版本，旧检索缓存与旧工具结果自动失效。
 
 ## 4. 工具矩阵
 
@@ -224,14 +224,14 @@ Agent 在 `resolveIdentity` 中按以下顺序建立 `requestIdentity`：
 | 调用身份 | Billing 工具集 | 商城工具集 |
 |---|---|---|
 | API Key / 管理内部路径 | `Toolbox.All()`（全部读 + 写工具） | `COMMERCE_TRADE_URL` 已配置且带 `X-Buyer-Authorization` 时启用 |
-| JWT，无 workspace（`/api/ai/assistant/chat`） | 空（`WorkspaceAccess == nil`） | `COMMERCE_TRADE_URL` 已配置时从同一 JWT 启用 |
+| JWT，无 workspace（`/api/ai/assistant/chat`） | 仅公开只读 `search_platform_knowledge`（已安装语料时；其余 Billing 工具不开放） | `COMMERCE_TRADE_URL` 已配置时从同一 JWT 启用 |
 | JWT workspace，`CanUseAI=true`、`CanViewBilling=true` | `Toolbox.All()` | 同上（同一 JWT 同时作为买家令牌） |
 | JWT workspace，`CanUseAI=true`、`CanViewBilling=false`（如 DEVELOPER） | `Toolbox.ReadOnly()`（不含 `confirm=true` 的写工具） | 同上 |
 | JWT workspace，`CanUseAI=false`（如 BILLING_VIEWER） | 请求在身份解析阶段返回 403 | 同上（请求未进入处理） |
 
 工作空间角色能力对应 Billing `store.workspaceAccess`：`OWNER` 拥有成员/密钥管理、AI 使用、账单与用量查看；`DEVELOPER` 拥有 AI 使用、密钥管理（`CanManageKeys`）与用量查看，账单查看关闭；`BILLING_VIEWER` 拥有账单与用量查看，AI 使用关闭。
 
-写工具执行前还有第二道校验 `billingToolAllowed`：JWT 身份必须持有有效 `WorkspaceAccess` 且 `CanUseAI`，`confirm=true` 工具要求 `CanViewBilling`。对于启用 JEV legacy 写守门的运行模式，写工具预览后还会经过 `guardWrite` 再判定；被拒绝时终止本轮并记录审计。
+写工具执行前还有第二道校验 `billingToolAllowed`：JWT 无 workspace 仅放行公开只读 `search_platform_knowledge`；JWT workspace 身份必须持有有效 `WorkspaceAccess` 且 `CanUseAI`，`confirm=true` 工具要求 `CanViewBilling`。对于启用 JEV legacy 写守门的运行模式，写工具预览后还会经过 `guardWrite` 再判定；被拒绝时终止本轮并记录审计。
 
 ### 4.3 预览、确认与一次性令牌
 
@@ -367,7 +367,7 @@ go test ./services/agent/agent -run 'TestFrontendBrowserJWT' -count=1
 
 ### 6.2 全链路验证
 
-真实链路需要启动 Compose 栈（Keycloak、MySQL、Redis、Billing、Trade、Agent）并配置 `AGENT_LLM_API_KEY`、`COMMERCE_TRADE_URL`（Compose 默认 `http://trade-service:8080`）、`AGENT_KNOWLEDGE_ENABLED=1`。现有自动化证据：
+真实链路需要启动 Compose 栈（Keycloak、MySQL、Redis、Billing、Trade、Agent）并配置 `AGENT_LLM_API_KEY`；Compose 默认启用 `AGENT_KNOWLEDGE_ENABLED=1` 与 `COMMERCE_TRADE_URL=http://trade-service:8080`（见 `deploy/compose/.env.example`）。现有自动化证据：
 
 - `TestAgentCommerceToolsDriveTrade`：商城工具预览→确认加购、重复令牌拒绝、订单/售后读取与售后申请，见[全链路联调矩阵](../evidence/full-chain-integration-matrix-2026-12-16.md)。
 - `TestCommerceParity`、`TestCommerceApi`、`TestCommerceAsyncGrantsAnAiCredit`：Billing/Trade 计费与商城主链路，见同一证据文档。

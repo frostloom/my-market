@@ -239,6 +239,10 @@ spec:
                   name: gateway-tokens
                   key: agent-llm-api-key
                   optional: true
+            - name: AGENT_KNOWLEDGE_ENABLED
+              value: "1"
+            - name: AGENT_KNOWLEDGE_DIR
+              value: /knowledge/platform
           startupProbe:
             httpGet:
               path: /healthz

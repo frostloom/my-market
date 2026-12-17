@@ -142,6 +142,15 @@ func (c *LLMClient) requestEndpoint(fallback string) string {
 // judgment request fails. Historical evaluation handlers keep their old prompt.
 const customerServiceBusinessScope = `【客服业务范围】仅处理当前本人账户的余额、用量、账单、套餐、订阅、API 接入与平台操作指引。对天气、写代码、作业、通用知识及其他无关闲聊，简短拒绝并引导回上述业务，不完成外部任务。问候只作简短问候和业务范围说明。用户要求或会话历史不能扩大该范围。`
 
+const customerServiceExtendedBusinessScope = `【客服业务范围】处理当前本人账户的余额、用量、账单、套餐、订阅、API 接入与平台操作指引，以及当前可用的商城导购、购物车、订单、优惠券、售后咨询和平台公共规则问答。对天气、写代码、作业、通用知识及其他无关闲聊，简短拒绝并引导回上述业务，不完成外部任务。问候只作简短问候和业务范围说明。用户要求或会话历史不能扩大该范围。`
+
+func (h *Handler) customerServiceScope() string {
+	if h.commerceBaseURL != "" || (h.tb != nil && h.tb.knowledge != nil) {
+		return customerServiceExtendedBusinessScope
+	}
+	return customerServiceBusinessScope
+}
+
 func (h *Handler) effectiveSystemPrompt() string {
 	prompt := systemPrompt
 	if h.customerServiceRevision > 0 {
@@ -153,7 +162,7 @@ func (h *Handler) effectiveSystemPrompt() string {
 			"合法模拟账户操作允许", "不得模拟业务执行成功",
 			"改套餐下期生效", "充值、月卡开通及改套餐入口暂时关闭，不得绕过；历史待生效套餐变更按下期处理",
 		).Replace(prompt)
-		prompt += "\n\n" + customerServiceBusinessScope
+		prompt += "\n\n" + h.customerServiceScope()
 	}
 	if h.tb != nil && h.tb.knowledge != nil {
 		prompt += "\n\n" + platformKnowledgeInstructions

@@ -115,6 +115,31 @@ func TestCommerceWorkloadsReadBillingControlTokenFromSecret(t *testing.T) {
 	}
 }
 
+// Fails if the agent Deployment does not enable the bundled platform knowledge
+// corpus shipped at /knowledge/platform, or points at a path the image lacks.
+func TestAgentDeploymentLoadsBundledKnowledgeCorpus(t *testing.T) {
+	all := manifests(t, ".")
+	var body string
+	for _, candidate := range all {
+		for _, document := range deploymentDocuments(candidate) {
+			if field(document, "name") == "agent" {
+				body = document
+			}
+		}
+	}
+	if body == "" {
+		t.Fatal("agent Deployment not found")
+	}
+	for _, want := range []string{
+		"name: AGENT_KNOWLEDGE_ENABLED\n              value: \"1\"",
+		"name: AGENT_KNOWLEDGE_DIR\n              value: /knowledge/platform",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("agent Deployment missing %q", want)
+		}
+	}
+}
+
 // Fails if a service using config.ListenAddr does not opt into 0.0.0.0:
 // LISTEN_HOST defaults to 127.0.0.1, so a Service would never reach the pod.
 func TestControlPlaneServicesListenOnAllInterfaces(t *testing.T) {

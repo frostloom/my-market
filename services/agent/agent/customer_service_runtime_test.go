@@ -219,6 +219,27 @@ func TestCustomerServiceRuntimeHonorsOutputBudget(t *testing.T) {
 	}
 }
 
+func TestCustomerServiceFormalScopeIncludesEnabledMarketplaceAndKnowledge(t *testing.T) {
+	h := &Handler{
+		customerServiceRevision: 1,
+		commerceBaseURL:         "http://trade-service:8080",
+		tb:                      NewToolbox(nil),
+	}
+	h.tb.SetKnowledge(testPlatformKnowledge(t))
+	prompt := h.effectiveSystemPrompt()
+	if strings.Contains(prompt, customerServiceBusinessScope) {
+		t.Fatal("formal prompt with commerce and knowledge still uses account-only scope")
+	}
+	for _, want := range []string{"商城导购", "平台公共规则", "入口暂时关闭"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("formal extended prompt missing %q", want)
+		}
+	}
+	if got := (&Handler{customerServiceRevision: 1}).customerServiceScope(); got != customerServiceBusinessScope {
+		t.Fatal("formal scope changed when neither commerce nor knowledge is configured")
+	}
+}
+
 func TestCustomerServiceRuntimeBusinessScopeSurvivesJudgeFallback(t *testing.T) {
 	h, _, _, done := newAgentHandler(t)
 	defer done()

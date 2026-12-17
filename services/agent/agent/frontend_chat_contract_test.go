@@ -203,6 +203,57 @@ func TestFrontendBrowserJWTBuyerCommerceReadFlow(t *testing.T) {
 	}
 }
 
+// Fails if a plain browser buyer is offered no public knowledge tool or is
+// blocked from executing it because they have no workspace membership.
+func TestFrontendBrowserJWTPlainBuyerCanSearchKnowledge(t *testing.T) {
+	h, _, _, done := newAgentHandler(t)
+	defer done()
+	h.tb.SetKnowledge(testPlatformKnowledge(t))
+	token := testBuyerJWT("buyer-1")
+	h.jwtVerifier = newFrontendJWTVerifier(token, "buyer-1")
+
+	recording := &frontendRecordingLLM{reply: "优惠券规则见 [KB-016]。"}
+	h.llm = recording
+	w, out := postFrontendChat(t, h, map[string]any{"message": "优惠券怎么用"}, map[string]string{
+		"Authorization": "Bearer " + token,
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	calls, tools := recording.snapshot()
+	if calls != 1 {
+		t.Fatalf("llm calls = %d, want 1", calls)
+	}
+	if !tools[platformKnowledgeToolName] {
+		t.Fatalf("plain buyer tools missing %s: %v", platformKnowledgeToolName, tools)
+	}
+	for _, name := range []string{"get_balance", "recharge"} {
+		if tools[name] {
+			t.Fatalf("plain buyer tools must not include %s: %v", name, tools)
+		}
+	}
+	_ = out
+
+	h.llm = &scriptedLLM{steps: []*Message{
+		toolCallMsg("call_1", platformKnowledgeToolName, `{"query":"优惠券怎么用"}`),
+		contentMsg("优惠券规则见 [KB-016]。"),
+	}}
+	w, out = postFrontendChat(t, h, map[string]any{"message": "优惠券怎么用"}, map[string]string{
+		"Authorization": "Bearer " + token,
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("tool status = %d, body = %s", w.Code, w.Body.String())
+	}
+	trace, _ := out["trace"].([]any)
+	if len(trace) != 1 {
+		t.Fatalf("trace = %v, want one knowledge tool item", out["trace"])
+	}
+	item, _ := trace[0].(map[string]any)
+	if item["tool"] != platformKnowledgeToolName || item["outcome"] != "success" {
+		t.Fatalf("trace[0] = %v, want successful knowledge search", item)
+	}
+}
+
 func newFrontendWorkspaceAdminServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	accessBySubject := map[string]store.WorkspaceAccess{

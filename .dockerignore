@@ -10,7 +10,6 @@
 docs/
 eval/
 tools/
-services/agent/knowledge/
 *.pdf
 logs/
 node_modules/

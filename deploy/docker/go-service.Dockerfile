@@ -36,5 +36,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app ./${SVC}
 FROM ${RUN_IMAGE}
 # agent 直连 https 上游（DeepSeek）需要 CA 根证书；构建层（golang alpine）自带，复制即可，运行层免 apk。
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+# 平台知识语料随 agent 镜像内置；部署通过 AGENT_KNOWLEDGE_DIR=/knowledge/platform 加载。
+COPY --from=build /src/services/agent/knowledge/platform /knowledge/platform
 COPY --from=build /out/app /usr/local/bin/app
 ENTRYPOINT ["app"]

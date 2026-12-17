@@ -31,7 +31,7 @@ Billing `store.workspaceAccess` 按成员角色返回能力；`/api/ai/workspace
 | `BILLING_VIEWER` | false | true | false | false | true |
 
 - 工作空间聊天：`CanUseAI=true` 的角色可进入对话；`DEVELOPER` 只获得计费只读工具；`OWNER` 获得计费读写工具；`BILLING_VIEWER` 在身份解析阶段返回 403。
-- 普通买家无需工作空间即可使用 `/api/ai/assistant/chat`，该入口只启用商城工具。
+- 普通买家无需工作空间即可使用 `/api/ai/assistant/chat`，该入口启用商城工具；安装平台知识库时同时开放公开只读 `search_platform_knowledge`，其余账户与计费工具保持关闭。
 - 工作空间成员关系由 Billing 实时查询；撤销成员或禁用工作空间后，下一次聊天返回 403。
 
 ### 1.3 网关与 Agent 错误状态
@@ -506,4 +506,4 @@ curl -sS -H "Authorization: Bearer $TOKEN" "$TRADE/api/catalog/products/5003"
 curl -sS -H "Authorization: Bearer $TOKEN" "$TRADE/api/catalog/products?limit=101"
 ```
 
-真实联调需启动 Compose 栈（Keycloak、MySQL、Redis、Billing、Trade、Agent）并配置 LLM 与 `AGENT_KNOWLEDGE_ENABLED=1`；本地 E2E 命令与环境变量模板见[全链路联调矩阵](../evidence/full-chain-integration-matrix-2026-12-16.md)。
+真实联调需启动 Compose 栈（Keycloak、MySQL、Redis、Billing、Trade、Agent）并配置 LLM；Compose 默认启用平台知识库与商城工具（`AGENT_KNOWLEDGE_ENABLED=1`、`COMMERCE_TRADE_URL=http://trade-service:8080`）。本地 E2E 命令与环境变量模板见[全链路联调矩阵](../evidence/full-chain-integration-matrix-2026-12-16.md)。

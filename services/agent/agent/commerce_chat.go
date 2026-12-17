@@ -120,7 +120,10 @@ func (h *Handler) billingTools(ctx context.Context) []Tool {
 	if !ok || !identity.JWT {
 		return h.tb.All()
 	}
-	if identity.WorkspaceAccess == nil || !identity.WorkspaceAccess.CanUseAI {
+	if identity.WorkspaceAccess == nil {
+		return h.tb.publicKnowledgeTools()
+	}
+	if !identity.WorkspaceAccess.CanUseAI {
 		return nil
 	}
 	if identity.WorkspaceAccess.CanViewBilling {
@@ -141,7 +144,10 @@ func (h *Handler) billingToolAllowed(ctx context.Context, name string) bool {
 	if !ok || !identity.JWT {
 		return true
 	}
-	if identity.WorkspaceAccess == nil || !identity.WorkspaceAccess.CanUseAI {
+	if identity.WorkspaceAccess == nil {
+		return !tool.confirm && tool.name == platformKnowledgeToolName && h.tb.knowledge != nil
+	}
+	if !identity.WorkspaceAccess.CanUseAI {
 		return false
 	}
 	if tool.confirm && !identity.WorkspaceAccess.CanViewBilling {
