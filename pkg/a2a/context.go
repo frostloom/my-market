@@ -1,0 +1,89 @@
+package a2a
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+const (
+	// HeaderControlToken is the shared internal service credential header.
+	HeaderControlToken = "X-Control-Token"
+	// HeaderCallerContext carries the base64url-encoded signed caller context.
+	HeaderCallerContext = "X-Agent-Caller-Context"
+	// HeaderCallerSignature carries the HMAC-SHA256 hex signature.
+	HeaderCallerSignature = "X-Agent-Caller-Signature"
+)
+
+// SignCallerContext encodes c as base64url(JSON) and signs that payload with
+// HMAC-SHA256, returning the hex signature.
+func SignCallerContext(secret []byte, c CallerContext) (payload, signature string, err error) {
+	if len(secret) == 0 {
+		return "", "", errors.New("a2a: signing secret is required")
+	}
+	raw, err := json.Marshal(c)
+	if err != nil {
+		return "", "", err
+	}
+	payload = base64.RawURLEncoding.EncodeToString(raw)
+	mac := hmac.New(sha256.New, secret)
+	_, _ = mac.Write([]byte(payload))
+	signature = hex.EncodeToString(mac.Sum(nil))
+	return payload, signature, nil
+}
+
+// VerifyCallerContext checks the payload signature and expiration at now.
+func VerifyCallerContext(secret []byte, payload, signature string, now time.Time) (CallerContext, error) {
+	var zero CallerContext
+	if len(secret) == 0 {
+		return zero, errors.New("a2a: signing secret is required")
+	}
+	if payload == "" || signature == "" {
+		return zero, errors.New("a2a: caller context headers are required")
+	}
+	provided, err := hex.DecodeString(signature)
+	if err != nil {
+		return zero, errors.New("a2a: invalid caller signature")
+	}
+	mac := hmac.New(sha256.New, secret)
+	_, _ = mac.Write([]byte(payload))
+	expected := mac.Sum(nil)
+	if len(provided) != len(expected) || subtle.ConstantTimeCompare(provided, expected) != 1 {
+		return zero, errors.New("a2a: invalid caller signature")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil {
+		raw, err = base64.URLEncoding.DecodeString(payload)
+	}
+	if err != nil {
+		return zero, errors.New("a2a: invalid caller context payload")
+	}
+	var c CallerContext
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return zero, errors.New("a2a: invalid caller context payload")
+	}
+	if c.ExpiresAt < now.Unix() {
+		return zero, errors.New("a2a: caller context expired")
+	}
+	return c, nil
+}
+
+// DeriveSecret derives a signing secret from the control plane token when
+// AGENT_A2A_SECRET is not explicitly configured.
+func DeriveSecret(controlToken string) []byte {
+	mac := hmac.New(sha256.New, []byte(controlToken))
+	_, _ = mac.Write([]byte("my-market/agent-a2a/caller-context/v1"))
+	return mac.Sum(nil)
+}
+
+func validControlToken(presented, expected string) bool {
+	if presented == "" || expected == "" || len(presented) != len(expected) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(presented), []byte(expected)) == 1
+}
