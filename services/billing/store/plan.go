@@ -188,7 +188,7 @@ type AgentAuditLog struct {
 	SessionID      string    `gorm:"size:64;not null;index:idx_audit_session"`
 	TenantID       uint64    `gorm:"not null;index:idx_audit_tenant_created,priority:1"`
 	ActorSubjectID string    `gorm:"size:64;not null;default:'';index:idx_audit_actor_id,priority:1"`
-	Tool           string    `gorm:"size:32;not null"`
+	Tool           string    `gorm:"size:64;not null"`
 	Args           string    `gorm:"type:text"` // 参数 JSON
 	Confirmed      bool      `gorm:"not null"`  // 写操作是否经过用户确认
 	Preview        string    `gorm:"size:255"`  // 确认时展示的预览文案

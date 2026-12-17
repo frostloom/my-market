@@ -215,7 +215,7 @@ CREATE TABLE IF NOT EXISTS agent_audit_log (
   session_id VARCHAR(64) NOT NULL,
   tenant_id  BIGINT UNSIGNED NOT NULL,
   actor_subject_id VARCHAR(64) NOT NULL DEFAULT '' COMMENT '触发该工具调用的已验证主体',
-  tool       VARCHAR(32) NOT NULL,
+  tool       VARCHAR(64) NOT NULL,
   args       TEXT NULL COMMENT '参数 JSON',
   confirmed  TINYINT NOT NULL DEFAULT 0 COMMENT '写操作是否经用户确认',
   preview    VARCHAR(255) NOT NULL DEFAULT '' COMMENT '确认时展示的预览文案',

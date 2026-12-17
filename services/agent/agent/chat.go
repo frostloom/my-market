@@ -129,6 +129,10 @@ type Handler struct {
 	commerceConfirmationSecret []byte
 
 	jwtVerifier JWTVerifier
+
+	// subagentsEnabled mounts remote a2a subagent skills into the main loop.
+	subagentsEnabled bool
+	subagents        *SubagentRegistry
 }
 
 // SetJWTAuth installs the Keycloak verifier used for browser chat requests.
@@ -745,7 +749,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 		if commercePrompt := h.commercePrompt(ctx); commercePrompt != "" {
 			messages[0].Content += "\n\n" + commercePrompt
 		}
-		if channelPrompt := replyChannelPrompt(ctx, h.tb != nil && h.tb.knowledge != nil); channelPrompt != "" {
+		if channelPrompt := replyChannelPrompt(ctx, h.knowledgeActive()); channelPrompt != "" {
 			messages[0].Content += "\n\n" + channelPrompt
 		}
 		if repair != "" {
@@ -829,6 +833,23 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 			var args map[string]any
 			if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil {
 				args = map[string]any{}
+			}
+
+			if h.subagentsEnabled && h.subagents != nil {
+				if agentID, skillID, ok := h.subagents.ToolTarget(name); ok {
+					outcome := h.runSubagentTool(ctx, sessionID, tenantID, tc, args, name, agentID, skillID, &trace)
+					if outcome.reply != "" {
+						ses.History = append(ses.History, Message{Role: "assistant", Content: outcome.reply})
+						return outcome.reply, trace, nil
+					}
+					toolResults = append(toolResults, Message{Role: "tool", ToolCallID: tc.ID, Content: outcome.toolResult})
+					continue
+				}
+				if h.subagents.HasLocalReplacement(name) {
+					result := h.blockReplacedLocalTool(ctx, sessionID, tenantID, tc, args, name, &trace)
+					toolResults = append(toolResults, Message{Role: "tool", ToolCallID: tc.ID, Content: result})
+					continue
+				}
 			}
 
 			if isCommerceReadTool(name) {

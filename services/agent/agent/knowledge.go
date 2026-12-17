@@ -91,7 +91,7 @@ func (tb *Toolbox) searchPlatformKnowledge() *execTool {
 
 // Entered only from llmLoop, after existing JEV decisions and confirmation paths.
 func (h *Handler) prefetchKnowledge(ctx context.Context, query string) context.Context {
-	if h.tb == nil || h.tb.knowledge == nil {
+	if h.tb == nil || h.tb.knowledge == nil || h.localKnowledgeReplaced() {
 		return ctx
 	}
 	corpus := h.tb.knowledge
@@ -110,6 +110,9 @@ func (h *Handler) prefetchKnowledge(ctx context.Context, query string) context.C
 // buildMessages copies history; replace old knowledge only in the outbound copy,
 // preserving stored audit history and assistant/tool pairing.
 func (h *Handler) knowledgeMessages(ctx context.Context, messages []Message) []Message {
+	if h.localKnowledgeReplaced() {
+		return messages
+	}
 	state := knowledgeObservationState(ctx)
 	version := ""
 	if state != nil {

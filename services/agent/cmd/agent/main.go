@@ -7,11 +7,13 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -24,6 +26,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/frostloom/my-market/libs/go/authcontext"
+	"github.com/frostloom/my-market/pkg/a2a"
 	"github.com/frostloom/my-market/pkg/config"
 	"github.com/frostloom/my-market/pkg/controlplane"
 	"github.com/frostloom/my-market/pkg/gatewayclient"
@@ -114,6 +117,12 @@ func main() {
 	}
 	llm := agent.NewLLMClient(llmBase, llmKey, llmModel)
 	h := agent.NewHandler(bc, tb, llm, st, rdb, log)
+	stopSubagents, err := configureSubagents(h, os.Getenv, controlToken)
+	if err != nil {
+		log.Error("invalid subagent configuration", "err", err)
+		os.Exit(1)
+	}
+	defer stopSubagents()
 	if issuer := strings.TrimSpace(config.Getenv("MARKET_OIDC_ISSUER", "")); issuer != "" {
 		jwksURL := strings.TrimSpace(config.Getenv("MARKET_OIDC_JWKS_URI", ""))
 		if jwksURL == "" {
@@ -263,6 +272,69 @@ func configureRouting(h *agent.Handler, mode string, fastPathEnabled bool, fastP
 		return err
 	}
 	return h.SetJevFastPath(fastPathEnabled || h.RoutingMode() == agent.RoutingJevSelective, fastPathMin)
+}
+
+func configureSubagents(h *agent.Handler, get func(string) string, controlToken string) (stop func(), err error) {
+	enabledRaw := strings.TrimSpace(get("AGENT_A2A_ENABLED"))
+	noop := func() {}
+	switch enabledRaw {
+	case "", "0":
+		h.SetSubagents(false, nil)
+		slog.Default().Info("subagents disabled", "enabled", false, "agents", 0, "skills", 0)
+		return noop, nil
+	case "1":
+	default:
+		return nil, errors.New("AGENT_A2A_ENABLED must be 0 or 1")
+	}
+
+	refreshInterval := 5 * time.Minute
+	if raw := strings.TrimSpace(get("AGENT_SUBAGENTS_REFRESH_INTERVAL")); raw != "" {
+		parsed, err := time.ParseDuration(raw)
+		if err != nil || parsed <= 0 {
+			return nil, errors.New("AGENT_SUBAGENTS_REFRESH_INTERVAL must be a positive duration")
+		}
+		refreshInterval = parsed
+	}
+	secret := []byte(strings.TrimSpace(get("AGENT_A2A_SECRET")))
+	if len(secret) == 0 {
+		secret = a2a.DeriveSecret(controlToken)
+	}
+	registry := agent.NewSubagentRegistry(controlToken, secret)
+	for _, part := range strings.Split(get("AGENT_SUBAGENTS"), ",") {
+		baseURL := strings.TrimSpace(part)
+		if baseURL == "" {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		registerErr := registry.Register(ctx, baseURL)
+		cancel()
+		if registerErr != nil {
+			slog.Default().Error("register subagent failed", "url", baseURL, "err", registerErr)
+		}
+	}
+	h.SetSubagents(true, registry)
+	slog.Default().Info("subagents enabled", "enabled", true, "agents", registry.AgentCount(), "skills", registry.SkillCount())
+
+	stopCh := make(chan struct{})
+	var once sync.Once
+	go func() {
+		ticker := time.NewTicker(refreshInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ticker.C:
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				refreshErr := registry.Refresh(ctx)
+				cancel()
+				if refreshErr != nil {
+					slog.Default().Error("refresh subagents failed", "err", refreshErr)
+				}
+			}
+		}
+	}()
+	return func() { once.Do(func() { close(stopCh) }) }, nil
 }
 
 func configureObservability(ctx context.Context, get func(string) string) (*observability.Observer, error) {

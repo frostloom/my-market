@@ -100,11 +100,23 @@ func commerceToolDef(name, description string, properties map[string]any, requir
 }
 
 // availableTools returns the billing toolbox plus the commerce tools when this
-// turn has a buyer identity.
+// turn has a buyer identity, with replaced local tools filtered out and remote
+// subagent skills appended when enabled.
 func (h *Handler) availableTools(ctx context.Context) []Tool {
 	tools := h.billingTools(ctx)
 	if commerceRuntimeFrom(ctx) != nil {
 		tools = append(tools, commerceToolDefinitions()...)
+	}
+	if h.subagentsEnabled && h.subagents != nil {
+		replaced := h.subagents.ReplacedLocalTools()
+		filtered := make([]Tool, 0, len(tools))
+		for _, tool := range tools {
+			if replaced[tool.Function.Name] {
+				continue
+			}
+			filtered = append(filtered, tool)
+		}
+		tools = append(filtered, h.subagents.Tools()...)
 	}
 	return tools
 }
@@ -158,7 +170,7 @@ func (h *Handler) billingToolAllowed(ctx context.Context, name string) bool {
 
 const commerceEnabledPrompt = `【商城工具】本轮已携带买家身份，可使用 search_products、compare_products、get_order、get_after_sale、get_coupons 只读工具，以及 add_to_cart、request_after_sale 写工具。
 - 推荐：用 search_products 按用户预算/用途筛选（query、shop_id、kind、sort、limit、offset）；只推荐本轮工具返回的商品，不编造目录条目；有 2 个及以上候选时先用 compare_products 比较；摘要价格、店铺、规格/权益、库存；用户条件不足时先问一个简短澄清问题；结果给出总数时可按 offset/limit 继续翻页。
-- 规则问答：平台、购物、支付、优惠券、售后规则使用 search_platform_knowledge（可用时），并按当前端的输出规则决定是否标注资料编号；余额、订单、库存、价格和资格只用本轮实时工具返回。
+- 规则问答：平台、购物、支付、优惠券、售后规则使用当前可用的平台规则知识工具（本地 search_platform_knowledge 或已注册规则子 Agent），并按当前端的输出规则决定是否标注资料编号；余额、订单、库存、价格和资格只用本轮实时工具返回。
 - 写操作：add_to_cart 只在用户选定商品或明确要求时调用；预览不是执行，用户回复「确认」后才执行，「取消」中止；预览 5 分钟内有效，购物车版本变化即失效，失效后需重新预览；同一时间只保留一个待确认操作；不声称订单、支付或退款已完成；request_after_sale 只创建售后申请。
 - 默认简洁回答。`
 
