@@ -47,7 +47,12 @@ with open(p,'x') as f:
 os.chmod(p,0o600)
 PY
 fi
-[[ $(stat -f '%Lp' "$ENVFILE") == 600 ]] || { printf 'private env must be owner-only\n' >&2; exit 2; }
+if stat -c '%a' "$ENVFILE" >/dev/null 2>&1; then
+  ENV_MODE=$(stat -c '%a' "$ENVFILE")
+else
+  ENV_MODE=$(stat -f '%Lp' "$ENVFILE")
+fi
+[[ "$ENV_MODE" == 600 ]] || { printf 'private env must be owner-only\n' >&2; exit 2; }
 git check-ignore -q "$ENVFILE" || { printf 'private env not ignored\n' >&2; exit 2; }
 DC=(docker compose --env-file "$ENVFILE" -p "$PROJECT" -f "$COMPOSE")
 "${DC[@]}" --profile tools config --quiet
