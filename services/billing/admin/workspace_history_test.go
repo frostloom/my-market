@@ -144,4 +144,17 @@ func TestWorkspaceAndAssistantHistoryHTTP(t *testing.T) {
 	if w := request(http.MethodGet, "/ai/assistant/history?limit=abc", buyer, controlToken); w.Code != http.StatusBadRequest {
 		t.Fatalf("assistant invalid limit status = %d", w.Code)
 	}
+
+	const remoteTool = "subagent__knowledge__knowledge_answer"
+	if err := st.RecordAudit(ctx, "sid-remote-"+suffix, 0, remoteTool, `{"query":"优惠券"}`, false, "", "规则见 [KB-016]", "success", "", buyer); err != nil {
+		t.Fatalf("record remote tool audit: %v", err)
+	}
+	if w := request(http.MethodGet, "/ai/assistant/history?session_id=sid-remote-"+suffix+"&tool="+remoteTool, buyer, controlToken); w.Code != http.StatusOK {
+		t.Fatalf("remote tool filter status = %d, body=%s", w.Code, w.Body.String())
+	} else if items, _ := decode(t, w)["items"].([]any); len(items) != 1 {
+		t.Fatalf("remote tool filter items = %+v", items)
+	}
+	if w := request(http.MethodGet, "/ai/assistant/history?tool="+strings.Repeat("a", store.AuditHistoryMaxTool+1), buyer, controlToken); w.Code != http.StatusBadRequest {
+		t.Fatalf("oversized tool filter status = %d, body=%s", w.Code, w.Body.String())
+	}
 }

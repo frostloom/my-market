@@ -98,8 +98,8 @@ Billing `store.workspaceAccess` 按成员角色返回能力；`/api/ai/workspace
 | `preview` | string | 写操作预览文本（读操作为空串） |
 | `result` | string | 工具返回或执行结果摘要 |
 | `resolved_args` | string（可选） | 服务端解析后的参数 JSON 字符串 |
-| `phase` | string（可选） | `read`、`preview`、`execute` |
-| `outcome` | string（可选） | `success`、`failure`、`pending` |
+| `phase` | string（可选） | `read`、`preview`、`execute`、`subagent` |
+| `outcome` | string（可选） | `success`、`failure`、`pending`、`clarification` |
 | `duration_ms` | number | 执行耗时（毫秒） |
 
 `pending_action` 对象：
@@ -408,7 +408,7 @@ Trade-service 提供已发布商品的只读目录，任何已登录买家（有
 
 `GET /api/ai/workspaces/:id/history` 读取该工作空间的全部工具执行记录；`GET /api/ai/assistant/history` 读取当前主体在无工作空间入口产生的记录。两个接口均按 `id` 倒序，使用 `before_id` 游标翻页：
 
-- 查询参数：`session_id`（≤64 字符）、`tool`（≤32 字符）为精确匹配；`limit` 1–100，默认 20；`before_id` 为上一页返回的 `next_before_id`。
+- 查询参数：`session_id`（≤64 字符）、`tool`（≤64 字符，支持 `subagent__<agent>__<skill>` 远程工具名）为精确匹配；`limit` 1–100，默认 20；`before_id` 为上一页返回的 `next_before_id`。
 - 响应：`items` 为 `AuditHistoryItem` 数组，`has_more` 表示还有下一页，`next_before_id` 仅在 `has_more=true` 时返回。
 - `AuditHistoryItem` 字段：
 
@@ -418,12 +418,12 @@ Trade-service 提供已发布商品的只读目录，任何已登录买家（有
 | `session_id` | string | 客服会话 ID |
 | `workspace_id` | number | 工作空间 ID；普通买家入口记录为 `0` |
 | `actor_subject_id` | string | 触发该执行的已验证主体；API Key 会话可能为空字符串 |
-| `tool` | string | 执行工具或系统动作名，如 `add_to_cart`、`search_platform_knowledge`、`expire_confirmation` |
+| `tool` | string | 执行工具或系统动作名，如 `subagent__knowledge__knowledge_answer`、`add_to_cart`、`search_platform_knowledge`、`expire_confirmation` |
 | `args` | object \| null | 解析后的参数 JSON；空参数返回 `{}`，无法解析时返回 `null` |
 | `confirmed` | boolean | 写操作是否经过用户确认 |
 | `preview` | string | 写操作预览文案；无预览时为 `""` |
 | `result` | string | 执行结果或错误文案；普通买家入口已移除 `[KB-xxx]` 等资料编号 |
-| `outcome` | string | 执行状态：`success`、`failure`、`pending`、`expired`、`cancelled`、`blocked` |
+| `outcome` | string | 执行状态：`success`、`failure`、`pending`、`expired`、`cancelled`、`blocked`、`clarification` |
 | `created_at` | string | RFC3339 时间 |
 
 `outcome` 在 Agent 写入审计时持久化；历史数据缺失该字段时由旧结果文案归类。工作空间接口按 `can_use_ai` 鉴权：`OWNER` / `DEVELOPER` 可读，`BILLING_VIEWER` 与非成员返回 403；普通买家接口只返回 `tenant_id=0 AND actor_subject_id=<当前主体>` 的记录。

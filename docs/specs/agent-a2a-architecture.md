@@ -74,7 +74,7 @@ Gateway
 
 - `protocol_version`、`id`、`name`、`description`、`version`、`url`
 - `capabilities`：`streaming` 等
-- `skills[]`：`id`、`name`、`description`、`display_name`、`running_label`、`input_schema`、`output_schema`、`needs_reasoning`、`cancel_policy`、`confirmation_level`
+- `skills[]`：`id`、`name`、`description`、`display_name`、`running_label`、`input_schema`、`output_schema`、`needs_reasoning`、`cancel_policy`、`confirmation_level`、`replaces_local_tool`（声明替代的本地工具名，主 Agent 按名称通用替换）
 
 `display_name` / `running_label` 用于用户端状态栏粗粒度展示；内部 `agent_id`、工具名、参数和 trace 仅进入管理端审计。
 

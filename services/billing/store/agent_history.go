@@ -15,8 +15,8 @@ import (
 const (
 	AuditHistoryDefaultLimit = 20
 	AuditHistoryMaxLimit     = 100
+	AuditHistoryMaxTool      = 64
 	auditHistoryMaxSessionID = 64
-	auditHistoryMaxTool      = 32
 )
 
 var ErrAuditHistoryQuery = errors.New("历史查询参数无效")
@@ -116,7 +116,7 @@ func (s *Store) listAuditHistory(ctx context.Context, q AuditHistoryQuery, scope
 func normalizeAuditHistoryQuery(q AuditHistoryQuery) (AuditHistoryQuery, error) {
 	q.SessionID = strings.TrimSpace(q.SessionID)
 	q.Tool = strings.TrimSpace(q.Tool)
-	if utf8.RuneCountInString(q.SessionID) > auditHistoryMaxSessionID || utf8.RuneCountInString(q.Tool) > auditHistoryMaxTool {
+	if utf8.RuneCountInString(q.SessionID) > auditHistoryMaxSessionID || utf8.RuneCountInString(q.Tool) > AuditHistoryMaxTool {
 		return q, ErrAuditHistoryQuery
 	}
 	if q.Limit == 0 {
