@@ -55,7 +55,7 @@ func TestA2AConfigValidation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := agent.NewHandler(nil, nil, nil, nil, nil, nil)
-			stop, err := configureSubagents(h, getter(tc.env), "test-control-token")
+			stop, err := configureSubagents(h, nil, getter(tc.env), "test-control-token")
 			if (err != nil) != tc.wantError {
 				t.Fatalf("configureSubagents error = %v, wantError %v", err, tc.wantError)
 			}

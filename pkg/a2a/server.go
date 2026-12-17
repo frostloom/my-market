@@ -13,7 +13,11 @@ import (
 	"time"
 )
 
-const cardPathSuffix = "/.well-known/agent-card.json"
+const (
+	cardPathSuffix      = "/.well-known/agent-card.json"
+	maxRequestBodyBytes = 1 << 20
+	taskPersistTimeout  = 5 * time.Second
+)
 
 type Server struct {
 	agentID       string
@@ -34,6 +38,12 @@ func NewServer(agentID string, card AgentCard, store TaskStore, internalToken st
 	}
 	if card.ProtocolVersion == "" {
 		card.ProtocolVersion = ProtocolVersion
+	}
+	if err := ValidateCard(card); err != nil {
+		return nil, err
+	}
+	if card.ID != agentID {
+		return nil, fmt.Errorf("a2a: agent card id %q does not match server agent id %q", card.ID, agentID)
 	}
 	skills := make(map[string]Skill, len(card.Skills))
 	for _, skill := range card.Skills {
@@ -114,6 +124,7 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	var request rpcRequest
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 		writeRPCError(w, nil, RPCInvalidRequest, "invalid request")
@@ -209,7 +220,7 @@ func (s *Server) handleSendMessage(ctx context.Context, caller CallerContext, ra
 		return nil, &RPCError{Code: RPCInternalError, Message: "append event: " + err.Error()}
 	}
 
-	result, err := handler(ctx, SkillRequest{
+	result, err := runSkillHandler(ctx, handler, SkillRequest{
 		TaskID:    task.ID,
 		ContextID: task.ContextID,
 		AgentID:   s.agentID,
@@ -218,15 +229,19 @@ func (s *Server) handleSendMessage(ctx context.Context, caller CallerContext, ra
 		Caller:    caller,
 	})
 	if err != nil {
-		failed, failErr := s.failTask(ctx, task, meta, "skill_failed", err.Error())
+		persistCtx, cancel := taskPersistenceContext(ctx)
+		defer cancel()
+		failed, failErr := s.failTask(persistCtx, task, meta, "skill_failed", err.Error())
 		if failErr != nil {
 			return nil, &RPCError{Code: RPCInternalError, Message: "save failed task: " + failErr.Error()}
 		}
 		return failed, nil
 	}
 	for _, artifact := range result.Artifacts {
-		if err := ValidateObject(skill.OutputSchema, artifact.Data); err != nil {
-			failed, failErr := s.failTask(ctx, task, meta, "invalid_output", fmt.Sprintf("artifact %q: %v", artifact.Name, err))
+		if artifactErr := ValidateObject(skill.OutputSchema, artifact.Data); artifactErr != nil {
+			persistCtx, cancel := taskPersistenceContext(ctx)
+			defer cancel()
+			failed, failErr := s.failTask(persistCtx, task, meta, "invalid_output", fmt.Sprintf("artifact %q: %v", artifact.Name, artifactErr))
 			if failErr != nil {
 				return nil, &RPCError{Code: RPCInternalError, Message: "save failed task: " + failErr.Error()}
 			}
@@ -254,13 +269,32 @@ func (s *Server) handleSendMessage(ctx context.Context, caller CallerContext, ra
 		task.Error = &TaskError{Code: "skill_failed", Message: message}
 	}
 	task.UpdatedAt = time.Now().UTC()
-	if err := s.store.SaveTask(ctx, task, meta); err != nil {
+	persistCtx, cancel := taskPersistenceContext(ctx)
+	defer cancel()
+	if err := s.store.SaveTask(persistCtx, task, meta); err != nil {
 		return nil, &RPCError{Code: RPCInternalError, Message: "save task: " + err.Error()}
 	}
-	if err := s.recordOutcome(ctx, task, meta); err != nil {
+	if err := s.recordOutcome(persistCtx, task, meta); err != nil {
 		return nil, &RPCError{Code: RPCInternalError, Message: "append event: " + err.Error()}
 	}
 	return task, nil
+}
+
+// runSkillHandler converts a handler panic into an error so the task still
+// reaches a terminal failed state.
+func runSkillHandler(ctx context.Context, handler SkillHandler, req SkillRequest) (result SkillResult, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("skill handler panic: %v", recovered)
+		}
+	}()
+	return handler(ctx, req)
+}
+
+// taskPersistenceContext detaches terminal task writes from caller cancellation
+// so a timed-out client still leaves a recorded failed/completed outcome.
+func taskPersistenceContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), taskPersistTimeout)
 }
 
 func (s *Server) handleGetTask(ctx context.Context, caller CallerContext, rawParams json.RawMessage) (any, *RPCError) {

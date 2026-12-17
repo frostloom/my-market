@@ -18,6 +18,9 @@ const (
 	HeaderCallerContext = "X-Agent-Caller-Context"
 	// HeaderCallerSignature carries the HMAC-SHA256 hex signature.
 	HeaderCallerSignature = "X-Agent-Caller-Signature"
+
+	maxCallerContextLifetime = 15 * time.Minute
+	callerContextClockSkew   = 60 * time.Second
 )
 
 // SignCallerContext encodes c as base64url(JSON) and signs that payload with
@@ -69,6 +72,12 @@ func VerifyCallerContext(secret []byte, payload, signature string, now time.Time
 	}
 	if c.ExpiresAt < now.Unix() {
 		return zero, errors.New("a2a: caller context expired")
+	}
+	if c.IssuedAt > now.Add(callerContextClockSkew).Unix() {
+		return zero, errors.New("a2a: caller context issued in the future")
+	}
+	if c.ExpiresAt < c.IssuedAt || time.Duration(c.ExpiresAt-c.IssuedAt)*time.Second > maxCallerContextLifetime {
+		return zero, errors.New("a2a: caller context lifetime invalid")
 	}
 	return c, nil
 }

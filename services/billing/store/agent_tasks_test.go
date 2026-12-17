@@ -16,9 +16,11 @@ func TestAgentTaskSaveGetAndUpdate(t *testing.T) {
 	taskID := fmt.Sprintf("task-%d", time.Now().UnixNano())
 	rec := AgentTaskRecord{
 		TaskID:         taskID,
+		ContextID:      "ctx-task",
 		SessionID:      "sid-task",
 		WorkspaceID:    7,
 		ActorSubjectID: "actor-1",
+		Source:         "browser",
 		AgentID:        "agent-1",
 		Skill:          "order-query",
 		State:          "running",
@@ -36,8 +38,8 @@ func TestAgentTaskSaveGetAndUpdate(t *testing.T) {
 	if created.CreatedAt.IsZero() || created.UpdatedAt.IsZero() {
 		t.Fatalf("timestamps not set: %+v", created)
 	}
-	if created.TaskID != taskID || created.SessionID != "sid-task" || created.WorkspaceID != 7 ||
-		created.ActorSubjectID != "actor-1" || created.AgentID != "agent-1" || created.Skill != "order-query" ||
+	if created.TaskID != taskID || created.ContextID != "ctx-task" || created.SessionID != "sid-task" || created.WorkspaceID != 7 ||
+		created.ActorSubjectID != "actor-1" || created.Source != "browser" || created.AgentID != "agent-1" || created.Skill != "order-query" ||
 		created.State != "running" || created.StatusMessage != "正在处理" || created.ArtifactsJSON != `{"step":1}` {
 		t.Fatalf("created task = %+v", created)
 	}
@@ -61,7 +63,8 @@ func TestAgentTaskSaveGetAndUpdate(t *testing.T) {
 		t.Fatalf("updated_at not advanced: before=%v after=%v", created.UpdatedAt, updated.UpdatedAt)
 	}
 	if updated.State != "completed" || updated.StatusMessage != "已完成" ||
-		updated.ArtifactsJSON != `{"step":2,"result":"ok"}` || updated.ErrorJSON != `{"code":"none"}` {
+		updated.ArtifactsJSON != `{"step":2,"result":"ok"}` || updated.ErrorJSON != `{"code":"none"}` ||
+		updated.ContextID != "ctx-task" || updated.Source != "browser" {
 		t.Fatalf("updated task = %+v", updated)
 	}
 	if _, err := s.GetAgentTask(ctx, "missing-"+taskID); !errors.Is(err, ErrAgentTaskNotFound) {

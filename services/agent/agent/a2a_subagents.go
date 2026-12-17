@@ -16,6 +16,9 @@ import (
 const (
 	subagentUnavailableReply   = "该能力暂不可用，请稍后重试。"
 	subagentInvalidParamsReply = "错误：参数不符合技能要求"
+	// subagentHTTPTimeout covers a subagent turn that may spend up to
+	// llmHTTPTimeout waiting on its own LLM call plus retrieval overhead.
+	subagentHTTPTimeout = llmHTTPTimeout + 30*time.Second
 )
 
 const subagentOrchestrationPrompt = `【子 Agent 调度】直接回答仅用于问候、能力或简单澄清；规则、流程、价格、库存、订单、售后、账户/余额/套餐/账单必须调用对应子 Agent；只传结构化字段，不传原始对话历史；子 Agent 不可用时说明暂不可用，不编造结果。`
@@ -41,14 +44,18 @@ func NewSubagentRegistry(internalToken string, secret []byte) *SubagentRegistry 
 	return &SubagentRegistry{
 		internalToken: internalToken,
 		secret:        append([]byte(nil), secret...),
-		client:        &http.Client{Timeout: 10 * time.Second},
+		client:        &http.Client{Timeout: subagentHTTPTimeout},
 		entries:       map[string]*subagentEntry{},
 	}
 }
 
+func normalizeSubagentBaseURL(raw string) string {
+	return strings.TrimRight(strings.TrimSpace(raw), "/")
+}
+
 // Register fetches and validates the card at baseURL and stores it by card ID.
 func (r *SubagentRegistry) Register(ctx context.Context, baseURL string) error {
-	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	baseURL = normalizeSubagentBaseURL(baseURL)
 	if baseURL == "" {
 		return errors.New("a2a: subagent base URL is required")
 	}
@@ -73,8 +80,39 @@ func (r *SubagentRegistry) Register(ctx context.Context, baseURL string) error {
 	return nil
 }
 
+// Sync registers every configured base URL that is not registered yet,
+// retrying URLs that failed at startup, then refreshes registered cards.
+func (r *SubagentRegistry) Sync(ctx context.Context, baseURLs []string) error {
+	r.mu.RLock()
+	registered := make(map[string]bool, len(r.entries))
+	for _, entry := range r.entries {
+		if entry != nil {
+			registered[entry.baseURL] = true
+		}
+	}
+	r.mu.RUnlock()
+
+	var errs []error
+	for _, raw := range baseURLs {
+		baseURL := normalizeSubagentBaseURL(raw)
+		if baseURL == "" || registered[baseURL] {
+			continue
+		}
+		if err := r.Register(ctx, baseURL); err != nil {
+			errs = append(errs, fmt.Errorf("register subagent %s: %w", baseURL, err))
+			continue
+		}
+		registered[baseURL] = true
+	}
+	if err := r.Refresh(ctx); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
 // Refresh re-fetches every registered card. Failed entries keep their previous
-// card and all failures are returned together.
+// card and all failures are returned together. A card whose ID changed is
+// rejected so tool names and registry keys stay aligned.
 func (r *SubagentRegistry) Refresh(ctx context.Context) error {
 	type target struct {
 		id      string
@@ -94,6 +132,9 @@ func (r *SubagentRegistry) Refresh(ctx context.Context) error {
 		card, err := a2a.FetchCard(ctx, r.client, tg.baseURL, r.internalToken)
 		if err == nil {
 			err = a2a.ValidateCard(card)
+		}
+		if err == nil && card.ID != tg.id {
+			err = fmt.Errorf("card id changed from %q to %q", tg.id, card.ID)
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("refresh subagent %s: %w", tg.id, err))
@@ -198,7 +239,20 @@ func (r *SubagentRegistry) HasLocalReplacement(toolName string) bool {
 	if toolName == "" {
 		return false
 	}
-	return r.ReplacedLocalTools()[toolName]
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, id := range r.order {
+		entry := r.entries[id]
+		if entry == nil {
+			continue
+		}
+		for _, skill := range entry.card.Skills {
+			if skill.ReplacesLocalTool == toolName {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (r *SubagentRegistry) HasRegisteredSkill(agentID, skillID string) bool {
@@ -344,8 +398,8 @@ func (h *Handler) runSubagentTool(ctx context.Context, sessionID string, tenantI
 		if reply == "" {
 			reply = "请补充必要信息后再试。"
 		}
-		h.audit(ctx, sessionID, tenantID, name, args, false, "", reply, "success")
-		*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: reply, Phase: "subagent", Outcome: "success", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
+		h.audit(ctx, sessionID, tenantID, name, args, false, "", reply, "clarification")
+		*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: reply, Phase: "subagent", Outcome: "clarification", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
 		return subagentToolOutcome{reply: reply}
 	default:
 		return h.subagentFailure(ctx, sessionID, tenantID, tc, args, name, started, trace)

@@ -35,9 +35,11 @@ func (s *TaskStore) SaveTask(ctx context.Context, task a2a.Task, meta a2a.TaskMe
 	}
 	return s.st.SaveAgentTask(ctx, store.AgentTaskRecord{
 		TaskID:         task.ID,
+		ContextID:      task.ContextID,
 		SessionID:      meta.SessionID,
 		WorkspaceID:    meta.WorkspaceID,
 		ActorSubjectID: meta.ActorSubjectID,
+		Source:         meta.Source,
 		AgentID:        task.AgentID,
 		Skill:          task.Skill,
 		State:          string(task.State),
@@ -59,6 +61,7 @@ func (s *TaskStore) GetTask(ctx context.Context, taskID string) (a2a.Task, a2a.T
 	}
 	task := a2a.Task{
 		ID:            rec.TaskID,
+		ContextID:     rec.ContextID,
 		AgentID:       rec.AgentID,
 		Skill:         rec.Skill,
 		State:         a2a.TaskState(rec.State),
@@ -82,6 +85,7 @@ func (s *TaskStore) GetTask(ctx context.Context, taskID string) (a2a.Task, a2a.T
 		SessionID:      rec.SessionID,
 		WorkspaceID:    rec.WorkspaceID,
 		ActorSubjectID: rec.ActorSubjectID,
+		Source:         rec.Source,
 	}
 	return task, meta, nil
 }

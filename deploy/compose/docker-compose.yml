@@ -268,6 +268,8 @@ services:
       AGENT_LLM_API_KEY: ${AGENT_LLM_API_KEY:-}
       AGENT_LLM_BASE_URL: ${AGENT_LLM_BASE_URL:-https://api.deepseek.com}
       AGENT_LLM_MODEL: ${AGENT_LLM_MODEL:-deepseek-flash}
+      AGENT_LLM_PROTOCOL: ${AGENT_LLM_PROTOCOL:-}
+      AGENT_LLM_MAX_TOKENS: ${AGENT_LLM_MAX_TOKENS:-}
       BILLING_ADDR: billing:9101
       BILLING_ADMIN_ADDR: http://billing:9103
       MYSQL_DSN: root:${MYSQL_ROOT_PASSWORD:-root}@tcp(mysql:3306)/ai_gateway?charset=utf8mb4&parseTime=True&loc=Local
@@ -337,10 +339,12 @@ services:
       AGENT_LLM_API_KEY: ${AGENT_LLM_API_KEY:-}
       AGENT_LLM_BASE_URL: ${AGENT_LLM_BASE_URL:-https://api.deepseek.com}
       AGENT_LLM_MODEL: ${AGENT_LLM_MODEL:-deepseek-flash}
+      AGENT_LLM_PROTOCOL: ${AGENT_LLM_PROTOCOL:-}
+      AGENT_LLM_MAX_TOKENS: ${AGENT_LLM_MAX_TOKENS:-}
       # 与主 Agent 共享同一签名密钥；留空由 CONTROL_PLANE_TOKEN 派生
       AGENT_A2A_SECRET: ${AGENT_A2A_SECRET:-}
     ports:
-      - "9106:9106"
+      - "127.0.0.1:9106:9106"
     depends_on:
       mysql:
         condition: service_healthy

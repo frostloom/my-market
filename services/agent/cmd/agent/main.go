@@ -117,7 +117,7 @@ func main() {
 	}
 	llm := agent.NewLLMClient(llmBase, llmKey, llmModel)
 	h := agent.NewHandler(bc, tb, llm, st, rdb, log)
-	stopSubagents, err := configureSubagents(h, os.Getenv, controlToken)
+	stopSubagents, err := configureSubagents(h, log, os.Getenv, controlToken)
 	if err != nil {
 		log.Error("invalid subagent configuration", "err", err)
 		os.Exit(1)
@@ -274,13 +274,16 @@ func configureRouting(h *agent.Handler, mode string, fastPathEnabled bool, fastP
 	return h.SetJevFastPath(fastPathEnabled || h.RoutingMode() == agent.RoutingJevSelective, fastPathMin)
 }
 
-func configureSubagents(h *agent.Handler, get func(string) string, controlToken string) (stop func(), err error) {
+func configureSubagents(h *agent.Handler, log *slog.Logger, get func(string) string, controlToken string) (stop func(), err error) {
+	if log == nil {
+		log = slog.Default()
+	}
 	enabledRaw := strings.TrimSpace(get("AGENT_A2A_ENABLED"))
 	noop := func() {}
 	switch enabledRaw {
 	case "", "0":
 		h.SetSubagents(false, nil)
-		slog.Default().Info("subagents disabled", "enabled", false, "agents", 0, "skills", 0)
+		log.Info("subagents disabled", "enabled", false, "agents", 0, "skills", 0)
 		return noop, nil
 	case "1":
 	default:
@@ -300,20 +303,20 @@ func configureSubagents(h *agent.Handler, get func(string) string, controlToken 
 		secret = a2a.DeriveSecret(controlToken)
 	}
 	registry := agent.NewSubagentRegistry(controlToken, secret)
+	urls := make([]string, 0)
 	for _, part := range strings.Split(get("AGENT_SUBAGENTS"), ",") {
-		baseURL := strings.TrimSpace(part)
-		if baseURL == "" {
-			continue
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		registerErr := registry.Register(ctx, baseURL)
-		cancel()
-		if registerErr != nil {
-			slog.Default().Error("register subagent failed", "url", baseURL, "err", registerErr)
+		if baseURL := strings.TrimSpace(part); baseURL != "" {
+			urls = append(urls, baseURL)
 		}
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	syncErr := registry.Sync(ctx, urls)
+	cancel()
+	if syncErr != nil {
+		log.Error("register subagents failed", "err", syncErr)
+	}
 	h.SetSubagents(true, registry)
-	slog.Default().Info("subagents enabled", "enabled", true, "agents", registry.AgentCount(), "skills", registry.SkillCount())
+	log.Info("subagents enabled", "enabled", true, "agents", registry.AgentCount(), "skills", registry.SkillCount())
 
 	stopCh := make(chan struct{})
 	var once sync.Once
@@ -326,10 +329,10 @@ func configureSubagents(h *agent.Handler, get func(string) string, controlToken 
 				return
 			case <-ticker.C:
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				refreshErr := registry.Refresh(ctx)
+				syncErr := registry.Sync(ctx, urls)
 				cancel()
-				if refreshErr != nil {
-					slog.Default().Error("refresh subagents failed", "err", refreshErr)
+				if syncErr != nil {
+					log.Error("sync subagents failed", "err", syncErr)
 				}
 			}
 		}

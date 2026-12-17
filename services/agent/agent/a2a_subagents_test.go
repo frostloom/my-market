@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -315,6 +317,9 @@ func TestBrowserKnowledgeChatDelegatesToSubagentAndStripsCitation(t *testing.T) 
 	if !strings.Contains(prompt, "必须调用对应子 Agent") {
 		t.Fatalf("subagent orchestration prompt missing: %s", prompt)
 	}
+	if contract := h.effectiveRuntimeContract(); !strings.Contains(contract, "subagent-knowledge-v1") || strings.Contains(contract, "post-jev-platform-knowledge-top3-v1") {
+		t.Fatalf("runtime contract = %q, want subagent knowledge marker without local marker", contract)
+	}
 
 	sessionID, _ := out["session_id"].(string)
 	if sessionID == "" {
@@ -332,6 +337,21 @@ func TestBrowserKnowledgeChatDelegatesToSubagentAndStripsCitation(t *testing.T) 
 		if !seen[want] {
 			t.Fatalf("action events missing %s: %+v", want, events.Items)
 		}
+	}
+	var taskID string
+	for _, item := range events.Items {
+		if item.EventType == "task.created" {
+			taskID = item.TaskID
+			break
+		}
+	}
+	if taskID == "" {
+		t.Fatalf("missing task id in events: %+v", events.Items)
+	}
+	if rec, err := h.st.GetAgentTask(context.Background(), taskID); err != nil {
+		t.Fatalf("load persisted task: %v", err)
+	} else if rec.Source != "browser" || rec.AgentID != knowledgeagent.AgentID {
+		t.Fatalf("persisted task = %+v, want source browser", rec)
 	}
 	if got := countAudit(t, db, "session_id = ? AND tool = ? AND outcome = ?", sessionID, "subagent__knowledge__knowledge_answer", "success"); got != 1 {
 		t.Fatalf("success audit rows = %d, want 1", got)
@@ -510,5 +530,336 @@ func TestReplacedLocalKnowledgeToolCannotExecute(t *testing.T) {
 	}
 	if calls, _, _ := answerer.snapshot(); calls != 0 {
 		t.Fatalf("subagent answerer calls = %d, want 0 when local tool blocked", calls)
+	}
+}
+
+func TestSubagentRegistryTimeoutCoversSubagentLLMBudget(t *testing.T) {
+	registry := NewSubagentRegistry("token", []byte("secret"))
+	if registry.client == nil || registry.client.Timeout < llmHTTPTimeout {
+		t.Fatalf("subagent client timeout = %v, want at least llmHTTPTimeout %v", registry.client.Timeout, llmHTTPTimeout)
+	}
+}
+
+func TestSubagentRegistrySyncRetriesFailedRegistration(t *testing.T) {
+	answerer := &a2aFakeAnswerer{answer: "优惠券规则见 [KB-016]。"}
+	svc := knowledgeagent.NewService(testPlatformKnowledge(t), answerer)
+	server, err := a2a.NewServer(
+		knowledgeagent.AgentID,
+		svc.Card("http://subagent.test/a2a/knowledge"),
+		a2a.NewMemoryTaskStore(),
+		testA2AControlToken,
+		testA2ASecret(),
+		map[string]a2a.SkillHandler{knowledgeagent.SkillAnswer: svc.Handle},
+	)
+	if err != nil {
+		t.Fatalf("new a2a server: %v", err)
+	}
+	var ready atomic.Bool
+	mux := http.NewServeMux()
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/.well-known/agent-card.json") && !ready.Load() {
+			http.Error(w, "not ready", http.StatusServiceUnavailable)
+			return
+		}
+		server.Handler().ServeHTTP(w, r)
+	})
+	mux.Handle("/a2a/knowledge", handler)
+	mux.Handle("/a2a/knowledge/", handler)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+
+	registry := NewSubagentRegistry(testA2AControlToken, testA2ASecret())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	baseURL := ts.URL + "/a2a/knowledge/"
+	if err := registry.Sync(ctx, []string{baseURL}); err == nil {
+		t.Fatal("Sync succeeded while subagent card was unavailable")
+	}
+	if registry.SkillCount() != 0 || registry.AgentCount() != 0 {
+		t.Fatalf("unexpected registry state before retry: tools=%d skills=%d", registry.AgentCount(), registry.SkillCount())
+	}
+
+	ready.Store(true)
+	if err := registry.Sync(ctx, []string{baseURL}); err != nil {
+		t.Fatalf("Sync retry: %v", err)
+	}
+	if registry.SkillCount() != 1 || !registry.HasLocalReplacement(platformKnowledgeToolName) {
+		t.Fatalf("retry did not register subagent: skills=%d", registry.SkillCount())
+	}
+	tools := registry.Tools()
+	if len(tools) != 1 || tools[0].Function.Name != "subagent__knowledge__knowledge_answer" {
+		t.Fatalf("tools after retry = %+v", tools)
+	}
+}
+
+func TestSubagentRegistryRefreshRejectsChangedCardID(t *testing.T) {
+	answerer := &a2aFakeAnswerer{answer: "优惠券规则见 [KB-016]。"}
+	svc := knowledgeagent.NewService(testPlatformKnowledge(t), answerer)
+	server, err := a2a.NewServer(
+		knowledgeagent.AgentID,
+		svc.Card("http://subagent.test/a2a/knowledge"),
+		a2a.NewMemoryTaskStore(),
+		testA2AControlToken,
+		testA2ASecret(),
+		map[string]a2a.SkillHandler{knowledgeagent.SkillAnswer: svc.Handle},
+	)
+	if err != nil {
+		t.Fatalf("new a2a server: %v", err)
+	}
+	var cardID atomic.Value
+	cardID.Store(knowledgeagent.AgentID)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/.well-known/agent-card.json") {
+			card := svc.Card("http://subagent.test/a2a/knowledge")
+			card.ID = cardID.Load().(string)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(card)
+			return
+		}
+		server.Handler().ServeHTTP(w, r)
+	})
+	mux := http.NewServeMux()
+	mux.Handle("/a2a/knowledge", handler)
+	mux.Handle("/a2a/knowledge/", handler)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+
+	registry := registerKnowledgeSubagent(t, ts.URL+"/a2a/knowledge")
+	cardID.Store("renamed")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := registry.Refresh(ctx); err == nil {
+		t.Fatal("Refresh accepted a card whose ID changed")
+	}
+	if tools := registry.Tools(); len(tools) != 1 || tools[0].Function.Name != "subagent__knowledge__knowledge_answer" {
+		t.Fatalf("tools changed after rejected refresh: %+v", tools)
+	}
+	if !registry.HasRegisteredSkill(knowledgeagent.AgentID, knowledgeagent.SkillAnswer) {
+		t.Fatal("old card lost after rejected refresh")
+	}
+	now := time.Now()
+	task, err := registry.Invoke(ctx, a2a.CallerContext{
+		SessionID: "sid-refresh-id", Source: "browser", IssuedAt: now.Unix(), ExpiresAt: now.Add(5 * time.Minute).Unix(),
+	}, knowledgeagent.AgentID, knowledgeagent.SkillAnswer, json.RawMessage(`{"query":"优惠券怎么用"}`))
+	if err != nil || task.State != a2a.TaskCompleted {
+		t.Fatalf("Invoke after rejected refresh: task=%+v err=%v", task, err)
+	}
+}
+
+func TestSubagentInvalidParamsSkipsInvokeAndContinuesLoop(t *testing.T) {
+	h, _, db, done := newAgentHandler(t)
+	defer done()
+	h.tb.SetKnowledge(testPlatformKnowledge(t))
+	answerer := &a2aFakeAnswerer{answer: "优惠券规则见 [KB-016]。"}
+	ts, _ := newTestKnowledgeSubagentServer(t, a2a.NewMemoryTaskStore(), answerer)
+	registry := registerKnowledgeSubagent(t, ts.URL+"/a2a/knowledge")
+	h.SetSubagents(true, registry)
+	h.llm = &scriptedLLM{steps: []*Message{
+		toolCallMsg("call_1", "subagent__knowledge__knowledge_answer", `{"query":""}`),
+		contentMsg("请补充具体问题。"),
+	}}
+	ses := &session{}
+	reply, trace, err := h.process(context.Background(), "sid-invalid-params", 42, "优惠券怎么用", ses)
+	if err != nil {
+		t.Fatalf("process: %v", err)
+	}
+	if reply != "请补充具体问题。" {
+		t.Fatalf("reply = %q, want loop continued after invalid params", reply)
+	}
+	if calls, _, _ := answerer.snapshot(); calls != 0 {
+		t.Fatalf("subagent called %d times for invalid params, want 0", calls)
+	}
+	foundTool := false
+	for _, msg := range ses.History {
+		if msg.Role == "tool" && msg.ToolCallID == "call_1" {
+			foundTool = true
+			if msg.Content != subagentInvalidParamsReply {
+				t.Fatalf("tool result = %q, want %q", msg.Content, subagentInvalidParamsReply)
+			}
+		}
+	}
+	if !foundTool {
+		t.Fatalf("invalid params tool result not appended: %+v", ses.History)
+	}
+	if len(trace) != 1 || trace[0].Outcome != "failure" || trace[0].Result != subagentInvalidParamsReply {
+		t.Fatalf("trace = %+v, want one invalid-params failure", trace)
+	}
+	if got := countAudit(t, db, "session_id = ? AND tool = ? AND outcome = ?", "sid-invalid-params", "subagent__knowledge__knowledge_answer", "failure"); got != 1 {
+		t.Fatalf("invalid params failure audit rows = %d, want 1", got)
+	}
+}
+
+func TestCallerContextForTurnFields(t *testing.T) {
+	ctx := withRequestIdentity(context.Background(), requestIdentity{
+		TenantID:        42,
+		ActorSubjectID:  "buyer-1",
+		Source:          "browser",
+		WorkspaceAccess: &store.WorkspaceAccess{Role: "member"},
+	})
+	stats := &TurnTelemetry{LangfuseTraceID: "trace-abc"}
+	ctx = context.WithValue(ctx, telemetryKey{}, stats)
+	before := time.Now()
+	caller := callerContextForTurn(ctx, "sid-caller", 0)
+	after := time.Now()
+	if caller.SessionID != "sid-caller" || caller.WorkspaceID != 0 {
+		t.Fatalf("session/workspace = %q/%d, want sid-caller/0", caller.SessionID, caller.WorkspaceID)
+	}
+	if caller.Source != "browser" || caller.SubjectID != "buyer-1" || caller.TraceID != "trace-abc" {
+		t.Fatalf("caller identity = %+v", caller)
+	}
+	if len(caller.Roles) != 1 || caller.Roles[0] != "member" {
+		t.Fatalf("caller roles = %v, want [member]", caller.Roles)
+	}
+	if caller.IssuedAt < before.Unix() || caller.IssuedAt > after.Unix() {
+		t.Fatalf("issued_at = %d, want within [%d,%d]", caller.IssuedAt, before.Unix(), after.Unix())
+	}
+	if caller.ExpiresAt-caller.IssuedAt != 5*60 {
+		t.Fatalf("expires_at-issued_at = %d, want 300", caller.ExpiresAt-caller.IssuedAt)
+	}
+}
+
+func TestSubagentPromptAndContractRequireRegisteredSkill(t *testing.T) {
+	h, _, _, done := newAgentHandler(t)
+	defer done()
+	h.tb.SetKnowledge(testPlatformKnowledge(t))
+	h.SetSubagents(true, NewSubagentRegistry(testA2AControlToken, testA2ASecret()))
+	if strings.Contains(h.effectiveSystemPrompt(), subagentOrchestrationPrompt) {
+		t.Fatal("orchestration prompt injected with zero registered skills")
+	}
+	contract := h.effectiveRuntimeContract()
+	if strings.Contains(contract, "subagent-knowledge-v1") || !strings.Contains(contract, "post-jev-platform-knowledge-top3-v1") {
+		t.Fatalf("contract with zero skills = %q, want local knowledge marker", contract)
+	}
+}
+
+type a2aStreamFlowLLM struct {
+	mu     sync.Mutex
+	calls  int
+	chunks []string
+	reply  string
+	tools  map[string]bool
+}
+
+func (l *a2aStreamFlowLLM) Chat(context.Context, []Message, []Tool) (*Message, error) {
+	return nil, errors.New("streaming client should use ChatStream")
+}
+
+func (l *a2aStreamFlowLLM) ChatStream(_ context.Context, _ []Message, tools []Tool, onDelta func(string) error) (*Message, error) {
+	l.mu.Lock()
+	l.calls++
+	call := l.calls
+	if call == 1 {
+		l.tools = map[string]bool{}
+		for _, tool := range tools {
+			l.tools[tool.Function.Name] = true
+		}
+	}
+	l.mu.Unlock()
+	if call == 1 {
+		return toolCallMsg("call_1", "subagent__knowledge__knowledge_answer", `{"query":"优惠券怎么用"}`), nil
+	}
+	for _, chunk := range l.chunks {
+		if err := onDelta(chunk); err != nil {
+			return nil, err
+		}
+	}
+	return contentMsg(l.reply), nil
+}
+
+func TestBrowserStreamThroughSubagentStripsCitationAcrossChunks(t *testing.T) {
+	h, _, _, done := newAgentHandler(t)
+	defer done()
+	h.tb.SetKnowledge(testPlatformKnowledge(t))
+	answerer := &a2aFakeAnswerer{answer: "优惠券规则见 [KB-016]。"}
+	ts, _ := newTestKnowledgeSubagentServer(t, a2a.NewMemoryTaskStore(), answerer)
+	registry := registerKnowledgeSubagent(t, ts.URL+"/a2a/knowledge")
+	h.SetSubagents(true, registry)
+	token := testBuyerJWT("buyer-1")
+	h.jwtVerifier = newFrontendJWTVerifier(token, "buyer-1")
+	llm := &a2aStreamFlowLLM{
+		chunks: []string{"优惠券规则见 [", "KB-016]。", "按页面指引操作。"},
+		reply:  "优惠券规则见 [KB-016]。按页面指引操作。",
+	}
+	h.llm = llm
+
+	raw, _ := json.Marshal(map[string]any{"message": "优惠券怎么用", "stream": true})
+	req := httptest.NewRequest(http.MethodPost, "/chat", strings.NewReader(string(raw)))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	events := parseSSE(t, w.Body.String())
+	var streamed strings.Builder
+	var donePayload map[string]any
+	for _, ev := range events {
+		if ev.name == "delta" {
+			delta, _ := ev.data["delta"].(string)
+			streamed.WriteString(delta)
+		}
+		if ev.name == "done" {
+			donePayload = ev.data
+		}
+	}
+	if strings.Contains(w.Body.String(), "KB-016") {
+		t.Fatalf("browser stream exposes citation: %s", w.Body.String())
+	}
+	if got := streamed.String(); got != "优惠券规则见。按页面指引操作。" {
+		t.Fatalf("streamed deltas = %q", got)
+	}
+	if donePayload == nil || donePayload["reply"] != "优惠券规则见。按页面指引操作。" {
+		t.Fatalf("done payload = %+v", donePayload)
+	}
+	if _, present := donePayload["trace"]; present {
+		t.Fatalf("browser stream done exposes trace: %+v", donePayload)
+	}
+	if calls, query, channel := answerer.snapshot(); calls != 1 || query != "优惠券怎么用" || channel != "browser" {
+		t.Fatalf("answerer calls=%d query=%q channel=%q, want one browser call", calls, query, channel)
+	}
+	llm.mu.Lock()
+	calls, tools := llm.calls, llm.tools
+	llm.mu.Unlock()
+	if calls != 2 {
+		t.Fatalf("stream llm calls = %d, want 2", calls)
+	}
+	if !tools["subagent__knowledge__knowledge_answer"] || tools[platformKnowledgeToolName] {
+		t.Fatalf("stream tools = %v, want remote tool only", tools)
+	}
+}
+
+func TestSubagentsTaskStoreRoundTripContextAndSource(t *testing.T) {
+	h, _, _, done := newAgentHandler(t)
+	defer done()
+	taskStore := subagents.NewTaskStore(h.st)
+	now := time.Now().UTC()
+	task := a2a.Task{
+		ID:        fmt.Sprintf("task_roundtrip_%d", time.Now().UnixNano()),
+		ContextID: "ctx-roundtrip",
+		AgentID:   knowledgeagent.AgentID,
+		Skill:     knowledgeagent.SkillAnswer,
+		State:     a2a.TaskCompleted,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	meta := a2a.TaskMeta{
+		SessionID:      "sid-roundtrip",
+		WorkspaceID:    42,
+		ActorSubjectID: "buyer-1",
+		Source:         "browser",
+	}
+	if err := taskStore.SaveTask(context.Background(), task, meta); err != nil {
+		t.Fatalf("save task: %v", err)
+	}
+	gotTask, gotMeta, err := taskStore.GetTask(context.Background(), task.ID)
+	if err != nil {
+		t.Fatalf("get task: %v", err)
+	}
+	if gotTask.ContextID != "ctx-roundtrip" || gotMeta.Source != "browser" {
+		t.Fatalf("roundtrip task=%+v meta=%+v, want context_id/source preserved", gotTask, gotMeta)
+	}
+	if gotMeta.SessionID != meta.SessionID || gotMeta.WorkspaceID != meta.WorkspaceID || gotMeta.ActorSubjectID != meta.ActorSubjectID {
+		t.Fatalf("roundtrip meta = %+v, want %+v", gotMeta, meta)
 	}
 }

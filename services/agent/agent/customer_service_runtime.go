@@ -167,7 +167,7 @@ func (h *Handler) effectiveSystemPrompt() string {
 	if h.tb != nil && h.tb.knowledge != nil && !h.localKnowledgeReplaced() {
 		prompt += "\n\n" + platformKnowledgeInstructions
 	}
-	if h.subagentsEnabled && h.subagents != nil {
+	if h.subagentsEnabled && h.subagents != nil && h.subagents.SkillCount() > 0 {
 		prompt += "\n\n" + subagentOrchestrationPrompt
 	}
 	return prompt
@@ -178,7 +178,9 @@ func (h *Handler) effectiveRuntimeContract() string {
 	if h.customerServiceRevision > 0 {
 		contract += ";configured-business-scope-v1"
 	}
-	if h.tb != nil && h.tb.knowledge != nil {
+	if h.localKnowledgeReplaced() {
+		contract += ";subagent-knowledge-v1"
+	} else if h.tb != nil && h.tb.knowledge != nil {
 		contract += ";post-jev-platform-knowledge-top3-v1;public-versioned-cache;readonly-search"
 	}
 	return contract

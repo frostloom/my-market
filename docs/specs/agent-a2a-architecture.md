@@ -147,8 +147,8 @@ Gateway
 - Billing `agent_tasks`、`agent_action_events` 持久化（GORM 模型 + AutoMigrate + `services/billing/scripts/schema.sql`），管理端 `GET /admin/agent-events`（Gateway 代理，`X-Admin-Token` 保护）。
 - `services/agent/cmd/subagents`：`:9106` 承载 `/a2a/knowledge` 与 `/healthz`，使用内置 `/knowledge/platform` 语料与现有 `agent.NewLLMClient` 生成回答；`services/agent/subagents/knowledge` 提供 Agent Card 与 `knowledge.answer` skill。
 - 主 Agent：`AGENT_A2A_ENABLED=1` 时注册子 Agent Card，生成 `subagent__knowledge__knowledge_answer` 远程工具并替换本地 `search_platform_knowledge`；浏览器端继续剥离引用/`trace`/`telemetry`，管理员端保留；子 Agent 不可达或输出不合法时返回固定暂不可用提示。
-- Compose：`subagents` 服务（profile `ai`，镜像 `my-market/agent-subagents:local`，端口 `9106:9106`）；agent 注入 `AGENT_A2A_ENABLED`、`AGENT_SUBAGENTS`、`AGENT_SUBAGENTS_REFRESH_INTERVAL`、`AGENT_A2A_SECRET`，默认 `AGENT_A2A_ENABLED=0`。
-- 部署升级：`agent_audit_log.tool` 扩为 `VARCHAR(64)`；新库由 billing AutoMigrate 更新，旧库执行 `ALTER TABLE agent_audit_log MODIFY tool VARCHAR(64) NOT NULL;`。
+- Compose：`subagents` 服务（profile `ai`，镜像 `my-market/agent-subagents:local`，端口 `127.0.0.1:9106:9106` 仅本机访问）；agent 注入 `AGENT_A2A_ENABLED`、`AGENT_SUBAGENTS`、`AGENT_SUBAGENTS_REFRESH_INTERVAL`、`AGENT_A2A_SECRET`，默认 `AGENT_A2A_ENABLED=0`。
+- 部署升级：`agent_audit_log.tool` 扩为 `VARCHAR(64)`，`agent_tasks` 新增 `context_id`、`source`；新库由 billing AutoMigrate 更新，旧库执行 `ALTER TABLE agent_audit_log MODIFY tool VARCHAR(64) NOT NULL;` 和 `ALTER TABLE agent_tasks ADD COLUMN context_id VARCHAR(64) NOT NULL DEFAULT '', ADD COLUMN source VARCHAR(32) NOT NULL DEFAULT '';`。
 
 验证命令：
 

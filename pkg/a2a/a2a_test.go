@@ -389,8 +389,37 @@ func TestCallerContextSignVerifyAndExpiry(t *testing.T) {
 	if _, err := VerifyCallerContext(secret, payload, sig, now.Add(6*time.Minute)); err == nil {
 		t.Fatal("expected expired context rejection")
 	}
+	future := caller
+	future.IssuedAt = now.Add(5 * time.Minute).Unix()
+	future.ExpiresAt = now.Add(10 * time.Minute).Unix()
+	if futurePayload, futureSig, err := SignCallerContext(secret, future); err != nil {
+		t.Fatalf("sign future caller: %v", err)
+	} else if _, err := VerifyCallerContext(secret, futurePayload, futureSig, now); err == nil {
+		t.Fatal("expected future issued context rejection")
+	}
+	longLived := caller
+	longLived.IssuedAt = now.Unix()
+	longLived.ExpiresAt = now.Add(30 * time.Minute).Unix()
+	if longPayload, longSig, err := SignCallerContext(secret, longLived); err != nil {
+		t.Fatalf("sign long-lived caller: %v", err)
+	} else if _, err := VerifyCallerContext(secret, longPayload, longSig, now); err == nil {
+		t.Fatal("expected over-lifetime context rejection")
+	}
 	if _, _, err := SignCallerContext(nil, caller); err == nil {
 		t.Fatal("expected empty secret rejection")
+	}
+}
+
+func TestNewServerValidatesCardAndAgentID(t *testing.T) {
+	store := NewMemoryTaskStore()
+	handlers := map[string]SkillHandler{"demo.echo": echoHandler()}
+	if _, err := NewServer("other", testCard(), store, "control-token", nil, handlers); err == nil {
+		t.Fatal("expected mismatched agent id rejection")
+	}
+	bad := testCard()
+	bad.Skills = nil
+	if _, err := NewServer("demo", bad, store, "control-token", nil, handlers); err == nil {
+		t.Fatal("expected invalid card rejection")
 	}
 }
 
@@ -753,6 +782,128 @@ func hasEvent(events []Event, eventType, taskID string) bool {
 		}
 	}
 	return false
+}
+
+func TestServerPersistsTerminalStateAfterRequestCancel(t *testing.T) {
+	secret := DeriveSecret("control-token")
+	caller := testCaller("sess-cancel-persist", 1)
+	params, err := json.Marshal(SendMessageParams{
+		AgentID: "demo",
+		Skill:   "demo.echo",
+		Message: MessageRPCData(`{"text":"hello"}`),
+	})
+	if err != nil {
+		t.Fatalf("marshal send params: %v", err)
+	}
+
+	run := func(t *testing.T, handler func(context.Context, context.CancelFunc) (SkillResult, error), wantState TaskState, wantEvent string) {
+		t.Helper()
+		store := &ctxCheckingStore{MemoryTaskStore: NewMemoryTaskStore()}
+		var cancel context.CancelFunc
+		srv, err := NewServer("demo", testCard(), store, "control-token", secret, map[string]SkillHandler{
+			"demo.echo": func(ctx context.Context, req SkillRequest) (SkillResult, error) {
+				return handler(ctx, cancel)
+			},
+		})
+		if err != nil {
+			t.Fatalf("NewServer: %v", err)
+		}
+		ctx, cancelFn := context.WithCancel(context.Background())
+		cancel = cancelFn
+		result, rpcErr := srv.handleSendMessage(ctx, caller, params)
+		if rpcErr != nil {
+			t.Fatalf("handleSendMessage error = %+v", rpcErr)
+		}
+		task, ok := result.(Task)
+		if !ok || task.State != wantState {
+			t.Fatalf("task = %#v, want state %q", result, wantState)
+		}
+		saved, _, err := store.MemoryTaskStore.GetTask(context.Background(), task.ID)
+		if err != nil {
+			t.Fatalf("saved task lookup: %v", err)
+		}
+		if saved.State != wantState {
+			t.Fatalf("saved state = %q, want %q", saved.State, wantState)
+		}
+		if !hasEvent(store.Events(), wantEvent, task.ID) {
+			t.Fatalf("missing %s event after canceled request: %+v", wantEvent, store.Events())
+		}
+	}
+
+	t.Run("failure", func(t *testing.T) {
+		run(t, func(ctx context.Context, cancel context.CancelFunc) (SkillResult, error) {
+			cancel()
+			return SkillResult{}, ctx.Err()
+		}, TaskFailed, "task.failed")
+	})
+	t.Run("completion", func(t *testing.T) {
+		run(t, func(ctx context.Context, cancel context.CancelFunc) (SkillResult, error) {
+			cancel()
+			return SkillResult{Artifacts: []Artifact{{Name: "echo", MIMEType: "application/json", Data: json.RawMessage(`{"answer":"ok"}`)}}}, nil
+		}, TaskCompleted, "task.completed")
+	})
+}
+
+// ctxCheckingStore rejects task writes made with a canceled request context,
+// matching real database drivers after a client disconnects.
+type ctxCheckingStore struct {
+	*MemoryTaskStore
+}
+
+func (s *ctxCheckingStore) SaveTask(ctx context.Context, task Task, meta TaskMeta) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.MemoryTaskStore.SaveTask(ctx, task, meta)
+}
+
+func (s *ctxCheckingStore) AppendEvent(ctx context.Context, event Event) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.MemoryTaskStore.AppendEvent(ctx, event)
+}
+
+func TestServerHandlerPanicRecordsFailedTask(t *testing.T) {
+	secret := DeriveSecret("control-token")
+	store := NewMemoryTaskStore()
+	srv, err := NewServer("demo", testCard(), store, "control-token", secret, map[string]SkillHandler{
+		"demo.echo": func(context.Context, SkillRequest) (SkillResult, error) {
+			panic("boom")
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	params, err := json.Marshal(SendMessageParams{
+		AgentID: "demo",
+		Skill:   "demo.echo",
+		Message: MessageRPCData(`{"text":"hello"}`),
+	})
+	if err != nil {
+		t.Fatalf("marshal send params: %v", err)
+	}
+	result, rpcErr := srv.handleSendMessage(context.Background(), testCaller("sess-panic", 1), params)
+	if rpcErr != nil {
+		t.Fatalf("handleSendMessage error = %+v", rpcErr)
+	}
+	task, ok := result.(Task)
+	if !ok || task.State != TaskFailed || task.Error == nil || !strings.Contains(task.Error.Message, "panic") {
+		t.Fatalf("panic task = %#v", result)
+	}
+	if !hasEvent(store.Events(), "task.failed", task.ID) {
+		t.Fatalf("missing task.failed event after panic: %+v", store.Events())
+	}
+}
+
+func TestServerRejectsOversizedRequestBody(t *testing.T) {
+	env := newTestEnv(t, nil)
+	caller := testCaller("sess-large", 1)
+	body := `{"jsonrpc":"2.0","id":1,"method":"tasks/get","params":{"task_id":"` + strings.Repeat("x", maxRequestBodyBytes) + `"}}`
+	_, resp := doRPC(t, env.httpURL, env.token, &caller, env.secret, body)
+	if resp.Error == nil || resp.Error.Code != RPCInvalidRequest {
+		t.Fatalf("oversized body error = %+v, want code %d", resp.Error, RPCInvalidRequest)
+	}
 }
 
 func TestClientRoundTripAndCardFetch(t *testing.T) {

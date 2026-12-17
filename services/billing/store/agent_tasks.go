@@ -25,9 +25,11 @@ var (
 type AgentTask struct {
 	ID             uint64 `gorm:"primaryKey"`
 	TaskID         string `gorm:"size:64;not null;uniqueIndex:uk_agent_task_id"`
+	ContextID      string `gorm:"size:64;not null;default:''"`
 	SessionID      string `gorm:"size:64;not null;default:'';index:idx_agent_task_session"`
 	WorkspaceID    uint64 `gorm:"not null;default:0;index:idx_agent_task_workspace"`
 	ActorSubjectID string `gorm:"size:64;not null;default:''"`
+	Source         string `gorm:"size:32;not null;default:''"`
 	AgentID        string `gorm:"size:64;not null;default:''"`
 	Skill          string `gorm:"size:64;not null;default:''"`
 	State          string `gorm:"size:32;not null;default:''"`
@@ -60,9 +62,11 @@ func (AgentActionEvent) TableName() string { return "agent_action_events" }
 
 type AgentTaskRecord struct {
 	TaskID         string
+	ContextID      string
 	SessionID      string
 	WorkspaceID    uint64
 	ActorSubjectID string
+	Source         string
 	AgentID        string
 	Skill          string
 	State          string
@@ -128,9 +132,11 @@ func (s *Store) SaveAgentTask(ctx context.Context, rec AgentTaskRecord) error {
 	}
 	row := AgentTask{
 		TaskID:         rec.TaskID,
+		ContextID:      rec.ContextID,
 		SessionID:      rec.SessionID,
 		WorkspaceID:    rec.WorkspaceID,
 		ActorSubjectID: rec.ActorSubjectID,
+		Source:         rec.Source,
 		AgentID:        rec.AgentID,
 		Skill:          rec.Skill,
 		State:          rec.State,
@@ -143,7 +149,7 @@ func (s *Store) SaveAgentTask(ctx context.Context, rec AgentTaskRecord) error {
 	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "task_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{
-			"session_id", "workspace_id", "actor_subject_id", "agent_id", "skill",
+			"context_id", "session_id", "workspace_id", "actor_subject_id", "source", "agent_id", "skill",
 			"state", "status_message", "artifacts_json", "error_json", "updated_at",
 		}),
 	}).Create(&row).Error
@@ -160,9 +166,11 @@ func (s *Store) GetAgentTask(ctx context.Context, taskID string) (*AgentTaskReco
 	}
 	return &AgentTaskRecord{
 		TaskID:         row.TaskID,
+		ContextID:      row.ContextID,
 		SessionID:      row.SessionID,
 		WorkspaceID:    row.WorkspaceID,
 		ActorSubjectID: row.ActorSubjectID,
+		Source:         row.Source,
 		AgentID:        row.AgentID,
 		Skill:          row.Skill,
 		State:          row.State,
