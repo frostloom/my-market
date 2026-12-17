@@ -14,25 +14,39 @@
 // 令牌由浏览器流程取得，绝不把 AI 的 tenant 当买家。
 //
 // 需要真实栈：trade-service、Keycloak、一个可登录买家、一条已支付订单行。
+// 未显式提供已支付订单行时，设置 MARKET_E2E_CALLBACK_SECRET 后测试会复用刚加购的
+// 购物车创建订单并完成签名支付回调，再对返回的订单行发起售后，便于重复执行。
 //
-//	go test -tags e2e_agent_commerce ./tests/e2e/... -run TestAgentCommerceToolsDriveTrade -v
+//	go test -tags e2e_agent_commerce ./tests/e2e/... -run 'TestAgentCommerceToolsDriveTrade|TestAgentBrowserChatContract' -v
 //
 // 环境：
 //
 //	MARKET_E2E_TRADE_URL       trade-service，例如 http://127.0.0.1:18092
+//	MARKET_E2E_GATEWAY_URL     gateway，例如 http://127.0.0.1:18080（浏览器聊天契约用）
 //	MARKET_E2E_BUYER_TOKEN     买家 bearer（必填；由浏览器流程取得）
-//	MARKET_E2E_AFTERSALE_LINE_ID  一条属于该买家、可申请售后的订单行 id
+//	MARKET_E2E_CALLBACK_SECRET 支付回调 HMAC 密钥；缺省订单行时用于自助创建已支付订单
+//	MARKET_E2E_AFTERSALE_LINE_ID  一条属于该买家、可申请售后的订单行 id（可选）
 //	MARKET_E2E_ORDER_ID           该买家的一条已支付订单 id（读取工具用；可选）
+//	MARKET_E2E_ADMIN_CHAT_URL     管理端聊天入口，默认 GATEWAY_URL/admin/chat（可选）
+//	MARKET_E2E_ADMIN_TOKEN        管理端 X-Admin-Token（设置后验证管理端保留 trace/telemetry）
 package e2e
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/frostloom/my-market/libs/go/authcontext"
 	"github.com/frostloom/my-market/services/agent/agent"
@@ -69,6 +83,7 @@ func TestAgentCommerceToolsDriveTrade(t *testing.T) {
 	subject := subjectOf(t, token)
 	principal := authcontext.Principal{SubjectID: subject, Issuer: "e2e", Audience: "my-market-api"}
 	ctx := context.Background()
+	run := strconv.FormatInt(time.Now().UnixNano(), 10)
 
 	// Build the reader exactly as the agent runtime does: the caller's bearer.
 	reader := agent.NewHTTPCommerceReader(tradeURL, func(context.Context) (string, error) { return token, nil })
@@ -163,7 +178,16 @@ func TestAgentCommerceToolsDriveTrade(t *testing.T) {
 	// After-sale: preview → confirm → trade created a REQUESTED request.
 	lineID := os.Getenv("MARKET_E2E_AFTERSALE_LINE_ID")
 	if lineID == "" {
-		t.Skip("MARKET_E2E_AFTERSALE_LINE_ID is not set: no paid line to file against")
+		if os.Getenv("MARKET_E2E_ORDER_ID") == "" {
+			if os.Getenv("MARKET_E2E_CALLBACK_SECRET") == "" {
+				t.Skip("MARKET_E2E_AFTERSALE_LINE_ID or MARKET_E2E_CALLBACK_SECRET is not set: no paid line to file against")
+			}
+			orderID, paidLineID := provisionPaidOrderLine(t, tradeURL, token, sku)
+			lineID = paidLineID
+			t.Logf("provisioned paid order %s for sku %d and line %s", orderID, sku, lineID)
+		} else {
+			lineID = paidLineForOrder(t, tradeURL, token, os.Getenv("MARKET_E2E_ORDER_ID"), sku)
+		}
 	}
 	line, err := strconv.ParseInt(lineID, 10, 64)
 	if err != nil {
@@ -173,7 +197,7 @@ func TestAgentCommerceToolsDriveTrade(t *testing.T) {
 		LineID:      line,
 		Quantity:    1,
 		Reason:      "端到端测试：AI 售后只创建申请",
-		OperationID: "e2e-agent-aftersale-" + strconv.FormatInt(version, 10),
+		OperationID: "e2e-agent-aftersale-" + run,
 	}
 	asPreview, err := tools.PreviewAfterSaleRequest(ctx, principal, afterSale)
 	if err != nil {
@@ -187,4 +211,232 @@ func TestAgentCommerceToolsDriveTrade(t *testing.T) {
 		t.Fatal("trade created no after-sale request")
 	}
 	t.Logf("filed after-sale request %s against line %d", requestID, line)
+}
+
+// TestAgentBrowserChatContract drives the browser JWT chat through the gateway
+// and asserts the user-facing response contract: results and pending cards
+// only, with no citations, trace or telemetry. When admin chat env is set it
+// also verifies the admin response keeps trace and telemetry.
+func TestAgentBrowserChatContract(t *testing.T) {
+	gatewayURL := strings.TrimRight(os.Getenv("MARKET_E2E_GATEWAY_URL"), "/")
+	token := os.Getenv("MARKET_E2E_BUYER_TOKEN")
+	if gatewayURL == "" || token == "" {
+		t.Skip("MARKET_E2E_GATEWAY_URL and MARKET_E2E_BUYER_TOKEN are required")
+	}
+	client := &http.Client{Timeout: 60 * time.Second}
+	requiredKeys := []string{"session_id", "reply", "pending_confirm", "pending_preview", "pending_tool", "pending_action"}
+
+	chat := func(url, authHeader, message, sessionID string, headers map[string]string) map[string]any {
+		t.Helper()
+		body := map[string]any{"message": message}
+		if sessionID != "" {
+			body["session_id"] = sessionID
+		}
+		allHeaders := map[string]string{}
+		for k, v := range headers {
+			allHeaders[k] = v
+		}
+		if authHeader != "" {
+			allHeaders["Authorization"] = "Bearer " + authHeader
+		}
+		raw := agentE2EMustDo(t, client, http.MethodPost, url, "", agentE2EJSONBody(t, body), allHeaders, http.StatusOK)
+		var out map[string]any
+		agentE2EDecode(t, raw, &out)
+		return out
+	}
+	assertBrowserVisible := func(name string, out map[string]any) {
+		t.Helper()
+		for _, key := range requiredKeys {
+			if _, ok := out[key]; !ok {
+				t.Fatalf("%s response missing %q: %+v", name, key, out)
+			}
+		}
+		for _, hidden := range []string{"trace", "telemetry"} {
+			if _, ok := out[hidden]; ok {
+				t.Fatalf("%s response exposed %q to browser: %+v", name, hidden, out)
+			}
+		}
+		reply, _ := out["reply"].(string)
+		if strings.Contains(reply, "KB-") || strings.Contains(reply, "【KB-") {
+			t.Fatalf("%s reply exposed a knowledge citation: %q", name, reply)
+		}
+	}
+
+	chatURL := gatewayURL + "/api/ai/assistant/chat"
+	knowledge := chat(chatURL, token, "优惠券怎么用", "", nil)
+	assertBrowserVisible("knowledge", knowledge)
+	sessionID, _ := knowledge["session_id"].(string)
+	if sessionID == "" {
+		t.Fatalf("knowledge response has no session_id: %+v", knowledge)
+	}
+	if reply, _ := knowledge["reply"].(string); strings.TrimSpace(reply) == "" {
+		t.Fatalf("knowledge response has an empty reply: %+v", knowledge)
+	}
+
+	if tradeURL := os.Getenv("MARKET_E2E_TRADE_URL"); tradeURL != "" {
+		reader := agent.NewHTTPCommerceReader(tradeURL, func(context.Context) (string, error) { return token, nil })
+		page, err := reader.Catalog(context.Background(), agent.CatalogQuery{})
+		if err != nil {
+			t.Fatalf("Catalog: %v", err)
+		}
+		if len(page.Products) > 0 {
+			product := page.Products[0].ID
+			preview := chat(chatURL, token, fmt.Sprintf("把商品 %d 加入购物车", product), sessionID, nil)
+			assertBrowserVisible("add_to_cart preview", preview)
+			action, ok := preview["pending_action"].(map[string]any)
+			if !ok {
+				t.Fatalf("add_to_cart preview has no pending_action: %+v", preview)
+			}
+			if action["tool"] != "add_to_cart" || action["expires_at"] == "" {
+				t.Fatalf("add_to_cart pending_action = %+v, want tool and expires_at", action)
+			}
+			confirm := chat(chatURL, token, "确认", sessionID, nil)
+			assertBrowserVisible("add_to_cart confirm", confirm)
+			if pending, _ := confirm["pending_confirm"].(bool); pending {
+				t.Fatalf("add_to_cart confirm still pending: %+v", confirm)
+			}
+			if confirm["pending_action"] != nil {
+				t.Fatalf("add_to_cart confirm kept pending_action: %+v", confirm)
+			}
+		}
+	}
+
+	adminToken := os.Getenv("MARKET_E2E_ADMIN_TOKEN")
+	if adminToken == "" {
+		t.Log("MARKET_E2E_ADMIN_TOKEN is not set: skipping admin trace/telemetry assertion")
+		return
+	}
+	adminURL := os.Getenv("MARKET_E2E_ADMIN_CHAT_URL")
+	if adminURL == "" {
+		adminURL = gatewayURL + "/admin/chat"
+	}
+	admin := chat(adminURL, "", "优惠券怎么用", "", map[string]string{"X-Admin-Token": adminToken})
+	if _, ok := admin["trace"]; !ok {
+		t.Fatalf("admin response dropped trace: %+v", admin)
+	}
+	if _, ok := admin["telemetry"]; !ok {
+		t.Fatalf("admin response dropped telemetry: %+v", admin)
+	}
+}
+
+func agentE2EJSONBody(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("encode body: %v", err)
+	}
+	return raw
+}
+
+func agentE2EDecode(t *testing.T, raw []byte, out any) {
+	t.Helper()
+	if err := json.Unmarshal(raw, out); err != nil {
+		t.Fatalf("decode response %s: %v", raw, err)
+	}
+}
+
+func agentE2EMustDo(t *testing.T, client *http.Client, method, url, token string, body []byte, headers map[string]string, wantStatus int) []byte {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequest(method, url, reader)
+	if err != nil {
+		t.Fatalf("build %s %s: %v", method, url, err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != wantStatus {
+		t.Fatalf("%s %s: got %d, want %d, body %s", method, url, resp.StatusCode, wantStatus, raw)
+	}
+	return raw
+}
+
+type agentE2EOrderLine struct {
+	LineID int64 `json:"lineId"`
+	SKUID  int64 `json:"skuId"`
+}
+
+func paidLineForOrder(t *testing.T, baseURL, token, orderID string, sku int64) string {
+	t.Helper()
+	client := &http.Client{Timeout: 20 * time.Second}
+	raw := agentE2EMustDo(t, client, http.MethodGet, fmt.Sprintf("%s/api/orders/%s", strings.TrimRight(baseURL, "/"), orderID), token, nil, nil, http.StatusOK)
+	var order struct {
+		Status string              `json:"status"`
+		Lines  []agentE2EOrderLine `json:"lines"`
+	}
+	agentE2EDecode(t, raw, &order)
+	if order.Status != "PAID" {
+		t.Fatalf("order %s status = %s, want PAID", orderID, order.Status)
+	}
+	for _, line := range order.Lines {
+		if line.SKUID == sku {
+			return strconv.FormatInt(line.LineID, 10)
+		}
+	}
+	if len(order.Lines) == 0 {
+		t.Fatalf("order %s has no lines", orderID)
+	}
+	return strconv.FormatInt(order.Lines[0].LineID, 10)
+}
+
+func provisionPaidOrderLine(t *testing.T, baseURL, token string, sku int64) (string, string) {
+	t.Helper()
+	baseURL = strings.TrimRight(baseURL, "/")
+	client := &http.Client{Timeout: 20 * time.Second}
+	run := strconv.FormatInt(time.Now().UnixNano(), 10)
+
+	raw := agentE2EMustDo(t, client, http.MethodPost, baseURL+"/api/checkout", token, agentE2EJSONBody(t, map[string]any{
+		"cartId": "cart-1", "operationId": "e2e-agent-checkout-" + run,
+	}), nil, http.StatusCreated)
+	var order struct {
+		OrderID      int64  `json:"orderId"`
+		PayableCents int64  `json:"payableCents"`
+		QuoteVersion int64  `json:"quoteVersion"`
+		Status       string `json:"status"`
+	}
+	agentE2EDecode(t, raw, &order)
+	if order.OrderID == 0 {
+		t.Fatalf("checkout returned no order: %s", raw)
+	}
+
+	raw = agentE2EMustDo(t, client, http.MethodPost,
+		fmt.Sprintf("%s/api/payments/checkouts/%d/begin", baseURL, order.OrderID), token,
+		agentE2EJSONBody(t, map[string]any{
+			"amountCents": order.PayableCents, "quoteVersion": order.QuoteVersion,
+			"operationId": "e2e-agent-pay-" + run,
+		}), nil, http.StatusOK)
+	var payment struct {
+		TradeID int64 `json:"tradeId"`
+	}
+	agentE2EDecode(t, raw, &payment)
+	if payment.TradeID == 0 {
+		t.Fatalf("payment begin returned no tradeId: %s", raw)
+	}
+
+	callback := agentE2EJSONBody(t, map[string]any{
+		"provider": "e2e", "tradeId": payment.TradeID,
+		"amountCents": order.PayableCents, "status": "SUCCESS",
+	})
+	mac := hmac.New(sha256.New, []byte(os.Getenv("MARKET_E2E_CALLBACK_SECRET")))
+	mac.Write(callback)
+	agentE2EMustDo(t, client, http.MethodPost, baseURL+"/api/payments/callback", "", callback,
+		map[string]string{"X-Signature": hex.EncodeToString(mac.Sum(nil))}, http.StatusOK)
+
+	orderID := strconv.FormatInt(order.OrderID, 10)
+	return orderID, paidLineForOrder(t, baseURL, token, orderID, sku)
 }

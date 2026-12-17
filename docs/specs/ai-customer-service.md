@@ -368,9 +368,20 @@ go test ./services/agent/agent -run 'TestFrontendBrowserJWT' -count=1
 
 ### 6.2 全链路验证
 
-真实链路需要启动 Compose 栈（Keycloak、MySQL、Redis、Billing、Trade、Agent）并配置 `AGENT_LLM_API_KEY`；Compose 默认启用 `AGENT_KNOWLEDGE_ENABLED=1` 与 `COMMERCE_TRADE_URL=http://trade-service:8080`（见 `deploy/compose/.env.example`）。现有自动化证据：
+真实链路需要启动 Compose 栈（Keycloak、MySQL、Redis、Billing、Trade、Agent）并配置 `AGENT_LLM_API_KEY`；Compose 默认启用 `AGENT_KNOWLEDGE_ENABLED=1` 与 `COMMERCE_TRADE_URL=http://trade-service:8080`（见 `deploy/compose/.env.example`）。管理端聊天实测同时需要 Gateway 与 Agent 配置相同的 `AGENT_INTERNAL_TOKEN`，并设置本地 `ADMIN_TOKEN` 或有效管理员会话。现有自动化证据：
 
-- `TestAgentCommerceToolsDriveTrade`：商城工具预览→确认加购、重复令牌拒绝、订单/售后读取与售后申请，见[全链路联调矩阵](../evidence/full-chain-integration-matrix-2026-12-16.md)。
+```bash
+MARKET_E2E_TRADE_URL=http://127.0.0.1:18092 \
+MARKET_E2E_GATEWAY_URL=http://127.0.0.1:18080 \
+MARKET_E2E_BUYER_TOKEN=<临时买家 JWT> \
+MARKET_E2E_CALLBACK_SECRET=<PAY_CALLBACK_SECRET> \
+MARKET_E2E_ADMIN_TOKEN=<本地 ADMIN_TOKEN，可留空跳过管理端断言> \
+go test -tags e2e_agent_commerce ./tests/e2e \
+  -run '^(TestAgentCommerceToolsDriveTrade|TestAgentBrowserChatContract)$' -count=1 -v
+```
+
+- `TestAgentCommerceToolsDriveTrade`：商城工具预览→确认加购、重复令牌拒绝、订单/售后读取与售后申请；未提供 `MARKET_E2E_AFTERSALE_LINE_ID` 时，测试用当前购物车创建订单并通过签名支付回调完成支付，再对返回订单行提交售后申请，见[全链路联调矩阵](../evidence/full-chain-integration-matrix-2026-12-16.md)。
+- `TestAgentBrowserChatContract`：浏览器 JWT 聊天经网关验证用户端只返回结果字段与待确认卡片，不包含引用、`trace`、`telemetry`；设置 `MARKET_E2E_ADMIN_TOKEN` 时同时验证管理端响应保留 `trace` 与 `telemetry`。
 - `TestCommerceParity`、`TestCommerceApi`、`TestCommerceAsyncGrantsAnAiCredit`：Billing/Trade 计费与商城主链路，见同一证据文档。
 - 手动/前端联调命令见[前端接入契约](frontend-backend-integration-contract.md)第 7 节。
 
@@ -378,7 +389,7 @@ go test ./services/agent/agent -run 'TestFrontendBrowserJWT' -count=1
 
 1. **流式输出尚未实现**：Agent `/chat` 以单次 JSON 返回完整回复；网关使用 10 分钟超时的 `chatHTTP` 等待完成，Agent 单次 LLM 调用超时 180 秒，单轮最多 5 个工具迭代。前端需按长请求体验处理加载与超时。后续如需 token 级展示，需要新增流式协议并同步更新前端契约。
 2. **执行记录读取 API 待完善**：审计已写入 `agent_audit_log`，Billing admin 提供 `/admin/audit?tenant_id=&limit=` 经旧管理会话访问；面向桌面工作空间/买家的按会话与执行的读取接口尚未提供，设计稿中的“客服执行记录”页需等待该 API。
-3. **真实 E2E 依赖完整栈**：单元测试使用假 LLM（脚本化 `llmChat`）与本地 `httptest` 上游；JWT `/api/ai/*` 聊天、工作空间授权链接与浏览器确认页的 live E2E 需在启动 Keycloak + Billing + Trade + Agent 后执行。商城工具层已有 `TestAgentCommerceToolsDriveTrade` 覆盖。
+3. **真实模型 E2E 依赖外部 Key**：单元测试使用假 LLM（脚本化 `llmChat`）与本地 `httptest` 上游；本地 Compose 用模拟 OpenAI 端点验证网关、Agent、工具与响应契约，真实 DeepSeek 模型需配置 `AGENT_LLM_API_KEY` 后复跑 `TestAgentBrowserChatContract`。浏览器 JWT `/api/ai/*` 聊天与管理员可见性已由 `TestAgentBrowserChatContract` 覆盖，商城工具层已由 `TestAgentCommerceToolsDriveTrade` 覆盖；前端确认页与工作空间授权页面仍需在桌面端接入后补浏览器 E2E。
 4. **商城确认令牌为进程内状态**：HMAC 密钥与已消费 nonce 集合保存在单个 Agent 进程内；进程重启会使未确认商城预览失效（用户重新预览即可），多副本部署需要共享令牌密钥/消费集合或会话粘滞。
 5. **知识库为启动时不可变语料**：文档通过 manifest 与启动加载安装；更新内容需重新生成 manifest 并重启 Agent；当前不提供运行时文档写接口。
 6. **正式版业务入口**：正式客服配置（`customerServiceRevision > 0`）在提示词与门户接口层关闭充值、月卡开通与改套餐入口，保留余额兑换、退款与退订等现有路径；知识文档需与这一口径同步更新。
