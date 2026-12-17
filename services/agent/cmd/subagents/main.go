@@ -1,0 +1,198 @@
+// subagents 子 Agent 进程入口：/a2a/knowledge（JSON-RPC 2.0）与 /healthz。
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
+
+	"github.com/frostloom/my-market/pkg/a2a"
+	"github.com/frostloom/my-market/pkg/config"
+	"github.com/frostloom/my-market/pkg/logger"
+	"github.com/frostloom/my-market/pkg/redisx"
+	"github.com/frostloom/my-market/services/agent/agent"
+	corpus "github.com/frostloom/my-market/services/agent/internal/knowledge"
+	"github.com/frostloom/my-market/services/agent/subagents"
+	"github.com/frostloom/my-market/services/agent/subagents/knowledge"
+	"github.com/frostloom/my-market/services/billing/store"
+)
+
+const answerSystemPrompt = "只依据给定资料回答，不编造；资料不足说明无法核实"
+
+type subagentsConfig struct {
+	port          string
+	publicURL     string
+	controlToken  string
+	secret        []byte
+	dsn           string
+	redisAddr     string
+	redisPassword string
+	knowledgeDir  string
+	llmBaseURL    string
+	llmAPIKey     string
+	llmModel      string
+	corpus        *corpus.Corpus
+}
+
+func loadConfig(get func(string) string) (subagentsConfig, error) {
+	var cfg subagentsConfig
+	controlToken := strings.TrimSpace(get("CONTROL_PLANE_TOKEN"))
+	if controlToken == "" {
+		return cfg, errors.New("CONTROL_PLANE_TOKEN is required")
+	}
+	enabled := strings.TrimSpace(get("AGENT_KNOWLEDGE_ENABLED"))
+	if enabled != "" && enabled != "0" && enabled != "1" {
+		return cfg, errors.New("AGENT_KNOWLEDGE_ENABLED must be 0 or 1")
+	}
+	if enabled == "0" {
+		return cfg, errors.New("knowledge subagent requires AGENT_KNOWLEDGE_ENABLED=1")
+	}
+	dir := strings.TrimSpace(get("AGENT_KNOWLEDGE_DIR"))
+	if dir == "" {
+		dir = "knowledge/platform"
+	}
+	loaded, err := corpus.Load(os.DirFS(dir))
+	if err != nil {
+		return cfg, fmt.Errorf("load platform knowledge: %w", err)
+	}
+	secret := []byte(strings.TrimSpace(get("AGENT_A2A_SECRET")))
+	if len(secret) == 0 {
+		secret = a2a.DeriveSecret(controlToken)
+	}
+	return subagentsConfig{
+		port:          valueOr(get, "SUBAGENTS_PORT", "9106"),
+		publicURL:     valueOr(get, "SUBAGENTS_PUBLIC_URL", "http://127.0.0.1:9106/a2a/knowledge"),
+		controlToken:  controlToken,
+		secret:        secret,
+		dsn:           valueOr(get, "MYSQL_DSN", "root:root@tcp(127.0.0.1:3307)/ai_gateway?charset=utf8mb4&parseTime=True&loc=Local"),
+		redisAddr:     valueOr(get, "REDIS_ADDR", "127.0.0.1:6381"),
+		redisPassword: get("REDIS_PASSWORD"),
+		knowledgeDir:  dir,
+		llmBaseURL:    valueOr(get, "AGENT_LLM_BASE_URL", "https://api.deepseek.com"),
+		llmAPIKey:     get("AGENT_LLM_API_KEY"),
+		llmModel:      valueOr(get, "AGENT_LLM_MODEL", "deepseek-flash"),
+		corpus:        loaded,
+	}, nil
+}
+
+func valueOr(get func(string) string, key, def string) string {
+	if v := strings.TrimSpace(get(key)); v != "" {
+		return v
+	}
+	return def
+}
+
+func newSubagentsHandler(cfg subagentsConfig, taskStore a2a.TaskStore, answerer knowledge.Answerer) (http.Handler, error) {
+	svc := knowledge.NewService(cfg.corpus, answerer)
+	server, err := a2a.NewServer(knowledge.AgentID, svc.Card(cfg.publicURL), taskStore, cfg.controlToken, cfg.secret, map[string]a2a.SkillHandler{
+		knowledge.SkillAnswer: svc.Handle,
+	})
+	if err != nil {
+		return nil, err
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"svc":"subagents"}`))
+	})
+	a2aHandler := server.Handler()
+	mux.Handle("/a2a/knowledge", a2aHandler)
+	mux.Handle("/a2a/knowledge/", a2aHandler)
+	return mux, nil
+}
+
+type llmAnswerer struct {
+	llm *agent.LLMClient
+}
+
+func (a *llmAnswerer) Answer(ctx context.Context, query string, hits []corpus.Hit, channel string) (string, error) {
+	if a == nil || a.llm == nil {
+		return "", errors.New("LLM 客户端未配置")
+	}
+	hitsJSON, err := json.Marshal(hits)
+	if err != nil {
+		return "", fmt.Errorf("encode knowledge hits: %w", err)
+	}
+	msg, err := a.llm.Chat(ctx, []agent.Message{
+		{Role: "system", Content: answerSystemPrompt},
+		{Role: "user", Content: fmt.Sprintf("问题：%s\n资料：%s", query, hitsJSON)},
+	}, nil)
+	if err != nil {
+		return "", err
+	}
+	if msg == nil {
+		return "", errors.New("知识回答为空")
+	}
+	return msg.Content, nil
+}
+
+func main() {
+	log := logger.New(config.Getenv("LOG_LEVEL", "info"))
+	cfg, err := loadConfig(os.Getenv)
+	if err != nil {
+		log.Error("invalid configuration", "err", err)
+		os.Exit(1)
+	}
+	if strings.TrimSpace(cfg.llmAPIKey) == "" {
+		log.Warn("AGENT_LLM_API_KEY 未配置：知识子 Agent 可用但命中后无法生成回答（请在 env 填入密钥）")
+	}
+	agent.SetProtocolFromEnv(func() string { return config.Getenv("AGENT_LLM_PROTOCOL", "") })
+	agent.SetMaxTokensFromEnv(func() int { return int(config.GetenvInt64("AGENT_LLM_MAX_TOKENS", 0)) })
+
+	db, err := gorm.Open(mysql.Open(cfg.dsn), &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Error)})
+	if err != nil {
+		log.Error("connect mysql", "err", err)
+		os.Exit(1)
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		sqlDB.SetMaxOpenConns(20)
+		sqlDB.SetMaxIdleConns(20)
+		sqlDB.SetConnMaxLifetime(3 * time.Minute)
+	}
+	rdb := redisx.New(cfg.redisAddr, cfg.redisPassword)
+	if err := redisx.Ping(context.Background(), rdb); err != nil {
+		log.Error("connect redis", "err", err)
+		os.Exit(1)
+	}
+	st := store.NewStore(db, rdb)
+	llm := agent.NewLLMClient(cfg.llmBaseURL, cfg.llmAPIKey, cfg.llmModel)
+	handler, err := newSubagentsHandler(cfg, subagents.NewTaskStore(st), &llmAnswerer{llm: llm})
+	if err != nil {
+		log.Error("build subagents handler", "err", err)
+		os.Exit(1)
+	}
+
+	log.Info("subagents service listening",
+		"port", cfg.port, "public_url", cfg.publicURL, "llm_base", cfg.llmBaseURL, "model", cfg.llmModel)
+	stopCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	server := &http.Server{Addr: config.ListenAddr(cfg.port), Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	served := make(chan error, 1)
+	go func() { served <- server.ListenAndServe() }()
+	var serveErr error
+	select {
+	case serveErr = <-served:
+	case <-stopCtx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			_ = server.Close()
+		}
+		cancel()
+		serveErr = <-served
+	}
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		log.Error("subagents serve", "err", serveErr)
+		os.Exit(1)
+	}
+}
