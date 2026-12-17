@@ -228,6 +228,44 @@ CREATE TABLE IF NOT EXISTS agent_audit_log (
   KEY idx_audit_actor_id (actor_subject_id, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS agent_tasks (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  task_id VARCHAR(64) NOT NULL,
+  session_id VARCHAR(64) NOT NULL DEFAULT '',
+  workspace_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  actor_subject_id VARCHAR(64) NOT NULL DEFAULT '',
+  agent_id VARCHAR(64) NOT NULL DEFAULT '',
+  skill VARCHAR(64) NOT NULL DEFAULT '',
+  state VARCHAR(32) NOT NULL DEFAULT '',
+  status_message TEXT NULL,
+  artifacts_json TEXT NULL,
+  error_json TEXT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uk_agent_task_id (task_id),
+  KEY idx_agent_task_session (session_id),
+  KEY idx_agent_task_workspace (workspace_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS agent_action_events (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  event_type VARCHAR(64) NOT NULL,
+  session_id VARCHAR(64) NOT NULL DEFAULT '',
+  task_id VARCHAR(64) NOT NULL DEFAULT '',
+  action_id VARCHAR(64) NOT NULL DEFAULT '',
+  agent_id VARCHAR(64) NOT NULL DEFAULT '',
+  skill VARCHAR(64) NOT NULL DEFAULT '',
+  actor_subject_id VARCHAR(64) NOT NULL DEFAULT '',
+  workspace_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  state VARCHAR(32) NOT NULL DEFAULT '',
+  detail_json TEXT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY idx_event_session (session_id),
+  KEY idx_event_task (task_id),
+  KEY idx_event_action (action_id),
+  KEY idx_event_type_created (event_type, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- ---------- M10 Kafka 计费事件流：事务性 outbox + 审计明细 ----------
 
 -- outbox：bill 变更与 outbox 行同一 MySQL 事务提交（记账事件不丢不重，relay 轮询投递）。

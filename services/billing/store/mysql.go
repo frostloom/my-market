@@ -191,7 +191,8 @@ func NewStore(db *gorm.DB, rdb *goredis.Client) *Store {
 func (s *Store) AutoMigrate() error {
 	return s.db.AutoMigrate(&Tenant{}, &APIKey{}, &WorkspaceMember{}, &Provider{}, &Model{}, &Bill{},
 		&Plan{}, &Subscription{}, &RechargeOrder{}, &Topup{}, &BalanceVoucher{}, &AgentSession{}, &AgentAuditLog{}, &AgentMessage{},
-		&OutboxEvent{}, &AuditEvent{}, &AdminUser{}, &AdminSession{}, &PortalUser{}, &PortalSession{}, &CustomerServiceSettings{})
+		&OutboxEvent{}, &AuditEvent{}, &AdminUser{}, &AdminSession{}, &PortalUser{}, &PortalSession{}, &CustomerServiceSettings{},
+		&AgentTask{}, &AgentActionEvent{})
 }
 
 // ---------- 预占（核心） ----------

@@ -179,6 +179,9 @@ func RegisterAdmin(g *gin.RouterGroup, billingAdminBase, routerBase, reconcilerB
 	g.GET("/audit", func(c *gin.Context) {
 		proxyJSON(c, billingAdminBase+"/admin/audit?"+c.Request.URL.RawQuery, log)
 	})
+	g.GET("/agent-events", func(c *gin.Context) {
+		proxyJSON(c, billingAdminBase+"/admin/agent-events?"+c.Request.URL.RawQuery, log)
+	})
 	g.GET("/reconcile-check", func(c *gin.Context) {
 		proxyJSON(c, billingAdminBase+"/admin/reconcile-check", log)
 	})
