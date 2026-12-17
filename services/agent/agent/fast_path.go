@@ -168,7 +168,7 @@ func (h *Handler) refuseOffTopic(ctx context.Context, sid string, tenant uint64,
 		stats.JevShortCircuit = true
 		stats.JevFastPathReason = "off_topic"
 	}
-	h.audit(ctx, sid, tenant, "off_topic", map[string]any{}, false, "", offTopicReply, guardJSON("jev", "off_topic", "", map[string]any{"confidence": v.OffTopicConf, "threshold": min}))
+	h.audit(ctx, sid, tenant, "off_topic", map[string]any{}, false, "", offTopicReply, "blocked", guardJSON("jev", "off_topic", "", map[string]any{"confidence": v.OffTopicConf, "threshold": min}))
 	if ses != nil {
 		ses.History = append(ses.History, Message{Role: "assistant", Content: offTopicReply})
 	}
@@ -213,7 +213,7 @@ func (h *Handler) tryJevFastPath(ctx context.Context, sid string, tenant uint64,
 			stats.JevFastPathReason = "tool_error"
 		}
 	}
-	h.audit(ctx, sid, tenant, v.Intent, args, false, "", outcome, guardJSON("jev", "fast_read", "", map[string]any{"intent_confidence": v.IntentConf, "shape_confidence": v.ShapeConf, "threshold": h.jevFastPathMin}))
+	h.audit(ctx, sid, tenant, v.Intent, args, false, "", outcome, status, guardJSON("jev", "fast_read", "", map[string]any{"intent_confidence": v.IntentConf, "shape_confidence": v.ShapeConf, "threshold": h.jevFastPathMin}))
 	trace := []traceItem{{Tool: v.Intent, Args: "{}", ResolvedArgs: "{}", Result: outcome, Phase: "read", Outcome: status, DurationMS: float64(time.Since(started)) / float64(time.Millisecond)}}
 	if err != nil {
 		return "", trace, true, err

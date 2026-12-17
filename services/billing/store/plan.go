@@ -184,15 +184,16 @@ type AgentSession struct {
 // TableName 固定为 agent_audit_log：gorm 默认会复数成 agent_audit_logs，
 // 与 scripts/schema.sql 的 DDL 不一致会导致生产建表分叉。
 type AgentAuditLog struct {
-	ID             uint64    `gorm:"primaryKey"`
+	ID             uint64    `gorm:"primaryKey;index:idx_audit_actor_id,priority:2"`
 	SessionID      string    `gorm:"size:64;not null;index:idx_audit_session"`
 	TenantID       uint64    `gorm:"not null;index:idx_audit_tenant_created,priority:1"`
-	ActorSubjectID string    `gorm:"size:64;not null;default:''"`
+	ActorSubjectID string    `gorm:"size:64;not null;default:'';index:idx_audit_actor_id,priority:1"`
 	Tool           string    `gorm:"size:32;not null"`
 	Args           string    `gorm:"type:text"` // 参数 JSON
 	Confirmed      bool      `gorm:"not null"`  // 写操作是否经过用户确认
 	Preview        string    `gorm:"size:255"`  // 确认时展示的预览文案
 	Result         string    `gorm:"type:text"` // 执行结果 JSON/错误
+	Outcome        string    `gorm:"size:16;not null;default:''"`
 	Guard          string    `gorm:"type:text"` // P3 Jev 安全决策 JSON（拦截原因等，可空）
 	CreatedAt      time.Time `gorm:"index:idx_audit_tenant_created,priority:2"`
 }
@@ -1611,14 +1612,14 @@ func (s *Store) RecordSession(ctx context.Context, sessionID string, tenantID, a
 
 // RecordAudit 记录一次 AI 工具执行（读/写都记，写操作含确认标记与预览文案）。
 // guard 为 P3 Jev 安全决策 JSON（可空）。
-func (s *Store) RecordAudit(ctx context.Context, sessionID string, tenantID uint64, tool, args string, confirmed bool, preview, result, guard string, actor ...string) error {
+func (s *Store) RecordAudit(ctx context.Context, sessionID string, tenantID uint64, tool, args string, confirmed bool, preview, result, outcome, guard string, actor ...string) error {
 	actorSubjectID := ""
 	if len(actor) > 0 {
 		actorSubjectID = actor[0]
 	}
 	return s.db.WithContext(ctx).Create(&AgentAuditLog{
 		SessionID: sessionID, TenantID: tenantID, ActorSubjectID: actorSubjectID, Tool: tool,
-		Args: args, Confirmed: confirmed, Preview: preview, Result: result, Guard: guard, CreatedAt: time.Now(),
+		Args: args, Confirmed: confirmed, Preview: preview, Result: result, Outcome: outcome, Guard: guard, CreatedAt: time.Now(),
 	}).Error
 }
 

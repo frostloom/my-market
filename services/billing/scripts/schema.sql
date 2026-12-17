@@ -207,10 +207,12 @@ CREATE TABLE IF NOT EXISTS agent_audit_log (
   confirmed  TINYINT NOT NULL DEFAULT 0 COMMENT '写操作是否经用户确认',
   preview    VARCHAR(255) NOT NULL DEFAULT '' COMMENT '确认时展示的预览文案',
   result     TEXT NULL COMMENT '执行结果/错误',
+  outcome    VARCHAR(16) NOT NULL DEFAULT '' COMMENT '执行状态：success/failure/pending/expired/cancelled/blocked',
   guard      TEXT NULL COMMENT 'P3 Jev 安全决策 JSON（拦截原因等，可空）',
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   KEY idx_session (session_id),
-  KEY idx_tenant_created (tenant_id, created_at)
+  KEY idx_tenant_created (tenant_id, created_at),
+  KEY idx_audit_actor_id (actor_subject_id, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ---------- M10 Kafka 计费事件流：事务性 outbox + 审计明细 ----------

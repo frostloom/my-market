@@ -48,6 +48,7 @@ func RegisterAI(g *gin.RouterGroup, billingAdminBase, agentBase string, log *slo
 	}
 	g.Any("/workspaces", workspaceProxy)
 	g.Any("/workspaces/:id/access", workspaceProxy)
+	g.GET("/workspaces/:id/history", workspaceProxy)
 	g.Any("/workspaces/:id/overview", workspaceProxy)
 	g.Any("/workspaces/:id/members", workspaceProxy)
 	g.Any("/workspaces/:id/members/:subject", workspaceProxy)
@@ -68,6 +69,9 @@ func RegisterAI(g *gin.RouterGroup, billingAdminBase, agentBase string, log *slo
 	// selected by the URL and is confirmed against Billing membership by Agent.
 	g.POST("/assistant/chat", func(c *gin.Context) {
 		proxyAgentChat(c, agentBase, "", log)
+	})
+	g.GET("/assistant/history", func(c *gin.Context) {
+		proxyBillingAI(c, http.MethodGet, billingAdminBase+"/ai/assistant/history"+querySuffix(c), nil, log, true)
 	})
 	g.POST("/workspaces/:id/chat", func(c *gin.Context) {
 		proxyAgentChat(c, agentBase, c.Param("id"), log)

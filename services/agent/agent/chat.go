@@ -468,7 +468,7 @@ func (h *Handler) process(ctx context.Context, sessionID string, tenantID uint64
 
 	// 商城预览过期由服务端判定：清掉挂起项并审计，绝不执行过期操作。
 	if pa, stopReply := expirePending(ses, userMsg, time.Now()); pa != nil {
-		h.audit(ctx, sessionID, tenantID, "expire_confirmation", pa.Args, false, pa.Preview, "expired")
+		h.audit(ctx, sessionID, tenantID, "expire_confirmation", pa.Args, false, pa.Preview, "expired", "expired")
 		if stopReply != "" {
 			return stopReply, nil, nil
 		}
@@ -479,7 +479,7 @@ func (h *Handler) process(ctx context.Context, sessionID string, tenantID uint64
 		switch classifyConfirmation(userMsg) {
 		case -1: // 取消
 			pa := ses.PendingAction
-			h.audit(ctx, sessionID, tenantID, "cancel_confirmation", pa.Args, false, pa.Preview, "cancelled")
+			h.audit(ctx, sessionID, tenantID, "cancel_confirmation", pa.Args, false, pa.Preview, "cancelled", "cancelled")
 			ses.PendingAction = nil
 			reply := "好的，已取消本次操作，没有做任何改动。"
 			ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
@@ -518,7 +518,7 @@ func (h *Handler) process(ctx context.Context, sessionID string, tenantID uint64
 				outcome = "failure"
 			}
 			reply = sanitizeReply(reply)
-			h.audit(ctx, sessionID, tenantID, pa.Tool, pa.Args, true, pa.Preview, reply)
+			h.audit(ctx, sessionID, tenantID, pa.Tool, pa.Args, true, pa.Preview, reply, outcome)
 			ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
 			return reply, []traceItem{{Tool: pa.Tool, Args: jsonString(pa.Args), ResolvedArgs: jsonString(pa.Args), Confirmed: true, Preview: pa.Preview, Result: reply, Phase: "execute", Outcome: outcome, DurationMS: float64(time.Since(started)) / float64(time.Millisecond)}}, nil
 		}
@@ -548,7 +548,7 @@ func (h *Handler) process(ctx context.Context, sessionID string, tenantID uint64
 			reply = "抱歉，这个请求我不能执行。它未通过安全校验，可能存在越权或异常操作的风险。" +
 				"如果你确实需要办理，请联系人工客服核实。"
 		}
-		h.audit(ctx, sessionID, tenantID, "jev_block", map[string]any{"message": userMsg}, false, "", v.Reason,
+		h.audit(ctx, sessionID, tenantID, "jev_block", map[string]any{"message": userMsg}, false, "", v.Reason, "blocked",
 			guardJSON("jev", "block", v.Reason, map[string]any{
 				"legit": round2(v.LegitProb), "risk": round2(v.RiskScore),
 				"risk_conf": round2(v.RiskConf), "intent": v.Intent,
@@ -757,7 +757,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 					result = "错误：" + commerceErrorReply(err)
 					outcome = "failure"
 				}
-				h.audit(ctx, sessionID, tenantID, name, args, false, "", result)
+				h.audit(ctx, sessionID, tenantID, name, args, false, "", result, outcome)
 				trace = append(trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Confirmed: false, Result: result, Phase: "read", Outcome: outcome, DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
 				readResults[readKey] = result
 				toolResults = append(toolResults, Message{Role: "tool", ToolCallID: tc.ID, Content: result})
@@ -791,7 +791,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 					result = "错误：" + err.Error()
 					outcome = "failure"
 				}
-				h.audit(ctx, sessionID, tenantID, name, args, false, "", result)
+				h.audit(ctx, sessionID, tenantID, name, args, false, "", result, outcome)
 				trace = append(trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Confirmed: false, Result: result, Phase: "read", Outcome: outcome, DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
 				readResults[readKey] = result
 				toolResults = append(toolResults, Message{Role: "tool", ToolCallID: tc.ID, Content: result})
@@ -833,7 +833,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 				if isCommerceWriteTool(name) {
 					result = "操作不可执行：" + commerceErrorReply(err)
 				}
-				h.audit(ctx, sessionID, tenantID, name, args, false, "", result)
+				h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "failure")
 				trace = append(trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Confirmed: false, Preview: preview, Result: result, Phase: "preview", Outcome: "failure", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
 				toolResults = append(toolResults, Message{Role: "tool", ToolCallID: tc.ID, Content: result})
 				continue
@@ -845,7 +845,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 						stats.JevBlocked = true
 					}
 					result := reason
-					h.audit(ctx, sessionID, tenantID, name, args, false, preview, result,
+					h.audit(ctx, sessionID, tenantID, name, args, false, preview, result, "blocked",
 						fmt.Sprintf(`{"engine":"jev","decision":"block","reason":%q}`, reason))
 					trace = append(trace, traceItem{Tool: name, Args: tc.Function.Arguments, Confirmed: false, Preview: preview, Result: result})
 					// A guard rejection is terminal for this turn. Another model call
@@ -862,7 +862,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 				ExpiresAt:     expiresAt,
 			}
 			ses.PendingAction = pa
-			h.audit(ctx, sessionID, tenantID, name, args, false, preview, "pending_confirmation")
+			h.audit(ctx, sessionID, tenantID, name, args, false, preview, "pending_confirmation", "pending")
 			trace = append(trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Confirmed: false, Preview: preview, Result: "等待确认", Phase: "preview", Outcome: "pending", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
 			// 写操作挂起：不把含 tool_calls 的 assistant 消息写入历史（否则该消息的
 			// tool_call_id 没有完整配对，下一轮 LLM 校验会 400）。等确认时单独处理。
@@ -961,7 +961,7 @@ func trimHistory(hist []Message, max int) []Message {
 }
 
 // audit 写一条审计（读写都记；写操作带确认标记 + 预览）。guard 可空（P3 Jev 决策 JSON）。
-func (h *Handler) audit(ctx context.Context, sessionID string, tenantID uint64, tool string, args map[string]any, confirmed bool, preview, result string, guard ...string) {
+func (h *Handler) audit(ctx context.Context, sessionID string, tenantID uint64, tool string, args map[string]any, confirmed bool, preview, result, outcome string, guard ...string) {
 	if h.st == nil {
 		return
 	}
@@ -974,7 +974,7 @@ func (h *Handler) audit(ctx context.Context, sessionID string, tenantID uint64, 
 	if identity, ok := requestIdentityFrom(ctx); ok {
 		actor = identity.ActorSubjectID
 	}
-	if err := h.st.RecordAudit(context.Background(), sessionID, tenantID, tool, string(raw), confirmed, preview, result, guardStr, actor); err != nil {
+	if err := h.st.RecordAudit(context.Background(), sessionID, tenantID, tool, string(raw), confirmed, preview, result, outcome, guardStr, actor); err != nil {
 		h.log.Error("audit", "tool", tool, "err", err)
 	}
 }

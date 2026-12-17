@@ -42,6 +42,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -211,6 +212,89 @@ func TestAgentCommerceToolsDriveTrade(t *testing.T) {
 		t.Fatal("trade created no after-sale request")
 	}
 	t.Logf("filed after-sale request %s against line %d", requestID, line)
+}
+
+// TestAgentHistoryReadContract drives chat through the gateway and reads back
+// the persisted execution history for both a plain buyer and a personal
+// workspace, checking scope, outcome and citation visibility.
+func TestAgentHistoryReadContract(t *testing.T) {
+	gatewayURL := strings.TrimRight(os.Getenv("MARKET_E2E_GATEWAY_URL"), "/")
+	token := os.Getenv("MARKET_E2E_BUYER_TOKEN")
+	if gatewayURL == "" || token == "" {
+		t.Skip("MARKET_E2E_GATEWAY_URL and MARKET_E2E_BUYER_TOKEN are required")
+	}
+	client := &http.Client{Timeout: 60 * time.Second}
+	chatSession := func(path, message string) string {
+		t.Helper()
+		raw := agentE2EMustDo(t, client, http.MethodPost, gatewayURL+path, token,
+			agentE2EJSONBody(t, map[string]any{"message": message}), nil, http.StatusOK)
+		var out map[string]any
+		agentE2EDecode(t, raw, &out)
+		sessionID, _ := out["session_id"].(string)
+		if sessionID == "" {
+			t.Fatalf("%s response has no session_id: %s", path, raw)
+		}
+		return sessionID
+	}
+	readHistory := func(path string) map[string]any {
+		t.Helper()
+		raw := agentE2EMustDo(t, client, http.MethodGet, gatewayURL+path, token, nil, nil, http.StatusOK)
+		var out map[string]any
+		agentE2EDecode(t, raw, &out)
+		return out
+	}
+	assertHistory := func(label, sessionID string, out map[string]any, wantWorkspace uint64, allowCitations bool) []map[string]any {
+		t.Helper()
+		rawItems, ok := out["items"].([]any)
+		if !ok || len(rawItems) == 0 {
+			t.Fatalf("%s history has no items: %+v", label, out)
+		}
+		if _, ok := out["has_more"].(bool); !ok {
+			t.Fatalf("%s history missing has_more: %+v", label, out)
+		}
+		items := make([]map[string]any, 0, len(rawItems))
+		for _, raw := range rawItems {
+			item, ok := raw.(map[string]any)
+			if !ok {
+				t.Fatalf("%s history item is not an object: %+v", label, raw)
+			}
+			if item["session_id"] != sessionID {
+				t.Fatalf("%s history session = %v, want %s", label, item["session_id"], sessionID)
+			}
+			if item["workspace_id"] != float64(wantWorkspace) {
+				t.Fatalf("%s history workspace = %v, want %d", label, item["workspace_id"], wantWorkspace)
+			}
+			if strings.TrimSpace(fmt.Sprint(item["tool"])) == "" || strings.TrimSpace(fmt.Sprint(item["outcome"])) == "" || strings.TrimSpace(fmt.Sprint(item["created_at"])) == "" {
+				t.Fatalf("%s history item missing fields: %+v", label, item)
+			}
+			if !allowCitations && strings.Contains(fmt.Sprint(item["result"]), "KB-") {
+				t.Fatalf("%s history leaked citation: %+v", label, item)
+			}
+			items = append(items, item)
+		}
+		return items
+	}
+
+	buyerSession := chatSession("/api/ai/assistant/chat", "优惠券怎么用")
+	buyerHistory := readHistory("/api/ai/assistant/history?session_id=" + url.QueryEscape(buyerSession))
+	assertHistory("assistant", buyerSession, buyerHistory, 0, false)
+
+	raw := agentE2EMustDo(t, client, http.MethodGet, gatewayURL+"/api/ai/workspaces", token, nil, nil, http.StatusOK)
+	var workspaces struct {
+		Items []struct {
+			WorkspaceID uint64 `json:"workspace_id"`
+			Kind        string `json:"kind"`
+		} `json:"items"`
+	}
+	agentE2EDecode(t, raw, &workspaces)
+	if len(workspaces.Items) == 0 {
+		t.Fatalf("no workspace returned: %s", raw)
+	}
+	workspace := workspaces.Items[0]
+	wsSession := chatSession(fmt.Sprintf("/api/ai/workspaces/%d/chat", workspace.WorkspaceID), "优惠券怎么用")
+	wsHistory := readHistory(fmt.Sprintf("/api/ai/workspaces/%d/history?session_id=%s&limit=10",
+		workspace.WorkspaceID, url.QueryEscape(wsSession)))
+	assertHistory("workspace", wsSession, wsHistory, workspace.WorkspaceID, true)
 }
 
 // TestAgentBrowserChatContract drives the browser JWT chat through the gateway

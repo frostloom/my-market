@@ -15,6 +15,7 @@
 | 旧门户聊天 | `POST /portal/chat` | 租户 API Key `Authorization: Bearer <agw/sk key>` + 可选 `X-Buyer-Authorization: Bearer <买家 JWT>` | Gateway 转发 `Authorization` 与 `X-Buyer-Authorization` 到 Agent `/chat` | 未授权：401；请求体 >64 KiB：400 `{"error":"read body failed"}`；Agent 不可达：502 |
 | 管理端聊天 | `POST /admin/chat`、`POST /api/ai/admin/chat` | 旧管理会话或平台角色 JWT（`platform-operator`/`admin`） | 网关注入 `X-Agent-Internal`、`X-Agent-Tenant` | 401/403 |
 | AI 工作空间自助 | `/api/ai/workspaces*` | Keycloak JWT | Gateway 转发到 Billing `/ai/...`，设置 `X-Market-Subject` 为已验证 `sub`，覆盖客户端同名头；携带 `X-Control-Token`（配置时） | 401/403/400/404/409；Billing 不可达：502 |
+| AI 执行历史 | `GET /api/ai/workspaces/:id/history`、`GET /api/ai/assistant/history` | Keycloak JWT | 同 AI 工作空间自助，设置 `X-Market-Subject` 为已验证 `sub`；查询参数原样透传到 Billing | 401/403/400/404/500；Billing 不可达：502 |
 | AI 模型/套餐目录 | `GET /api/ai/models`、`GET /api/ai/plans` | Keycloak JWT | 分别代理到 Billing `/portal/models`、`/admin/plans`，只携带控制面令牌 | 401/403/503/502 |
 | 商品目录 | `GET /api/catalog/products`、`GET /api/catalog/products/{productId}` | Trade 校验的 Keycloak JWT `Authorization: Bearer` | 浏览器直连 Trade 或同源代理 | 401；参数错误 400；详情缺失 404；错误体为 Java `{error:{code,message}}` |
 
@@ -374,10 +375,36 @@ Trade-service 提供已发布商品的只读目录，任何已登录买家（有
 | `DELETE /api/ai/workspaces/:id/keys/:keyID` | 路径 ID/keyID | `{"ok": true}` | `can_manage_keys` | 400/403/404 |
 | `POST /api/ai/workspaces/:id/keys/:keyID/status` | `{"status": number}`（0 启用/1 停用等 Billing 状态值） | `{"ok": true}` | `can_manage_keys` | 400/403/404 |
 | `GET /api/ai/workspaces/:id/usage?days=<n>` | 查询 `days` | `{"by_actor":[ActorUsageStat],"by_key":[KeyUsageStat]}`；字段含 token 数、`cost_cent`（分）、`calls` 等 | `can_view_usage`（OWNER/DEVELOPER/BILLING_VIEWER） | 400/403/404 |
+| `GET /api/ai/workspaces/:id/history` | 可选查询 `session_id`、`tool`、`before_id`、`limit`（1–100，默认 20） | 执行历史分页：`{"items":[AuditHistoryItem],"has_more":bool,"next_before_id":number}`；见 5.1 | `can_use_ai`（OWNER/DEVELOPER）；`BILLING_VIEWER` 返回 403 | 400/401/403/404/500 |
+| `GET /api/ai/assistant/history` | 可选查询 `session_id`、`tool`、`before_id`、`limit`（1–100，默认 20） | 同上；仅返回当前已验证主体在非工作空间入口（`tenant_id=0`）的执行记录，`result` 已移除资料编号 | 任意人类 JWT；只能读取本人记录 | 400/401/500 |
 | `GET /api/ai/models` | 可选查询 `vendor` | `{"items":[Model]}`；模型字段 `id,vendor,model_id,name,input_price_cent,output_price_cent,context_len,tags,status,created_at,updated_at`；仅上架且配置可用上游的模型 | 任意人类 JWT | 401/403/500/502 |
 | `GET /api/ai/plans` | 查询原样透传 | `{"items":[Plan]}`；`Plan` 为 Billing store 结构，字段名按 Go JSON 输出：`ID,Name,PlanType,PriceMoney,ValidityDays,RefreshHours,WindowQuotaCent,WeekQuotaCent,CycleQuotaCent,AllowedModels,TierQuota,Status,CreatedAt,UpdatedAt` | 任意人类 JWT | 401/403/500/502 |
 
 工作空间写操作返回 400 `工作空间参数无效` / 403 `无权访问该工作空间` / 404 `工作空间不存在` / 409 `工作空间记录冲突`。请求体最大 64 KiB，超限返回 413。**密钥明文只在创建响应出现一次**，前端展示后不落日志。
+
+### 5.1 执行历史响应契约
+
+`GET /api/ai/workspaces/:id/history` 读取该工作空间的全部工具执行记录；`GET /api/ai/assistant/history` 读取当前主体在无工作空间入口产生的记录。两个接口均按 `id` 倒序，使用 `before_id` 游标翻页：
+
+- 查询参数：`session_id`（≤64 字符）、`tool`（≤32 字符）为精确匹配；`limit` 1–100，默认 20；`before_id` 为上一页返回的 `next_before_id`。
+- 响应：`items` 为 `AuditHistoryItem` 数组，`has_more` 表示还有下一页，`next_before_id` 仅在 `has_more=true` 时返回。
+- `AuditHistoryItem` 字段：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | number | 审计记录 ID，按倒序排列 |
+| `session_id` | string | 客服会话 ID |
+| `workspace_id` | number | 工作空间 ID；普通买家入口记录为 `0` |
+| `actor_subject_id` | string | 触发该执行的已验证主体；API Key 会话可能为空字符串 |
+| `tool` | string | 执行工具或系统动作名，如 `add_to_cart`、`search_platform_knowledge`、`expire_confirmation` |
+| `args` | object \| null | 解析后的参数 JSON；空参数返回 `{}`，无法解析时返回 `null` |
+| `confirmed` | boolean | 写操作是否经过用户确认 |
+| `preview` | string | 写操作预览文案；无预览时为 `""` |
+| `result` | string | 执行结果或错误文案；普通买家入口已移除 `[KB-xxx]` 等资料编号 |
+| `outcome` | string | 执行状态：`success`、`failure`、`pending`、`expired`、`cancelled`、`blocked` |
+| `created_at` | string | RFC3339 时间 |
+
+`outcome` 在 Agent 写入审计时持久化；历史数据缺失该字段时由旧结果文案归类。工作空间接口按 `can_use_ai` 鉴权：`OWNER` / `DEVELOPER` 可读，`BILLING_VIEWER` 与非成员返回 403；普通买家接口只返回 `tenant_id=0 AND actor_subject_id=<当前主体>` 的记录。
 
 ## 6. 错误归一、金额与时间格式
 

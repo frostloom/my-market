@@ -300,6 +300,24 @@ func TestAIWorkspaceProxyBindsVerifiedSubjectAndControlToken(t *testing.T) {
 			wantQuery:     "",
 			wantForwarded: "",
 		},
+		{
+			name:          "workspace history keeps query",
+			method:        http.MethodGet,
+			path:          "/api/ai/workspaces/7/history?session_id=sid_1&limit=10",
+			body:          "",
+			wantTarget:    "/ai/workspaces/7/history",
+			wantQuery:     "session_id=sid_1&limit=10",
+			wantForwarded: "",
+		},
+		{
+			name:          "assistant history keeps query",
+			method:        http.MethodGet,
+			path:          "/api/ai/assistant/history?before_id=9&limit=5",
+			body:          "",
+			wantTarget:    "/ai/assistant/history",
+			wantQuery:     "before_id=9&limit=5",
+			wantForwarded: "",
+		},
 	}
 
 	for _, tc := range cases {
@@ -368,16 +386,19 @@ func TestAIWorkspaceProxyRequiresVerifiedPrincipal(t *testing.T) {
 	defer upstream.Close()
 
 	router := newAITestRouter(nil, upstream.URL, "http://agent.invalid")
-	req := httptest.NewRequest(http.MethodGet, "/api/ai/workspaces/7/members", nil)
-	req.Header.Set("X-Market-Subject", "attacker")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	for _, path := range []string{"/api/ai/workspaces/7/history", "/api/ai/assistant/history"} {
+		called = false
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("X-Market-Subject", "attacker")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
 
-	if w.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401, body=%s", w.Code, w.Body.String())
-	}
-	if called {
-		t.Fatal("unauthorized workspace request reached billing")
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("%s status = %d, want 401, body=%s", path, w.Code, w.Body.String())
+		}
+		if called {
+			t.Fatalf("unauthorized %s reached billing", path)
+		}
 	}
 }
 

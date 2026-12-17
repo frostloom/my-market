@@ -32,6 +32,8 @@ Agent Handler
 | `POST /api/ai/workspaces/:id/chat` | Keycloak JWT + 路径工作空间 ID | 网关把 `:id` 写入 `X-Agent-Workspace-ID`。Agent 验签后向 Billing 查询该主体在 workspace 的成员与角色能力，`CanUseAI` 为真才继续。买家商城工具同样从同一 JWT 启用。 |
 | `POST /portal/chat` | 租户 API Key `Authorization` + 可选 `X-Buyer-Authorization: Bearer <买家 JWT>` | 网关原样转发两个请求头。Agent 用 Billing `ValidateAPIKey` 解析 tenant，用买家请求头启用商城工具。 |
 | `POST /admin/chat`、`POST /api/ai/admin/chat` | 管理会话 / 平台角色 + 网关内部共享密钥头 | 网关注入 `X-Agent-Internal`、`X-Agent-Tenant`，Agent 以指定 tenant 代操作。 |
+| `GET /api/ai/workspaces/:id/history` | Keycloak JWT + 工作空间路径 ID | 网关转发到 Billing `/ai/workspaces/:id/history` 并注入已验证主体；`OWNER`/`DEVELOPER` 可读工作空间执行记录，`BILLING_VIEWER` 返回 403。 |
+| `GET /api/ai/assistant/history` | Keycloak JWT | 网关转发到 Billing `/ai/assistant/history`；只返回当前主体在无工作空间入口（`tenant_id=0`）的执行记录，并移除结果中的资料编号。 |
 
 ### 1.2 请求与响应
 
@@ -377,18 +379,19 @@ MARKET_E2E_BUYER_TOKEN=<临时买家 JWT> \
 MARKET_E2E_CALLBACK_SECRET=<PAY_CALLBACK_SECRET> \
 MARKET_E2E_ADMIN_TOKEN=<本地 ADMIN_TOKEN，可留空跳过管理端断言> \
 go test -tags e2e_agent_commerce ./tests/e2e \
-  -run '^(TestAgentCommerceToolsDriveTrade|TestAgentBrowserChatContract)$' -count=1 -v
+  -run '^(TestAgentCommerceToolsDriveTrade|TestAgentBrowserChatContract|TestAgentHistoryReadContract)$' -count=1 -v
 ```
 
 - `TestAgentCommerceToolsDriveTrade`：商城工具预览→确认加购、重复令牌拒绝、订单/售后读取与售后申请；未提供 `MARKET_E2E_AFTERSALE_LINE_ID` 时，测试用当前购物车创建订单并通过签名支付回调完成支付，再对返回订单行提交售后申请，见[全链路联调矩阵](../evidence/full-chain-integration-matrix-2026-12-16.md)。
 - `TestAgentBrowserChatContract`：浏览器 JWT 聊天经网关验证用户端只返回结果字段与待确认卡片，不包含引用、`trace`、`telemetry`；设置 `MARKET_E2E_ADMIN_TOKEN` 时同时验证管理端响应保留 `trace` 与 `telemetry`。
+- `TestAgentHistoryReadContract`：经网关读取普通买家与个人工作空间的执行历史，验证会话过滤、`workspace_id` 作用域、`outcome` 字段和买家端引用清理。
 - `TestCommerceParity`、`TestCommerceApi`、`TestCommerceAsyncGrantsAnAiCredit`：Billing/Trade 计费与商城主链路，见同一证据文档。
 - 手动/前端联调命令见[前端接入契约](frontend-backend-integration-contract.md)第 7 节。
 
 ## 7. 已知边界与后续工作
 
 1. **流式输出尚未实现**：Agent `/chat` 以单次 JSON 返回完整回复；网关使用 10 分钟超时的 `chatHTTP` 等待完成，Agent 单次 LLM 调用超时 180 秒，单轮最多 5 个工具迭代。前端需按长请求体验处理加载与超时。后续如需 token 级展示，需要新增流式协议并同步更新前端契约。
-2. **执行记录读取 API 待完善**：审计已写入 `agent_audit_log`，Billing admin 提供 `/admin/audit?tenant_id=&limit=` 经旧管理会话访问；面向桌面工作空间/买家的按会话与执行的读取接口尚未提供，设计稿中的“客服执行记录”页需等待该 API。
+2. **执行记录查询**：`agent_audit_log` 记录每次工具执行与 `outcome`；桌面工作空间经 `GET /api/ai/workspaces/:id/history` 读取（`OWNER`/`DEVELOPER`，`BILLING_VIEWER` 返回 403），普通买家经 `GET /api/ai/assistant/history` 读取本人无工作空间记录并移除资料编号；管理员保留旧 `/admin/audit`。接口支持 `session_id`、`tool`、`before_id`、`limit` 过滤与游标翻页；长期对话消息仍以 Redis 热态 30 分钟为限，完整消息归档待后续设计。
 3. **真实模型 E2E 依赖外部 Key**：单元测试使用假 LLM（脚本化 `llmChat`）与本地 `httptest` 上游；本地 Compose 用模拟 OpenAI 端点验证网关、Agent、工具与响应契约，真实 DeepSeek 模型需配置 `AGENT_LLM_API_KEY` 后复跑 `TestAgentBrowserChatContract`。浏览器 JWT `/api/ai/*` 聊天与管理员可见性已由 `TestAgentBrowserChatContract` 覆盖，商城工具层已由 `TestAgentCommerceToolsDriveTrade` 覆盖；前端确认页与工作空间授权页面仍需在桌面端接入后补浏览器 E2E。
 4. **商城确认令牌为进程内状态**：HMAC 密钥与已消费 nonce 集合保存在单个 Agent 进程内；进程重启会使未确认商城预览失效（用户重新预览即可），多副本部署需要共享令牌密钥/消费集合或会话粘滞。
 5. **知识库为启动时不可变语料**：文档通过 manifest 与启动加载安装；更新内容需重新生成 manifest 并重启 Agent；当前不提供运行时文档写接口。
