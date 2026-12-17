@@ -318,6 +318,24 @@ func TestAIWorkspaceProxyBindsVerifiedSubjectAndControlToken(t *testing.T) {
 			wantQuery:     "before_id=9&limit=5",
 			wantForwarded: "",
 		},
+		{
+			name:          "workspace messages keeps query",
+			method:        http.MethodGet,
+			path:          "/api/ai/workspaces/7/messages?session_id=sid_1&role=assistant&limit=10",
+			body:          "",
+			wantTarget:    "/ai/workspaces/7/messages",
+			wantQuery:     "session_id=sid_1&role=assistant&limit=10",
+			wantForwarded: "",
+		},
+		{
+			name:          "assistant messages keeps query",
+			method:        http.MethodGet,
+			path:          "/api/ai/assistant/messages?before_id=9&limit=5",
+			body:          "",
+			wantTarget:    "/ai/assistant/messages",
+			wantQuery:     "before_id=9&limit=5",
+			wantForwarded: "",
+		},
 	}
 
 	for _, tc := range cases {
@@ -386,7 +404,7 @@ func TestAIWorkspaceProxyRequiresVerifiedPrincipal(t *testing.T) {
 	defer upstream.Close()
 
 	router := newAITestRouter(nil, upstream.URL, "http://agent.invalid")
-	for _, path := range []string{"/api/ai/workspaces/7/history", "/api/ai/assistant/history"} {
+	for _, path := range []string{"/api/ai/workspaces/7/history", "/api/ai/assistant/history", "/api/ai/workspaces/7/messages", "/api/ai/assistant/messages"} {
 		called = false
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("X-Market-Subject", "attacker")

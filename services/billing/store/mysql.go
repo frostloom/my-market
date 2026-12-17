@@ -190,7 +190,7 @@ func NewStore(db *gorm.DB, rdb *goredis.Client) *Store {
 // AutoMigrate 建表/补列（开发便利；生产以 scripts/schema.sql 为准）。
 func (s *Store) AutoMigrate() error {
 	return s.db.AutoMigrate(&Tenant{}, &APIKey{}, &WorkspaceMember{}, &Provider{}, &Model{}, &Bill{},
-		&Plan{}, &Subscription{}, &RechargeOrder{}, &Topup{}, &BalanceVoucher{}, &AgentSession{}, &AgentAuditLog{},
+		&Plan{}, &Subscription{}, &RechargeOrder{}, &Topup{}, &BalanceVoucher{}, &AgentSession{}, &AgentAuditLog{}, &AgentMessage{},
 		&OutboxEvent{}, &AuditEvent{}, &AdminUser{}, &AdminSession{}, &PortalUser{}, &PortalSession{}, &CustomerServiceSettings{})
 }
 

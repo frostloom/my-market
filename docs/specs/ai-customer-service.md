@@ -18,8 +18,8 @@ Gateway (/api/ai/* 或 /portal/*)
 Agent Handler
       ├─ 配置快照：Billing supportconfig（DynamicHandler）
       ├─ 身份解析：JWT / API Key / 管理内部凭证
-      ├─ 会话：Redis agent:session:<session_id>，TTL 30 分钟
-      ├─ 对话：JEV 前置判定 → 确认/取消短路 → LLM 工具循环（最多 5 轮）
+      ├─ 会话：Redis agent:session:<session_id>，TTL 30 分钟；完整消息归档到 MySQL agent_messages
+      ├─ 对话：JEV 前置判定 → 确认/取消短路 → LLM 工具循环（最多 5 轮；支持 SSE 流式回复）
       ├─ 工具：Billing admin HTTP、Trade HTTP、本地知识库检索
       └─ 审计：MySQL agent_audit_log（读写工具与确认结果）
 ```
@@ -34,14 +34,17 @@ Agent Handler
 | `POST /admin/chat`、`POST /api/ai/admin/chat` | 管理会话 / 平台角色 + 网关内部共享密钥头 | 网关注入 `X-Agent-Internal`、`X-Agent-Tenant`，Agent 以指定 tenant 代操作。 |
 | `GET /api/ai/workspaces/:id/history` | Keycloak JWT + 工作空间路径 ID | 网关转发到 Billing `/ai/workspaces/:id/history` 并注入已验证主体；`OWNER`/`DEVELOPER` 可读工作空间执行记录，`BILLING_VIEWER` 返回 403。 |
 | `GET /api/ai/assistant/history` | Keycloak JWT | 网关转发到 Billing `/ai/assistant/history`；只返回当前主体在无工作空间入口（`tenant_id=0`）的执行记录，并移除结果中的资料编号。 |
+| `GET /api/ai/workspaces/:id/messages` | Keycloak JWT + 工作空间路径 ID | 网关转发到 Billing `/ai/workspaces/:id/messages` 并注入已验证主体；`OWNER`/`DEVELOPER` 读取长期消息归档，`BILLING_VIEWER` 返回 403。 |
+| `GET /api/ai/assistant/messages` | Keycloak JWT | 网关转发到 Billing `/ai/assistant/messages`；只返回当前主体在无工作空间入口（`tenant_id=0`）的长期消息归档，并移除正文中的资料编号。 |
 
 ### 1.2 请求与响应
 
-- 请求体 JSON：`{"session_id":"可选","message":"必填"}`，最大 64 KiB；`tenant_id` 只在管理内部路径生效。AI 聊天与工作空间路由超过 64 KiB 由网关返回 `413 {"error":"request body too large"}`；旧门户 `/portal/chat` 超限返回 `400 {"error":"read body failed"}`。
+- 请求体 JSON：`{"session_id":"可选","message":"必填","stream":false}`，最大 64 KiB；`tenant_id` 只在管理内部路径生效。AI 聊天与工作空间路由超过 64 KiB 由网关返回 `413 {"error":"request body too large"}`；旧门户 `/portal/chat` 超限返回 `400 {"error":"read body failed"}`。
 - Agent 对 `message` 做 `TrimSpace`，空字符串返回 `400 {"error":"message 不能为空"}`；非法 JSON 返回 `400 {"error":"bad json body"}`。
 - 未携带 `session_id` 时生成 `sid_` + 16 位十六进制并随响应返回。
 - 响应公共字段：`telemetry`、`session_id`、`reply`、`trace`、`pending_confirm`、`pending_preview`、`pending_tool`、`pending_action`。详细字段和示例见[前端接入契约](frontend-backend-integration-contract.md)。
-- 会话历史保存在 Redis，TTL 30 分钟；送入模型前裁剪到最近 24 条，并保持 `tool_calls` 与 `tool` 消息配对完整。
+- 会话历史保存在 Redis，TTL 30 分钟；送入模型前裁剪到最近 24 条，并保持 `tool_calls` 与 `tool` 消息配对完整。每轮成功对话把用户消息与最终助手回复成对归档到 MySQL `agent_messages`；浏览器 JWT 入口归档前移除引用标记。
+- 流式回复：请求体 `"stream": true` 或请求头 `Accept: text/event-stream` 时返回 SSE（`meta` → `delta`* → `done`），网关逐块透传并转发 `Accept`；`done` 携带与非流式响应一致的完整信封，浏览器端流式增量同样经过跨分片引用过滤。协议细节见[前端接入契约](frontend-backend-integration-contract.md) 2.2.1。
 - 客服配置从 Billing supportconfig 按 revision 动态加载：每个在途请求持有独立快照；配置读取或校验失败时返回 `503 {"error":"客服配置暂不可用，请联系管理员或稍后重试"}`；`customerServiceRevision > 0` 时启用正式版提示词替换与业务范围。
 
 ## 2. 提示词编排
@@ -247,7 +250,8 @@ Agent 在 `resolveIdentity` 中按以下顺序建立 `requestIdentity`：
   - 工具/命令：工具名与命令哈希任一变化返回 `ErrConfirmationTokenMismatch`。
   - 对象版本：购物车命令绑定 `cart_version`；确认时再次调用 `GET /api/cart` 读取当前版本，变化返回 `ErrCartVersionChanged`。
   - 期限：`ConfirmationTTL = 5 * time.Minute`；过期返回 `ErrConfirmationTokenExpired`。
-  - 单次使用：`TokenUsage` 在进程内共享 nonce 集合，已消费返回 `ErrConfirmationTokenUsed`。MAC 密钥按进程生成，重启或多副本进程不共享令牌状态。
+  - 单次使用：已消费 nonce 通过共享 Redis `SET NX`（键前缀 `agent:confirm:used:`，TTL 到令牌过期时间）原子占用，多副本与重启后重放仍返回 `ErrConfirmationTokenUsed`；Redis 不可用时确认失败关闭并返回 `ErrConfirmationTokenStore`，不调用 Trade。
+  - 共享密钥：生产配置 `AGENT_CONFIRMATION_SECRET`；留空时 Agent 从各服务共享的 `CONTROL_PLANE_TOKEN` 派生（`sha256("agent-confirmation:" + controlToken)`），多副本使用相同 HMAC 密钥。
 - 确认调用 `ConfirmCartChange` / `ConfirmAfterSaleRequest`：依次校验令牌形状、主体、工具、命令哈希、MAC、过期与 nonce，再读取当前购物车版本（加购），最后调用 Trade。确认请求重新从当前请求的买家令牌取得主体，模型无法指定主体、店铺或价格。
 
 **计费写工具**：
@@ -379,21 +383,22 @@ MARKET_E2E_BUYER_TOKEN=<临时买家 JWT> \
 MARKET_E2E_CALLBACK_SECRET=<PAY_CALLBACK_SECRET> \
 MARKET_E2E_ADMIN_TOKEN=<本地 ADMIN_TOKEN，可留空跳过管理端断言> \
 go test -tags e2e_agent_commerce ./tests/e2e \
-  -run '^(TestAgentCommerceToolsDriveTrade|TestAgentBrowserChatContract|TestAgentHistoryReadContract)$' -count=1 -v
+  -run '^(TestAgentCommerceToolsDriveTrade|TestAgentBrowserChatContract|TestAgentHistoryReadContract|TestAgentStreamingAndMessageArchiveContract)$' -count=1 -v
 ```
 
 - `TestAgentCommerceToolsDriveTrade`：商城工具预览→确认加购、重复令牌拒绝、订单/售后读取与售后申请；未提供 `MARKET_E2E_AFTERSALE_LINE_ID` 时，测试用当前购物车创建订单并通过签名支付回调完成支付，再对返回订单行提交售后申请，见[全链路联调矩阵](../evidence/full-chain-integration-matrix-2026-12-16.md)。
 - `TestAgentBrowserChatContract`：浏览器 JWT 聊天经网关验证用户端只返回结果字段与待确认卡片，不包含引用、`trace`、`telemetry`；设置 `MARKET_E2E_ADMIN_TOKEN` 时同时验证管理端响应保留 `trace` 与 `telemetry`。
 - `TestAgentHistoryReadContract`：经网关读取普通买家与个人工作空间的执行历史，验证会话过滤、`workspace_id` 作用域、`outcome` 字段和买家端引用清理。
+- `TestAgentStreamingAndMessageArchiveContract`：经网关发送 `stream:true` 对话，验证 `text/event-stream` 透传、`meta`/`delta`/`done` 事件、浏览器端无引用/诊断字段，并读取普通买家与个人工作空间的 `messages` 归档验证消息对与作用域。
 - `TestCommerceParity`、`TestCommerceApi`、`TestCommerceAsyncGrantsAnAiCredit`：Billing/Trade 计费与商城主链路，见同一证据文档。
 - 手动/前端联调命令见[前端接入契约](frontend-backend-integration-contract.md)第 7 节。
 
 ## 7. 已知边界与后续工作
 
-1. **流式输出尚未实现**：Agent `/chat` 以单次 JSON 返回完整回复；网关使用 10 分钟超时的 `chatHTTP` 等待完成，Agent 单次 LLM 调用超时 180 秒，单轮最多 5 个工具迭代。前端需按长请求体验处理加载与超时。后续如需 token 级展示，需要新增流式协议并同步更新前端契约。
-2. **执行记录查询**：`agent_audit_log` 记录每次工具执行与 `outcome`；桌面工作空间经 `GET /api/ai/workspaces/:id/history` 读取（`OWNER`/`DEVELOPER`，`BILLING_VIEWER` 返回 403），普通买家经 `GET /api/ai/assistant/history` 读取本人无工作空间记录并移除资料编号；管理员保留旧 `/admin/audit`。接口支持 `session_id`、`tool`、`before_id`、`limit` 过滤与游标翻页；长期对话消息仍以 Redis 热态 30 分钟为限，完整消息归档待后续设计。
-3. **真实模型 E2E 依赖外部 Key**：单元测试使用假 LLM（脚本化 `llmChat`）与本地 `httptest` 上游；本地 Compose 用模拟 OpenAI 端点验证网关、Agent、工具与响应契约，真实 DeepSeek 模型需配置 `AGENT_LLM_API_KEY` 后复跑 `TestAgentBrowserChatContract`。浏览器 JWT `/api/ai/*` 聊天与管理员可见性已由 `TestAgentBrowserChatContract` 覆盖，商城工具层已由 `TestAgentCommerceToolsDriveTrade` 覆盖；前端确认页与工作空间授权页面仍需在桌面端接入后补浏览器 E2E。
-4. **商城确认令牌为进程内状态**：HMAC 密钥与已消费 nonce 集合保存在单个 Agent 进程内；进程重启会使未确认商城预览失效（用户重新预览即可），多副本部署需要共享令牌密钥/消费集合或会话粘滞。
+1. **流式输出协议**：Agent `/chat` 在请求 `stream:true` 或 `Accept: text/event-stream` 时返回 SSE（`meta`/`delta`/`done`）；OpenAI 与 Anthropic 上游均按增量解析文本与工具调用，网关逐块透传。客户端以 `done.reply` 与 `done.pending_*` 为最终状态；工具轮次若产生说明文本可能先出现在 `delta` 中，确认状态仍以 `done` 为准。上游未返回 SSE 时 Agent 退回整段一次 `delta`。
+2. **执行记录与消息归档**：`agent_audit_log` 记录每次工具执行与 `outcome`，`GET /api/ai/workspaces/:id/history` 与 `GET /api/ai/assistant/history` 分页读取；`agent_messages` 保存每轮成功对话的用户/助手消息对，Redis 会话过期后仍可通过 `GET /api/ai/workspaces/:id/messages` 与 `GET /api/ai/assistant/messages` 读取。工作空间消息接口按 `can_use_ai` 鉴权，普通买家只读本人无工作空间记录并移除资料编号；失败轮次不写入消息归档。
+3. **真实模型 E2E 依赖外部 Key**：单元测试使用假 LLM（脚本化 `llmChat`）与本地 `httptest` 上游；本地 Compose 用模拟 OpenAI 端点验证网关、Agent、工具、流式与响应契约，真实 DeepSeek/Anthropic 模型需配置 `AGENT_LLM_API_KEY` 后复跑 `TestAgentBrowserChatContract` 与 `TestAgentStreamingAndMessageArchiveContract`。前端确认页与工作空间授权页面仍需在桌面端接入后补浏览器 E2E。
+4. **商城确认令牌为共享状态**：HMAC 密钥来自 `AGENT_CONFIRMATION_SECRET` 或由 `CONTROL_PLANE_TOKEN` 派生；已消费 nonce 存在共享 Redis 并带过期 TTL，进程重启后重放仍被拒绝。Redis 不可用时确认失败关闭并提示稍后重试，不调用 Trade。
 5. **知识库为启动时不可变语料**：文档通过 manifest 与启动加载安装；更新内容需重新生成 manifest 并重启 Agent；当前不提供运行时文档写接口。
 6. **正式版业务入口**：正式客服配置（`customerServiceRevision > 0`）在提示词与门户接口层关闭充值、月卡开通与改套餐入口，保留余额兑换、退款与退订等现有路径；知识文档需与这一口径同步更新。
 7. **客服工具面边界**：商城工具只创建购物车变更与售后申请（`REQUESTED`）；售后审批、退款执行、支付、下单、改价与履约由商家/平台运营接口处理。计费写工具作用于当前身份所属 workspace，通过 `IdemKey` 保证确认幂等。

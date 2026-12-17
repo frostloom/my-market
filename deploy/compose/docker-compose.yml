@@ -277,6 +277,8 @@ services:
       ADMIN_DEFAULT_TENANT: ${ADMIN_DEFAULT_TENANT:-1}
       # 商城买家工具调用的 trade-service 地址；同栈默认启用买家商城工具，显式置空可关闭
       COMMERCE_TRADE_URL: ${COMMERCE_TRADE_URL-http://trade-service:8080}
+      # 商城确认令牌 HMAC 密钥；留空时由 CONTROL_PLANE_TOKEN 派生，多副本共享
+      AGENT_CONFIRMATION_SECRET: ${AGENT_CONFIRMATION_SECRET:-}
       # 平台知识库：镜像内置 /knowledge/platform；默认开启，置 0 关闭
       AGENT_KNOWLEDGE_ENABLED: ${AGENT_KNOWLEDGE_ENABLED:-1}
       AGENT_KNOWLEDGE_DIR: ${AGENT_KNOWLEDGE_DIR:-/knowledge/platform}

@@ -67,7 +67,7 @@ func newAgentStore(t *testing.T) (*store.Store, *gorm.DB, *goredis.Client, func(
 		t.Fatalf("migrate: %v", err)
 	}
 	// 清库（可重跑）
-	for _, tbl := range []string{"agent_audit_log", "agent_sessions", "topups", "recharge_orders", "subscriptions", "plans", "bills", "api_keys", "tenants"} {
+	for _, tbl := range []string{"agent_audit_log", "agent_sessions", "agent_messages", "topups", "recharge_orders", "subscriptions", "plans", "bills", "api_keys", "tenants"} {
 		if err := db.Exec("DELETE FROM " + tbl).Error; err != nil {
 			t.Fatalf("clean %s: %v", tbl, err)
 		}

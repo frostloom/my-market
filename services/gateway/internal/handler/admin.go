@@ -249,6 +249,9 @@ func RegisterAdminChat(g *gin.RouterGroup, agentBase, internalToken string, defa
 			return
 		}
 		req.Header.Set("Content-Type", "application/json")
+		if accept := c.GetHeader("Accept"); accept != "" {
+			req.Header.Set("Accept", accept)
+		}
 		req.Header.Set("X-Agent-Internal", internalToken)
 		req.Header.Set("X-Agent-Tenant", strconv.FormatUint(tenant, 10))
 		if principal, ok := authcontext.PrincipalFrom(c.Request.Context()); ok && principal.SubjectID != "" {
@@ -261,9 +264,8 @@ func RegisterAdminChat(g *gin.RouterGroup, agentBase, internalToken string, defa
 			c.JSON(http.StatusBadGateway, gin.H{"error": "agent 不可达"})
 			return
 		}
-		defer func() { io.Copy(io.Discard, resp.Body); resp.Body.Close() }()
-		b, _ := io.ReadAll(resp.Body)
-		c.Data(resp.StatusCode, "application/json", b)
+		defer resp.Body.Close()
+		writeAgentChatResponse(c, resp)
 	})
 }
 

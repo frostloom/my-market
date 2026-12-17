@@ -127,6 +127,9 @@ func RegisterPortal(g *gin.RouterGroup, billingAdminBase, agentBase string, log 
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", c.GetHeader("Authorization"))
+		if accept := c.GetHeader("Accept"); accept != "" {
+			req.Header.Set("Accept", accept)
+		}
 		// 买家 Keycloak 令牌走独立请求头透传给 agent：租户 API key 只代表 workspace，
 		// 不能当作商城买家身份。只转发调用方自己携带的买家令牌。
 		if buyer := c.GetHeader("X-Buyer-Authorization"); buyer != "" {
@@ -139,8 +142,7 @@ func RegisterPortal(g *gin.RouterGroup, billingAdminBase, agentBase string, log 
 			return
 		}
 		defer resp.Body.Close()
-		b, _ := io.ReadAll(resp.Body)
-		c.Data(resp.StatusCode, "application/json", b)
+		writeAgentChatResponse(c, resp)
 	})
 }
 

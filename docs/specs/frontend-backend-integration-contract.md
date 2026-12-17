@@ -67,6 +67,7 @@ Billing `store.workspaceAccess` 按成员角色返回能力；`/api/ai/workspace
 | `session_id` | string（可选） | 服务端生成格式 `sid_` + 16 位十六进制；同一对话的后续请求（包括确认/取消）复用同一值 |
 | `message` | string（必填） | 用户文本；服务端去除首尾空白后判空，空串返回 `400 {"error":"message 不能为空"}` |
 | `tenant_id` | number（仅管理内部路径） | 管理员切换目标租户；普通浏览器请求忽略该字段 |
+| `stream` | boolean（可选） | 为 `true` 时返回 SSE 流；也可通过请求头 `Accept: text/event-stream` 触发。默认 `false` 返回完整 JSON |
 
 请求头：
 
@@ -113,6 +114,25 @@ Billing `store.workspaceAccess` 按成员角色返回能力；`/api/ai/workspace
 服务端在会话中保存 `ConfirmationToken`、`IdemKey` 与 `TenantID`；`pending_action` 只包含上表公开字段。
 
 普通用户页面只展示 `reply` 与确认卡片（`pending_action`）：浏览器 JWT 路由（`/api/ai/assistant/chat`、`/api/ai/workspaces/:id/chat`）的响应省略 `trace` 与 `telemetry`，服务端同时移除回复中的 `[KB-xxx]` 引用标记。管理员页面（`/admin/chat`、`/api/ai/admin/chat`）及旧门户继续保留 `trace`、`telemetry` 与资料编号，供管理员查看调用过程和引用。
+
+### 2.2.1 流式响应（SSE）
+
+请求设置 `"stream": true` 或 `Accept: text/event-stream` 时，Agent 以 `Content-Type: text/event-stream; charset=utf-8` 返回 SSE，网关逐块透传并转发 `Accept` 请求头。认证失败、非法 JSON、空消息、工作空间 403 与会话读取失败仍在开始流之前返回普通 JSON 与对应 HTTP 状态。
+
+SSE 事件按顺序为 `meta`、零或多个 `delta`、`done`：
+
+| 事件 | `data` 结构 | 说明 |
+|---|---|---|
+| `meta` | `{"session_id":"sid_..."}` | 首个事件，返回会话 ID；后续请求复用该值 |
+| `delta` | `{"delta":"..."}` | 回答文本增量片段；浏览器 JWT 路由在转发前已移除 `[KB-xxx]`/`【KB-xxx】` 引用标记（支持跨分片切分）。中间工具轮次若产生说明文本也可能出现在 `delta` 中 |
+| `done` | 与 2.2 非流式成功响应相同的 JSON 对象 | 终止事件，始终发送；`reply` 为最终权威回复，`pending_*` 与确认卡片状态以该事件为准。处理失败时 `done` 携带 `error`、`session_id` 与 `pending_*`，管理员/旧门户额外携带 `trace`、`telemetry`；浏览器路由省略诊断字段 |
+
+前端接入规则：
+
+- 使用 `fetch` + `ReadableStream` 解析 SSE（`POST` 请求不能直接用 `EventSource`），按空行分隔事件，忽略未知事件与注释行。
+- 收到 `delta` 时追加到当前助手气泡；收到 `done` 后用 `done.reply` 校正最终文本，并用 `done.pending_confirm`/`done.pending_action` 更新确认卡片与状态机；随后关闭读取流，不自动重试确认请求。
+- 流中断或 `done` 携带 `error` 时按 6 节归一错误，保留 `session_id` 与已有挂起卡片；浏览器路由仍不展示 `trace`/`telemetry`/引用。
+- 非流式客户端保持原 JSON 行为，无需传 `stream` 字段。
 
 ### 2.3 响应示例
 
@@ -255,7 +275,7 @@ Billing `store.workspaceAccess` 按成员角色返回能力；`/api/ai/workspace
 
 1. 首次请求省略 `session_id`，服务端生成并返回；前端按会话持久保存。
 2. 后续消息、确认 `"确认"`、取消 `"取消"` 都复用同一 `session_id`；工作空间对话同时复用同一 `/api/ai/workspaces/:id/chat` 路径。
-3. 会话保存在 Redis `agent:session:<session_id>`，TTL 30 分钟；每次成功读写刷新 TTL。超过 TTL 后旧 `session_id` 的挂起操作消失，新消息按空会话处理。
+3. 会话保存在 Redis `agent:session:<session_id>`，TTL 30 分钟；每次成功读写刷新 TTL。超过 TTL 后旧 `session_id` 的挂起操作消失，新消息按空会话处理。已完成的每轮用户/助手消息同步归档到 MySQL `agent_messages`，超过 Redis TTL 后仍可通过消息归档接口按 `session_id` 读取。
 4. 同一 `session_id` 被不同身份/tenant 复用时返回 `403 {"error":"无权访问该客服会话"}`；前端应丢弃该 ID 并新建会话。
 5. 退出登录、切换账号或开始新对话时清空本地 `session_id` 与挂起状态。
 
@@ -377,6 +397,8 @@ Trade-service 提供已发布商品的只读目录，任何已登录买家（有
 | `GET /api/ai/workspaces/:id/usage?days=<n>` | 查询 `days` | `{"by_actor":[ActorUsageStat],"by_key":[KeyUsageStat]}`；字段含 token 数、`cost_cent`（分）、`calls` 等 | `can_view_usage`（OWNER/DEVELOPER/BILLING_VIEWER） | 400/403/404 |
 | `GET /api/ai/workspaces/:id/history` | 可选查询 `session_id`、`tool`、`before_id`、`limit`（1–100，默认 20） | 执行历史分页：`{"items":[AuditHistoryItem],"has_more":bool,"next_before_id":number}`；见 5.1 | `can_use_ai`（OWNER/DEVELOPER）；`BILLING_VIEWER` 返回 403 | 400/401/403/404/500 |
 | `GET /api/ai/assistant/history` | 可选查询 `session_id`、`tool`、`before_id`、`limit`（1–100，默认 20） | 同上；仅返回当前已验证主体在非工作空间入口（`tenant_id=0`）的执行记录，`result` 已移除资料编号 | 任意人类 JWT；只能读取本人记录 | 400/401/500 |
+| `GET /api/ai/workspaces/:id/messages` | 可选查询 `session_id`、`role`（`user`/`assistant`）、`before_id`、`limit`（1–100，默认 20） | 长期消息归档分页：`{"items":[MessageHistoryItem],"has_more":bool,"next_before_id":number}`；见 5.2 | `can_use_ai`（OWNER/DEVELOPER）；`BILLING_VIEWER` 返回 403 | 400/401/403/404/500 |
+| `GET /api/ai/assistant/messages` | 可选查询 `session_id`、`role`（`user`/`assistant`）、`before_id`、`limit`（1–100，默认 20） | 同上；仅返回当前已验证主体在非工作空间入口（`tenant_id=0`）的消息归档，已移除资料编号 | 任意人类 JWT；只能读取本人记录 | 400/401/500 |
 | `GET /api/ai/models` | 可选查询 `vendor` | `{"items":[Model]}`；模型字段 `id,vendor,model_id,name,input_price_cent,output_price_cent,context_len,tags,status,created_at,updated_at`；仅上架且配置可用上游的模型 | 任意人类 JWT | 401/403/500/502 |
 | `GET /api/ai/plans` | 查询原样透传 | `{"items":[Plan]}`；`Plan` 为 Billing store 结构，字段名按 Go JSON 输出：`ID,Name,PlanType,PriceMoney,ValidityDays,RefreshHours,WindowQuotaCent,WeekQuotaCent,CycleQuotaCent,AllowedModels,TierQuota,Status,CreatedAt,UpdatedAt` | 任意人类 JWT | 401/403/500/502 |
 
@@ -406,6 +428,26 @@ Trade-service 提供已发布商品的只读目录，任何已登录买家（有
 
 `outcome` 在 Agent 写入审计时持久化；历史数据缺失该字段时由旧结果文案归类。工作空间接口按 `can_use_ai` 鉴权：`OWNER` / `DEVELOPER` 可读，`BILLING_VIEWER` 与非成员返回 403；普通买家接口只返回 `tenant_id=0 AND actor_subject_id=<当前主体>` 的记录。
 
+### 5.2 长期消息归档响应契约
+
+Agent 在每轮对话成功后把用户消息与助手最终回复成对写入 MySQL `agent_messages`；浏览器 JWT 路由写入的是清理引用后的回复。`GET /api/ai/workspaces/:id/messages` 与 `GET /api/ai/assistant/messages` 按 `id` 倒序分页读取归档消息，参数与历史接口一致：
+
+- 查询参数：`session_id`（≤64 字符）精确匹配；`role` 可选 `user` 或 `assistant`；`limit` 1–100，默认 20；`before_id` 为上一页返回的 `next_before_id`。
+- 响应：`items` 为 `MessageHistoryItem` 数组，`has_more` 表示还有下一页，`next_before_id` 仅在 `has_more=true` 时返回。
+- `MessageHistoryItem` 字段：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | number | 归档消息 ID，按倒序排列 |
+| `session_id` | string | 客服会话 ID |
+| `workspace_id` | number | 工作空间 ID；普通买家入口记录为 `0` |
+| `actor_subject_id` | string | 对话所属已验证主体；API Key 会话可能为空字符串 |
+| `role` | string | `user` 或 `assistant` |
+| `content` | string | 消息正文；普通买家入口已移除 `[KB-xxx]` 等资料编号 |
+| `created_at` | string | RFC3339 时间 |
+
+工作空间接口按 `can_use_ai` 鉴权（`OWNER`/`DEVELOPER` 可读，`BILLING_VIEWER` 与非成员返回 403）；普通买家接口只返回 `tenant_id=0 AND actor_subject_id=<当前主体>` 的记录。归档保存成功轮次的完整消息对，Redis 会话过期后仍可读取；处理失败或流式中断的轮次只在会话恢复需要时保留诊断字段，不写入消息归档。
+
 ## 6. 错误归一、金额与时间格式
 
 ### 6.1 错误归一为 `{status, code, message, retriable}`
@@ -417,7 +459,7 @@ Trade-service 提供已发布商品的只读目录，任何已登录买家（有
 | Java Trade/Edge | `{"error":{"code":"BAD_REQUEST","message":"..."}}` | `message = error.message`；`code = error.code` |
 | 网关认证中间件 | `{"error":{"message":"unauthorized","type":"authentication_error"}}` | `message = error.message`；`code` 用状态映射（`UNAUTHORIZED`/`FORBIDDEN`），可附带 `type` 信息 |
 | Go Gateway/Billing/Agent | `{"error":"..."}` | `message = error`；`code` 由 HTTP 状态映射或响应上下文补充（如 `errors.Is` 无法获取时用状态码） |
-| Agent 处理中 500 | `error` 为字符串，同时含 `session_id`、`pending_*`；管理员/旧门户含 `telemetry`、`trace`，浏览器 JWT 路由省略这两个诊断字段 | `message = error`；保留响应供会话/卡片恢复 |
+| Agent 处理中 500 | `error` 为字符串，同时含 `session_id`、`pending_*`；管理员/旧门户含 `telemetry`、`trace`，浏览器 JWT 路由省略这两个诊断字段；流式请求中该对象作为 `done` 事件发送 | `message = error`；保留响应供会话/卡片恢复 |
 | 旧 BFF | `{"code":"...","message":"..."}` | 直接使用 `code`、`message` |
 
 无 body 错误、网络错误与非 JSON 响应：

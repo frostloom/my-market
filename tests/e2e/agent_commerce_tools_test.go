@@ -297,6 +297,186 @@ func TestAgentHistoryReadContract(t *testing.T) {
 	assertHistory("workspace", wsSession, wsHistory, workspace.WorkspaceID, true)
 }
 
+// TestAgentStreamingAndMessageArchiveContract verifies SSE streaming through
+// the gateway and long-term message archive reads for both the buyer assistant
+// and a personal workspace.
+func TestAgentStreamingAndMessageArchiveContract(t *testing.T) {
+	gatewayURL := strings.TrimRight(os.Getenv("MARKET_E2E_GATEWAY_URL"), "/")
+	token := os.Getenv("MARKET_E2E_BUYER_TOKEN")
+	if gatewayURL == "" || token == "" {
+		t.Skip("MARKET_E2E_GATEWAY_URL and MARKET_E2E_BUYER_TOKEN are required")
+	}
+	client := &http.Client{Timeout: 60 * time.Second}
+	message := "优惠券怎么用"
+
+	body := agentE2EJSONBody(t, map[string]any{"message": message, "stream": true})
+	req, err := http.NewRequest(http.MethodPost, gatewayURL+"/api/ai/assistant/chat", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("build stream request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("stream chat: %v", err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stream chat status = %d, body = %s", resp.StatusCode, raw)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(strings.ToLower(ct), "text/event-stream") {
+		t.Fatalf("stream chat Content-Type = %q, want text/event-stream, body = %s", ct, raw)
+	}
+	var streamed strings.Builder
+	var sessionID, doneReply string
+	var seenMeta, seenDelta, seenDone bool
+	var done map[string]any
+	var eventName string
+	for _, line := range strings.Split(string(raw), "\n") {
+		switch {
+		case strings.HasPrefix(line, "event: "):
+			eventName = strings.TrimPrefix(line, "event: ")
+		case strings.HasPrefix(line, "data: "):
+			var payload map[string]any
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &payload); err != nil {
+				t.Fatalf("decode SSE data %q: %v", line, err)
+			}
+			switch eventName {
+			case "meta":
+				seenMeta = true
+				sessionID, _ = payload["session_id"].(string)
+			case "delta":
+				seenDelta = true
+				streamed.WriteString(fmt.Sprint(payload["delta"]))
+			case "done":
+				seenDone = true
+				done = payload
+				doneReply, _ = payload["reply"].(string)
+				if sid, _ := payload["session_id"].(string); sid != "" {
+					sessionID = sid
+				}
+			}
+		}
+	}
+	if !seenMeta || !seenDelta || !seenDone || sessionID == "" {
+		t.Fatalf("SSE events incomplete meta=%v delta=%v done=%v sid=%q body=%s", seenMeta, seenDelta, seenDone, sessionID, raw)
+	}
+	if strings.TrimSpace(doneReply) == "" {
+		t.Fatalf("stream done has empty reply: %+v", done)
+	}
+	for _, hidden := range []string{"trace", "telemetry"} {
+		if _, present := done[hidden]; present {
+			t.Fatalf("stream done exposed %s to browser: %+v", hidden, done)
+		}
+	}
+	if strings.Contains(streamed.String(), "KB-") || strings.Contains(doneReply, "KB-") {
+		t.Fatalf("stream exposed citation: deltas=%q reply=%q", streamed.String(), doneReply)
+	}
+
+	readMessages := func(path, label string, wantWorkspace uint64) []map[string]any {
+		t.Helper()
+		raw := agentE2EMustDo(t, client, http.MethodGet, gatewayURL+path, token, nil, nil, http.StatusOK)
+		var out map[string]any
+		agentE2EDecode(t, raw, &out)
+		rawItems, ok := out["items"].([]any)
+		if !ok || len(rawItems) < 2 {
+			t.Fatalf("%s messages missing archived pair: %+v", label, out)
+		}
+		if _, ok := out["has_more"].(bool); !ok {
+			t.Fatalf("%s messages missing has_more: %+v", label, out)
+		}
+		items := make([]map[string]any, 0, len(rawItems))
+		var sawUser, sawAssistant bool
+		for _, rawItem := range rawItems {
+			item, ok := rawItem.(map[string]any)
+			if !ok {
+				t.Fatalf("%s message item is not an object: %+v", label, rawItem)
+			}
+			if item["session_id"] != sessionID {
+				t.Fatalf("%s message session = %v, want %s", label, item["session_id"], sessionID)
+			}
+			if item["workspace_id"] != float64(wantWorkspace) {
+				t.Fatalf("%s message workspace = %v, want %d", label, item["workspace_id"], wantWorkspace)
+			}
+			if strings.Contains(fmt.Sprint(item["content"]), "KB-") {
+				t.Fatalf("%s message leaked citation: %+v", label, item)
+			}
+			if item["role"] == "user" {
+				sawUser = true
+			}
+			if item["role"] == "assistant" {
+				sawAssistant = true
+			}
+			items = append(items, item)
+		}
+		if !sawUser || !sawAssistant {
+			t.Fatalf("%s messages roles incomplete user=%v assistant=%v: %+v", label, sawUser, sawAssistant, items)
+		}
+		return items
+	}
+	buyerMessages := readMessages("/api/ai/assistant/messages?session_id="+url.QueryEscape(sessionID), "assistant", 0)
+	foundUser := false
+	for _, item := range buyerMessages {
+		if item["role"] == "user" && item["content"] == message {
+			foundUser = true
+		}
+	}
+	if !foundUser {
+		t.Fatalf("buyer archived messages missing original user message: %+v", buyerMessages)
+	}
+
+	raw = agentE2EMustDo(t, client, http.MethodGet, gatewayURL+"/api/ai/workspaces", token, nil, nil, http.StatusOK)
+	var workspaces struct {
+		Items []struct {
+			WorkspaceID uint64 `json:"workspace_id"`
+		} `json:"items"`
+	}
+	agentE2EDecode(t, raw, &workspaces)
+	if len(workspaces.Items) == 0 {
+		t.Fatalf("no workspace returned: %s", raw)
+	}
+	wsID := workspaces.Items[0].WorkspaceID
+	wsBody := agentE2EJSONBody(t, map[string]any{"message": message})
+	wsRaw := agentE2EMustDo(t, client, http.MethodPost, fmt.Sprintf("%s/api/ai/workspaces/%d/chat", gatewayURL, wsID), token, wsBody, nil, http.StatusOK)
+	var wsOut map[string]any
+	agentE2EDecode(t, wsRaw, &wsOut)
+	wsSession, _ := wsOut["session_id"].(string)
+	if wsSession == "" {
+		t.Fatalf("workspace chat has no session_id: %s", wsRaw)
+	}
+	wsMessages := readMessagesWithSession(t, client, gatewayURL, token, fmt.Sprintf("/api/ai/workspaces/%d/messages?session_id=%s", wsID, url.QueryEscape(wsSession)), "workspace", wsID, wsSession)
+	if len(wsMessages) < 2 {
+		t.Fatalf("workspace archived messages missing: %+v", wsMessages)
+	}
+}
+
+// readMessagesWithSession is readMessages with an explicit expected session id
+// for the workspace archive flow.
+func readMessagesWithSession(t *testing.T, client *http.Client, gatewayURL, token, path, label string, wantWorkspace uint64, wantSession string) []map[string]any {
+	t.Helper()
+	raw := agentE2EMustDo(t, client, http.MethodGet, gatewayURL+path, token, nil, nil, http.StatusOK)
+	var out map[string]any
+	agentE2EDecode(t, raw, &out)
+	rawItems, ok := out["items"].([]any)
+	if !ok || len(rawItems) < 2 {
+		t.Fatalf("%s messages missing archived pair: %+v", label, out)
+	}
+	items := make([]map[string]any, 0, len(rawItems))
+	for _, rawItem := range rawItems {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			t.Fatalf("%s message item is not an object: %+v", label, rawItem)
+		}
+		if item["session_id"] != wantSession || item["workspace_id"] != float64(wantWorkspace) {
+			t.Fatalf("%s message scope = %+v, want workspace=%d session=%s", label, item, wantWorkspace, wantSession)
+		}
+		items = append(items, item)
+	}
+	return items
+}
+
 // TestAgentBrowserChatContract drives the browser JWT chat through the gateway
 // and asserts the user-facing response contract: results and pending cards
 // only, with no citations, trace or telemetry. When admin chat env is set it

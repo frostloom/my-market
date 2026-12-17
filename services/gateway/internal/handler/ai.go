@@ -49,6 +49,7 @@ func RegisterAI(g *gin.RouterGroup, billingAdminBase, agentBase string, log *slo
 	g.Any("/workspaces", workspaceProxy)
 	g.Any("/workspaces/:id/access", workspaceProxy)
 	g.GET("/workspaces/:id/history", workspaceProxy)
+	g.GET("/workspaces/:id/messages", workspaceProxy)
 	g.Any("/workspaces/:id/overview", workspaceProxy)
 	g.Any("/workspaces/:id/members", workspaceProxy)
 	g.Any("/workspaces/:id/members/:subject", workspaceProxy)
@@ -72,6 +73,9 @@ func RegisterAI(g *gin.RouterGroup, billingAdminBase, agentBase string, log *slo
 	})
 	g.GET("/assistant/history", func(c *gin.Context) {
 		proxyBillingAI(c, http.MethodGet, billingAdminBase+"/ai/assistant/history"+querySuffix(c), nil, log, true)
+	})
+	g.GET("/assistant/messages", func(c *gin.Context) {
+		proxyBillingAI(c, http.MethodGet, billingAdminBase+"/ai/assistant/messages"+querySuffix(c), nil, log, true)
 	})
 	g.POST("/workspaces/:id/chat", func(c *gin.Context) {
 		proxyAgentChat(c, agentBase, c.Param("id"), log)
@@ -140,6 +144,9 @@ func proxyAgentChat(c *gin.Context, agentBase, workspaceID string, log *slog.Log
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", c.GetHeader("Authorization"))
+	if accept := c.GetHeader("Accept"); accept != "" {
+		req.Header.Set("Accept", accept)
+	}
 	if workspaceID != "" {
 		req.Header.Set("X-Agent-Workspace-ID", workspaceID)
 	}
@@ -150,6 +157,33 @@ func proxyAgentChat(c *gin.Context, agentBase, workspaceID string, log *slog.Log
 		return
 	}
 	defer resp.Body.Close()
+	writeAgentChatResponse(c, resp)
+}
+
+// writeAgentChatResponse forwards SSE chunks as they arrive and keeps JSON
+// responses buffered as before.
+func writeAgentChatResponse(c *gin.Context, resp *http.Response) {
+	contentType := resp.Header.Get("Content-Type")
+	if strings.HasPrefix(strings.ToLower(contentType), "text/event-stream") {
+		c.Header("Content-Type", contentType)
+		c.Header("Cache-Control", "no-cache")
+		c.Header("X-Accel-Buffering", "no")
+		c.Status(resp.StatusCode)
+		c.Writer.Flush()
+		buf := make([]byte, 4096)
+		for {
+			n, err := resp.Body.Read(buf)
+			if n > 0 {
+				if _, writeErr := c.Writer.Write(buf[:n]); writeErr != nil {
+					return
+				}
+				c.Writer.Flush()
+			}
+			if err != nil {
+				return
+			}
+		}
+	}
 	raw, _ := io.ReadAll(resp.Body)
-	c.Data(resp.StatusCode, resp.Header.Get("Content-Type"), raw)
+	c.Data(resp.StatusCode, contentType, raw)
 }

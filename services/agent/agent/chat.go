@@ -124,6 +124,9 @@ type Handler struct {
 	// commerceBaseURL is the trade-service base URL for buyer commerce tools.
 	// Empty disables the tools even when a buyer header is present.
 	commerceBaseURL string
+	// commerceConfirmationSecret signs confirmation tokens across replicas.
+	// Empty falls back to the process-local secret used by tests.
+	commerceConfirmationSecret []byte
 
 	jwtVerifier JWTVerifier
 }
@@ -137,6 +140,14 @@ func (h *Handler) SetObserver(observer *observability.Observer) { h.observer = o
 // SetCommerceBaseURL 配置商城工具调用的 trade-service 地址（空 = 关闭商城工具）。
 func (h *Handler) SetCommerceBaseURL(baseURL string) {
 	h.commerceBaseURL = strings.TrimSpace(baseURL)
+}
+
+// SetCommerceConfirmationSecret configures the shared HMAC secret used to sign
+// commerce confirmation tokens. Replicas must use the same value.
+func (h *Handler) SetCommerceConfirmationSecret(secret []byte) {
+	if len(secret) > 0 {
+		h.commerceConfirmationSecret = append([]byte(nil), secret...)
+	}
 }
 
 // SetAdminAccess 配置管理面板代操作能力（internalToken 为空 = 关闭该路径）。
@@ -182,6 +193,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		SessionID string `json:"session_id"`
 		Message   string `json:"message"`
 		TenantID  uint64 `json:"tenant_id"` // 仅管理面板路径生效（管理员切换目标租户）
+		Stream    bool   `json:"stream"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad json body")
@@ -201,7 +213,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			buyerToken, hasBuyer = identity.BearerToken, true
 		}
 		if hasBuyer {
-			runtime, err := NewCommerceRuntime(h.commerceBaseURL, buyerToken)
+			secret := h.commerceConfirmationSecret
+			if len(secret) == 0 {
+				secret = commerceTokenSecret
+			}
+			var usage TokenUsage = commerceTokenUsage
+			if h.rdb != nil {
+				usage = NewRedisTokenUsage(h.rdb)
+			}
+			runtime, err := NewCommerceRuntimeWithConfirmation(h.commerceBaseURL, buyerToken, secret, usage)
 			if err != nil {
 				h.log.Error("commerce runtime", "err", err)
 			} else {
@@ -237,6 +257,29 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var sse *sseWriter
+	var citationFilter *citationStreamFilter
+	if req.Stream || acceptsEventStream(r) {
+		sse = newSSEWriter(w)
+		if err := sse.start(); err != nil {
+			return
+		}
+		_ = sse.event("meta", map[string]any{"session_id": req.SessionID})
+		citationFilter = &citationStreamFilter{enabled: isBrowserUserTurn(ctx)}
+		ctx = withDeltaEmitter(ctx, func(delta string) error {
+			if delta == "" {
+				return nil
+			}
+			if citationFilter.enabled {
+				delta = citationFilter.Push(delta)
+			}
+			if delta == "" {
+				return nil
+			}
+			return sse.event("delta", map[string]any{"delta": delta})
+		})
+	}
+
 	stats.TurnStage = "process"
 	reply, trace, err := h.process(ctx, req.SessionID, tenantID, req.Message, ses)
 	observedTurn.Output(reply)
@@ -259,6 +302,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.log.Error("process failed",
 			"sid", req.SessionID, "tenant", tenantID,
 			"msg", truncate(req.Message, 60), "err", err)
+		if sse != nil {
+			h.finishSSE(ctx, sse, citationFilter, w, stats, http.StatusInternalServerError, req.SessionID, ses, map[string]any{
+				"error": err.Error(),
+				"trace": trace,
+			})
+			return
+		}
 		writeJSONForRequest(ctx, w, http.StatusInternalServerError, chatResponseBodyForRequest(ctx, stats, req.SessionID, ses, map[string]any{
 			"error": err.Error(),
 			"trace": trace,
@@ -266,10 +316,59 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if archiveErr := h.archiveTurn(req.SessionID, tenantID, identity.ActorSubjectID, req.Message, reply); archiveErr != nil {
+		h.log.Error("archive messages", "sid", req.SessionID, "err", archiveErr)
+	}
+	if sse != nil {
+		h.finishSSE(ctx, sse, citationFilter, w, stats, http.StatusOK, req.SessionID, ses, map[string]any{
+			"reply": reply,
+			"trace": trace,
+		})
+		return
+	}
 	writeJSONForRequest(ctx, w, http.StatusOK, chatResponseBodyForRequest(ctx, stats, req.SessionID, ses, map[string]any{
 		"reply": reply,
 		"trace": trace,
 	}))
+}
+
+// archiveTurn appends the completed user/assistant pair to MySQL. The Redis
+// session remains the hot window; archive failures are logged without failing
+// the already-computed reply.
+func (h *Handler) archiveTurn(sessionID string, tenantID uint64, actor, userMsg, reply string) error {
+	if h.st == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return h.st.AppendAgentMessages(ctx, sessionID, tenantID, actor, []store.AgentMessageEntry{
+		{Role: store.MessageRoleUser, Content: userMsg},
+		{Role: store.MessageRoleAssistant, Content: reply},
+	})
+}
+
+// finishSSE flushes any held citation fragment and sends the terminal done
+// envelope. The done payload matches the non-stream chat response body.
+func (h *Handler) finishSSE(ctx context.Context, sse *sseWriter, filter *citationStreamFilter, w http.ResponseWriter, stats *TurnTelemetry, code int, sessionID string, ses *session, fields map[string]any) {
+	if filter != nil {
+		if tail := filter.Flush(); tail != "" {
+			_ = sse.event("delta", map[string]any{"delta": tail})
+		}
+	}
+	stats.TotalLatencyMS = float64(time.Since(streamStartTime(w)).Milliseconds())
+	if tw, ok := w.(*telemetryWriter); ok {
+		tw.status = code
+		tw.pending = ses.PendingAction != nil
+	}
+	body := chatResponseBodyForRequest(ctx, stats, sessionID, ses, fields)
+	_ = sse.event("done", body)
+}
+
+func streamStartTime(w http.ResponseWriter) time.Time {
+	if tw, ok := w.(*telemetryWriter); ok {
+		return tw.started
+	}
+	return time.Now()
 }
 
 // resolveIdentity 解析请求身份，返回 requestIdentity；不 ok 时已写响应。
@@ -656,7 +755,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 		// 计时：多轮 loop 的耗时排查全靠这个（"总耗时 300s 但上游每次只要 2s"，
 		// 没有每轮计时就只能猜）。
 		t0 := time.Now()
-		msg, err := h.llm.Chat(ctx, messages, h.availableTools(ctx))
+		msg, err := h.chatModel(ctx, messages, h.availableTools(ctx))
 		elapsed := time.Since(t0)
 		if elapsed > 10*time.Second || err != nil {
 			h.log.Info("llm turn", "sid", sessionID, "iter", iter,
@@ -1137,6 +1236,8 @@ type telemetryWriter struct {
 	stats   *TurnTelemetry
 	started time.Time
 }
+
+func (tw *telemetryWriter) Unwrap() http.ResponseWriter { return tw.ResponseWriter }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]any{"error": msg})

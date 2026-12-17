@@ -54,6 +54,17 @@ type CommerceRuntime struct {
 // with the caller's bearer, so every read and write is scoped to the same
 // verified subject trade already accepts.
 func NewCommerceRuntime(baseURL, token string) (*CommerceRuntime, error) {
+	return newCommerceRuntime(baseURL, token, commerceTokenSecret, commerceTokenUsage)
+}
+
+// NewCommerceRuntimeWithConfirmation builds the runtime with the deployment's
+// shared token secret and usage store, so a preview issued by one replica is
+// redeemable once on another replica's confirmation request.
+func NewCommerceRuntimeWithConfirmation(baseURL, token string, secret []byte, usage TokenUsage) (*CommerceRuntime, error) {
+	return newCommerceRuntime(baseURL, token, secret, usage)
+}
+
+func newCommerceRuntime(baseURL, token string, secret []byte, usage TokenUsage) (*CommerceRuntime, error) {
 	if strings.TrimSpace(baseURL) == "" {
 		return nil, errors.New("commerce runtime: trade base URL is required")
 	}
@@ -63,10 +74,8 @@ func NewCommerceRuntime(baseURL, token string) (*CommerceRuntime, error) {
 	reader := NewHTTPCommerceReader(baseURL, func(context.Context) (string, error) { return token, nil })
 	tools, err := NewCommerceTools(CommerceConfig{
 		Reader: reader,
-		// Secret and usage are process-wide so a preview issued on one chat
-		// request is redeemable once on the confirmation request.
-		Secret: commerceTokenSecret,
-		Usage:  commerceTokenUsage,
+		Secret: secret,
+		Usage:  usage,
 	})
 	if err != nil {
 		return nil, err
@@ -121,6 +130,9 @@ func commerceErrorReply(err error) string {
 		errors.Is(err, ErrConfirmationTokenForeign) || errors.Is(err, ErrConfirmationTokenExpired) ||
 		errors.Is(err, ErrConfirmationTokenUsed) {
 		return "这次确认已失效或不匹配当前操作，请重新预览后再确认。"
+	}
+	if errors.Is(err, ErrConfirmationTokenStore) {
+		return "确认服务暂不可用，本次操作没有执行，请稍后重试。"
 	}
 	if errors.Is(err, ErrCartVersionChanged) {
 		return "购物车已变化，请重新预览后再确认。"

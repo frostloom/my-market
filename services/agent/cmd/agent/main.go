@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -126,6 +127,17 @@ func main() {
 	}
 	if tradeURL := config.Getenv("COMMERCE_TRADE_URL", ""); tradeURL != "" {
 		h.SetCommerceBaseURL(tradeURL)
+		// Replicas share the confirmation secret so a preview issued by one
+		// instance can be confirmed once on another. An explicit
+		// AGENT_CONFIRMATION_SECRET takes precedence; otherwise derive one from
+		// the control-plane token every service already shares.
+		confirmationSecret := strings.TrimSpace(config.Getenv("AGENT_CONFIRMATION_SECRET", ""))
+		if confirmationSecret != "" {
+			h.SetCommerceConfirmationSecret([]byte(confirmationSecret))
+		} else {
+			derived := sha256.Sum256([]byte("agent-confirmation:" + controlToken))
+			h.SetCommerceConfirmationSecret(derived[:])
+		}
 		log.Info("commerce tools enabled", "trade_url", tradeURL)
 	} else {
 		log.Info("COMMERCE_TRADE_URL 未配置：AI 客服的商城工具保持关闭")

@@ -23,6 +23,8 @@ import (
 	"sync"
 	"time"
 
+	goredis "github.com/redis/go-redis/v9"
+
 	"github.com/frostloom/my-market/libs/go/authcontext"
 )
 
@@ -37,6 +39,7 @@ var (
 	ErrConfirmationTokenMismatch = errors.New("commerce: the token does not match this command")
 	ErrConfirmationTokenExpired  = errors.New("commerce: the token has expired")
 	ErrConfirmationTokenUsed     = errors.New("commerce: the token was already used")
+	ErrConfirmationTokenStore    = errors.New("commerce: confirmation usage store is unavailable")
 	ErrCartVersionChanged        = errors.New("commerce: the cart changed since the preview")
 )
 
@@ -139,17 +142,68 @@ type ConfirmationToken struct {
 	ObjectVersion string    `json:"objectVersion"`
 }
 
-// TokenUsage tracks redeemed confirmation tokens. The chat handler builds a
-// fresh tools instance per request, so single-use must be shared across
-// requests within the process.
-type TokenUsage struct {
+// TokenUsage records redeemed confirmation nonces. Production uses
+// RedisTokenUsage so single-use holds across replicas and restarts; the
+// in-memory store serves single-process tests and local fallbacks.
+type TokenUsage interface {
+	Consume(ctx context.Context, nonce string, ttl time.Duration) error
+}
+
+type memoryTokenUsage struct {
 	mu   sync.Mutex
 	used map[string]time.Time
 }
 
-// NewTokenUsage returns an empty redemption store.
-func NewTokenUsage() *TokenUsage {
-	return &TokenUsage{used: map[string]time.Time{}}
+// NewTokenUsage returns an in-memory redemption store for tests.
+func NewTokenUsage() TokenUsage {
+	return &memoryTokenUsage{used: map[string]time.Time{}}
+}
+
+func (u *memoryTokenUsage) Consume(_ context.Context, nonce string, ttl time.Duration) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	now := time.Now()
+	if expiry, used := u.used[nonce]; used && now.Before(expiry) {
+		return ErrConfirmationTokenUsed
+	}
+	u.used[nonce] = now.Add(ttl)
+	for key, expiry := range u.used {
+		if !now.Before(expiry) {
+			delete(u.used, key)
+		}
+	}
+	return nil
+}
+
+// RedisTokenUsage atomically claims a nonce with SET NX and a TTL that ends
+// at the token's expiry. A Redis failure fails closed so a confirm never
+// executes without recording single-use.
+type RedisTokenUsage struct {
+	rdb *goredis.Client
+}
+
+const confirmationUsedKeyPrefix = "agent:confirm:used:"
+
+// NewRedisTokenUsage returns a shared redemption store backed by Redis.
+func NewRedisTokenUsage(rdb *goredis.Client) *RedisTokenUsage {
+	return &RedisTokenUsage{rdb: rdb}
+}
+
+func (u *RedisTokenUsage) Consume(ctx context.Context, nonce string, ttl time.Duration) error {
+	if u == nil || u.rdb == nil {
+		return ErrConfirmationTokenStore
+	}
+	if ttl <= 0 {
+		return ErrConfirmationTokenExpired
+	}
+	ok, err := u.rdb.SetNX(ctx, confirmationUsedKeyPrefix+nonce, "1", ttl).Result()
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrConfirmationTokenStore, err)
+	}
+	if !ok {
+		return ErrConfirmationTokenUsed
+	}
+	return nil
 }
 
 // CommerceConfig wires the tools.
@@ -162,9 +216,9 @@ type CommerceConfig struct {
 	// Secret keys the token MAC. Empty uses a process-local random secret, which
 	// means tokens do not survive a restart — the safe direction.
 	Secret []byte
-	// Usage shares redeemed token ids across tools instances. Nil means a
-	// private store, which is enough for a single long-lived instance.
-	Usage *TokenUsage
+	// Usage shares redeemed token ids across instances. Nil creates an
+	// in-memory store for tests.
+	Usage TokenUsage
 }
 
 // CommerceTools is the tool layer for the agent.
@@ -174,7 +228,7 @@ type CommerceTools struct {
 	nonces func() string
 	secret []byte
 
-	usage *TokenUsage
+	usage TokenUsage
 }
 
 // NewCommerceTools builds the tool layer. It fails closed without a reader.
@@ -317,7 +371,7 @@ func (t *CommerceTools) ConfirmCartChange(ctx context.Context, principal authcon
 	if token == "" {
 		return "", ErrConfirmationTokenRequired
 	}
-	if err := t.redeem(principal.SubjectID, "cart_change", cmd, token); err != nil {
+	if err := t.redeem(ctx, principal.SubjectID, "cart_change", cmd, token); err != nil {
 		return "", err
 	}
 	current, err := t.reader.CartVersion(ctx, principal.SubjectID)
@@ -366,7 +420,7 @@ func (t *CommerceTools) ConfirmAfterSaleRequest(ctx context.Context, principal a
 	if token == "" {
 		return "", ErrConfirmationTokenRequired
 	}
-	if err := t.redeemAny(principal.SubjectID, "after_sale_request", cmd, token); err != nil {
+	if err := t.redeemAny(ctx, principal.SubjectID, "after_sale_request", cmd, token); err != nil {
 		return "", err
 	}
 	writer, ok := t.reader.(AfterSaleWriter)
@@ -412,12 +466,12 @@ func clearSubject(cmd any) any {
 // Checks run in a fixed order so a test can tell which one refused: a token
 // from another subject is foreign before it is "used", and a used token is
 // reported as used rather than as a mismatch.
-func (t *CommerceTools) redeem(subject, tool string, cmd CartChangeCommand, token string) error {
-	return t.redeemAny(subject, tool, cmd, token)
+func (t *CommerceTools) redeem(ctx context.Context, subject, tool string, cmd CartChangeCommand, token string) error {
+	return t.redeemAny(ctx, subject, tool, cmd, token)
 }
 
 // redeemAny is redeem for any command shape.
-func (t *CommerceTools) redeemAny(subject, tool string, cmd any, token string) error {
+func (t *CommerceTools) redeemAny(ctx context.Context, subject, tool string, cmd any, token string) error {
 	parts := splitToken(token)
 	if parts == nil {
 		return ErrConfirmationTokenMismatch
@@ -442,20 +496,7 @@ func (t *CommerceTools) redeemAny(subject, tool string, cmd any, token string) e
 	if t.now().After(parts.expires) {
 		return ErrConfirmationTokenExpired
 	}
-	t.usage.mu.Lock()
-	defer t.usage.mu.Unlock()
-	if _, used := t.usage.used[parts.nonce]; used {
-		return ErrConfirmationTokenUsed
-	}
-	t.usage.used[parts.nonce] = parts.expires
-	// Expired entries are pruned lazily: the map is bounded by the number of
-	// previews in one TTL window, which is small.
-	for nonce, expiry := range t.usage.used {
-		if t.now().After(expiry) {
-			delete(t.usage.used, nonce)
-		}
-	}
-	return nil
+	return t.usage.Consume(ctx, parts.nonce, parts.expires.Sub(t.now()))
 }
 
 type tokenParts struct {

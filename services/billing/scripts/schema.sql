@@ -197,6 +197,19 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
   UNIQUE KEY uk_session (session_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS agent_messages (
+  id         BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  session_id VARCHAR(64) NOT NULL,
+  tenant_id  BIGINT UNSIGNED NOT NULL,
+  actor_subject_id VARCHAR(64) NOT NULL DEFAULT '' COMMENT '对话所属已验证主体',
+  role       VARCHAR(16) NOT NULL COMMENT 'user|assistant',
+  content    TEXT NOT NULL COMMENT '归档消息正文；买家入口已移除资料编号',
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY idx_msg_session (session_id),
+  KEY idx_msg_tenant_id (tenant_id, id),
+  KEY idx_msg_actor_id (actor_subject_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS agent_audit_log (
   id         BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   session_id VARCHAR(64) NOT NULL,
