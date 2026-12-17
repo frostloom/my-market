@@ -178,8 +178,8 @@ func TestHTTPReaderReadsTheOrderTheServerSends(t *testing.T) {
 	if afterSale.OrderID != "42" || afterSale.Status != "REFUNDING" {
 		t.Fatalf("after-sale read %+v, want the order's newest after-sale status REFUNDING", afterSale)
 	}
-	if len(paths) != 3 || paths[2] != "/api/me/after-sales?limit=100" {
-		t.Fatalf("paths = %v, want order then buyer after-sale list", paths)
+	if len(paths) != 3 || paths[2] != "/api/me/after-sales?orderId=42&limit=100" {
+		t.Fatalf("paths = %v, want order then order-scoped buyer after-sale list", paths)
 	}
 }
 

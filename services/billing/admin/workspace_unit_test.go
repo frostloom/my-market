@@ -34,6 +34,54 @@ func TestWorkspaceErrorsAndBodyLimits(t *testing.T) {
 			t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
 		}
 	})
+	t.Run("malformed json returns generic 400", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		var body struct {
+			Name string `json:"name"`
+		}
+		r := httptest.NewRequest(http.MethodPost, "/ai/workspaces", strings.NewReader(`{"name":123}`))
+		if parseBody(w, r, &body) {
+			t.Fatal("type mismatch accepted")
+		}
+		if w.Code != http.StatusBadRequest || strings.TrimSpace(w.Body.String()) != `{"error":"bad json body"}` {
+			t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+		}
+	})
+	t.Run("trailing json is rejected", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		var body map[string]any
+		r := httptest.NewRequest(http.MethodPost, "/ai/workspaces", strings.NewReader(`{"name":"x"}{"name":"y"}`))
+		if parseBody(w, r, &body) {
+			t.Fatal("trailing json accepted")
+		}
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400", w.Code)
+		}
+	})
+	t.Run("trailing oversized body is 413", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		var body map[string]any
+		r := httptest.NewRequest(http.MethodPost, "/ai/workspaces", strings.NewReader(`{"name":"x"}`+strings.Repeat(" ", 64<<10)))
+		if parseBody(w, r, &body) {
+			t.Fatal("trailing oversized body accepted")
+		}
+		if w.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("status = %d, want 413", w.Code)
+		}
+	})
+	t.Run("usage days rejects invalid values", func(t *testing.T) {
+		h := Handler(nil, log, "test")
+		for _, raw := range []string{"abc", "0", "-1", "91"} {
+			r := httptest.NewRequest(http.MethodGet, "/ai/workspaces/7/usage?days="+raw, nil)
+			r.Header.Set("X-Control-Token", "test")
+			r.Header.Set("X-Market-Subject", "owner")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "days must be between 1 and 90") {
+				t.Fatalf("days=%s status=%d body=%s", raw, w.Code, w.Body.String())
+			}
+		}
+	})
 	t.Run("duplicate key name is 409", func(t *testing.T) {
 		w := httptest.NewRecorder()
 		workspaceError(w, log, store.ErrWorkspaceKeyNameUsed)

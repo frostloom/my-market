@@ -306,10 +306,6 @@ func RegisterWorkspaces(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
 			writeErr(w, http.StatusBadRequest, "status is required")
 			return
 		}
-		if *in.Status != 0 && *in.Status != 1 {
-			writeErr(w, http.StatusBadRequest, "status must be 0 or 1")
-			return
-		}
 		if err := st.SetWorkspaceAPIKeyStatus(r.Context(), id, actor, keyID, *in.Status); err != nil {
 			workspaceError(w, log, err)
 			return
@@ -327,7 +323,15 @@ func RegisterWorkspaces(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
 			writeErr(w, http.StatusBadRequest, "invalid workspace id")
 			return
 		}
-		days, _ := strconv.Atoi(r.URL.Query().Get("days"))
+		days := 0
+		if raw := strings.TrimSpace(r.URL.Query().Get("days")); raw != "" {
+			parsed, err := strconv.Atoi(raw)
+			if err != nil || parsed < 1 || parsed > 90 {
+				writeErr(w, http.StatusBadRequest, "days must be between 1 and 90")
+				return
+			}
+			days = parsed
+		}
 		actor, ok := workspaceActor(w, r)
 		if !ok {
 			return

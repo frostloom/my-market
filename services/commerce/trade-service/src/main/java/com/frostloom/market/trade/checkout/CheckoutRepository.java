@@ -13,6 +13,9 @@ public interface CheckoutRepository {
 
     Optional<PreviewSnapshot> findPreview(long previewId);
 
+    /** Atomically marks a preview consumed; false when it was already used. */
+    boolean consumePreview(long previewId, String subjectId);
+
     Optional<Checkout> findByIdemKey(String subjectId, String idemKey);
 
     /**

@@ -820,3 +820,114 @@ func TestFrontendBrowserJWTAcceptsLowercaseBearerScheme(t *testing.T) {
 		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
 	}
 }
+
+type failingChatLLM struct {
+	err error
+}
+
+func (f failingChatLLM) Chat(context.Context, []Message, []Tool) (*Message, error) {
+	return nil, f.err
+}
+
+// Fails if browser JWT 500 responses expose internal upstream/Redis errors in
+// JSON or SSE bodies.
+func TestFrontendBrowserJWTProcessErrorsAreRedacted(t *testing.T) {
+	secret := "upstream http://llm.internal:8080/secret 401 token=top-secret"
+	t.Run("json", func(t *testing.T) {
+		h, _, _, done := newAgentHandler(t)
+		defer done()
+		token := testBuyerJWT("buyer-1")
+		h.jwtVerifier = newFrontendJWTVerifier(token, "buyer-1")
+		h.llm = failingChatLLM{err: errors.New(secret)}
+
+		w, out := postFrontendChat(t, h, map[string]any{"message": "你好"}, map[string]string{
+			"Authorization": "Bearer " + token,
+		})
+		if w.Code != http.StatusInternalServerError || out["error"] != "服务暂不可用，请稍后重试。" {
+			t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+		}
+		for _, leak := range []string{"llm.internal", "top-secret", "trace", "telemetry"} {
+			if strings.Contains(w.Body.String(), leak) {
+				t.Fatalf("browser 500 leaked %q: %s", leak, w.Body.String())
+			}
+		}
+	})
+
+	t.Run("sse", func(t *testing.T) {
+		h, _, _, done := newAgentHandler(t)
+		defer done()
+		token := testBuyerJWT("buyer-1")
+		h.jwtVerifier = newFrontendJWTVerifier(token, "buyer-1")
+		h.llm = failingChatLLM{err: errors.New(secret)}
+
+		raw, _ := json.Marshal(map[string]any{"message": "你好", "stream": true})
+		req := httptest.NewRequest(http.MethodPost, "/chat", bytes.NewReader(raw))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		body := w.Body.String()
+		if !strings.Contains(body, "服务暂不可用，请稍后重试。") {
+			t.Fatalf("SSE error body missing safe message: %s", body)
+		}
+		for _, leak := range []string{"llm.internal", "top-secret", "trace", "telemetry"} {
+			if strings.Contains(body, leak) {
+				t.Fatalf("browser SSE leaked %q: %s", leak, body)
+			}
+		}
+	})
+}
+
+// Fails if a forged X-Agent-Internal header disables browser diagnostic
+// stripping on pre-identity errors.
+func TestForgedInternalHeaderDoesNotExposeBrowserTelemetry(t *testing.T) {
+	h := &Handler{internalToken: "real-internal-secret"}
+	token := testBuyerJWT("buyer-1")
+	for _, header := range []string{"forged", "real-internal-secret"} {
+		req := httptest.NewRequest(http.MethodPost, "/chat", strings.NewReader("{"))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Agent-Internal", header)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("header %q status = %d, body = %s", header, w.Code, w.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode: %v body=%s", err, w.Body.String())
+		}
+		_, hasTelemetry := out["telemetry"]
+		if header == "forged" && hasTelemetry {
+			t.Fatalf("forged internal header exposed telemetry: %s", w.Body.String())
+		}
+		if header == "real-internal-secret" && !hasTelemetry {
+			t.Fatalf("valid internal token lost admin telemetry: %s", w.Body.String())
+		}
+	}
+}
+
+// Fails if an oversized client session_id reaches MySQL/Redis and fails later
+// as a 500 instead of returning 400 before storage.
+func TestFrontendBrowserJWTSessionIDLengthIsValidated(t *testing.T) {
+	h, _, _, done := newAgentHandler(t)
+	defer done()
+	token := testBuyerJWT("buyer-1")
+	h.jwtVerifier = newFrontendJWTVerifier(token, "buyer-1")
+	h.llm = &frontendRecordingLLM{reply: "ok"}
+
+	w, out := postFrontendChat(t, h, map[string]any{
+		"session_id": strings.Repeat("会", 65),
+		"message":    "你好",
+	}, map[string]string{
+		"Authorization": "Bearer " + token,
+	})
+	if w.Code != http.StatusBadRequest || out["error"] != "session_id 长度不能超过 64 个字符" {
+		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+	}
+	for _, hidden := range []string{"trace", "telemetry"} {
+		if _, present := out[hidden]; present {
+			t.Fatalf("browser error exposes %s: %s", hidden, w.Body.String())
+		}
+	}
+}

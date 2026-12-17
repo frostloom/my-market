@@ -4,6 +4,7 @@ import com.frostloom.market.merchant.ForbiddenException;
 import com.frostloom.market.merchant.OptimisticLockException;
 import com.frostloom.market.pricing.PriceRepository;
 import java.util.List;
+import java.util.NoSuchElementException;
 
 /**
  * Product drafting, submission and review.
@@ -53,7 +54,7 @@ public final class ProductApplicationService {
      */
     public Product find(long productId) {
         return catalog.findById(productId)
-                .orElseThrow(() -> new IllegalArgumentException("unknown product " + productId));
+                .orElseThrow(() -> new NoSuchElementException("unknown product " + productId));
     }
 
     /**
@@ -85,7 +86,7 @@ public final class ProductApplicationService {
     /** Moves a draft into the review queue; only a draft may be submitted. */
     public void submit(long productId, long expectedVersion) {
         Product product = catalog.findById(productId)
-                .orElseThrow(() -> new IllegalArgumentException("unknown product " + productId));
+                .orElseThrow(() -> new NoSuchElementException("unknown product " + productId));
         if (product.version() != expectedVersion) {
             throw new OptimisticLockException("product " + productId + " is at version "
                     + product.version() + ", submitter saw " + expectedVersion);
@@ -102,7 +103,7 @@ public final class ProductApplicationService {
     /** Approves or rejects a pending product at the version the reviewer saw. */
     public void review(long productId, ReviewDecision decision, String operatorSubjectId, long expectedVersion) {
         Product product = catalog.findById(productId)
-                .orElseThrow(() -> new IllegalArgumentException("unknown product " + productId));
+                .orElseThrow(() -> new NoSuchElementException("unknown product " + productId));
         if (product.version() != expectedVersion) {
             throw new OptimisticLockException("product " + productId + " is at version "
                     + product.version() + ", reviewer saw " + expectedVersion);

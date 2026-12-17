@@ -255,3 +255,45 @@ func TestWorkspaceKeyNameIsUniquePerWorkspace(t *testing.T) {
 		t.Fatalf("reuse deleted key name: %v", err)
 	}
 }
+
+func TestWorkspaceMemberValidationRunsAfterAuthorization(t *testing.T) {
+	s, done := newTestStore(t)
+	defer done()
+	ctx := context.Background()
+	owner := fmt.Sprintf("owner-%d", time.Now().UnixNano())
+	outsider := fmt.Sprintf("outsider-%d", time.Now().UnixNano())
+	org, err := s.CreateOrganizationWorkspace(ctx, owner, "org-auth-order-"+owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddWorkspaceMember(ctx, org.WorkspaceID, outsider, "bad subject", "BAD"); !errors.Is(err, ErrWorkspaceForbidden) {
+		t.Fatalf("outsider invalid member err = %v, want ErrWorkspaceForbidden", err)
+	}
+	if err := s.UpdateWorkspaceMemberRole(ctx, org.WorkspaceID, outsider, "bad subject", "BAD"); !errors.Is(err, ErrWorkspaceForbidden) {
+		t.Fatalf("outsider invalid role err = %v, want ErrWorkspaceForbidden", err)
+	}
+	if err := s.RemoveWorkspaceMember(ctx, org.WorkspaceID, outsider, "bad subject"); !errors.Is(err, ErrWorkspaceForbidden) {
+		t.Fatalf("outsider invalid subject err = %v, want ErrWorkspaceForbidden", err)
+	}
+	if err := s.SetWorkspaceAPIKeyStatus(ctx, org.WorkspaceID, outsider, 1, 9); !errors.Is(err, ErrWorkspaceForbidden) {
+		t.Fatalf("outsider invalid status err = %v, want ErrWorkspaceForbidden", err)
+	}
+	const unknown uint64 = 999999999
+	if err := s.AddWorkspaceMember(ctx, unknown, owner, "bad subject", "BAD"); !errors.Is(err, ErrWorkspaceNotFound) {
+		t.Fatalf("unknown workspace member err = %v, want ErrWorkspaceNotFound", err)
+	}
+}
+
+func TestAuditHistoryArgsNormalizeToObjectOrNull(t *testing.T) {
+	for _, raw := range []string{`[1,2]`, `"text"`, `123`, `true`, `{bad`} {
+		if got := string(normalizeAuditHistoryArgs(raw)); got != "null" {
+			t.Fatalf("args %q normalized to %s, want null", raw, got)
+		}
+	}
+	if got := string(normalizeAuditHistoryArgs(`{"a":1}`)); got != `{"a":1}` {
+		t.Fatalf("object args normalized to %s", got)
+	}
+	if got := string(normalizeAuditHistoryArgs("")); got != "{}" {
+		t.Fatalf("empty args normalized to %s, want {}", got)
+	}
+}

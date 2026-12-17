@@ -29,7 +29,12 @@ func AdminSession(billingAdminBase, svcToken, controlToken string, log *slog.Log
 			c.Next()
 			return
 		}
-		if !verifySession(billingAdminBase+"/admin/auth/me", tok, controlToken) {
+		verdict := verifySession(billingAdminBase+"/admin/auth/me", tok, controlToken)
+		if verdict == sessionUnavailable {
+			abortAdmin(c, http.StatusServiceUnavailable, "authentication unavailable")
+			return
+		}
+		if verdict != sessionValid {
 			abortAdmin(c, http.StatusUnauthorized, "session invalid")
 			return
 		}
@@ -45,12 +50,20 @@ func requestToken(c *gin.Context) string {
 	return c.GetHeader("X-Admin-Token")
 }
 
-// verifySession 调 billing /admin/auth/me 校验 token，成功返回 true。
-// 命中 401/无效即失败。用独立 client 避免与面板聚合 proxy 的 client 互相干扰。
-func verifySession(target, token, controlToken string) bool {
+type sessionVerdict int
+
+const (
+	sessionRejected sessionVerdict = iota
+	sessionValid
+	sessionUnavailable
+)
+
+// verifySession 调 billing /admin/auth/me 校验 token。401/403 视为会话无效，
+// 5xx 或网络错误视为鉴权依赖不可用，避免把暂时故障当成会话过期。
+func verifySession(target, token, controlToken string) sessionVerdict {
 	req, err := http.NewRequest(http.MethodGet, target, nil)
 	if err != nil {
-		return false
+		return sessionUnavailable
 	}
 	req.Header.Set("X-Admin-Token", token)
 	if controlToken != "" {
@@ -59,10 +72,17 @@ func verifySession(target, token, controlToken string) bool {
 	client := &http.Client{Timeout: 3 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return false
+		return sessionUnavailable
 	}
 	defer resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return sessionValid
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return sessionRejected
+	default:
+		return sessionUnavailable
+	}
 }
 
 // abortAdmin 与 apikey.go 的 abort 格式不同：面板前端读 d.error（字符串），

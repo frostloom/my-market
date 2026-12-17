@@ -57,6 +57,14 @@ func (f *fakeTradeServer) handler() http.Handler {
 		record(w, r)
 		_, _ = io.WriteString(w, `{"coupons":[{"couponId":11,"status":"AVAILABLE","title":"满100减10"}],"offers":[]}`)
 	})
+	products := []map[string]any{
+		{"productId": 101, "skuId": 1011, "shopId": 7, "shopName": "店铺甲", "name": "模型A", "spec": "500ml",
+			"aiProduct": true, "entitlementKind": "CREDIT", "entitlementPlanRef": "plan-credit-1000",
+			"priceCents": 1990, "priceVersion": 2, "availableStock": 5, "productVersion": 3},
+		{"productId": 102, "skuId": 1022, "shopId": 8, "shopName": "店铺乙", "name": "模型B", "spec": "",
+			"aiProduct": false, "entitlementKind": "NONE", "entitlementPlanRef": "",
+			"priceCents": 2990, "priceVersion": 1, "availableStock": 9, "productVersion": 1},
+	}
 	mux.HandleFunc("/api/catalog/products", func(w http.ResponseWriter, r *http.Request) {
 		record(w, r)
 		query := r.URL.Query()
@@ -67,14 +75,6 @@ func (f *fakeTradeServer) handler() http.Handler {
 		f.mu.Lock()
 		f.catalogQueries = append(f.catalogQueries, flat)
 		f.mu.Unlock()
-		products := []map[string]any{
-			{"productId": 101, "skuId": 1011, "shopId": 7, "shopName": "店铺甲", "name": "模型A", "spec": "500ml",
-				"aiProduct": true, "entitlementKind": "CREDIT", "entitlementPlanRef": "plan-credit-1000",
-				"priceCents": 1990, "priceVersion": 2, "availableStock": 5, "productVersion": 3},
-			{"productId": 102, "skuId": 1022, "shopId": 8, "shopName": "店铺乙", "name": "模型B", "spec": "",
-				"aiProduct": false, "entitlementKind": "NONE", "entitlementPlanRef": "",
-				"priceCents": 2990, "priceVersion": 1, "availableStock": 9, "productVersion": 1},
-		}
 		needle := strings.ToLower(strings.TrimSpace(query.Get("q")))
 		out := make([]map[string]any, 0, len(products))
 		for _, product := range products {
@@ -84,6 +84,18 @@ func (f *fakeTradeServer) handler() http.Handler {
 		}
 		w.Header().Set("X-Total-Count", strconv.Itoa(len(out)))
 		_ = json.NewEncoder(w).Encode(out)
+	})
+	mux.HandleFunc("/api/catalog/products/", func(w http.ResponseWriter, r *http.Request) {
+		record(w, r)
+		id := strings.TrimPrefix(r.URL.Path, "/api/catalog/products/")
+		for _, product := range products {
+			if strconv.Itoa(product["productId"].(int)) == id {
+				_ = json.NewEncoder(w).Encode(product)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"error":{"code":"NOT_FOUND","message":"product is not available"}}`)
 	})
 	mux.HandleFunc("/api/cart", func(w http.ResponseWriter, r *http.Request) {
 		record(w, r)
@@ -286,5 +298,112 @@ func TestHTTPReaderReadsCoupons(t *testing.T) {
 	}
 	if len(coupons) != 1 || coupons[0].ID != 11 || coupons[0].Status != "AVAILABLE" || coupons[0].Title != "满100减10" {
 		t.Fatalf("coupons = %+v", coupons)
+	}
+}
+
+// Fails if buyer-facing commerce errors include internal URLs, paths, HTTP
+// statuses or raw response bodies.
+func TestCommerceErrorReplyHidesTransportDetail(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, `stack trace /internal/secret token=abc`)
+	}))
+	defer server.Close()
+	reader := NewHTTPCommerceReader(server.URL, func(context.Context) (string, error) { return "t", nil })
+	_, err := reader.CartVersion(context.Background(), "buyer")
+	if err == nil {
+		t.Fatal("502 was reported as success")
+	}
+	reply := commerceErrorReply(err)
+	if reply != "商城服务暂不可用，请稍后重试。" {
+		t.Fatalf("reply = %q, want generic upstream message", reply)
+	}
+	for _, leak := range []string{"commerce reader", "/api/cart", "502", "/internal/secret", "token=abc"} {
+		if strings.Contains(reply, leak) {
+			t.Fatalf("reply leaked %q: %q", leak, reply)
+		}
+	}
+	if !strings.Contains(err.Error(), "/internal/secret") {
+		t.Fatalf("raw detail was not retained for logs: %v", err)
+	}
+
+	envelope := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"error":{"code":"CART_CHANGED","message":"购物车版本已变化"}}`)
+	}))
+	defer envelope.Close()
+	reader = NewHTTPCommerceReader(envelope.URL, func(context.Context) (string, error) { return "t", nil })
+	_, err = reader.CartVersion(context.Background(), "buyer")
+	if err == nil {
+		t.Fatal("409 was reported as success")
+	}
+	if reply := commerceErrorReply(err); reply != "购物车版本已变化" {
+		t.Fatalf("envelope reply = %q, want domain message", reply)
+	}
+
+	if reply := commerceErrorReply(errors.New("redis dial 127.0.0.1:6379 failed")); strings.Contains(reply, "redis") || strings.Contains(reply, "6379") {
+		t.Fatalf("unknown error leaked detail: %q", reply)
+	}
+	if reply := commerceErrorReply(commerceUserErrorf("商品 ID 和数量必须是正整数")); reply != "商品 ID 和数量必须是正整数" {
+		t.Fatalf("user validation reply = %q", reply)
+	}
+}
+
+// Fails if add_to_cart previews a product that is not sold, has no stock, or
+// asks for more units than are available.
+func TestCommerceAddToCartPreviewValidatesPublishedStock(t *testing.T) {
+	product := func(stock int) string {
+		return `{"productId":101,"skuId":1011,"shopId":7,"name":"模型A","availableStock":` + strconv.Itoa(stock) + `}`
+	}
+	cases := []struct {
+		name        string
+		status      int
+		body        string
+		args        map[string]any
+		wantErr     string
+		wantName    string
+		wantPreview string
+	}{
+		{name: "missing", status: http.StatusNotFound, body: `{"error":{"message":"product 101 is not available"}}`, args: map[string]any{"product_id": float64(101), "quantity": float64(1)}, wantErr: "不存在"},
+		{name: "out of stock", status: http.StatusOK, body: product(0), args: map[string]any{"product_id": float64(101), "quantity": float64(1)}, wantErr: "无库存"},
+		{name: "insufficient stock", status: http.StatusOK, body: product(3), args: map[string]any{"product_id": float64(101), "quantity": float64(5)}, wantErr: "库存不足"},
+		{name: "fractional quantity", status: http.StatusOK, body: product(5), args: map[string]any{"product_id": float64(101), "quantity": 1.5}, wantErr: "正整数"},
+		{name: "ok", status: http.StatusOK, body: product(5), args: map[string]any{"product_id": float64(101), "quantity": float64(2)}, wantPreview: "模型A"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if strings.HasPrefix(r.URL.Path, "/api/catalog/products/") {
+					w.WriteHeader(tc.status)
+					_, _ = io.WriteString(w, tc.body)
+					return
+				}
+				_, _ = io.WriteString(w, `{"cartVersion":4,"lines":[]}`)
+			}))
+			defer server.Close()
+			runtime, err := NewCommerceRuntime(server.URL, testBuyerJWT("buyer-1"))
+			if err != nil {
+				t.Fatalf("NewCommerceRuntime: %v", err)
+			}
+			resolved, preview, token, _, err := previewCommerceWrite(context.Background(), runtime, commerceAddToCart, tc.args)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(commerceErrorReply(err), tc.wantErr) {
+					t.Fatalf("err=%v reply=%q, want %q", err, commerceErrorReply(err), tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("preview: %v", err)
+			}
+			if token == "" || !strings.Contains(preview, tc.wantPreview) {
+				t.Fatalf("token=%q preview=%q", token, preview)
+			}
+			if len(resolved) != 3 || resolved["product_id"] != int64(101) || resolved["quantity"] != int64(2) || resolved["cart_version"] != int64(4) {
+				t.Fatalf("resolved args = %v, want contract keys only", resolved)
+			}
+		})
 	}
 }

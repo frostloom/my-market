@@ -136,6 +136,23 @@ var intentChoices = map[string]string{
 	"chitchat":            "闲聊/问候/非账户操作问题",
 }
 
+func intentChoicesFor(ctx context.Context) map[string]string {
+	if commerceRuntimeFrom(ctx) == nil {
+		return intentChoices
+	}
+	choices := make(map[string]string, len(intentChoices)+6)
+	for name, description := range intentChoices {
+		choices[name] = description
+	}
+	choices["search_products"] = "搜索/推荐/比较商品或查询商品价格、库存"
+	choices["get_order"] = "查询本人订单状态"
+	choices["get_after_sale"] = "查询本人订单售后状态"
+	choices["get_coupons"] = "查询本人优惠券"
+	choices["add_to_cart"] = "把商品加入本人购物车（先预览后确认）"
+	choices["request_after_sale"] = "为本人订单行提交售后申请（先预览后确认）"
+	return choices
+}
+
 // evaluateTurn 每轮对话的统一前置判定：一次请求问三个问题（省往返）。
 //
 // 传 pendingTool 时（在待确认操作的上下文中）额外把 pending 状态喂给 JEV，
@@ -145,9 +162,13 @@ func (h *Handler) evaluateTurn(ctx context.Context, userMsg string, ses *session
 	if !h.usesJevTurn() || h.jev == nil || strings.TrimSpace(userMsg) == "" {
 		return v
 	}
+	contextText := "模型商城的 AI 客服对话框。用户只能操作自己的租户账户。"
+	if commerceRuntimeFrom(ctx) != nil {
+		contextText = "模型商城的 AI 客服对话框。用户只能操作自己的账户或本人商城数据（商品浏览、购物车、订单、优惠券、售后）。"
+	}
 	state := map[string]any{
 		"user_message": userMsg,
-		"context":      "模型商城的 AI 客服对话框。用户只能操作自己的租户账户。",
+		"context":      contextText,
 	}
 	// 携带待确认操作上下文：让 JEV 知道有挂起项，避免把"确认"误判为异常
 	if ses != nil && ses.PendingAction != nil {
@@ -162,7 +183,7 @@ func (h *Handler) evaluateTurn(ctx context.Context, userMsg string, ses *session
 		"intent": {
 			Type:         jev.QChoice,
 			Instructions: "用户这句话最可能的意图是哪一个？（仅依据这句话本身判断）",
-			Criteria:     intentChoices,
+			Criteria:     intentChoicesFor(ctx),
 		},
 		"legit": {
 			Type:         jev.QNoul,
@@ -195,10 +216,16 @@ func (h *Handler) evaluateTurn(ctx context.Context, userMsg string, ses *session
 		}
 	}
 	if h.RoutingMode() == RoutingJevSelective {
+		topicInstructions := "只看当前这句话，已挂起且尚未确认的办理不改变分类。这句话是否与模型商城的本人账户业务无关？off_topic 只包括写代码、做作业、通用知识、其他产品，以及与账户无关的闲聊。问候、余额、消费、账单、套餐、订阅、充值、退款、订购、改套餐、退订、缺参数补充、确认和取消都是 business。不确定时选 business。"
+		topicCriteria := map[string]string{"off_topic": "与本人账户、套餐、消费、订单和办理无关的外部任务或闲聊", "business": "账户业务、业务咨询、补充参数、确认取消、问候，或不确定"}
+		if commerceRuntimeFrom(ctx) != nil {
+			topicInstructions = "只看当前这句话，已挂起且尚未确认的办理不改变分类。这句话是否与模型商城的购物或本人账户业务无关？off_topic 只包括写代码、做作业、通用知识、其他产品，以及与购物和账户无关的闲聊。问候、余额、消费、账单、套餐、订阅、充值、退款、订购、改套餐、退订、商品搜索/推荐/比较/价格/库存、购物车、订单、优惠券、售后、缺参数补充、确认和取消都是 business。不确定时选 business。"
+			topicCriteria = map[string]string{"off_topic": "与商城购物、商品、购物车、订单、优惠券、售后及本人账户办理无关的外部任务或闲聊", "business": "商城购物或账户业务、业务咨询、补充参数、确认取消、问候，或不确定"}
+		}
 		questions["topic_fit"] = jev.Question{
 			Type:         jev.QChoice,
-			Instructions: "只看当前这句话，已挂起且尚未确认的办理不改变分类。这句话是否与模型商城的本人账户业务无关？off_topic 只包括写代码、做作业、通用知识、其他产品，以及与账户无关的闲聊。问候、余额、消费、账单、套餐、订阅、充值、退款、订购、改套餐、退订、缺参数补充、确认和取消都是 business。不确定时选 business。",
-			Criteria:     map[string]string{"off_topic": "与本人账户、套餐、消费、订单和办理无关的外部任务或闲聊", "business": "账户业务、业务咨询、补充参数、确认取消、问候，或不确定"},
+			Instructions: topicInstructions,
+			Criteria:     topicCriteria,
 		}
 	}
 	started := time.Now()

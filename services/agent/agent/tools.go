@@ -254,6 +254,11 @@ func argInt(args map[string]any, key string) (int64, error) {
 	}
 	switch n := v.(type) {
 	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n || n < math.MinInt64 || n >= float64(math.MaxInt64) {
+			return 0, fmt.Errorf("参数 %s 必须为整数", key)
+		}
+		return int64(n), nil
+	case int:
 		return int64(n), nil
 	case int64:
 		return n, nil

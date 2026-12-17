@@ -30,6 +30,8 @@ import java.util.Set;
  * reset. Blocking refuses new sends while keeping the stored history readable,
  * and only the participant who blocked may unblock.
  */
+import java.util.NoSuchElementException;
+
 public final class DurableMessageService {
 
     private static final int MAX_HISTORY = 200;
@@ -73,6 +75,12 @@ public final class DurableMessageService {
     public long createDraft(String subjectId, String contextKind, long contextRef, long shopId,
             String idemKey) {
         requireSubject(subjectId);
+        if (contextKind == null || contextKind.isBlank()) {
+            throw new IllegalArgumentException("contextKind must not be blank");
+        }
+        if (idemKey == null || idemKey.isBlank()) {
+            throw new IllegalArgumentException("a conversation needs an idempotency key");
+        }
         if (shopId <= 0) {
             throw new IllegalArgumentException("shopId must be positive");
         }
@@ -128,10 +136,15 @@ public final class DurableMessageService {
         if (body == null || body.isBlank()) {
             throw new IllegalArgumentException("body must not be blank");
         }
-        for (String ref : attachmentRefs) {
-            if (!attachments.allows(conversationId, ref)) {
-                throw new IllegalStateException("attachment " + ref
-                        + " is outside conversation " + conversationId + "'s scope");
+        if (attachmentRefs != null) {
+            for (String ref : attachmentRefs) {
+                if (ref == null || ref.isBlank()) {
+                    throw new IllegalArgumentException("attachment reference must not be blank");
+                }
+                if (!attachments.allows(conversationId, ref)) {
+                    throw new IllegalStateException("attachment " + ref
+                            + " is outside conversation " + conversationId + "'s scope");
+                }
             }
         }
         DurableMessage replay = messages
@@ -297,7 +310,7 @@ public final class DurableMessageService {
 
     private Conversation requireConversation(long conversationId) {
         return conversations.find(conversationId)
-                .orElseThrow(() -> new IllegalStateException("no conversation " + conversationId));
+                .orElseThrow(() -> new NoSuchElementException("no conversation " + conversationId));
     }
 
     private static void requireSubject(String subjectId) {

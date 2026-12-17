@@ -525,3 +525,74 @@ func TestAdminChatAgentUnreachableUsesContractError(t *testing.T) {
 		t.Fatalf("body = %s, want agent unreachable envelope", w.Body.String())
 	}
 }
+
+func TestAIWorkspaceProxyRejectsOversizedDeleteBody(t *testing.T) {
+	called := false
+	billing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer billing.Close()
+
+	router := newAITestRouter(&authcontext.Principal{SubjectID: "owner-1"}, billing.URL, "http://agent.invalid")
+	req := httptest.NewRequest(http.MethodDelete, "/api/ai/workspaces/7/keys/9", strings.NewReader(strings.Repeat("x", 64<<10+1)))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413, body=%s", w.Code, w.Body.String())
+	}
+	if called {
+		t.Fatal("oversized DELETE body was forwarded upstream")
+	}
+}
+
+func TestAIProxyMapsTruncatedUpstreamJsonTo502(t *testing.T) {
+	truncated := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", "100")
+		_, _ = w.Write([]byte(`{"partial":`))
+	}
+	billing := httptest.NewServer(http.HandlerFunc(truncated))
+	defer billing.Close()
+	agent := httptest.NewServer(http.HandlerFunc(truncated))
+	defer agent.Close()
+
+	router := newAITestRouter(&authcontext.Principal{SubjectID: "owner-1"}, billing.URL, agent.URL)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/ai/workspaces/7/access", nil))
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "upstream unreachable") {
+		t.Fatalf("billing truncated status = %d body=%s, want 502 upstream unreachable", w.Code, w.Body.String())
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/ai/assistant/chat", strings.NewReader(`{"message":"hi"}`))
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "agent unreachable") {
+		t.Fatalf("agent truncated status = %d body=%s, want 502 agent unreachable", w.Code, w.Body.String())
+	}
+}
+
+func TestAdminProxyRejectsOversizedWriteBodies(t *testing.T) {
+	called := false
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer upstream.Close()
+
+	router := gin.New()
+	RegisterAdmin(router.Group("/admin"), upstream.URL, upstream.URL, upstream.URL, upstream.URL, slog.Default())
+	for _, path := range []string{"/admin/plans", "/admin/channels", "/admin/models", "/admin/models/status", "/admin/models/price"} {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(strings.Repeat("x", 64<<10+1)))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("%s status = %d, want 413, body=%s", path, w.Code, w.Body.String())
+		}
+	}
+	if called {
+		t.Fatal("oversized admin body was forwarded upstream")
+	}
+}

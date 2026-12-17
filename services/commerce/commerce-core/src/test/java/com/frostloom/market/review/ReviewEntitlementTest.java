@@ -563,6 +563,22 @@ class ReviewEntitlementTest {
                 "an order that does not exist is not a conversation");
     }
 
+    /** Fails if null conversation or attachment inputs reach a switch/prefix. */
+    @Test
+    void nullConversationInputsAreA400NotA500() {
+        assertThrows(IllegalArgumentException.class,
+                () -> chat.createDraft(BUYER, null, ORDER, SHOP, "draft-null"));
+        assertThrows(IllegalArgumentException.class,
+                () -> chat.createDraft(BUYER, "  ", ORDER, SHOP, "draft-blank"));
+        long conversationId = activeConversation();
+        assertThrows(IllegalArgumentException.class,
+                () -> chat.send(conversationId, BUYER, "m-null", "hi",
+                        java.util.Arrays.asList((String) null)));
+        assertThrows(IllegalArgumentException.class,
+                () -> chat.send(conversationId, BUYER, "m-blank", "hi", List.of(" ")));
+        assertEquals(0, messages.count());
+    }
+
     /**
      * Fails if a product conversation can name a shop that does not sell the
      * product. The shop is derived from the product, not from the request.
@@ -1225,6 +1241,11 @@ class ReviewEntitlementTest {
 
         void moveContent(String targetType, long targetId, int version) {
             versions.put(targetType + "|" + targetId, version);
+        }
+
+        @Override
+        public long shopIdFor(String targetType, long targetId) {
+            return SHOP;
         }
 
         @Override

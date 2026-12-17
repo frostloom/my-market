@@ -41,6 +41,12 @@ public final class JdbcAfterSaleHistory implements AfterSaleHistory {
     }
 
     @Override
+    public List<Entry> forSubjectOrder(String subjectId, long orderId, int limit) {
+        return query(" WHERE r.subject_id = ? AND l.checkout_id = ?"
+                + " ORDER BY r.created_at DESC, r.id DESC LIMIT ?", subjectId, orderId, cap(limit));
+    }
+
+    @Override
     public Optional<Entry> findForSubject(long requestId, String subjectId) {
         return query(" WHERE r.id = ? AND r.subject_id = ?", requestId, subjectId)
                 .stream()

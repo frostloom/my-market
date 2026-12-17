@@ -180,20 +180,20 @@ func (h *Handler) commercePrompt(ctx context.Context) string {
 func buyerSubjectFromToken(token string) (string, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return "", errors.New("买家令牌格式无效")
+		return "", commerceUserErrorf("买家令牌格式无效，请重新登录后再试")
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
 		raw, err = base64.URLEncoding.DecodeString(parts[1])
 	}
 	if err != nil {
-		return "", errors.New("买家令牌格式无效")
+		return "", commerceUserErrorf("买家令牌格式无效，请重新登录后再试")
 	}
 	var claims struct {
 		Sub string `json:"sub"`
 	}
 	if err := json.Unmarshal(raw, &claims); err != nil || strings.TrimSpace(claims.Sub) == "" {
-		return "", errors.New("买家令牌缺少 subject")
+		return "", commerceUserErrorf("买家令牌无效，请重新登录后再试")
 	}
 	return claims.Sub, nil
 }
@@ -230,7 +230,7 @@ func runCommerceRead(ctx context.Context, runtime *CommerceRuntime, name string,
 	case commerceCompareProducts:
 		ids, err := int64SliceArg(args, "product_ids")
 		if err != nil || len(ids) == 0 {
-			return "", errors.New("请提供要比较的商品 ID 列表")
+			return "", commerceUserErrorf("请提供要比较的商品 ID 列表")
 		}
 		products, err := tools.CompareProducts(ctx, principal, ids)
 		if err != nil {
@@ -240,7 +240,7 @@ func runCommerceRead(ctx context.Context, runtime *CommerceRuntime, name string,
 	case commerceGetOrder:
 		orderID := strings.TrimSpace(stringArg(args, "order_id"))
 		if orderID == "" {
-			return "", errors.New("请提供订单号")
+			return "", commerceUserErrorf("请提供订单号")
 		}
 		order, err := tools.GetOrder(ctx, principal, orderID)
 		if err != nil {
@@ -250,7 +250,7 @@ func runCommerceRead(ctx context.Context, runtime *CommerceRuntime, name string,
 	case commerceGetAfterSale:
 		orderID := strings.TrimSpace(stringArg(args, "order_id"))
 		if orderID == "" {
-			return "", errors.New("请提供订单号")
+			return "", commerceUserErrorf("请提供订单号")
 		}
 		afterSale, err := tools.GetAfterSale(ctx, principal, orderID)
 		if err != nil {
@@ -288,21 +288,21 @@ func catalogQueryArg(args map[string]any) (CatalogQuery, error) {
 	if raw, ok := args["shop_id"]; ok && raw != nil {
 		n, valid := int64Arg(args, "shop_id")
 		if !valid || n <= 0 {
-			return CatalogQuery{}, errors.New("shop_id 必须是正整数")
+			return CatalogQuery{}, commerceUserErrorf("shop_id 必须是正整数")
 		}
 		query.ShopID = n
 	}
 	if raw, ok := args["limit"]; ok && raw != nil {
 		n, valid := int64Arg(args, "limit")
 		if !valid || n < 1 || n > 100 {
-			return CatalogQuery{}, errors.New("limit 必须是 1 到 100 之间的整数")
+			return CatalogQuery{}, commerceUserErrorf("limit 必须是 1 到 100 之间的整数")
 		}
 		query.Limit = int(n)
 	}
 	if raw, ok := args["offset"]; ok && raw != nil {
 		n, valid := int64Arg(args, "offset")
 		if !valid || n < 0 {
-			return CatalogQuery{}, errors.New("offset 必须是非负整数")
+			return CatalogQuery{}, commerceUserErrorf("offset 必须是非负整数")
 		}
 		query.Offset = int(n)
 	}
@@ -366,7 +366,17 @@ func previewCommerceWrite(ctx context.Context, runtime *CommerceRuntime, name st
 		productID, okProduct := int64Arg(args, "product_id")
 		quantity, okQuantity := int64Arg(args, "quantity")
 		if !okProduct || !okQuantity || productID <= 0 || quantity <= 0 {
-			return nil, "", "", time.Time{}, errors.New("商品 ID 和数量必须是正整数")
+			return nil, "", "", time.Time{}, commerceUserErrorf("商品 ID 和数量必须是正整数")
+		}
+		product, err := catalogProductForPreview(ctx, tools, productID)
+		if err != nil {
+			return nil, "", "", time.Time{}, err
+		}
+		if product.AvailableStock <= 0 {
+			return nil, "", "", time.Time{}, commerceUserErrorf("商品 %d 当前无库存", productID)
+		}
+		if quantity > product.AvailableStock {
+			return nil, "", "", time.Time{}, commerceUserErrorf("商品 %d 库存不足，当前可售 %d 件", productID, product.AvailableStock)
 		}
 		version, err := tools.Reader().CartVersion(ctx, principal.SubjectID)
 		if err != nil {
@@ -377,17 +387,21 @@ func previewCommerceWrite(ctx context.Context, runtime *CommerceRuntime, name st
 		if err != nil {
 			return nil, "", "", time.Time{}, err
 		}
+		previewText := preview.Preview
+		if strings.TrimSpace(product.Name) != "" {
+			previewText = fmt.Sprintf("%s商品：%s，当前库存 %d 件。", previewText, product.Name, product.AvailableStock)
+		}
 		resolved := map[string]any{"product_id": productID, "quantity": quantity, "cart_version": version}
-		return resolved, preview.Preview, preview.Token, preview.ExpiresAt, nil
+		return resolved, previewText, preview.Token, preview.ExpiresAt, nil
 	case commerceRequestAfterSale:
 		lineID, okLine := int64Arg(args, "line_id")
 		quantity, okQuantity := int64Arg(args, "quantity")
 		reason := strings.TrimSpace(stringArg(args, "reason"))
 		if !okLine || !okQuantity || lineID <= 0 || quantity <= 0 {
-			return nil, "", "", time.Time{}, errors.New("订单行 ID 和数量必须是正整数")
+			return nil, "", "", time.Time{}, commerceUserErrorf("订单行 ID 和数量必须是正整数")
 		}
 		if reason == "" {
-			return nil, "", "", time.Time{}, errors.New("请填写售后原因")
+			return nil, "", "", time.Time{}, commerceUserErrorf("请填写售后原因")
 		}
 		cmd := AfterSaleCommand{
 			LineID: lineID, Quantity: quantity, Reason: reason,
@@ -404,6 +418,29 @@ func previewCommerceWrite(ctx context.Context, runtime *CommerceRuntime, name st
 	default:
 		return nil, "", "", time.Time{}, fmt.Errorf("未知商城写工具 %s", name)
 	}
+}
+
+// catalogProductForPreview resolves the exact published offer before parking a
+// cart preview. The detail surface is preferred; a CatalogReader fallback keeps
+// in-process readers working without trusting the model's product fields.
+func catalogProductForPreview(ctx context.Context, tools *CommerceTools, productID int64) (CommerceProduct, error) {
+	if detail, ok := tools.Reader().(CatalogProductReader); ok {
+		return detail.Product(ctx, productID)
+	}
+	catalog, ok := tools.Reader().(CatalogReader)
+	if !ok {
+		return CommerceProduct{}, commerceUserErrorf("暂时无法确认商品信息，请稍后重试")
+	}
+	page, err := catalog.Catalog(ctx, CatalogQuery{Limit: 100})
+	if err != nil {
+		return CommerceProduct{}, err
+	}
+	for _, product := range page.Products {
+		if product.ID == productID {
+			return product, nil
+		}
+	}
+	return CommerceProduct{}, commerceUserErrorf("商品 %d 不存在或暂不可售", productID)
 }
 
 // confirmCommerceWrite consumes the stored confirmation token and executes the
@@ -450,7 +487,7 @@ func stringArg(args map[string]any, key string) string {
 func int64Arg(args map[string]any, key string) (int64, bool) {
 	switch v := args[key].(type) {
 	case float64:
-		if math.Trunc(v) != v {
+		if math.IsNaN(v) || math.IsInf(v, 0) || math.Trunc(v) != v || v < math.MinInt64 || v >= float64(math.MaxInt64) {
 			return 0, false
 		}
 		return int64(v), true

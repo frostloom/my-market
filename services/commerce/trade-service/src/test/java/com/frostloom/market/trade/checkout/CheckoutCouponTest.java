@@ -377,6 +377,7 @@ class CheckoutCouponTest {
         private final Map<String, Checkout> byIdem = new HashMap<>();
         private final Map<Long, PreviewSnapshot> previews = new HashMap<>();
         private final Map<Long, Long> discounts = new HashMap<>();
+        private final java.util.Set<Long> consumedPreviews = new java.util.HashSet<>();
         private long nextId = 1;
         boolean failNextSave;
 
@@ -393,6 +394,11 @@ class CheckoutCouponTest {
         @Override
         public Optional<PreviewSnapshot> findPreview(long previewId) {
             return Optional.ofNullable(previews.get(previewId));
+        }
+
+        @Override
+        public boolean consumePreview(long previewId, String subjectId) {
+            return consumedPreviews.add(previewId);
         }
 
         @Override

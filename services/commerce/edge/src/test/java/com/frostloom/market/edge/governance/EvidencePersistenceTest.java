@@ -102,6 +102,15 @@ class EvidencePersistenceTest {
                 () -> evidence.snapshot("MESSAGE", 77L, 2L));
     }
 
+    /** Fails if the report shop id is not derived from the target row. */
+    @Test
+    void shopIdComesFromTheReportedContent() {
+        assertEquals(3L, evidence.shopIdFor("REVIEW", 9001L));
+        assertEquals(3L, evidence.shopIdFor("MESSAGE", 77L));
+        assertThrows(IllegalArgumentException.class,
+                () -> evidence.shopIdFor("REVIEW", 999_999L));
+    }
+
     /** Fails if an unknown target type is coerced into one of the two. */
     @Test
     void anUnknownTargetTypeIsRefused() {

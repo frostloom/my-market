@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -94,7 +95,7 @@ func querySuffix(c *gin.Context) string {
 }
 
 func readLimited(c *gin.Context, max int64) ([]byte, error) {
-	if c.Request.Body == nil || c.Request.Method == http.MethodGet || c.Request.Method == http.MethodDelete || c.Request.Method == http.MethodHead {
+	if c.Request.Body == nil || c.Request.Body == http.NoBody {
 		return nil, nil
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, max))
@@ -102,8 +103,15 @@ func readLimited(c *gin.Context, max int64) ([]byte, error) {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request body too large"})
 		return nil, err
 	}
+	if c.Request.Method == http.MethodGet || c.Request.Method == http.MethodDelete || c.Request.Method == http.MethodHead {
+		return nil, nil
+	}
 	return body, nil
 }
+
+// billingAIHTTP is a dedicated client for user-facing workspace and model
+// calls, distinct from the 5s panel-aggregation adminHTTP client.
+var billingAIHTTP = &http.Client{Timeout: 60 * time.Second}
 
 func proxyBillingAI(c *gin.Context, method, target string, body []byte, log *slog.Logger, withSubject bool) {
 	req, err := http.NewRequestWithContext(c.Request.Context(), method, target, bytes.NewReader(body))
@@ -125,14 +133,19 @@ func proxyBillingAI(c *gin.Context, method, target string, body []byte, log *slo
 		}
 		req.Header.Set("X-Market-Subject", principal.SubjectID)
 	}
-	resp, err := adminHTTP.Do(req)
+	resp, err := billingAIHTTP.Do(req)
 	if err != nil {
 		log.Error("ai billing proxy", "target", target, "err", err)
 		c.JSON(http.StatusBadGateway, gin.H{"error": "upstream unreachable"})
 		return
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		log.Error("ai billing proxy response", "target", target, "err", err)
+		c.JSON(http.StatusBadGateway, gin.H{"error": "upstream unreachable"})
+		return
+	}
 	c.Data(resp.StatusCode, resp.Header.Get("Content-Type"), raw)
 }
 
@@ -188,6 +201,10 @@ func writeAgentChatResponse(c *gin.Context, resp *http.Response) {
 			}
 		}
 	}
-	raw, _ := io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "agent unreachable"})
+		return
+	}
 	c.Data(resp.StatusCode, contentType, raw)
 }

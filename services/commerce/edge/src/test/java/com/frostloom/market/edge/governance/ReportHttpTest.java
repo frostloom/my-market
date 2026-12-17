@@ -218,6 +218,30 @@ class ReportHttpTest {
     }
 
     /**
+     * Fails if the body's shopId is trusted for operator impartiality. The shop
+     * is derived from the reported target; naming shop 0 or another shop must
+     * not let the target shop's owner adjudicate.
+     */
+    @Test
+    void theReportedShopComesFromTheTargetNotTheBody() throws Exception {
+        String body = mvc.perform(post("/api/reports")
+                        .header("Authorization", "Bearer reporter-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetType\":\"REVIEW\",\"targetId\":7151,"
+                                + "\"shopId\":0,\"reason\":\"辱骂\",\"contentVersion\":2,"
+                                + "\"operationId\":\"report-op-shop\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.shopId").value(SHOP))
+                .andReturn().getResponse().getContentAsString();
+        long reportId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(body)
+                .get("reportId").asLong();
+
+        mvc.perform(post("/api/reports/" + reportId + "/claim")
+                        .header("Authorization", "Bearer owner-token"))
+                .andExpect(status().isForbidden());
+    }
+
+    /**
      * Fails if a customer can read the platform queue or adjudicate. The token
      * verifies, so the fence is the role — and the refusal is the service's.
      */
@@ -417,6 +441,11 @@ class ReportHttpTest {
      * helper files every report at v2, so only the stale-version test sends v1.
      */
     static final class InMemoryEvidence implements EvidenceStore {
+        @Override
+        public long shopIdFor(String targetType, long targetId) {
+            return SHOP;
+        }
+
         @Override
         public String snapshot(String targetType, long targetId, long contentVersion) {
             if ("REVIEW".equals(targetType)) {

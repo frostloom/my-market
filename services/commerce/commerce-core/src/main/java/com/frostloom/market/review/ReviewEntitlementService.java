@@ -31,6 +31,8 @@ import java.util.Optional;
  * <p>Every state change is a conditional write: a stale version loses rather
  * than overwriting a newer state, and a refused command writes no audit entry.
  */
+import java.util.NoSuchElementException;
+
 public final class ReviewEntitlementService {
 
     private final ReviewRepository reviews;
@@ -234,7 +236,7 @@ public final class ReviewEntitlementService {
 
     private Review requireReview(long reviewId) {
         return reviews.find(reviewId)
-                .orElseThrow(() -> new IllegalStateException("no review " + reviewId));
+                .orElseThrow(() -> new NoSuchElementException("no review " + reviewId));
     }
 
     private void move(Review review, String from, String to, long expectedVersion, String action,

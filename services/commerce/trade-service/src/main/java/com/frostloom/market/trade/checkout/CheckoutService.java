@@ -226,6 +226,9 @@ public final class CheckoutService {
             // rows are how it finds the holds to commit (or, on close, to
             // release).
             return transactions.inTransaction(() -> {
+                if (!checkouts.consumePreview(previewId, subjectId)) {
+                    throw new PreviewStaleException("preview " + previewId + " was already confirmed");
+                }
                 Checkout stored = checkouts.save(checkout, subjectId, idemKey,
                         snapshot.quoteVersion(), snapshot.shipping(), reservationByLine,
                         live.discountCents(), live.couponIds());

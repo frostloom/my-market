@@ -7,6 +7,7 @@ import com.frostloom.market.trade.analytics.TradeFactRecorder;
 import com.frostloom.market.trade.fulfillment.ExternalOutcomeUnknownException;
 import java.time.Instant;
 import java.util.List;
+import java.util.NoSuchElementException;
 
 /**
  * After-sale requests, merchant decisions and partial refunds.
@@ -91,9 +92,9 @@ public final class AfterSaleService {
             throw new IllegalArgumentException("an after-sale request needs a reason");
         }
         PaidLinePort.Line line = lines.findLine(orderLineId)
-                .orElseThrow(() -> new IllegalStateException("no order line " + orderLineId));
+                .orElseThrow(() -> new NoSuchElementException("no order line " + orderLineId));
         if (!line.subjectId().equals(subjectId)) {
-            throw new IllegalStateException("line " + orderLineId + " does not belong to " + subjectId);
+            throw new ForbiddenException("line " + orderLineId + " does not belong to " + subjectId);
         }
         if (!"PAID".equals(line.state())) {
             throw new IllegalStateException("line " + orderLineId + " was not paid");
@@ -136,9 +137,9 @@ public final class AfterSaleService {
     public void merchantDecision(String subjectId, long requestId, AfterSaleDecision decision,
             long expectedVersion) {
         AfterSaleRepository.Request request = requests.find(requestId)
-                .orElseThrow(() -> new IllegalStateException("no after-sale request " + requestId));
+                .orElseThrow(() -> new NoSuchElementException("no after-sale request " + requestId));
         PaidLinePort.Line line = lines.findLine(request.lineId())
-                .orElseThrow(() -> new IllegalStateException("no order line " + request.lineId()));
+                .orElseThrow(() -> new NoSuchElementException("no order line " + request.lineId()));
         com.frostloom.market.merchant.Decision allowed = memberships.authorize(subjectId,
                 line.shopId(), com.frostloom.market.merchant.ShopPermission.MANAGE_ORDERS);
         if (!allowed.allowed()) {
@@ -171,7 +172,7 @@ public final class AfterSaleService {
      */
     public void executeRefund(long refundId, long generation) {
         AfterSaleRepository.Request request = requests.find(refundId)
-                .orElseThrow(() -> new IllegalStateException("no after-sale request " + refundId));
+                .orElseThrow(() -> new NoSuchElementException("no after-sale request " + refundId));
         // A succeeded refund is terminal, and that is checked before the
         // lease: a redelivered wake-up must be a no-op even when it carries an
         // old generation.
@@ -188,7 +189,7 @@ public final class AfterSaleService {
         }
         long lineId = request.lineId();
         PaidLinePort.Line line = lines.findLine(lineId)
-                .orElseThrow(() -> new IllegalStateException("no order line " + lineId));
+                .orElseThrow(() -> new NoSuchElementException("no order line " + lineId));
 
         // An AI line's refund has to name the tenant it reverses. The grant
         // path refuses to schedule a line without one (FulfillmentScheduler),

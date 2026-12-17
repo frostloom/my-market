@@ -1,5 +1,6 @@
 package com.frostloom.market.merchant;
 
+import java.util.NoSuchElementException;
 import java.util.Optional;
 
 /**
@@ -90,7 +91,7 @@ public final class MerchantApplicationService {
             throw new ForbiddenException(actor.subjectId() + " is not a platform operator");
         }
         MerchantApplication application = applications.findById(applicationId)
-                .orElseThrow(() -> new IllegalArgumentException("unknown application " + applicationId));
+                .orElseThrow(() -> new NoSuchElementException("unknown application " + applicationId));
         if (application.version() != expectedVersion) {
             throw new OptimisticLockException(
                     "application " + applicationId + " is at version " + application.version()
@@ -153,7 +154,7 @@ public final class MerchantApplicationService {
             throw new ForbiddenException(actor.subjectId() + " is not a platform operator");
         }
         MerchantApplication application = applications.findById(applicationId)
-                .orElseThrow(() -> new IllegalArgumentException("unknown application " + applicationId));
+                .orElseThrow(() -> new NoSuchElementException("unknown application " + applicationId));
         if (application.version() != expectedVersion) {
             throw new OptimisticLockException(
                     "application " + applicationId + " is at version " + application.version()

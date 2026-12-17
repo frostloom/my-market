@@ -131,6 +131,21 @@ class MessagingSocketTest {
         assertEquals(0, stranger.sent.size(), "a connected non-participant receives nothing");
     }
 
+    /** Fails if a control character makes the pushed JSON invalid. */
+    @Test
+    void controlCharactersInTheBodyAreEscaped() throws Exception {
+        MessagingSocketHandler handler = new MessagingSocketHandler();
+        RecordingSession session = session("buyer-1");
+        handler.afterConnectionEstablished(session);
+
+        handler.deliver(new DurableMessage(1L, 42L, 7L, "buyer-1", "a\u0001b\u0000c", List.of()),
+                List.of("buyer-1"));
+
+        String json = session.sent.get(0);
+        var parsed = new com.fasterxml.jackson.databind.ObjectMapper().readTree(json);
+        assertEquals("a\u0001b\u0000c", parsed.get("body").asText());
+    }
+
     private static RecordingSession session(String subjectId) {
         Map<String, Object> attributes = new HashMap<>();
         attributes.put("subjectId", subjectId);

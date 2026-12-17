@@ -149,7 +149,8 @@ func normalizeAuditHistoryArgs(raw string) json.RawMessage {
 	if raw == "" || raw == "null" {
 		return json.RawMessage("{}")
 	}
-	if !json.Valid([]byte(raw)) {
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &object); err != nil || object == nil {
 		return json.RawMessage("null")
 	}
 	return json.RawMessage(raw)

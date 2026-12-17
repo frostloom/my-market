@@ -43,8 +43,15 @@ public class AfterSaleHistoryController {
 
     @GetMapping("/me/after-sales")
     public ResponseEntity<List<AfterSaleHistory.Entry>> mine(PrincipalContext principal,
-            @RequestParam(defaultValue = "100") int limit) {
-        return ResponseEntity.ok(history.forSubject(principal.subjectId(), limit));
+            @RequestParam(defaultValue = "100") int limit,
+            @RequestParam(required = false) Long orderId) {
+        if (orderId == null) {
+            return ResponseEntity.ok(history.forSubject(principal.subjectId(), limit));
+        }
+        if (orderId <= 0) {
+            throw new IllegalArgumentException("orderId must be positive");
+        }
+        return ResponseEntity.ok(history.forSubjectOrder(principal.subjectId(), orderId, limit));
     }
 
     @GetMapping("/me/after-sales/{requestId}")

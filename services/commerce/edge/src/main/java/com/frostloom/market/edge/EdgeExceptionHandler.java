@@ -4,8 +4,12 @@ import com.frostloom.market.account.WorkspaceAuthorityUnavailableException;
 import com.frostloom.market.merchant.ForbiddenException;
 import com.frostloom.market.merchant.OptimisticLockException;
 import java.util.NoSuchElementException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -82,6 +86,30 @@ public class EdgeExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ErrorBody> unreadableBody(HttpMessageNotReadableException unreadable) {
         return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "malformed request body");
+    }
+
+    /** A method the route does not accept stays inside the Java error envelope. */
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ErrorBody> methodNotSupported(HttpRequestMethodNotSupportedException refused) {
+        return error(HttpStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", refused.getMessage());
+    }
+
+    /** An unsupported request media type stays inside the Java error envelope. */
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ErrorBody> mediaTypeNotSupported(HttpMediaTypeNotSupportedException refused) {
+        return error(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", refused.getMessage());
+    }
+
+    /** An unknown path answers the Java 404 envelope rather than Spring's default body. */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ErrorBody> noResource(NoResourceFoundException missing) {
+        return error(HttpStatus.NOT_FOUND, "NOT_FOUND", "not found");
+    }
+
+    /** A duplicate key or constraint conflict answers 409 without leaking SQL detail. */
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ErrorBody> dataConflict(DataIntegrityViolationException conflict) {
+        return error(HttpStatus.CONFLICT, "CONFLICT", "request conflicts with stored state");
     }
 
     /** A missing resource: an unknown product or application. */

@@ -113,7 +113,7 @@ class PartialRefundTest {
     void aBuyerCannotRequestAfterSaleOnAnotherBuyersLine() {
         aPaidLineOfThreeUnits();
 
-        assertThrows(IllegalStateException.class,
+        assertThrows(com.frostloom.market.trade.checkout.ForbiddenException.class,
                 () -> service.requestAfterSale("subject-2", LINE, 1, "damaged", "cmd-8"));
         assertEquals(0, requests.count(), "a refused request creates nothing");
     }

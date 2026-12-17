@@ -39,12 +39,20 @@ func PortalSession(base string, billing *client.Billing, controlToken string) gi
 			return
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			abort(c, 401, "登录已过期，请重新登录")
+			return
+		}
+		if resp.StatusCode != http.StatusOK {
+			abort(c, 503, "authentication unavailable")
+			return
+		}
 		var me struct {
 			TenantID int64  `json:"tenant_id"`
 			APIKeyID int64  `json:"api_key_id"`
 			Role     string `json:"role"`
 		}
-		if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&me) != nil || me.Role != "user" || me.TenantID <= 0 || me.APIKeyID <= 0 {
+		if json.NewDecoder(resp.Body).Decode(&me) != nil || me.Role != "user" || me.TenantID <= 0 || me.APIKeyID <= 0 {
 			abort(c, 401, "登录已过期，请重新登录")
 			return
 		}

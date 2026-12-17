@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -698,16 +699,20 @@ func parseDay(s string) time.Time {
 	return t
 }
 
-// parseBody 解析 JSON body（限 64KB）。失败时已写 400 响应，返回 false。
+// parseBody 解析 JSON body（限 64KB）。失败时已写 400/413 响应，返回 false。
 func parseBody(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			writeErr(w, http.StatusRequestEntityTooLarge, "request body too large")
 			return false
 		}
-		writeErr(w, http.StatusBadRequest, "bad json body: "+err.Error())
+		writeErr(w, http.StatusBadRequest, "bad json body")
+		return false
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json body")
 		return false
 	}
 	return true

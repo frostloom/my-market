@@ -305,3 +305,89 @@ func TestLivePendingStillConfirmsAndCancels(t *testing.T) {
 		}
 	})
 }
+
+// Fails if a pending action without args renders as JSON null instead of the
+// object shape the frontend confirmation card expects.
+func TestPendingActionViewAlwaysReturnsObjectArgs(t *testing.T) {
+	view := pendingActionView(&pendingAction{Tool: "recharge", Preview: "充值"})
+	args, ok := view["args"].(map[string]any)
+	if !ok || args == nil {
+		t.Fatalf("pending_action.args = %#v, want empty object", view["args"])
+	}
+	raw, _ := json.Marshal(view)
+	if strings.Contains(string(raw), `"args":null`) {
+		t.Fatalf("pending_action args encoded as null: %s", raw)
+	}
+}
+
+// Fails if the model's JSON `null` arguments reach pending_action as nil or a
+// tool receives a nil args map.
+func TestNullToolArgumentsBecomeEmptyObject(t *testing.T) {
+	tb := NewToolbox(NewAdminClient("http://127.0.0.1:1"))
+	tb.tools["noop_wait"] = &execTool{
+		name:    "noop_wait",
+		confirm: true,
+		preview: func(context.Context, map[string]any, uint64) (string, error) {
+			return "等待确认", nil
+		},
+		run: func(context.Context, map[string]any, uint64, string) (string, error) {
+			return "done", nil
+		},
+	}
+	h := &Handler{tb: tb, llm: &scriptedLLM{steps: []*Message{
+		toolCallMsg("call_1", "noop_wait", "null"),
+	}}}
+	ses := &session{}
+	if _, _, err := h.process(context.Background(), "sid-null-args", 42, "测试", ses); err != nil {
+		t.Fatalf("process: %v", err)
+	}
+	if ses.PendingAction == nil {
+		t.Fatal("null args did not reach pending preview")
+	}
+	if ses.PendingAction.Args == nil {
+		t.Fatal("pending action args are nil")
+	}
+	raw, _ := json.Marshal(pendingActionView(ses.PendingAction))
+	if strings.Contains(string(raw), `"args":null`) {
+		t.Fatalf("response pending_action args encoded as null: %s", raw)
+	}
+}
+
+// Fails if a post-redemption confirmation failure leaves the spent token
+// pending so the next "确认" fails again with an already-used token.
+func TestConfirmationFailureAfterRedemptionClearsPending(t *testing.T) {
+	ctx := context.Background()
+	tools, err := NewCommerceTools(CommerceConfig{Reader: applyFailReader{}, Nonces: func() string { return "nonce-chat" }})
+	if err != nil {
+		t.Fatalf("NewCommerceTools: %v", err)
+	}
+	runtime := &CommerceRuntime{tools: tools, token: testBuyerJWT("buyer-1")}
+	ctx = WithCommerceRuntime(ctx, runtime)
+	p, err := commercePrincipal(runtime)
+	if err != nil {
+		t.Fatalf("commercePrincipal: %v", err)
+	}
+	cmd := CartChangeCommand{ProductID: 101, Quantity: 2, CartVersion: 3}
+	preview, err := tools.PreviewCartChange(ctx, p, cmd)
+	if err != nil {
+		t.Fatalf("PreviewCartChange: %v", err)
+	}
+	ses := &session{PendingAction: &pendingAction{
+		Tool: commerceAddToCart, Args: map[string]any{"product_id": 101, "quantity": 2, "cart_version": 3},
+		Preview: preview.Preview, CommerceToken: preview.Token,
+	}}
+	h := &Handler{}
+	reply, trace, err := h.process(ctx, "sid-consumed-chat", 42, "确认", ses)
+	if err != nil {
+		t.Fatalf("process confirm: %v", err)
+	}
+	if ses.PendingAction != nil {
+		t.Fatalf("spent confirmation remained pending: %+v", ses.PendingAction)
+	}
+	if !strings.Contains(reply, "重新预览") || strings.Contains(reply, "cart upstream unavailable") {
+		t.Fatalf("reply = %q, want safe re-preview guidance", reply)
+	}
+	if len(trace) != 1 || trace[0].Outcome != "failure" || trace[0].Confirmed != true {
+		t.Fatalf("trace = %+v", trace)
+	}
+}

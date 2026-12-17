@@ -25,6 +25,8 @@ import java.util.Optional;
  * step is audited; the reporter's own submit is recorded too, because the audit
  * must show who opened the case.
  */
+import java.util.NoSuchElementException;
+
 public final class ReportService {
 
     private final ReportRepository reports;
@@ -91,8 +93,13 @@ public final class ReportService {
                     + targetType + " " + targetId + " for " + reason);
         }
         String evidenceRef = evidence.snapshot(targetType, targetId, contentVersion);
+        long targetShopId = evidence.shopIdFor(targetType, targetId);
+        if (targetShopId <= 0) {
+            throw new IllegalArgumentException("reported " + targetType + " " + targetId
+                    + " has no shop");
+        }
         long reportId = reports.insert(new Report(0L, reporterSubjectId, targetType, targetId,
-                shopId, reason, evidenceRef, Report.SUBMITTED, idemKey));
+                targetShopId, reason, evidenceRef, Report.SUBMITTED, idemKey));
         audit.record(new AuditTrail.Entry(reporterSubjectId, "report", reportId, "report.submit",
                 reason));
         return reportId;
@@ -207,7 +214,7 @@ public final class ReportService {
 
     private Report requireReport(long reportId) {
         return reports.find(reportId)
-                .orElseThrow(() -> new IllegalStateException("no report " + reportId));
+                .orElseThrow(() -> new NoSuchElementException("no report " + reportId));
     }
 
     private static void requireSubject(String subjectId) {

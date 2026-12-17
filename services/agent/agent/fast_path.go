@@ -154,6 +154,9 @@ func validFastAnswers(r *jev.Result) bool {
 const offTopicReply = "这个问题和模型商城的账户业务无关。我只能帮你处理余额、消费、账单、套餐和订阅，或办理充值、退款、订购和退订。"
 
 func (h *Handler) refuseOffTopic(ctx context.Context, sid string, tenant uint64, ses *session, v jevVerdict) (string, bool) {
+	if commerceRuntimeFrom(ctx) != nil {
+		return "", false
+	}
 	if h.RoutingMode() != RoutingJevSelective || !v.Available || !v.OffTopic {
 		return "", false
 	}

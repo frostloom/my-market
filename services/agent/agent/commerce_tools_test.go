@@ -329,3 +329,51 @@ func TestPreviewDescribesTheWriteAsAnAddition(t *testing.T) {
 		t.Fatalf("the preview does not say the write adds to the cart: %q", preview.Preview)
 	}
 }
+
+type applyFailReader struct{ fakeCommerceReader }
+
+func (applyFailReader) ApplyCartChange(context.Context, string, CartChangeCommand) (string, error) {
+	return "", errors.New("cart upstream unavailable")
+}
+
+type afterSaleFailReader struct{ fakeCommerceReader }
+
+func (afterSaleFailReader) RequestAfterSale(context.Context, string, AfterSaleCommand) (string, error) {
+	return "", errors.New("after-sale upstream unavailable")
+}
+
+// Fails if a failure after the single-use token was redeemed is reported as a
+// reusable retry: the token is already spent and a second confirm is refused.
+func TestConfirmFailuresAfterRedemptionAreMarkedConsumed(t *testing.T) {
+	ctx := context.Background()
+	p := principal("subject-1")
+
+	cartTools, err := NewCommerceTools(CommerceConfig{Reader: applyFailReader{}, Nonces: func() string { return "nonce-cart" }})
+	if err != nil {
+		t.Fatalf("NewCommerceTools cart: %v", err)
+	}
+	cartCmd := CartChangeCommand{ProductID: 9, Quantity: 1, CartVersion: 3}
+	cartPreview, err := cartTools.PreviewCartChange(ctx, p, cartCmd)
+	if err != nil {
+		t.Fatalf("PreviewCartChange: %v", err)
+	}
+	if _, err := cartTools.ConfirmCartChange(ctx, p, cartPreview.Token, cartCmd); !errors.Is(err, ErrConfirmationConsumed) {
+		t.Fatalf("cart confirm failure = %v, want ErrConfirmationConsumed", err)
+	}
+	if _, err := cartTools.ConfirmCartChange(ctx, p, cartPreview.Token, cartCmd); !errors.Is(err, ErrConfirmationTokenUsed) {
+		t.Fatalf("replay after consumed failure = %v, want ErrConfirmationTokenUsed", err)
+	}
+
+	afterTools, err := NewCommerceTools(CommerceConfig{Reader: afterSaleFailReader{}, Nonces: func() string { return "nonce-after" }})
+	if err != nil {
+		t.Fatalf("NewCommerceTools after-sale: %v", err)
+	}
+	afterCmd := AfterSaleCommand{LineID: 77, Quantity: 1, Reason: "不想要了", OperationID: "op-1"}
+	afterPreview, err := afterTools.PreviewAfterSaleRequest(ctx, p, afterCmd)
+	if err != nil {
+		t.Fatalf("PreviewAfterSaleRequest: %v", err)
+	}
+	if _, err := afterTools.ConfirmAfterSaleRequest(ctx, p, afterPreview.Token, afterCmd); !errors.Is(err, ErrConfirmationConsumed) {
+		t.Fatalf("after-sale confirm failure = %v, want ErrConfirmationConsumed", err)
+	}
+}

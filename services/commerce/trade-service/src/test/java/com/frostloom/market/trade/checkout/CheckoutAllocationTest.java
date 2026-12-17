@@ -675,6 +675,7 @@ class CheckoutAllocationTest {
         private final Map<Long, Checkout> byId = new HashMap<>();
         private final Map<String, Checkout> byIdem = new HashMap<>();
         private final Map<Long, PreviewSnapshot> previews = new HashMap<>();
+        private final java.util.Set<Long> consumedPreviews = new java.util.HashSet<>();
         private long nextId = 1;
 
         @Override
@@ -690,6 +691,11 @@ class CheckoutAllocationTest {
         @Override
         public java.util.Optional<PreviewSnapshot> findPreview(long previewId) {
             return java.util.Optional.ofNullable(previews.get(previewId));
+        }
+
+        @Override
+        public boolean consumePreview(long previewId, String subjectId) {
+            return consumedPreviews.add(previewId);
         }
 
         @Override

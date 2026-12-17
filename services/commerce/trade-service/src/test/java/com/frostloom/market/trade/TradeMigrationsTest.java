@@ -52,6 +52,7 @@ class TradeMigrationsTest {
         "db/migration/V16__seckill_release_resellable.sql",
         "db/migration/V17__seckill_refund.sql",
         "db/migration/V18__seckill_refund_execution.sql",
+        "db/migration/V19__preview_consumption.sql",
     };
 
     @BeforeAll

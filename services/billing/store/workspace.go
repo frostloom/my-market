@@ -299,13 +299,30 @@ func (s *Store) ListWorkspaceMembers(ctx context.Context, workspaceID uint64, ac
 	return out, nil
 }
 
-func (s *Store) AddWorkspaceMember(ctx context.Context, workspaceID uint64, actor, memberSubjectID, role string) error {
-	if !validSubjectID(memberSubjectID) || !validWorkspaceRole(role) {
-		return ErrWorkspaceInvalid
+// lockWorkspace serializes membership mutations for one workspace. It runs
+// before any consistent read in the transaction so the snapshot sees state
+// committed by the previous holder of the lock.
+func lockWorkspace(tx *gorm.DB, workspaceID uint64) error {
+	var workspace Tenant
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&workspace, workspaceID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrWorkspaceNotFound
+		}
+		return err
 	}
+	return nil
+}
+
+func (s *Store) AddWorkspaceMember(ctx context.Context, workspaceID uint64, actor, memberSubjectID, role string) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockWorkspace(tx, workspaceID); err != nil {
+			return err
+		}
 		if _, err := s.authorizeWorkspace(ctx, tx, workspaceID, actor, func(a *WorkspaceAccess) bool { return a.CanManageMembers }); err != nil {
 			return err
+		}
+		if !validSubjectID(memberSubjectID) || !validWorkspaceRole(role) {
+			return ErrWorkspaceInvalid
 		}
 		var existing WorkspaceMember
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("workspace_id = ? AND subject_id = ?", workspaceID, memberSubjectID).First(&existing).Error
@@ -329,12 +346,15 @@ func (s *Store) activeOwnerCount(tx *gorm.DB, workspaceID uint64, excludeSubject
 }
 
 func (s *Store) UpdateWorkspaceMemberRole(ctx context.Context, workspaceID uint64, actor, memberSubjectID, role string) error {
-	if !validSubjectID(memberSubjectID) || !validWorkspaceRole(role) {
-		return ErrWorkspaceInvalid
-	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockWorkspace(tx, workspaceID); err != nil {
+			return err
+		}
 		if _, err := s.authorizeWorkspace(ctx, tx, workspaceID, actor, func(a *WorkspaceAccess) bool { return a.CanManageMembers }); err != nil {
 			return err
+		}
+		if !validSubjectID(memberSubjectID) || !validWorkspaceRole(role) {
+			return ErrWorkspaceInvalid
 		}
 		var member WorkspaceMember
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("workspace_id = ? AND subject_id = ? AND status = ?", workspaceID, memberSubjectID, WorkspaceMemberStatusActive).First(&member).Error; err != nil {
@@ -357,12 +377,15 @@ func (s *Store) UpdateWorkspaceMemberRole(ctx context.Context, workspaceID uint6
 }
 
 func (s *Store) RemoveWorkspaceMember(ctx context.Context, workspaceID uint64, actor, memberSubjectID string) error {
-	if !validSubjectID(memberSubjectID) {
-		return ErrWorkspaceInvalid
-	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockWorkspace(tx, workspaceID); err != nil {
+			return err
+		}
 		if _, err := s.authorizeWorkspace(ctx, tx, workspaceID, actor, func(a *WorkspaceAccess) bool { return a.CanManageMembers }); err != nil {
 			return err
+		}
+		if !validSubjectID(memberSubjectID) {
+			return ErrWorkspaceInvalid
 		}
 		var member WorkspaceMember
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("workspace_id = ? AND subject_id = ? AND status = ?", workspaceID, memberSubjectID, WorkspaceMemberStatusActive).First(&member).Error; err != nil {
@@ -457,20 +480,31 @@ func (s *Store) ListWorkspaceAPIKeys(ctx context.Context, workspaceID uint64, ac
 }
 
 func (s *Store) SetWorkspaceAPIKeyStatus(ctx context.Context, workspaceID uint64, actor string, id uint64, next int8) error {
-	if next != 0 && next != 1 {
-		return ErrWorkspaceInvalid
-	}
-	if _, err := s.authorizeWorkspace(ctx, nil, workspaceID, actor, func(a *WorkspaceAccess) bool { return a.CanManageKeys }); err != nil {
-		return err
-	}
 	var row APIKey
-	if err := s.db.WithContext(ctx).Where("id = ? AND tenant_id = ? AND name <> ? AND status <> ?", id, workspaceID, browserKeyName, deletedAPIKeyStatus).First(&row).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrWorkspaceKeyMissing
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockWorkspace(tx, workspaceID); err != nil {
+			return err
 		}
+		if _, err := s.authorizeWorkspace(ctx, tx, workspaceID, actor, func(a *WorkspaceAccess) bool { return a.CanManageKeys }); err != nil {
+			return err
+		}
+		if next != 0 && next != 1 {
+			return ErrWorkspaceInvalid
+		}
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND tenant_id = ? AND name <> ? AND status <> ?", id, workspaceID, browserKeyName, deletedAPIKeyStatus).
+			First(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrWorkspaceKeyMissing
+			}
+			return err
+		}
+		return tx.Model(&row).Update("status", next).Error
+	})
+	if err != nil {
 		return err
 	}
-	return s.SetAPIKeyStatus(ctx, id, next)
+	return s.ForgetAuthCache(ctx, row.KeyHash)
 }
 
 func (s *Store) DeleteWorkspaceAPIKey(ctx context.Context, workspaceID uint64, actor string, id uint64) error {
