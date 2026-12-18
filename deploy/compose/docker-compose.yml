@@ -289,7 +289,7 @@ services:
       MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
       # A2A 子 Agent：默认关闭，保持既有单 Agent 行为；置 1 后向 AGENT_SUBAGENTS 注册子 Agent Card
       AGENT_A2A_ENABLED: ${AGENT_A2A_ENABLED:-0}
-      AGENT_SUBAGENTS: ${AGENT_SUBAGENTS:-http://subagents:9106/a2a/knowledge}
+      AGENT_SUBAGENTS: ${AGENT_SUBAGENTS:-http://subagents:9106/a2a/knowledge,http://subagents:9106/a2a/commerce}
       AGENT_SUBAGENTS_REFRESH_INTERVAL: ${AGENT_SUBAGENTS_REFRESH_INTERVAL:-5m}
       # 调用者上下文签名密钥；留空时由 CONTROL_PLANE_TOKEN 派生，多副本共享
       AGENT_A2A_SECRET: ${AGENT_A2A_SECRET:-}
@@ -312,7 +312,7 @@ services:
       timeout: 3s
       retries: 12
 
-  # 子 Agent 进程：当前挂载 /a2a/knowledge（平台知识子 Agent）。
+  # 子 Agent 进程：/a2a/knowledge（平台知识）与 /a2a/commerce（商城只读）。
   # 仅由主 Agent 经内部 A2A 调用，入口要求 X-Control-Token 与签名 CallerContext。
   # 镜像复用 go-service.Dockerfile，内置 /knowledge/platform 语料。
   subagents:
@@ -329,6 +329,9 @@ services:
       CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?CONTROL_PLANE_TOKEN is required - see deploy/compose/.env.example}
       SUBAGENTS_PORT: "9106"
       SUBAGENTS_PUBLIC_URL: http://subagents:9106/a2a/knowledge
+      SUBAGENTS_COMMERCE_PUBLIC_URL: http://subagents:9106/a2a/commerce
+      # 商城只读子 Agent 调用的 trade-service 地址；同栈默认启用，显式置空可关闭挂载
+      COMMERCE_TRADE_URL: ${COMMERCE_TRADE_URL-http://trade-service:8080}
       MYSQL_DSN: root:${MYSQL_ROOT_PASSWORD:-root}@tcp(mysql:3306)/ai_gateway?charset=utf8mb4&parseTime=True&loc=Local
       REDIS_ADDR: redis:6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}

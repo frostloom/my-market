@@ -23,6 +23,30 @@ func TestAgentCommerceToolsPointAtTradeService(t *testing.T) {
 	}
 }
 
+func TestSubagentsExposeCommerceReadSubagentWiring(t *testing.T) {
+	composeBody := compose(t)
+	agent := section(t, composeBody, "agent")
+	if !strings.Contains(agent, "AGENT_SUBAGENTS: ${AGENT_SUBAGENTS:-http://subagents:9106/a2a/knowledge,http://subagents:9106/a2a/commerce}") {
+		t.Fatal("agent does not register the commerce read subagent URL by default")
+	}
+	subagents := section(t, composeBody, "subagents")
+	for _, want := range []string{
+		"SUBAGENTS_COMMERCE_PUBLIC_URL: http://subagents:9106/a2a/commerce",
+		"COMMERCE_TRADE_URL: ${COMMERCE_TRADE_URL-http://trade-service:8080}",
+	} {
+		if !strings.Contains(subagents, want) {
+			t.Fatalf("subagents compose config missing %q", want)
+		}
+	}
+	example, err := os.ReadFile(".env.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(example), "\nAGENT_SUBAGENTS=http://subagents:9106/a2a/knowledge,http://subagents:9106/a2a/commerce\n") {
+		t.Fatal(".env.example does not register both knowledge and commerce subagent URLs")
+	}
+}
+
 func TestAgentDeploymentsPackageAndLoadKnowledgeCorpus(t *testing.T) {
 	agent := section(t, compose(t), "agent")
 	for _, want := range []string{

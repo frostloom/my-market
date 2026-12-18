@@ -755,3 +755,47 @@ func provisionPaidOrderLine(t *testing.T, baseURL, token string, sku int64) (str
 	orderID := strconv.FormatInt(order.OrderID, 10)
 	return orderID, paidLineForOrder(t, baseURL, token, orderID, sku)
 }
+
+// TestAgentCommerceReadSubagentContract drives a buyer coupon question through
+// the gateway with A2A and the commerce read subagent enabled, then checks the
+// admin audit timeline for a completed commerce task.
+func TestAgentCommerceReadSubagentContract(t *testing.T) {
+	gatewayURL := strings.TrimRight(os.Getenv("MARKET_E2E_GATEWAY_URL"), "/")
+	token := os.Getenv("MARKET_E2E_BUYER_TOKEN")
+	adminToken := os.Getenv("MARKET_E2E_ADMIN_TOKEN")
+	if gatewayURL == "" || token == "" || adminToken == "" {
+		t.Skip("MARKET_E2E_GATEWAY_URL, MARKET_E2E_BUYER_TOKEN and MARKET_E2E_ADMIN_TOKEN are required")
+	}
+	client := &http.Client{Timeout: 60 * time.Second}
+	raw := agentE2EMustDo(t, client, http.MethodPost, gatewayURL+"/api/ai/assistant/chat", token,
+		agentE2EJSONBody(t, map[string]any{"message": "查询我持有的优惠券"}), nil, http.StatusOK)
+	var out map[string]any
+	agentE2EDecode(t, raw, &out)
+	reply, _ := out["reply"].(string)
+	if strings.TrimSpace(reply) == "" || !strings.Contains(reply, "优惠券") {
+		t.Fatalf("commerce chat reply lacks coupon content: %s", raw)
+	}
+
+	sessionID, _ := out["session_id"].(string)
+	if sessionID == "" {
+		t.Fatalf("commerce chat has no session_id: %s", raw)
+	}
+	eventsURL := fmt.Sprintf("%s/admin/agent-events?session_id=%s&agent_id=commerce",
+		gatewayURL, url.QueryEscape(sessionID))
+	auditRaw := agentE2EMustDo(t, client, http.MethodGet, eventsURL, "", nil,
+		map[string]string{"X-Admin-Token": adminToken}, http.StatusOK)
+	var page struct {
+		Items []struct {
+			EventType string `json:"event_type"`
+			AgentID   string `json:"agent_id"`
+			SessionID string `json:"session_id"`
+		} `json:"items"`
+	}
+	agentE2EDecode(t, auditRaw, &page)
+	for _, item := range page.Items {
+		if item.EventType == "task.completed" && item.AgentID == "commerce" {
+			return
+		}
+	}
+	t.Fatalf("admin agent-events has no commerce task.completed for session %s: %s", sessionID, auditRaw)
+}

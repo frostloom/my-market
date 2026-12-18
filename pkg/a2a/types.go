@@ -67,6 +67,11 @@ type Task struct {
 	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
+// TaskErrorCodeUserFacing marks a failed task whose StatusMessage is a safe,
+// user-facing explanation produced by the subagent rather than an internal
+// fault; the main agent may surface it to the model/user.
+const TaskErrorCodeUserFacing = "user_facing"
+
 type TaskError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`

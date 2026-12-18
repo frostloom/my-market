@@ -123,6 +123,10 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		writeRPCError(w, nil, RPCUnauthorized, "unauthorized")
 		return
 	}
+	ctx := r.Context()
+	if token, ok := bearerTokenFromHeader(r.Header.Get(HeaderBuyerAuthorization)); ok {
+		ctx = WithBuyerToken(ctx, token)
+	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	var request rpcRequest
@@ -141,11 +145,11 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 	)
 	switch request.Method {
 	case "message/send":
-		result, rpcErr = s.handleSendMessage(r.Context(), caller, request.Params)
+		result, rpcErr = s.handleSendMessage(ctx, caller, request.Params)
 	case "tasks/get":
-		result, rpcErr = s.handleGetTask(r.Context(), caller, request.Params)
+		result, rpcErr = s.handleGetTask(ctx, caller, request.Params)
 	case "tasks/cancel":
-		result, rpcErr = s.handleCancelTask(r.Context(), caller, request.Params)
+		result, rpcErr = s.handleCancelTask(ctx, caller, request.Params)
 	default:
 		rpcErr = &RPCError{Code: RPCMethodNotFound, Message: fmt.Sprintf("method %q not found", request.Method)}
 	}

@@ -1,6 +1,6 @@
 # AI 客服 A2A 主从 Agent 架构规格
 
-> 状态：方案讨论已确认，首个垂直切片（知识子 Agent）已落地，其余阶段按第 9 节推进。
+> 状态：方案讨论已确认，知识子 Agent 与商城只读子 Agent 已落地，其余阶段按第 9 节推进。
 > 相关文档：[AI 客服服务规格](ai-customer-service.md)、[前端接入契约](frontend-backend-integration-contract.md)、[身份与工作空间模型](identity-workspace-model.md)。
 
 ## 1. 目标与边界
@@ -29,7 +29,7 @@ Gateway
        ▼
 子 Agent 进程（初期一个进程挂多个 Agent Card）
   ├─ /a2a/knowledge     知识子 Agent
-  ├─ /a2a/commerce      商城子 Agent（后续）
+  ├─ /a2a/commerce      商城只读子 Agent
   └─ /a2a/billing       计费子 Agent（后续）
 ```
 
@@ -37,7 +37,7 @@ Gateway
 
 ### 2.1 发现与注册
 
-- 主 Agent 通过受信任环境配置 `AGENT_SUBAGENTS` 获取子 Agent 基础 URL 白名单（逗号分隔，如 `http://subagents:9106/a2a/knowledge`）。
+- 主 Agent 通过受信任环境配置 `AGENT_SUBAGENTS` 获取子 Agent 基础 URL 白名单（逗号分隔，如 `http://subagents:9106/a2a/knowledge,http://subagents:9106/a2a/commerce`）。
 - 主 Agent 启动时拉取每个子 Agent 的 `GET <base>/.well-known/agent-card.json`，校验协议版本、ID、skills、输入/输出 Schema 后缓存；定时刷新，刷新失败保留上一次有效 Card 并记录错误。
 - 子 Agent 不接受公网访问；A2A 入口必须携带共享服务凭据 `X-Control-Token` 与签名的调用者上下文。
 
@@ -92,7 +92,7 @@ Gateway
 
 - 主 Agent 完成用户 JWT/API Key 验证后生成短期签名 `CallerContext`：`session_id`、`subject_id`、`workspace_id`、`source`、`roles`、`trace_id`、签发/过期时间。签名密钥来自 `AGENT_A2A_SECRET`，未配置时由 `CONTROL_PLANE_TOKEN` 派生；请求头携带上下文与签名。
 - 内部请求同时携带 `X-Control-Token`；子 Agent 校验两项并拒绝缺失/过期/篡改请求。
-- 子 Agent 不信任任务 body 中的身份字段。商城子 Agent 调 Trade 所需的买家 bearer 只通过内部请求头透传，不进入任务正文和日志；计费子 Agent 使用控制面凭证与已验证 tenant/subject。
+- 子 Agent 不信任任务 body 中的身份字段。商城子 Agent 调 Trade 所需的买家 bearer 只通过内部请求头 `X-Buyer-Authorization` 透传，不进入任务正文、任务元数据、产物或日志；主 Agent 仅在已解析出买家身份且调用替代商城读工具的 skill 时附加该请求头，无买家身份时隐藏商城远程工具。计费子 Agent 使用控制面凭证与已验证 tenant/subject。
 
 ## 5. 编排与结果契约
 
@@ -166,4 +166,30 @@ MARKET_E2E_ADMIN_TOKEN="$ADMIN_TOKEN" \
 go test -tags e2e_agent_commerce ./tests/e2e -run '^TestAgentKnowledgeSubagentContract$' -count=1 -v
 ```
 
-后续阶段按第 9 节推进：商城只读子 Agent、通用确认与动作生命周期、计费子 Agent 与灰度验收。
+后续阶段按第 9 节推进：通用确认与动作生命周期、计费子 Agent 与灰度验收。
+
+## 11. 第二阶段落地状态（商城只读子 Agent）
+
+已交付范围：
+
+- `services/agent/subagents/commerce`：Agent Card `commerce` 与五个只读 skill：
+  - `commerce.search_products`（替代 `search_products`）
+  - `commerce.compare_products`（替代 `compare_products`）
+  - `commerce.get_order`（替代 `get_order`）
+  - `commerce.get_after_sale`（替代 `get_after_sale`）
+  - `commerce.get_coupons`（替代 `get_coupons`）
+- 子 Agent 为确定性直连 Trade HTTP 读接口（复用 `HTTPCommerceReader`/`CommerceTools`），不额外调用 LLM；每个 skill 输入严格拒绝未知字段、原始对话字段与尾随 JSON，输出为带 `summary` 与结构化字段的 JSON Artifact，并由 A2A 服务的 OutputSchema 校验。
+- 主 Agent 按 `replaces_local_tool` 通用替换五个本地商城读工具；`add_to_cart`、`request_after_sale` 写操作与确认令牌仍保留在主 Agent。没有买家身份时商城远程工具不暴露，直接调用会被拒绝并记失败审计。
+- 买家 bearer 通过内部请求头 `X-Buyer-Authorization` 从主 Agent 传入商城子 Agent，再用于 Trade 请求；不写入任务输入、任务库事件或 Agent 产物。
+- `pkg/a2a` 增加请求级 `WithBuyerToken`/`BuyerTokenFromContext` 与 `HeaderBuyerAuthorization`；客户端只在该上下文存在时附加请求头并拒绝跟随重定向，服务端校验 `Bearer ` 格式后注入 handler context。商城子 Agent 把可安全展示的领域/校验错误标记为 `user_facing` 失败状态，由主 Agent 作为工具错误结果回传给模型。
+- `subagents` 进程挂载 `/a2a/commerce`；Compose 默认 `AGENT_SUBAGENTS` 同时包含知识子 Agent 与商城只读子 Agent，`subagents` 注入 `COMMERCE_TRADE_URL` 与 `SUBAGENTS_COMMERCE_PUBLIC_URL`（`COMMERCE_TRADE_URL` 显式置空时不挂载商城子 Agent，同时从 `AGENT_SUBAGENTS` 去掉商城 URL）。
+- `AGENT_A2A_ENABLED=0` 仍保持原单 Agent 与本地商城读工具路径。
+
+验证命令：
+
+```bash
+go test ./pkg/a2a ./services/agent/subagents/commerce ./services/agent/cmd/subagents ./services/agent/agent ./deploy/compose -count=1
+go vet ./pkg/a2a ./services/agent/... ./deploy/compose
+```
+
+已知边界：商城写操作、共享 `pending_actions` 生命周期、计费子 Agent 与灰度对比仍按第 9 节后续阶段推进。

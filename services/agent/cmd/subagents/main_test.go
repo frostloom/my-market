@@ -14,6 +14,7 @@ import (
 
 	"github.com/frostloom/my-market/pkg/a2a"
 	corpus "github.com/frostloom/my-market/services/agent/internal/knowledge"
+	commerceagent "github.com/frostloom/my-market/services/agent/subagents/commerce"
 	"github.com/frostloom/my-market/services/agent/subagents/knowledge"
 )
 
@@ -73,8 +74,9 @@ func TestLoadConfigRequiresControlTokenAndKnowledgeCorpus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load defaults config: %v", err)
 	}
-	if cfg.port != "9106" || cfg.publicURL != "http://127.0.0.1:9106/a2a/knowledge" {
-		t.Fatalf("defaults port=%q publicURL=%q", cfg.port, cfg.publicURL)
+	if cfg.port != "9106" || cfg.publicURL != "http://127.0.0.1:9106/a2a/knowledge" ||
+		cfg.commercePublicURL != "http://127.0.0.1:9106/a2a/commerce" || cfg.commerceTradeURL != "" {
+		t.Fatalf("defaults port=%q publicURL=%q commercePublicURL=%q commerceTradeURL=%q", cfg.port, cfg.publicURL, cfg.commercePublicURL, cfg.commerceTradeURL)
 	}
 	if cfg.controlToken != "internal-token" || !bytes.Equal(cfg.secret, a2a.DeriveSecret("internal-token")) {
 		t.Fatalf("control token/secret not configured from defaults")
@@ -84,19 +86,23 @@ func TestLoadConfigRequiresControlTokenAndKnowledgeCorpus(t *testing.T) {
 	}
 
 	cfg, err = loadConfig(mapGetter(map[string]string{
-		"CONTROL_PLANE_TOKEN":     "internal-token",
-		"AGENT_A2A_SECRET":        "explicit-secret",
-		"SUBAGENTS_PORT":          "9200",
-		"SUBAGENTS_PUBLIC_URL":    "http://subagents:9200/a2a/knowledge",
-		"AGENT_KNOWLEDGE_ENABLED": "1",
-		"AGENT_KNOWLEDGE_DIR":     corpusDir,
-		"AGENT_LLM_API_KEY":       "llm-key",
+		"CONTROL_PLANE_TOKEN":           "internal-token",
+		"AGENT_A2A_SECRET":              "explicit-secret",
+		"SUBAGENTS_PORT":                "9200",
+		"SUBAGENTS_PUBLIC_URL":          "http://subagents:9200/a2a/knowledge",
+		"SUBAGENTS_COMMERCE_PUBLIC_URL": "http://subagents:9200/a2a/commerce",
+		"COMMERCE_TRADE_URL":            "http://trade-service:8080",
+		"AGENT_KNOWLEDGE_ENABLED":       "1",
+		"AGENT_KNOWLEDGE_DIR":           corpusDir,
+		"AGENT_LLM_API_KEY":             "llm-key",
 	}))
 	if err != nil {
 		t.Fatalf("load explicit config: %v", err)
 	}
-	if cfg.port != "9200" || cfg.publicURL != "http://subagents:9200/a2a/knowledge" {
-		t.Fatalf("explicit port=%q publicURL=%q", cfg.port, cfg.publicURL)
+	if cfg.port != "9200" || cfg.publicURL != "http://subagents:9200/a2a/knowledge" ||
+		cfg.commercePublicURL != "http://subagents:9200/a2a/commerce" ||
+		cfg.commerceTradeURL != "http://trade-service:8080" {
+		t.Fatalf("explicit port=%q publicURL=%q commercePublicURL=%q commerceTradeURL=%q", cfg.port, cfg.publicURL, cfg.commercePublicURL, cfg.commerceTradeURL)
 	}
 	if !bytes.Equal(cfg.secret, []byte("explicit-secret")) {
 		t.Fatalf("explicit secret not used")
@@ -235,6 +241,67 @@ func TestSubagentsHandlerServesCardAndKnowledgeTask(t *testing.T) {
 	otherCaller.SessionID = "other-session"
 	if _, err := client.GetTask(ctx, otherCaller, task.ID); !isRPCError(err, a2a.RPCTaskNotFound) {
 		t.Fatalf("cross-session get task err = %v, want RPCTaskNotFound", err)
+	}
+}
+
+func TestSubagentsHandlerServesCommerceCardAndTask(t *testing.T) {
+	var authHeaders []string
+	trade := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authHeaders = append(authHeaders, r.Header.Get("Authorization"))
+		if r.Method != http.MethodGet || r.URL.Path != "/api/me/coupons" {
+			t.Errorf("unexpected trade request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"coupons":[{"couponId":11,"status":"AVAILABLE","title":"满100减10"}],"offers":[]}`))
+	}))
+	defer trade.Close()
+	cfg, err := loadConfig(mapGetter(map[string]string{
+		"CONTROL_PLANE_TOKEN":           "internal-token",
+		"AGENT_KNOWLEDGE_DIR":           "../../knowledge/platform",
+		"SUBAGENTS_COMMERCE_PUBLIC_URL": "http://subagents:9106/a2a/commerce",
+		"COMMERCE_TRADE_URL":            trade.URL,
+	}))
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	handler, err := newSubagentsHandler(cfg, a2a.NewMemoryTaskStore(), &stubAnswerer{})
+	if err != nil {
+		t.Fatalf("build handler: %v", err)
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	ctx := context.Background()
+	httpClient := server.Client()
+
+	baseURL := server.URL + "/a2a/commerce"
+	card, err := a2a.FetchCard(ctx, httpClient, baseURL, cfg.controlToken)
+	if err != nil {
+		t.Fatalf("fetch commerce card: %v", err)
+	}
+	if card.ID != commerceagent.AgentID || len(card.Skills) != 5 {
+		t.Fatalf("commerce card = %+v", card)
+	}
+	now := time.Now()
+	caller := a2a.CallerContext{
+		SessionID: "sid-commerce", SubjectID: "buyer-1", Source: "browser",
+		IssuedAt: now.Unix(), ExpiresAt: now.Add(5 * time.Minute).Unix(),
+	}
+	client := a2a.NewClient(baseURL, cfg.controlToken, cfg.secret, httpClient)
+	buyerCtx := a2a.WithBuyerToken(ctx, "buyer-token")
+	task, err := client.SendMessage(buyerCtx, caller, commerceagent.SkillGetCoupons, json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("commerce send message: %v", err)
+	}
+	if task.State != a2a.TaskCompleted || len(task.Artifacts) != 1 || task.Artifacts[0].Name != commerceagent.ArtifactCoupons {
+		t.Fatalf("commerce task = %+v", task)
+	}
+	if !strings.Contains(string(task.Artifacts[0].Data), "优惠券 11") {
+		t.Fatalf("commerce artifact = %s", task.Artifacts[0].Data)
+	}
+	if len(authHeaders) != 1 || authHeaders[0] != "Bearer buyer-token" {
+		t.Fatalf("trade auth headers = %v, want forwarded buyer bearer", authHeaders)
 	}
 }
 

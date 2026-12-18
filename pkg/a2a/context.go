@@ -1,6 +1,7 @@
 package a2a
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -8,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -18,10 +20,50 @@ const (
 	HeaderCallerContext = "X-Agent-Caller-Context"
 	// HeaderCallerSignature carries the HMAC-SHA256 hex signature.
 	HeaderCallerSignature = "X-Agent-Caller-Signature"
+	// HeaderBuyerAuthorization carries the buyer's bearer only on internal
+	// server-to-subagent calls that need to act for that buyer. It never enters
+	// task inputs, metadata or events.
+	HeaderBuyerAuthorization = "X-Buyer-Authorization"
 
 	maxCallerContextLifetime = 15 * time.Minute
 	callerContextClockSkew   = 60 * time.Second
 )
+
+type buyerTokenKey struct{}
+
+// WithBuyerToken attaches the buyer bearer that a subagent may forward to the
+// commerce service. The value is request-scoped and is never persisted.
+func WithBuyerToken(ctx context.Context, token string) context.Context {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, buyerTokenKey{}, token)
+}
+
+// BuyerTokenFromContext returns the request-scoped buyer bearer, if any.
+func BuyerTokenFromContext(ctx context.Context) (string, bool) {
+	token, ok := ctx.Value(buyerTokenKey{}).(string)
+	if !ok || strings.TrimSpace(token) == "" {
+		return "", false
+	}
+	return token, true
+}
+
+// bearerTokenFromHeader extracts a non-empty Bearer credential from an
+// internal request header. Missing or malformed values are treated as absent.
+func bearerTokenFromHeader(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	const prefix = "Bearer "
+	if len(value) <= len(prefix) || !strings.EqualFold(value[:len(prefix)], prefix) {
+		return "", false
+	}
+	token := strings.TrimSpace(value[len(prefix):])
+	if token == "" {
+		return "", false
+	}
+	return token, true
+}
 
 // SignCallerContext encodes c as base64url(JSON) and signs that payload with
 // HMAC-SHA256, returning the hex signature.
