@@ -803,7 +803,7 @@ func (h *Handler) executeRemotePendingAction(ctx context.Context, sessionID stri
 	reply := ""
 	if err != nil {
 		outcome = "failure"
-		reply = "执行失败：商城服务暂不可用，请稍后重试。"
+		reply = "执行失败：" + remoteServiceLabel(pa.RemoteAgent) + "暂不可用，请稍后重试。"
 		if h.log != nil {
 			h.log.Error("remote action decision failed", "tool", pa.Tool, "action", pa.ActionID, "err", err)
 		}
@@ -813,7 +813,7 @@ func (h *Handler) executeRemotePendingAction(ctx context.Context, sessionID stri
 		h.recordActionEvent(ctx, sessionID, tenantID, pa, "action.failed", actionStatusFailed, map[string]any{"retryable": true, "reason": "subagent_unavailable"})
 	} else if result == nil {
 		outcome = "failure"
-		reply = "执行失败：商城服务暂不可用，请稍后重试。"
+		reply = "执行失败：" + remoteServiceLabel(pa.RemoteAgent) + "暂不可用，请稍后重试。"
 		pa.Status = actionStatusFailed
 		pa.Retryable = true
 		h.updateActionTask(ctx, sessionID, tenantID, ses, pa, actionStatusFailed, "", reply, true)
@@ -881,9 +881,20 @@ func (h *Handler) executeRemotePendingAction(ctx context.Context, sessionID stri
 	return reply, trace
 }
 
+func remoteServiceLabel(agentID string) string {
+	switch agentID {
+	case "billing":
+		return "计费服务"
+	case "commerce":
+		return "商城服务"
+	default:
+		return "子 Agent 服务"
+	}
+}
+
 func (h *Handler) writeRemoteDecisionFailure(ctx context.Context, w http.ResponseWriter, sessionID string, tenantID uint64, pa *pendingAction, result *a2a.ActionDecisionResult, decision string) bool {
 	if result == nil {
-		writeJSONForRequest(ctx, w, http.StatusServiceUnavailable, map[string]any{"error": "商城服务暂不可用，请稍后重试"})
+		writeJSONForRequest(ctx, w, http.StatusServiceUnavailable, map[string]any{"error": remoteServiceLabel(pa.RemoteAgent) + "暂不可用，请稍后重试"})
 		return true
 	}
 	if result.ErrorCode == a2a.ActionErrorNotFound {

@@ -39,7 +39,7 @@ func (h *Handler) recoverCashRead(ctx context.Context, sid string, tenant uint64
 		return "", traceItem{}, false
 	}
 	for _, tr := range trace {
-		if tr.Tool == "get_balance" && tr.Phase == "read" {
+		if h.traceToolIs(tr.Tool, "get_balance") && (tr.Phase == "read" || tr.Phase == "subagent") {
 			return "", traceItem{}, false
 		}
 	}

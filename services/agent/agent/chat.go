@@ -816,7 +816,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 		}
 		if len(msg.ToolCalls) == 0 {
 			reason := replyRepairReason(msg.Content, lastUserMsg(ses), ses.PendingAction)
-			missingCashRead := cashBalanceClaimNeedsRead(msg.Content, trace)
+			missingCashRead := h.cashBalanceClaimNeedsRead(msg.Content, trace)
 			if missingCashRead {
 				reason = "本轮尚无成功的现金余额读取，不能沿用历史金额。需要现金余额时调用余额读工具，拿到本轮结果后再回答；无法读取就说明限制，不输出余额数值。"
 			}
@@ -884,6 +884,13 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 			if h.subagentsEnabled && h.subagents != nil {
 				if agentID, skillID, ok := h.subagents.ToolTarget(name); ok {
 					skill, _ := h.subagents.skillDefinition(agentID, skillID)
+					if isBillingTool(skill.ReplacesLocalTool) && !h.billingRemoteToolAllowed(ctx, skill.ReplacesLocalTool) {
+						result := "错误：当前对话中没有启用该工具"
+						h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "failure")
+						trace = append(trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "subagent", Outcome: "failure"})
+						toolResults = append(toolResults, Message{Role: "tool", ToolCallID: tc.ID, Content: result})
+						continue
+					}
 					var outcome subagentToolOutcome
 					if isSubagentWriteSkill(skill) {
 						outcome = h.runSubagentWritePreview(ctx, sessionID, tenantID, ses, tc, args, name, agentID, skillID, msg.Content, &trace)
@@ -1043,7 +1050,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 			if name == "refund_recharge" && refundCompletion.MatchString(explanation) {
 				explanation = "本次仅生成退款预览，尚未执行。"
 			}
-			if cashBalanceClaimNeedsRead(explanation, trace) {
+			if h.cashBalanceClaimNeedsRead(explanation, trace) {
 				// A preview already exists: preserve its confirmation binding;
 				// do not call the model again or repeat the proposed operation.
 				explanation = "本轮未能核实当前现金余额。"

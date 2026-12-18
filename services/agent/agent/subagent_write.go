@@ -11,7 +11,10 @@ import (
 	"github.com/frostloom/my-market/pkg/a2a"
 )
 
-const subagentConfirmationArtifact = "commerce_confirmation"
+const (
+	subagentConfirmationArtifact        = "commerce_confirmation"
+	billingSubagentConfirmationArtifact = "billing_confirmation"
+)
 
 type subagentConfirmation struct {
 	Summary           string         `json:"summary"`
@@ -30,7 +33,7 @@ func parseSubagentConfirmation(skill a2a.Skill, task *a2a.Task) (subagentConfirm
 		return zero, time.Time{}, errors.New("a2a: confirmation task must return one artifact")
 	}
 	artifact := task.Artifacts[0]
-	if artifact.Name != subagentConfirmationArtifact {
+	if artifact.Name != subagentConfirmationArtifact && artifact.Name != billingSubagentConfirmationArtifact {
 		return zero, time.Time{}, fmt.Errorf("a2a: unexpected artifact %q", artifact.Name)
 	}
 	if err := a2a.ValidateObject(skill.OutputSchema, artifact.Data); err != nil {
@@ -50,9 +53,13 @@ func parseSubagentConfirmation(skill a2a.Skill, task *a2a.Task) (subagentConfirm
 	if out.Status != actionStatusPendingConfirmation {
 		return zero, time.Time{}, fmt.Errorf("a2a: confirmation status %q is not pending", out.Status)
 	}
-	expiresAt, err := time.Parse(time.RFC3339, out.ExpiresAt)
-	if err != nil {
-		return zero, time.Time{}, fmt.Errorf("a2a: invalid confirmation expiry: %w", err)
+	var expiresAt time.Time
+	if strings.TrimSpace(out.ExpiresAt) != "" {
+		parsed, err := time.Parse(time.RFC3339, out.ExpiresAt)
+		if err != nil {
+			return zero, time.Time{}, fmt.Errorf("a2a: invalid confirmation expiry: %w", err)
+		}
+		expiresAt = parsed
 	}
 	if out.CancelPolicy == "" {
 		out.CancelPolicy = cancelPolicyBeforeExecute
@@ -78,6 +85,12 @@ func (h *Handler) runSubagentWritePreview(ctx context.Context, sessionID string,
 	localTool := skill.ReplacesLocalTool
 	if localTool == "" {
 		localTool = name
+	}
+	if isBillingTool(localTool) && !h.billingRemoteToolAllowed(ctx, localTool) {
+		result := "错误：当前对话中没有启用该工具"
+		h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "failure")
+		*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "preview", Outcome: "failure", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
+		return subagentToolOutcome{toolResult: result}
 	}
 	if clarification := writeProposalClarification(localTool, lastUserMsg(ses)); clarification != "" {
 		return subagentToolOutcome{reply: clarification}
@@ -123,7 +136,7 @@ func (h *Handler) runSubagentWritePreview(ctx context.Context, sessionID string,
 	}
 	preview := strings.TrimSpace(confirmation.Summary)
 	if h.jev != nil && h.usesJevWriteGuard() {
-		allowed, reason := h.guardWrite(ctx, tenantID, name, args, lastUserMsg(ses))
+		allowed, reason := h.guardWrite(ctx, tenantID, localTool, args, lastUserMsg(ses))
 		if !allowed {
 			_, _ = h.decideSubagentAction(ctx, sessionID, tenantID, agentID, confirmation.ActionID, "cancel", false, 0)
 			if stats := turnTelemetry(ctx); stats != nil {
@@ -138,19 +151,21 @@ func (h *Handler) runSubagentWritePreview(ctx context.Context, sessionID string,
 	}
 	oldActive := ses.PendingAction
 	hadPending := len(ses.pendingList()) > 0
-	expires := expiresAt
 	pa := &pendingAction{
 		Tool:              localTool,
 		Args:              confirmation.Args,
 		Preview:           preview,
 		TenantID:          tenantID,
 		ActionID:          confirmation.ActionID,
-		ExpiresAt:         &expires,
 		RemoteAgent:       agentID,
 		RemoteSkill:       skillID,
 		CancelPolicy:      confirmation.CancelPolicy,
 		ConfirmationLevel: confirmation.ConfirmationLevel,
 		Irreversible:      confirmation.Irreversible,
+	}
+	if !expiresAt.IsZero() {
+		expires := expiresAt
+		pa.ExpiresAt = &expires
 	}
 	ensureActionMetadata(pa)
 	if agentID != "" {
@@ -172,6 +187,15 @@ func (h *Handler) runSubagentWritePreview(ctx context.Context, sessionID string,
 	})
 	pendingReply := pendingConfirmationReply(pa, oldActive, hadPending)
 	explanation = sanitizeReply(explanation)
+	if localTool == "recharge" && rechargeCompletion.MatchString(explanation) {
+		explanation = "本次仅生成充值预览，尚未执行。"
+	}
+	if localTool == "refund_recharge" && refundCompletion.MatchString(explanation) {
+		explanation = "本次仅生成退款预览，尚未执行。"
+	}
+	if h.cashBalanceClaimNeedsRead(explanation, *trace) {
+		explanation = "本轮未能核实当前现金余额。"
+	}
 	if explanation != "" && !confirmationInvitation.MatchString(explanation) {
 		pendingReply = explanation + "\n" + pendingReply
 	}

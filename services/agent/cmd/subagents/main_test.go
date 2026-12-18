@@ -14,8 +14,10 @@ import (
 
 	"github.com/frostloom/my-market/pkg/a2a"
 	corpus "github.com/frostloom/my-market/services/agent/internal/knowledge"
+	billingagent "github.com/frostloom/my-market/services/agent/subagents/billing"
 	commerceagent "github.com/frostloom/my-market/services/agent/subagents/commerce"
 	"github.com/frostloom/my-market/services/agent/subagents/knowledge"
+	"github.com/frostloom/my-market/services/billing/store"
 )
 
 func mapGetter(values map[string]string) func(string) string {
@@ -75,8 +77,10 @@ func TestLoadConfigRequiresControlTokenAndKnowledgeCorpus(t *testing.T) {
 		t.Fatalf("load defaults config: %v", err)
 	}
 	if cfg.port != "9106" || cfg.publicURL != "http://127.0.0.1:9106/a2a/knowledge" ||
-		cfg.commercePublicURL != "http://127.0.0.1:9106/a2a/commerce" || cfg.commerceTradeURL != "" {
-		t.Fatalf("defaults port=%q publicURL=%q commercePublicURL=%q commerceTradeURL=%q", cfg.port, cfg.publicURL, cfg.commercePublicURL, cfg.commerceTradeURL)
+		cfg.commercePublicURL != "http://127.0.0.1:9106/a2a/commerce" || cfg.commerceTradeURL != "" ||
+		cfg.billingPublicURL != "http://127.0.0.1:9106/a2a/billing" || cfg.billingAdminURL != "" {
+		t.Fatalf("defaults port=%q publicURL=%q commercePublicURL=%q commerceTradeURL=%q billingPublicURL=%q billingAdminURL=%q",
+			cfg.port, cfg.publicURL, cfg.commercePublicURL, cfg.commerceTradeURL, cfg.billingPublicURL, cfg.billingAdminURL)
 	}
 	if cfg.controlToken != "internal-token" || !bytes.Equal(cfg.secret, a2a.DeriveSecret("internal-token")) {
 		t.Fatalf("control token/secret not configured from defaults")
@@ -91,7 +95,9 @@ func TestLoadConfigRequiresControlTokenAndKnowledgeCorpus(t *testing.T) {
 		"SUBAGENTS_PORT":                "9200",
 		"SUBAGENTS_PUBLIC_URL":          "http://subagents:9200/a2a/knowledge",
 		"SUBAGENTS_COMMERCE_PUBLIC_URL": "http://subagents:9200/a2a/commerce",
+		"SUBAGENTS_BILLING_PUBLIC_URL":  "http://subagents:9200/a2a/billing",
 		"COMMERCE_TRADE_URL":            "http://trade-service:8080",
+		"BILLING_ADMIN_ADDR":            "http://billing:9103",
 		"AGENT_KNOWLEDGE_ENABLED":       "1",
 		"AGENT_KNOWLEDGE_DIR":           corpusDir,
 		"AGENT_LLM_API_KEY":             "llm-key",
@@ -101,8 +107,11 @@ func TestLoadConfigRequiresControlTokenAndKnowledgeCorpus(t *testing.T) {
 	}
 	if cfg.port != "9200" || cfg.publicURL != "http://subagents:9200/a2a/knowledge" ||
 		cfg.commercePublicURL != "http://subagents:9200/a2a/commerce" ||
-		cfg.commerceTradeURL != "http://trade-service:8080" {
-		t.Fatalf("explicit port=%q publicURL=%q commercePublicURL=%q commerceTradeURL=%q", cfg.port, cfg.publicURL, cfg.commercePublicURL, cfg.commerceTradeURL)
+		cfg.commerceTradeURL != "http://trade-service:8080" ||
+		cfg.billingPublicURL != "http://subagents:9200/a2a/billing" ||
+		cfg.billingAdminURL != "http://billing:9103" {
+		t.Fatalf("explicit port=%q publicURL=%q commercePublicURL=%q commerceTradeURL=%q billingPublicURL=%q billingAdminURL=%q",
+			cfg.port, cfg.publicURL, cfg.commercePublicURL, cfg.commerceTradeURL, cfg.billingPublicURL, cfg.billingAdminURL)
 	}
 	if !bytes.Equal(cfg.secret, []byte("explicit-secret")) {
 		t.Fatalf("explicit secret not used")
@@ -134,7 +143,7 @@ func TestSubagentsHandlerServesCardAndKnowledgeTask(t *testing.T) {
 		t.Fatalf("load config: %v", err)
 	}
 	answerer := &stubAnswerer{}
-	handler, err := newSubagentsHandler(cfg, a2a.NewMemoryTaskStore(), answerer)
+	handler, err := newSubagentsHandler(cfg, a2a.NewMemoryTaskStore(), answerer, nil, nil)
 	if err != nil {
 		t.Fatalf("build handler: %v", err)
 	}
@@ -266,7 +275,7 @@ func TestSubagentsHandlerServesCommerceCardAndTask(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
-	handler, err := newSubagentsHandler(cfg, a2a.NewMemoryTaskStore(), &stubAnswerer{})
+	handler, err := newSubagentsHandler(cfg, a2a.NewMemoryTaskStore(), &stubAnswerer{}, nil, nil)
 	if err != nil {
 		t.Fatalf("build handler: %v", err)
 	}
@@ -338,7 +347,7 @@ func TestSubagentsHandlerCommerceWriteDecide(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
-	handler, err := newSubagentsHandler(cfg, a2a.NewMemoryTaskStore(), &stubAnswerer{})
+	handler, err := newSubagentsHandler(cfg, a2a.NewMemoryTaskStore(), &stubAnswerer{}, nil, nil)
 	if err != nil {
 		t.Fatalf("build handler: %v", err)
 	}
@@ -375,5 +384,96 @@ func TestSubagentsHandlerCommerceWriteDecide(t *testing.T) {
 	}
 	if result.State != "succeeded" || writes != 1 || auth != "Bearer buyer-token" {
 		t.Fatalf("result=%+v writes=%d auth=%q", result, writes, auth)
+	}
+}
+
+func TestSubagentsHandlerServesBillingCardReadAndRefundDecision(t *testing.T) {
+	var refundBodies []map[string]any
+	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("X-Control-Token") != "internal-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/me":
+			_ = json.NewEncoder(w).Encode(store.MeView{Balance: 20000, LedgerBalance: 20000, Consistent: true})
+		case r.Method == http.MethodPost && r.URL.Path == "/admin/recharge/refund":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			refundBodies = append(refundBodies, body)
+			_ = json.NewEncoder(w).Encode(store.RefundResult{OrderNo: "ORD-1", AmountCent: 10000, RefundCent: 10000, BalanceAfter: 10000})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer admin.Close()
+	cfg, err := loadConfig(mapGetter(map[string]string{
+		"CONTROL_PLANE_TOKEN":          "internal-token",
+		"AGENT_KNOWLEDGE_DIR":          "../../knowledge/platform",
+		"SUBAGENTS_BILLING_PUBLIC_URL": "http://subagents:9106/a2a/billing",
+		"BILLING_ADMIN_ADDR":           admin.URL,
+	}))
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	handler, err := newSubagentsHandler(cfg, a2a.NewMemoryTaskStore(), &stubAnswerer{}, nil, nil)
+	if err != nil {
+		t.Fatalf("build handler: %v", err)
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	ctx := context.Background()
+	httpClient := server.Client()
+
+	baseURL := server.URL + "/a2a/billing"
+	card, err := a2a.FetchCard(ctx, httpClient, baseURL, cfg.controlToken)
+	if err != nil {
+		t.Fatalf("fetch billing card: %v", err)
+	}
+	if card.ID != billingagent.AgentID || len(card.Skills) != 11 {
+		t.Fatalf("billing card = %+v", card)
+	}
+	now := time.Now()
+	caller := a2a.CallerContext{
+		SessionID: "sid-billing", SubjectID: "member-1", WorkspaceID: 42, Source: "browser",
+		IssuedAt: now.Unix(), ExpiresAt: now.Add(5 * time.Minute).Unix(),
+	}
+	client := a2a.NewClient(baseURL, cfg.controlToken, cfg.secret, httpClient)
+	readTask, err := client.SendMessage(ctx, caller, billingagent.SkillGetBalance, json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("billing read: %v", err)
+	}
+	if readTask.State != a2a.TaskCompleted || len(readTask.Artifacts) != 1 ||
+		!strings.Contains(string(readTask.Artifacts[0].Data), "¥200.00") {
+		t.Fatalf("billing read task = %+v", readTask)
+	}
+	previewTask, err := client.SendMessage(ctx, caller, billingagent.SkillRefundRecharge, json.RawMessage(`{"amount_money":10}`))
+	if err != nil {
+		t.Fatalf("billing refund preview: %v", err)
+	}
+	if previewTask.State != a2a.TaskInputRequired || len(previewTask.Artifacts) != 1 ||
+		previewTask.Artifacts[0].Name != billingagent.ArtifactConfirmation {
+		t.Fatalf("billing refund preview task = %+v", previewTask)
+	}
+	var confirmation struct {
+		ActionID string `json:"action_id"`
+	}
+	if err := json.Unmarshal(previewTask.Artifacts[0].Data, &confirmation); err != nil || confirmation.ActionID == "" {
+		t.Fatalf("confirmation = %s err=%v", previewTask.Artifacts[0].Data, err)
+	}
+	rejected, err := client.DecideAction(ctx, caller, a2a.ActionDecisionRequest{
+		ActionID: confirmation.ActionID, Decision: "confirm",
+	})
+	if err != nil || rejected.ErrorCode != a2a.ActionErrorConfirmationRequired || len(refundBodies) != 0 {
+		t.Fatalf("unacknowledged refund = %+v err=%v bodies=%v", rejected, err, refundBodies)
+	}
+	result, err := client.DecideAction(ctx, caller, a2a.ActionDecisionRequest{
+		ActionID: confirmation.ActionID, Decision: "confirm",
+		AcknowledgedIrreversible: true, ConfirmationLevel: 2,
+	})
+	if err != nil || result.State != "succeeded" || len(refundBodies) != 1 || refundBodies[0]["tenant_id"] != float64(42) {
+		t.Fatalf("refund result=%+v err=%v bodies=%v", result, err, refundBodies)
 	}
 }

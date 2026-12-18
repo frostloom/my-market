@@ -25,6 +25,8 @@ import (
 	"github.com/frostloom/my-market/services/agent/agent"
 	corpus "github.com/frostloom/my-market/services/agent/internal/knowledge"
 	"github.com/frostloom/my-market/services/agent/subagents"
+	"github.com/frostloom/my-market/services/agent/subagents/actionstate"
+	billingagent "github.com/frostloom/my-market/services/agent/subagents/billing"
 	commerceagent "github.com/frostloom/my-market/services/agent/subagents/commerce"
 	"github.com/frostloom/my-market/services/agent/subagents/knowledge"
 	"github.com/frostloom/my-market/services/billing/store"
@@ -37,6 +39,8 @@ type subagentsConfig struct {
 	publicURL          string
 	commercePublicURL  string
 	commerceTradeURL   string
+	billingPublicURL   string
+	billingAdminURL    string
 	controlToken       string
 	secret             []byte
 	confirmationSecret []byte
@@ -85,6 +89,8 @@ func loadConfig(get func(string) string) (subagentsConfig, error) {
 		publicURL:          valueOr(get, "SUBAGENTS_PUBLIC_URL", "http://127.0.0.1:9106/a2a/knowledge"),
 		commercePublicURL:  valueOr(get, "SUBAGENTS_COMMERCE_PUBLIC_URL", "http://127.0.0.1:9106/a2a/commerce"),
 		commerceTradeURL:   strings.TrimSpace(get("COMMERCE_TRADE_URL")),
+		billingPublicURL:   valueOr(get, "SUBAGENTS_BILLING_PUBLIC_URL", "http://127.0.0.1:9106/a2a/billing"),
+		billingAdminURL:    strings.TrimSpace(get("BILLING_ADMIN_ADDR")),
 		controlToken:       controlToken,
 		secret:             secret,
 		confirmationSecret: confirmationSecret,
@@ -106,7 +112,7 @@ func valueOr(get func(string) string, key, def string) string {
 	return def
 }
 
-func newSubagentsHandler(cfg subagentsConfig, taskStore a2a.TaskStore, answerer knowledge.Answerer, commerceOpts ...commerceagent.Option) (http.Handler, error) {
+func newSubagentsHandler(cfg subagentsConfig, taskStore a2a.TaskStore, answerer knowledge.Answerer, commerceOpts []commerceagent.Option, billingOpts []billingagent.Option) (http.Handler, error) {
 	svc := knowledge.NewService(cfg.corpus, answerer)
 	server, err := a2a.NewServer(knowledge.AgentID, svc.Card(cfg.publicURL), taskStore, cfg.controlToken, cfg.secret, map[string]a2a.SkillHandler{
 		knowledge.SkillAnswer: svc.Handle,
@@ -152,6 +158,28 @@ func newSubagentsHandler(cfg subagentsConfig, taskStore a2a.TaskStore, answerer 
 		mux.Handle("/a2a/commerce", commerceHandler)
 		mux.Handle("/a2a/commerce/", commerceHandler)
 	}
+	if cfg.billingAdminURL != "" {
+		opts := append([]billingagent.Option{billingagent.WithControlToken(cfg.controlToken)}, billingOpts...)
+		billingSvc, err := billingagent.NewServiceWithOptions(cfg.billingAdminURL, opts...)
+		if err != nil {
+			return nil, err
+		}
+		billingServer, err := a2a.NewServer(
+			billingagent.AgentID,
+			billingSvc.Card(cfg.billingPublicURL),
+			taskStore,
+			cfg.controlToken,
+			cfg.secret,
+			billingSvc.SkillHandlers(),
+		)
+		if err != nil {
+			return nil, err
+		}
+		billingServer.SetActionHandler(billingSvc.HandleActionDecision)
+		billingHandler := billingServer.Handler()
+		mux.Handle("/a2a/billing", billingHandler)
+		mux.Handle("/a2a/billing/", billingHandler)
+	}
 	return mux, nil
 }
 
@@ -181,10 +209,11 @@ func (a *llmAnswerer) Answer(ctx context.Context, query string, hits []corpus.Hi
 }
 
 type storeActionEventRecorder struct {
-	st *store.Store
+	st      *store.Store
+	agentID string
 }
 
-func (r storeActionEventRecorder) RecordActionEvent(ctx context.Context, ev commerceagent.ActionEvent) error {
+func (r storeActionEventRecorder) RecordActionEvent(ctx context.Context, ev actionstate.Event) error {
 	if r.st == nil {
 		return nil
 	}
@@ -192,12 +221,16 @@ func (r storeActionEventRecorder) RecordActionEvent(ctx context.Context, ev comm
 	if err != nil {
 		return err
 	}
+	agentID := r.agentID
+	if agentID == "" {
+		agentID = commerceagent.AgentID
+	}
 	return r.st.AppendAgentActionEvent(ctx, store.AgentActionEventRecord{
 		EventType:      ev.EventType,
 		SessionID:      ev.SessionID,
 		TaskID:         ev.TaskID,
 		ActionID:       ev.ActionID,
-		AgentID:        commerceagent.AgentID,
+		AgentID:        agentID,
 		Skill:          ev.Skill,
 		ActorSubjectID: ev.ActorSubjectID,
 		WorkspaceID:    ev.WorkspaceID,
@@ -242,9 +275,15 @@ func main() {
 	}
 	llm := agent.NewLLMClient(cfg.llmBaseURL, cfg.llmAPIKey, cfg.llmModel)
 	handler, err := newSubagentsHandler(cfg, subagents.NewTaskStore(st), &llmAnswerer{llm: llm},
-		commerceagent.WithTokenUsage(agent.NewRedisTokenUsage(rdb)),
-		commerceagent.WithActionStore(commerceagent.NewRedisActionStore(rdb)),
-		commerceagent.WithEventRecorder(storeActionEventRecorder{st: st}),
+		[]commerceagent.Option{
+			commerceagent.WithTokenUsage(agent.NewRedisTokenUsage(rdb)),
+			commerceagent.WithActionStore(commerceagent.NewRedisActionStore(rdb)),
+			commerceagent.WithEventRecorder(storeActionEventRecorder{st: st, agentID: commerceagent.AgentID}),
+		},
+		[]billingagent.Option{
+			billingagent.WithActionStore(billingagent.NewRedisActionStore(rdb)),
+			billingagent.WithEventRecorder(storeActionEventRecorder{st: st, agentID: billingagent.AgentID}),
+		},
 	)
 	if err != nil {
 		log.Error("build subagents handler", "err", err)
@@ -254,9 +293,13 @@ func main() {
 	if cfg.commerceTradeURL == "" {
 		log.Warn("COMMERCE_TRADE_URL 未配置：商城子 Agent 未挂载")
 	}
+	if cfg.billingAdminURL == "" {
+		log.Warn("BILLING_ADMIN_ADDR 未配置：计费子 Agent 未挂载")
+	}
 	log.Info("subagents service listening",
 		"port", cfg.port, "public_url", cfg.publicURL,
 		"commerce_public_url", cfg.commercePublicURL, "commerce_enabled", cfg.commerceTradeURL != "",
+		"billing_public_url", cfg.billingPublicURL, "billing_enabled", cfg.billingAdminURL != "",
 		"llm_base", cfg.llmBaseURL, "model", cfg.llmModel)
 	stopCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

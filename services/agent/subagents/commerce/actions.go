@@ -2,19 +2,16 @@ package commerce
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
-	"sync"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/frostloom/my-market/pkg/a2a"
 	"github.com/frostloom/my-market/services/agent/agent"
+	"github.com/frostloom/my-market/services/agent/subagents/actionstate"
 )
 
 const (
@@ -40,162 +37,21 @@ const (
 	actionLockWait            = 10 * time.Second
 )
 
-// ActionRecord is the subagent-owned pending write action: opaque id, bound
-// caller/session, resolved command, single-use confirmation token and state.
-// The token never leaves the subagent.
-type ActionRecord struct {
-	ActionID          string         `json:"action_id"`
-	Skill             string         `json:"skill"`
-	Tool              string         `json:"tool"`
-	SubjectID         string         `json:"subject_id"`
-	SessionID         string         `json:"session_id"`
-	WorkspaceID       uint64         `json:"workspace_id"`
-	TaskID            string         `json:"task_id,omitempty"`
-	Preview           string         `json:"preview"`
-	Args              map[string]any `json:"args"`
-	Token             string         `json:"token,omitempty"`
-	Status            string         `json:"status"`
-	CancelPolicy      string         `json:"cancel_policy"`
-	ConfirmationLevel int            `json:"confirmation_level"`
-	Irreversible      bool           `json:"irreversible"`
-	Retryable         bool           `json:"retryable,omitempty"`
-	Attempts          int            `json:"attempts,omitempty"`
-	ResultMessage     string         `json:"result_message,omitempty"`
-	ExpiresAt         time.Time      `json:"expires_at"`
-	CreatedAt         time.Time      `json:"created_at"`
-	UpdatedAt         time.Time      `json:"updated_at"`
-}
-
-// ActionStore persists subagent-owned actions and serializes decisions per
-// action id across replicas.
-type ActionStore interface {
-	Get(ctx context.Context, actionID string) (ActionRecord, bool, error)
-	Save(ctx context.Context, rec ActionRecord, ttl time.Duration) error
-	Lock(ctx context.Context, actionID string) (func(), error)
-}
-
-// ActionEvent is one subagent-side action lifecycle audit record.
-type ActionEvent struct {
-	EventType      string
-	ActionID       string
-	TaskID         string
-	SessionID      string
-	Skill          string
-	ActorSubjectID string
-	WorkspaceID    uint64
-	State          string
-	Detail         map[string]any
-	CreatedAt      time.Time
-}
-
-// EventRecorder persists subagent action lifecycle events.
-type EventRecorder interface {
-	RecordActionEvent(ctx context.Context, event ActionEvent) error
-}
-
-// MemoryActionStore is an in-process ActionStore for tests and local defaults.
-type MemoryActionStore struct {
-	mu         sync.RWMutex
-	decisionMu sync.Mutex
-	records    map[string]ActionRecord
-}
+// ActionRecord, ActionStore, ActionEvent and EventRecorder are shared
+// subagent action-state contracts; commerce retains its own Redis namespace.
+type ActionRecord = actionstate.Record
+type ActionStore = actionstate.Store
+type ActionEvent = actionstate.Event
+type EventRecorder = actionstate.Recorder
+type MemoryActionStore = actionstate.MemoryStore
+type RedisActionStore = actionstate.RedisStore
 
 func NewMemoryActionStore() *MemoryActionStore {
-	return &MemoryActionStore{records: map[string]ActionRecord{}}
+	return actionstate.NewMemoryStore()
 }
-
-func (s *MemoryActionStore) Get(_ context.Context, actionID string) (ActionRecord, bool, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	rec, ok := s.records[actionID]
-	return rec, ok, nil
-}
-
-func (s *MemoryActionStore) Save(_ context.Context, rec ActionRecord, _ time.Duration) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.records[rec.ActionID] = rec
-	return nil
-}
-
-func (s *MemoryActionStore) Lock(_ context.Context, _ string) (func(), error) {
-	s.decisionMu.Lock()
-	return s.decisionMu.Unlock, nil
-}
-
-// RedisActionStore shares action records and per-action decision locks across
-// subagents replicas and restarts.
-type RedisActionStore struct {
-	rdb *goredis.Client
-}
-
-const (
-	actionKeyPrefix  = "agent:commerce:action:"
-	actionLockPrefix = "agent:commerce:action:lock:"
-	releaseLockLua   = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`
-)
 
 func NewRedisActionStore(rdb *goredis.Client) *RedisActionStore {
-	return &RedisActionStore{rdb: rdb}
-}
-
-func (s *RedisActionStore) Get(ctx context.Context, actionID string) (ActionRecord, bool, error) {
-	if s == nil || s.rdb == nil {
-		return ActionRecord{}, false, errors.New("commerce action store unavailable")
-	}
-	raw, err := s.rdb.Get(ctx, actionKeyPrefix+actionID).Result()
-	if errors.Is(err, goredis.Nil) {
-		return ActionRecord{}, false, nil
-	}
-	if err != nil {
-		return ActionRecord{}, false, err
-	}
-	var rec ActionRecord
-	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
-		return ActionRecord{}, false, fmt.Errorf("decode commerce action: %w", err)
-	}
-	return rec, true, nil
-}
-
-func (s *RedisActionStore) Save(ctx context.Context, rec ActionRecord, ttl time.Duration) error {
-	if s == nil || s.rdb == nil {
-		return errors.New("commerce action store unavailable")
-	}
-	raw, err := json.Marshal(rec)
-	if err != nil {
-		return fmt.Errorf("encode commerce action: %w", err)
-	}
-	return s.rdb.Set(ctx, actionKeyPrefix+rec.ActionID, raw, ttl).Err()
-}
-
-func (s *RedisActionStore) Lock(ctx context.Context, actionID string) (func(), error) {
-	if s == nil || s.rdb == nil {
-		return nil, errors.New("commerce action store unavailable")
-	}
-	key := actionLockPrefix + actionID
-	token := randomHex(16)
-	waitUntil := time.Now().Add(actionLockWait)
-	for {
-		ok, err := s.rdb.SetNX(ctx, key, token, actionLockTTL).Result()
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			return func() {
-				releaseCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				defer cancel()
-				_ = s.rdb.Eval(releaseCtx, releaseLockLua, []string{key}, token).Err()
-			}, nil
-		}
-		if !time.Now().Before(waitUntil) {
-			return nil, errors.New("commerce action busy")
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(25 * time.Millisecond):
-		}
-	}
+	return actionstate.NewRedisStore(rdb, "commerce")
 }
 
 type addToCartInput struct {
@@ -315,7 +171,7 @@ func (s *Service) HandleRequestAfterSale(ctx context.Context, req a2a.SkillReque
 }
 
 func (s *Service) createPendingAction(ctx context.Context, req a2a.SkillRequest, skillID, tool, subjectID string, preview agent.CommerceWritePreview) (a2a.SkillResult, error) {
-	actionID, err := newActionID()
+	actionID, err := actionstate.NewActionID()
 	if err != nil {
 		return a2a.SkillResult{}, err
 	}
@@ -586,7 +442,9 @@ func (s *Service) executeAction(ctx context.Context, rec *ActionRecord, caller a
 			return a2a.ActionDecisionResult{}, saveErr
 		}
 		s.recordActionEvent(ctx, *rec, "action.failed", map[string]any{"retryable": retryable})
-		return actionResult(rec.ActionID, actionStatusFailed, "", message), nil
+		result := actionResult(rec.ActionID, actionStatusFailed, "", message)
+		result.Retryable = rec.Retryable
+		return result, nil
 	}
 	rec.Status = actionStatusSucceeded
 	rec.Retryable = false
@@ -673,20 +531,4 @@ func (s *Service) recordActionEvent(ctx context.Context, rec ActionRecord, event
 		Detail:         detail,
 		CreatedAt:      time.Now(),
 	})
-}
-
-func newActionID() (string, error) {
-	buf := make([]byte, 12)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return "act_" + hex.EncodeToString(buf), nil
-}
-
-func randomHex(n int) string {
-	buf := make([]byte, n)
-	if _, err := rand.Read(buf); err != nil {
-		return strings.ReplaceAll(time.Now().Format("150405.000000000"), ".", "")
-	}
-	return hex.EncodeToString(buf)
 }

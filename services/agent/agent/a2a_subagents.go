@@ -336,10 +336,10 @@ func (r *SubagentRegistry) Invoke(ctx context.Context, caller a2a.CallerContext,
 	return client.SendMessage(ctx, caller, skillID, input)
 }
 
-// isSubagentWriteSkill reports whether a remote skill replaces a commerce
-// write tool that goes through preview + card confirmation.
+// isSubagentWriteSkill reports whether a remote skill replaces a commerce or
+// billing write tool that goes through preview + card confirmation.
 func isSubagentWriteSkill(skill a2a.Skill) bool {
-	return isCommerceWriteTool(skill.ReplacesLocalTool)
+	return isCommerceWriteTool(skill.ReplacesLocalTool) || isBillingWriteTool(skill.ReplacesLocalTool)
 }
 
 // DecideAction routes a card decision to the subagent that owns the action.
@@ -361,6 +361,23 @@ func (r *SubagentRegistry) DecideAction(ctx context.Context, caller a2a.CallerCo
 // buyer and therefore needs the buyer's bearer forwarded on the internal call.
 func skillRequiresCommerceBuyer(skill a2a.Skill) bool {
 	return isCommerceTool(skill.ReplacesLocalTool)
+}
+
+// traceToolIs reports whether a trace tool name refers to a local tool either
+// directly or through a registered remote skill that replaces it.
+func (h *Handler) traceToolIs(traceTool, localTool string) bool {
+	if traceTool == localTool {
+		return true
+	}
+	if h.subagents == nil {
+		return false
+	}
+	agentID, skillID, ok := h.subagents.ToolTarget(traceTool)
+	if !ok {
+		return false
+	}
+	skill, ok := h.subagents.skillDefinition(agentID, skillID)
+	return ok && skill.ReplacesLocalTool == localTool
 }
 
 func (h *Handler) SetSubagents(enabled bool, registry *SubagentRegistry) {

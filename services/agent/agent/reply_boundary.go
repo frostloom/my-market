@@ -93,7 +93,7 @@ var cashExampleScope = regexp.MustCompile(`例如|比如|假设|举例|您说的
 var cashHistoryScope = regexp.MustCompile(`上轮|上次|之前|此前|历史|当时|刚才|先前|曾经`)
 var cashCurrentScope = regexp.MustCompile(`当前|现在|目前|最新`)
 
-func cashBalanceClaimNeedsRead(reply string, trace []traceItem) bool {
+func (h *Handler) cashBalanceClaimNeedsRead(reply string, trace []traceItem) bool {
 	hasClaim := false
 	for _, clause := range strings.FieldsFunc(reply, func(r rune) bool { return strings.ContainsRune("。！？\n；;，", r) }) {
 		loc := cashBalanceAmount.FindStringIndex(clause)
@@ -115,7 +115,7 @@ func cashBalanceClaimNeedsRead(reply string, trace []traceItem) bool {
 		return false
 	}
 	for _, tr := range trace {
-		if tr.Tool == "get_balance" && tr.Phase == "read" && tr.Outcome == "success" {
+		if h.traceToolIs(tr.Tool, "get_balance") && (tr.Phase == "read" || tr.Phase == "subagent") && tr.Outcome == "success" {
 			return false
 		}
 	}

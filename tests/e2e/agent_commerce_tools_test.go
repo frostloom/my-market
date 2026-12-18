@@ -799,3 +799,93 @@ func TestAgentCommerceReadSubagentContract(t *testing.T) {
 	}
 	t.Fatalf("admin agent-events has no commerce task.completed for session %s: %s", sessionID, auditRaw)
 }
+
+// TestAgentCommerceWriteSubagentContract drives the full buyer write chain:
+// preview over /chat, structured confirm over /api/ai/assistant/actions, the
+// subagent-owned trade write, and the admin task/action event timeline.
+func TestAgentCommerceWriteSubagentContract(t *testing.T) {
+	gatewayURL := strings.TrimRight(os.Getenv("MARKET_E2E_GATEWAY_URL"), "/")
+	tradeURL := strings.TrimRight(os.Getenv("MARKET_E2E_TRADE_URL"), "/")
+	token := os.Getenv("MARKET_E2E_BUYER_TOKEN")
+	if gatewayURL == "" || tradeURL == "" || token == "" {
+		t.Skip("MARKET_E2E_GATEWAY_URL, MARKET_E2E_TRADE_URL and MARKET_E2E_BUYER_TOKEN are required")
+	}
+	client := &http.Client{Timeout: 60 * time.Second}
+	reader := agent.NewHTTPCommerceReader(tradeURL, func(context.Context) (string, error) { return token, nil })
+	page, err := reader.Catalog(context.Background(), agent.CatalogQuery{})
+	if err != nil {
+		t.Fatalf("Catalog: %v", err)
+	}
+	if len(page.Products) == 0 {
+		t.Skip("the catalog is empty: nothing to add")
+	}
+	product := page.Products[0].ID
+
+	raw := agentE2EMustDo(t, client, http.MethodPost, gatewayURL+"/api/ai/assistant/chat", token,
+		agentE2EJSONBody(t, map[string]any{"message": fmt.Sprintf("把商品 %d 加入购物车", product)}), nil, http.StatusOK)
+	var preview map[string]any
+	agentE2EDecode(t, raw, &preview)
+	if strings.Contains(string(raw), token) {
+		t.Fatalf("commerce write preview leaked buyer token: %s", raw)
+	}
+	sessionID, _ := preview["session_id"].(string)
+	action, _ := preview["pending_action"].(map[string]any)
+	if sessionID == "" || action == nil {
+		t.Fatalf("commerce write preview has no session or pending_action: %s", raw)
+	}
+	actionID, _ := action["action_id"].(string)
+	if actionID == "" || action["tool"] != "add_to_cart" || action["subagent"] != "commerce" ||
+		action["status"] != "pending_confirmation" || action["expires_at"] == "" {
+		t.Fatalf("commerce pending_action = %+v", action)
+	}
+
+	confirmRaw := agentE2EMustDo(t, client, http.MethodPost, gatewayURL+"/api/ai/assistant/actions", token,
+		agentE2EJSONBody(t, map[string]any{
+			"session_id": sessionID, "action_id": actionID, "decision": "confirm",
+		}), nil, http.StatusOK)
+	var confirmed map[string]any
+	agentE2EDecode(t, confirmRaw, &confirmed)
+	if strings.Contains(string(confirmRaw), token) {
+		t.Fatalf("commerce write confirm leaked buyer token: %s", confirmRaw)
+	}
+	if reply, _ := confirmed["reply"].(string); strings.TrimSpace(reply) == "" {
+		t.Fatalf("commerce write confirm has an empty reply: %s", confirmRaw)
+	}
+	if confirmed["pending_confirm"] != false || confirmed["pending_action"] != nil {
+		t.Fatalf("commerce write confirm kept pending state: %s", confirmRaw)
+	}
+	task, _ := confirmed["task"].(map[string]any)
+	if task == nil || task["state"] != "succeeded" || task["tool"] != "add_to_cart" || task["subagent"] != "commerce" {
+		t.Fatalf("commerce write task = %+v", task)
+	}
+
+	adminToken := os.Getenv("MARKET_E2E_ADMIN_TOKEN")
+	if adminToken == "" {
+		t.Log("MARKET_E2E_ADMIN_TOKEN is not set: skipping commerce audit assertion")
+		return
+	}
+	for _, eventType := range []string{"task.completed", "action.succeeded"} {
+		eventsURL := fmt.Sprintf("%s/admin/agent-events?session_id=%s&agent_id=commerce&event_type=%s&limit=100",
+			gatewayURL, url.QueryEscape(sessionID), eventType)
+		auditRaw := agentE2EMustDo(t, client, http.MethodGet, eventsURL, "", nil,
+			map[string]string{"X-Admin-Token": adminToken}, http.StatusOK)
+		var events struct {
+			Items []struct {
+				EventType string `json:"event_type"`
+				AgentID   string `json:"agent_id"`
+				ActionID  string `json:"action_id"`
+			} `json:"items"`
+		}
+		agentE2EDecode(t, auditRaw, &events)
+		found := false
+		for _, item := range events.Items {
+			if item.EventType == eventType && item.AgentID == "commerce" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("admin agent-events has no commerce %s for session %s: %s", eventType, sessionID, auditRaw)
+		}
+	}
+}

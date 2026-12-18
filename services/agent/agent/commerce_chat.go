@@ -128,6 +128,9 @@ func (h *Handler) availableTools(ctx context.Context) []Tool {
 			if skillRequiresCommerceBuyer(skill) && commerceRuntimeFrom(ctx) == nil {
 				continue
 			}
+			if isBillingTool(skill.ReplacesLocalTool) && !h.billingRemoteToolAllowed(ctx, skill.ReplacesLocalTool) {
+				continue
+			}
 			filtered = append(filtered, tool)
 		}
 		tools = filtered
