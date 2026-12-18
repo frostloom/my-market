@@ -253,6 +253,7 @@ docker compose -f deploy/compose/docker-compose.yml \
 | 领域／组件测试 | 验证规则、状态机、授权和幂等；Mock／内存端口不证明真实服务接线。 |
 | SQL／Testcontainers 测试 | 验证特定持久化适配器和并发约束；履约持久化测试虽用真实 MySQL 和 gRPC 传输，服务端仍为 FakeBillingService；券持久化测试未验证真实 Redis 抢券。 |
 | `tests/e2e` | 存在旧充值／秒杀兼容测试，未设置 `MARKET_E2E_BASE_URL` 时跳过；跳过不是端到端通过。 |
+| `apps/browser-e2e` | Playwright + 系统 Chrome 驱动客户站与运营站；默认套件使用确定性 API fixture（6 条流程），`test:live` 通过 `E2E_LIVE_BUYER_TOKEN` 对接真实栈（2 条流程）。证据见 [浏览器 E2E 与隔离真实栈验收](docs/evidence/e2e-acceptance-2026-12-18.md)。 |
 | CI `mall` | 测试所列 Go 普通商城与公共包，不是所有秒杀／全平台测试的统称。 |
 | CI `ai-gateway` | 执行 AI 域与公共 Go 测试（网关、计费、路由、Agent、Mock Provider、analytics、connectors、libs/go、pkg、tools），以及 `tools/verify` 与 `scripts` 脚本测试。 |
 | CI `polyglot-build` | 构建规则、Gradle 工程解析、Java 测试与计划文档门禁；不是完整商城验收。 |

@@ -77,7 +77,7 @@ async function loadEvents() {
   <section class="panel">
     <div class="row between">
       <h2>动作事件</h2>
-      <StatusBadge :tone="events.length ? 'info' : 'neutral'">{{ events.length }} 条</StatusBadge>
+      <StatusBadge :status="events.length ? 'AVAILABLE' : ''" :label="`${events.length} 条`" />
     </div>
     <pre v-if="!events.length" class="note">按动作 ID 查询后展示事件记录。</pre>
     <pre v-else class="code">{{ JSON.stringify(events, null, 2) }}</pre>

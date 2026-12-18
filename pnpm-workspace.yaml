@@ -1,4 +1,5 @@
 packages:
+  - "apps/browser-e2e"
   - "apps/customer-web"
   - "apps/operations-web"
   - "packages/web/api-client"
