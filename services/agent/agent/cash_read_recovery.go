@@ -39,9 +39,12 @@ func (h *Handler) recoverCashRead(ctx context.Context, sid string, tenant uint64
 		return "", traceItem{}, false
 	}
 	for _, tr := range trace {
-		if tr.Tool == "get_balance" && tr.Phase == "read" {
+		if h.traceToolIs(tr.Tool, "get_balance") && (tr.Phase == "read" || tr.Phase == "subagent") {
 			return "", traceItem{}, false
 		}
+	}
+	if h.subagentsEnabled && h.subagents != nil && h.subagents.HasLocalReplacement("get_balance") {
+		return "", traceItem{}, false
 	}
 	tool := h.tb.tools["get_balance"]
 	if tool == nil || tool.confirm || tool.run == nil || !h.billingToolAllowed(ctx, "get_balance") {

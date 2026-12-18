@@ -173,6 +173,12 @@ func (e *commerceUpstreamError) userMessage() string {
 	}
 }
 
+// CommerceErrorReply returns a buyer-safe sentence for a commerce tool failure
+// without leaking internal transport or storage detail.
+func CommerceErrorReply(err error) string {
+	return commerceErrorReply(err)
+}
+
 // commerceErrorReply turns a tool failure into a user-facing sentence without
 // leaking internal transport or storage detail.
 func commerceErrorReply(err error) string {

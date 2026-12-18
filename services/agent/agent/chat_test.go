@@ -162,6 +162,10 @@ func (f *fakeAdmin) handler() http.Handler {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": store.RechargePaid})
 	})
+	mux.HandleFunc("/admin/recharge/refund", func(w http.ResponseWriter, r *http.Request) {
+		f.recordPost(r)
+		_ = json.NewEncoder(w).Encode(store.RefundResult{AmountCent: 10000, RefundCent: 10000, BalanceAfter: 1990000})
+	})
 	return mux
 }
 

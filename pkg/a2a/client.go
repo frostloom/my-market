@@ -18,15 +18,26 @@ type Client struct {
 	cli           *http.Client
 }
 
-func NewClient(baseURL, internalToken string, secret []byte, cli *http.Client) *Client {
+// internalHTTPClient clones cli so internal A2A calls never follow redirects:
+// the headers carry control credentials and, for commerce skills, the buyer
+// bearer, which net/http would otherwise replay to a redirect target.
+func internalHTTPClient(cli *http.Client) *http.Client {
 	if cli == nil {
 		cli = http.DefaultClient
 	}
+	cloned := *cli
+	cloned.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &cloned
+}
+
+func NewClient(baseURL, internalToken string, secret []byte, cli *http.Client) *Client {
 	return &Client{
 		baseURL:       strings.TrimRight(baseURL, "/"),
 		internalToken: internalToken,
 		secret:        append([]byte(nil), secret...),
-		cli:           cli,
+		cli:           internalHTTPClient(cli),
 	}
 }
 
@@ -43,6 +54,15 @@ func (c *Client) SendMessage(ctx context.Context, caller CallerContext, skill st
 		return nil, err
 	}
 	return &task, nil
+}
+
+// DecideAction forwards a card decision to a subagent that owns the action.
+func (c *Client) DecideAction(ctx context.Context, caller CallerContext, req ActionDecisionRequest) (*ActionDecisionResult, error) {
+	var result ActionDecisionResult
+	if err := c.call(ctx, caller, "actions/decide", req, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 func (c *Client) GetTask(ctx context.Context, caller CallerContext, taskID string) (*Task, error) {
@@ -88,6 +108,9 @@ func (c *Client) call(ctx context.Context, caller CallerContext, method string, 
 	request.Header.Set(HeaderControlToken, c.internalToken)
 	request.Header.Set(HeaderCallerContext, payload)
 	request.Header.Set(HeaderCallerSignature, signature)
+	if token, ok := BuyerTokenFromContext(ctx); ok {
+		request.Header.Set(HeaderBuyerAuthorization, "Bearer "+token)
+	}
 
 	response, err := c.cli.Do(request)
 	if err != nil {
@@ -126,9 +149,7 @@ func (c *Client) call(ctx context.Context, caller CallerContext, method string, 
 // {baseURL}/.well-known/agent-card.json using the internal control token.
 func FetchCard(ctx context.Context, cli *http.Client, baseURL, internalToken string) (AgentCard, error) {
 	var zero AgentCard
-	if cli == nil {
-		cli = http.DefaultClient
-	}
+	cli = internalHTTPClient(cli)
 	url := strings.TrimRight(baseURL, "/") + cardPathSuffix
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {

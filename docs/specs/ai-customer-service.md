@@ -22,7 +22,7 @@ Agent Handler
       ├─ 对话：JEV 前置判定 → 确认/取消短路 → LLM 工具循环（最多 5 轮；支持 SSE 流式回复）
       ├─ 工具：Billing admin HTTP、Trade HTTP、本地知识库检索
       ├─ A2A（AGENT_A2A_ENABLED=1）：拉取 Agent Card，经签名 CallerContext 调用子 Agent
-      │     └─ subagents（:9106，/a2a/knowledge）知识子 Agent；任务/审计写入 agent_tasks、agent_action_events
+      │     └─ subagents（:9106，/a2a/knowledge、/a2a/commerce、/a2a/billing）知识子 Agent、商城读写子 Agent 与计费读写子 Agent；任务/审计写入 agent_tasks、agent_action_events
       └─ 审计：MySQL agent_audit_log（读写工具与确认结果）
 ```
 
@@ -32,8 +32,11 @@ Agent Handler
 |---|---|---|
 | `POST /api/ai/assistant/chat` | Keycloak JWT；无工作空间上下文 | 网关经 `JWTAuth` + `RequireUserPrincipal` 验签后转发到 Agent `/chat`，转发 `Authorization`；Agent 本地重新验签。商城工具从同一 JWT 取得买家身份。 |
 | `POST /api/ai/workspaces/:id/chat` | Keycloak JWT + 路径工作空间 ID | 网关把 `:id` 写入 `X-Agent-Workspace-ID`。Agent 验签后向 Billing 查询该主体在 workspace 的成员与角色能力，`CanUseAI` 为真才继续。买家商城工具同样从同一 JWT 启用。 |
+| `POST /api/ai/assistant/actions`、`POST /api/ai/workspaces/:id/actions` | Keycloak JWT + 可选工作空间路径 ID | 结构化卡片决策：`session_id`、`action_id`、`decision`（`confirm`/`cancel`/`pause`/`resume`）、`acknowledged_irreversible`、`confirmation_level`。网关转发到 Agent `/actions`，保留 `Authorization` 与 `X-Buyer-Authorization`。 |
+| `GET /api/ai/assistant/tasks`、`GET /api/ai/workspaces/:id/tasks` | Keycloak JWT + 可选工作空间路径 ID | 会话任务快照接口：`?session_id=...` 返回状态栏任务 `tasks`、待确认卡片 `pending_actions` 与旧版 `pending_action` 镜像；网关转发到 Agent `/tasks`。 |
 | `POST /portal/chat` | 租户 API Key `Authorization` + 可选 `X-Buyer-Authorization: Bearer <买家 JWT>` | 网关原样转发两个请求头。Agent 用 Billing `ValidateAPIKey` 解析 tenant，用买家请求头启用商城工具。 |
 | `POST /admin/chat`、`POST /api/ai/admin/chat` | 管理会话 / 平台角色 + 网关内部共享密钥头 | 网关注入 `X-Agent-Internal`、`X-Agent-Tenant`，Agent 以指定 tenant 代操作。 |
+| `POST /admin/actions`、`POST /api/ai/admin/actions`；`GET /admin/tasks`、`GET /api/ai/admin/tasks` | 管理会话 / 平台角色 + 网关内部共享密钥头 | 管理员代理卡片决策与会话任务快照；目标租户优先级为请求体/查询 `tenant_id` > 默认租户，网关设置 `X-Agent-Internal`、`X-Agent-Tenant`、`X-Agent-Subject`。 |
 | `GET /api/ai/workspaces/:id/history` | Keycloak JWT + 工作空间路径 ID | 网关转发到 Billing `/ai/workspaces/:id/history` 并注入已验证主体；`OWNER`/`DEVELOPER` 可读工作空间执行记录，`BILLING_VIEWER` 返回 403。 |
 | `GET /api/ai/assistant/history` | Keycloak JWT | 网关转发到 Billing `/ai/assistant/history`；只返回当前主体在无工作空间入口（`tenant_id=0`）的执行记录，并移除结果中的资料编号。 |
 | `GET /api/ai/workspaces/:id/messages` | Keycloak JWT + 工作空间路径 ID | 网关转发到 Billing `/ai/workspaces/:id/messages` 并注入已验证主体；`OWNER`/`DEVELOPER` 读取长期消息归档，`BILLING_VIEWER` 返回 403。 |
@@ -45,9 +48,9 @@ Agent Handler
 - 请求体 JSON：`{"session_id":"可选","message":"必填","stream":false}`，最大 64 KiB；`tenant_id` 只在管理内部路径生效。AI 聊天与工作空间路由超过 64 KiB 由网关返回 `413 {"error":"request body too large"}`；旧门户 `/portal/chat` 超限返回 `400 {"error":"read body failed"}`。
 - Agent 对 `message` 做 `TrimSpace`，空字符串返回 `400 {"error":"message 不能为空"}`；非法 JSON 返回 `400 {"error":"bad json body"}`。
 - 未携带 `session_id` 时生成 `sid_` + 16 位十六进制并随响应返回。
-- 响应公共字段：`telemetry`、`session_id`、`reply`、`trace`、`pending_confirm`、`pending_preview`、`pending_tool`、`pending_action`。详细字段和示例见[前端接入契约](frontend-backend-integration-contract.md)。
+- 响应公共字段：`telemetry`、`session_id`、`reply`、`trace`、`pending_confirm`、`pending_preview`、`pending_tool`、`pending_action`、`pending_actions`、`tasks`。详细字段和示例见[前端接入契约](frontend-backend-integration-contract.md)。
 - 会话历史保存在 Redis，TTL 30 分钟；送入模型前裁剪到最近 24 条，并保持 `tool_calls` 与 `tool` 消息配对完整。每轮成功对话把用户消息与最终助手回复成对归档到 MySQL `agent_messages`；浏览器 JWT 入口归档前移除引用标记。
-- 流式回复：请求体 `"stream": true` 或请求头 `Accept: text/event-stream` 时返回 SSE（`meta` → `delta`* → `done`），网关逐块透传并转发 `Accept`；`done` 携带与非流式响应一致的完整信封，浏览器端流式增量同样经过跨分片引用过滤。协议细节见[前端接入契约](frontend-backend-integration-contract.md) 2.2.1。
+- 流式回复：请求体 `"stream": true` 或请求头 `Accept: text/event-stream` 时返回 SSE（`meta` → 可选 `task` 事件 → `delta`* → `done`），网关逐块透传并转发 `Accept`；`task` 事件在流式 `/chat` 请求内待确认卡片创建、过期或兼容确认等状态变化时推送任务快照；`POST /actions` 决策从响应中的 `task`/`tasks` 同步，刷新/重连调用 `/tasks`；`done` 携带与非流式响应一致的完整信封，浏览器端流式增量同样经过跨分片引用过滤。协议细节见[前端接入契约](frontend-backend-integration-contract.md) 2.2.1。
 - 客服配置从 Billing supportconfig 按 revision 动态加载：每个在途请求持有独立快照；配置读取或校验失败时返回 `503 {"error":"客服配置暂不可用，请联系管理员或稍后重试"}`；`customerServiceRevision > 0` 时启用正式版提示词替换与业务范围。
 
 ## 2. 提示词编排
@@ -59,9 +62,9 @@ Agent Handler
 | 1 | `systemPrompt` | `services/agent/agent/prompt.go` | 每轮必有 | 客服角色、8 条业务规则：金额与账户数据只来自本轮工具、只读/写工具边界、预览确认、退款/订阅口径、一次一个工具、回答长度与不编造数据。 |
 | 2 | 正式版替换 + `customerServiceBusinessScope` / `customerServiceExtendedBusinessScope` | `services/agent/agent/customer_service_runtime.go` | `customerServiceRevision > 0`（加载到 Billing 客服配置） | `strings.NewReplacer` 把基础提示词改为正式口径：关闭充值/月卡开通/改套餐入口、退款口径、月卡消耗金额额度、禁止模拟执行成功；再追加业务范围：默认覆盖本人账户余额、用量、账单、套餐、订阅、API 接入与平台指引，配置商城工具或知识库时覆盖商城导购、购物车、订单、优惠券、售后咨询与平台公共规则问答，并引导无关闲聊回到业务。 |
 | 3 | `platformKnowledgeInstructions` | `services/agent/agent/knowledge.go` | `tb.knowledge != nil`（安装知识语料） | 平台规则只作参考、不授权操作；优先使用本轮预取的最多 3 段资料，可调用只读 `search_platform_knowledge` 补查；普通用户端只输出结论，管理员端可标注 `[KB-xxx]`；账户余额、订阅、价格与可用性使用本轮业务工具；不展示内部路径、工具 JSON 或版本散列。 |
-| 4 | `commerceEnabledPrompt` / `commerceUnavailablePrompt` | `services/agent/agent/commerce_chat.go` | `COMMERCE_TRADE_URL` 已配置时每轮追加（Compose 默认 `http://trade-service:8080`）；本轮有买家身份追加 enabled，无买家身份追加 unavailable | enabled：声明商城只读/写工具、推荐筛选与比较规则、规则问答使用知识库、写操作仅预览需确认、5 分钟过期与购物车版本失效、一个待确认操作、售后只创建申请。unavailable：说明需要买家身份登录后使用商城功能。`COMMERCE_TRADE_URL` 为空时本轮不追加商城提示。 |
+| 4 | `commerceEnabledPrompt` / `commerceUnavailablePrompt` | `services/agent/agent/commerce_chat.go` | `COMMERCE_TRADE_URL` 已配置时每轮追加（Compose 默认 `http://trade-service:8080`）；本轮有买家身份追加 enabled，无买家身份追加 unavailable | enabled：声明商城只读/写工具与已注册替代它们的子 Agent 工具（写 skill 的确认令牌与动作状态由子 Agent 保管）、推荐筛选与比较规则、规则问答使用知识库、写操作仅预览需确认、5 分钟过期与购物车版本失效、多待确认卡片与卡片确认/暂停/取消、售后只创建申请。unavailable：说明需要买家身份登录后使用商城功能。`COMMERCE_TRADE_URL` 为空时本轮不追加商城提示。 |
 | 5 | 当前端输出提示（`browserUserReplyPrompt` / `adminKnowledgePrompt`） | `services/agent/agent/knowledge.go`（`replyChannelPrompt`） | 浏览器 JWT 每轮追加用户端约束；管理员端安装语料时追加管理员约束 | 普通用户端只给结果与必要步骤，不展示 `[KB-xxx]` 资料编号、引用说明、来源列表、工具名或调用过程；管理员端允许标注资料编号并展示调用过程与结果摘要。 |
-| 5 | `buildMessages` 安全/JEV/待确认段 | `services/agent/agent/chat.go`（`buildMessages`） | 每轮构造消息时 | `v.Warn` 为真追加 `【安全模式】` 提示；`v.Hint` 非空追加意图预判或安全提醒（来源：`guard.go` 的 `decideVerdict`、`policy.go` 的 `decideRoutingVerdict`）；存在挂起操作追加 `【待确认操作】`，要求只引导回复「确认」或「取消」。 |
+| 5 | `buildMessages` 安全/JEV/待确认段 | `services/agent/agent/chat.go`（`buildMessages`） | 每轮构造消息时 | `v.Warn` 为真追加 `【安全模式】` 提示；`v.Hint` 非空追加意图预判或安全提醒（来源：`guard.go` 的 `decideVerdict`、`policy.go` 的 `decideRoutingVerdict`）；存在挂起操作追加 `【待确认操作】`：多卡片提示逐项在操作卡片中确认/暂停/取消；不可逆操作提示在确认卡片完成二次确认。 |
 | 6 | 纠正段 `【纠正】` + repair | `services/agent/agent/chat.go`（`llmLoop`）、`reply_boundary.go` | 模型无工具调用且 `replyRepairReason` 或 `cashBalanceClaimNeedsRead` 命中；每轮最多修复 1 次（`ReplyRepairs++`） | 纠正未执行却声称充值/退款成功、无预览却邀请确认、已给金额仍重复询问、现金余额数值缺少本轮 `get_balance` 成功读取等不一致；现金余额修复耗尽可能触发一次 `recoverCashRead`。 |
 | 7 | 平台知识上下文 `<platform_knowledge>` | `services/agent/agent/knowledge.go` | 安装语料且进入 `llmLoop` 时 | `prefetchKnowledge` 用本轮最后一条用户消息检索最多 3 段；`knowledgeMessages` 把结果 JSON 注入 `messages[0]` 的 system 内容末尾，仅在出站副本中注入，不写入会话历史；旧语料版本的 `search_platform_knowledge` 工具结果在出站副本中替换为 `{"status":"unavailable","hits":[]}`。 |
 
@@ -190,21 +193,23 @@ Agent 启动开关（`services/agent/cmd/agent/knowledge.go`）：
 4. 运行知识库与 Agent 相关知识用例：
    - `go test ./services/agent/internal/knowledge -count=1`
    - `go test ./services/agent/agent -run 'TestKnowledge|TestPending|TestExpired' -count=1`（Agent 对话用例需要本地 MySQL/Redis，缺失时按测试跳过逻辑处理）。
-5. 镜像构建将 `services/agent/knowledge/platform` 内置到 `/knowledge/platform`；Compose 与 K8s 默认传入 `AGENT_KNOWLEDGE_ENABLED=1`、`AGENT_KNOWLEDGE_DIR=/knowledge/platform`（见 `deploy/compose/.env.example`、`deploy/compose/docker-compose.yml` 与 `deploy/kustomize/base/deployment-platform.yaml`）。更新语料后重新构建并重启 Agent 加载新版本；Compose 默认使用 `COMMERCE_TRADE_URL=http://trade-service:8080`，在 `.env` 中显式写 `COMMERCE_TRADE_URL=` 可关闭商城工具。manifest 哈希变化即生成新的语料版本，旧检索缓存与旧工具结果自动失效。
+5. 镜像构建将 `services/agent/knowledge/platform` 内置到 `/knowledge/platform`；Compose 与 K8s 默认传入 `AGENT_KNOWLEDGE_ENABLED=1`、`AGENT_KNOWLEDGE_DIR=/knowledge/platform`（见 `deploy/compose/.env.example`、`deploy/compose/docker-compose.yml` 与 `deploy/kustomize/base/deployment-platform.yaml`）。更新语料后重新构建并重启 Agent 加载新版本；Compose 默认使用 `COMMERCE_TRADE_URL=http://trade-service:8080`，在 `.env` 中显式写 `COMMERCE_TRADE_URL=` 可关闭商城工具；启用 `AGENT_A2A_ENABLED=1` 时同时把 `AGENT_SUBAGENTS` 中的 `/a2a/commerce` 去掉，保持注册列表与挂载状态一致。manifest 哈希变化即生成新的语料版本，旧检索缓存与旧工具结果自动失效。
 
-### 3.7 知识子 Agent（A2A）配置
+### 3.7 A2A 子 Agent 配置
 
-首个垂直切片把平台知识问答交给独立 `subagents` 进程，同时保持对外聊天契约不变：
+子 Agent 进程把平台知识问答、商城查询与购物车/售后写操作、计费查询与退款/退订写操作交给独立 `subagents` 进程，同时保持对外聊天契约不变：
 
 | 服务/配置 | 取值与行为 |
 |---|---|
-| `subagents` 服务（profile `ai`，端口 `9106`） | 镜像 `my-market/agent-subagents:local`，由 `services/agent/cmd/subagents` 构建；提供 `/healthz` 与 `/a2a/knowledge`（Agent Card 位于 `/a2a/knowledge/.well-known/agent-card.json`）。进程要求 `AGENT_KNOWLEDGE_ENABLED=1` 且 `AGENT_KNOWLEDGE_DIR`（默认 `/knowledge/platform`）语料可加载，否则启动失败。 |
-| `AGENT_A2A_ENABLED` | 主 Agent 开关，默认 `0` 保持既有单 Agent 行为；置 `1` 时拉取子 Agent Card，把 `knowledge.answer` 暴露为远程工具并通用替换本地 `search_platform_knowledge`。 |
-| `AGENT_SUBAGENTS` | 子 Agent 基础 URL 白名单（逗号分隔），compose 默认 `http://subagents:9106/a2a/knowledge`。 |
+| `subagents` 服务（profile `ai`，端口 `9106`） | 镜像 `my-market/agent-subagents:local`，由 `services/agent/cmd/subagents` 构建；提供 `/healthz`、`/a2a/knowledge`（Agent Card 位于 `/a2a/knowledge/.well-known/agent-card.json`）、`/a2a/commerce`（配置 `COMMERCE_TRADE_URL` 时挂载）与 `/a2a/billing`（配置 `BILLING_ADMIN_ADDR` 时挂载）。进程要求 `AGENT_KNOWLEDGE_ENABLED=1` 且 `AGENT_KNOWLEDGE_DIR`（默认 `/knowledge/platform`）语料可加载，否则启动失败。 |
+| `AGENT_A2A_ENABLED` | 主 Agent 开关，默认 `0` 保持既有单 Agent 行为；置 `1` 时拉取子 Agent Card，把 `knowledge.answer`、五个商城只读/两个商城写 skill、六个计费只读/五个计费写 skill 暴露为远程工具并通用替换对应本地工具。 |
+| `AGENT_SUBAGENTS` | 子 Agent 基础 URL 白名单（逗号分隔），compose 默认 `http://subagents:9106/a2a/knowledge,http://subagents:9106/a2a/commerce,http://subagents:9106/a2a/billing`。 |
 | `AGENT_SUBAGENTS_REFRESH_INTERVAL` | Card 定时刷新间隔，默认 `5m`；刷新失败保留上一份有效 Card。 |
 | `AGENT_A2A_SECRET` | 内部 A2A 调用者上下文签名密钥；留空时主 Agent 与 subagents 各自从 `CONTROL_PLANE_TOKEN` 派生，多副本共享。 |
-| `agent_tasks` / `agent_action_events` | Billing AutoMigrate 与 `services/billing/scripts/schema.sql` 建表；子 Agent 任务状态、输入/输出产物与生命周期事件写入这两张表，经 Gateway `GET /admin/agent-events` 读取。 |
-| 内部鉴权 | `/a2a/knowledge` 要求 `X-Control-Token` 与签名 `CallerContext`（`X-Agent-Caller-Context`、`X-Agent-Caller-Signature`）；子 Agent 只接受结构化任务字段，拒绝 `messages`/`history` 等原始对话字段。 |
+| `agent_tasks` / `agent_action_events` | Billing AutoMigrate 与 `services/billing/scripts/schema.sql` 建表；子 Agent 任务状态、输入/输出产物与动作生命周期事件写入这两张表，经 Gateway `GET /admin/agent-events` 读取。 |
+| 商城子 Agent | `/a2a/commerce` 提供 `commerce.search_products`、`commerce.compare_products`、`commerce.get_order`、`commerce.get_after_sale`、`commerce.get_coupons` 五个只读 skill 与 `commerce.add_to_cart`、`commerce.request_after_sale` 两个写 skill；主 Agent 仅有买家身份时暴露并调用，买家 bearer 经内部请求头 `X-Buyer-Authorization` 透传，不进入任务输入、事件或产物。写 skill 返回 `commerce_confirmation` 产物（`action_id`、预览、到期时间、确认级别、展示参数）；确认令牌、一次性消费、过期与动作状态保存在子 Agent，主 Agent 通过 A2A `actions/decide` 按 `action_id` 路由卡片决策。子 Agent 默认地址由 `SUBAGENTS_COMMERCE_PUBLIC_URL` 配置，Trade 地址由 `COMMERCE_TRADE_URL` 配置（显式置空不挂载，并从 `AGENT_SUBAGENTS` 移除商城 URL）。 |
+| 计费子 Agent | `/a2a/billing` 提供 `billing.get_balance`、`billing.get_consumption`、`billing.get_recent_bills`、`billing.list_models`、`billing.list_plans`、`billing.get_my_subscription` 六个只读 skill 与 `billing.recharge`、`billing.refund_recharge`、`billing.subscribe_plan`、`billing.change_plan`、`billing.cancel_subscription` 五个写 skill；租户只取签名 `CallerContext.workspace_id`，主 Agent 按 `CanUseAI`/`CanViewBilling` 角色门禁暴露远程 skill，无工作区买家不暴露。写 skill 返回 `billing_confirmation` 产物，`refund_recharge` 声明二次确认；`IdemKey`、动作状态与决策锁保存在子 Agent（共享 Redis 前缀 `agent:billing:action:`），`cancel_subscription` 与可重试失败通过 `actions/decide` 推进。默认地址由 `SUBAGENTS_BILLING_PUBLIC_URL` 配置，Billing Admin 地址由 `BILLING_ADMIN_ADDR` 配置（为空时不挂载并从 `AGENT_SUBAGENTS` 移除计费 URL）。 |
+| 内部鉴权 | `/a2a/knowledge`、`/a2a/commerce` 与 `/a2a/billing` 要求 `X-Control-Token` 与签名 `CallerContext`（`X-Agent-Caller-Context`、`X-Agent-Caller-Signature`）；子 Agent 只接受结构化任务字段，拒绝 `messages`/`history` 等原始对话字段。 |
 
 部署升级说明：远程工具名（如 `subagent__knowledge__knowledge_answer`）超过旧字段宽度，`agent_audit_log.tool` 已扩为 `VARCHAR(64)`（GORM 模型与 `schema.sql` 同步）。新库与 dev 库由 billing 启动时 AutoMigrate 更新；既有旧库升级前执行 `ALTER TABLE agent_audit_log MODIFY tool VARCHAR(64) NOT NULL;`。
 
@@ -256,7 +261,7 @@ Agent 在 `resolveIdentity` 中按以下顺序建立 `requestIdentity`：
 
 工作空间角色能力对应 Billing `store.workspaceAccess`：`OWNER` 拥有成员/密钥管理、AI 使用、账单与用量查看；`DEVELOPER` 拥有 AI 使用、密钥管理（`CanManageKeys`）与用量查看，账单查看关闭；`BILLING_VIEWER` 拥有账单与用量查看，AI 使用关闭。
 
-写工具执行前还有第二道校验 `billingToolAllowed`：JWT 无 workspace 仅放行公开只读 `search_platform_knowledge`；JWT workspace 身份必须持有有效 `WorkspaceAccess` 且 `CanUseAI`，`confirm=true` 工具要求 `CanViewBilling`。对于启用 JEV legacy 写守门的运行模式，写工具预览后还会经过 `guardWrite` 再判定；被拒绝时终止本轮并记录审计。
+写工具执行前还有第二道校验 `billingToolAllowed`：JWT 无 workspace 仅放行公开只读 `search_platform_knowledge`；JWT workspace 身份必须持有有效 `WorkspaceAccess` 且 `CanUseAI`，`confirm=true` 工具要求 `CanViewBilling`。A2A 启用并由计费子 Agent 替代本地计费工具时，`billingRemoteToolAllowed` 在工具暴露和远程直调分发前执行同一角色门禁，计费子 Agent 执行层再按签名调用者的工作区、会话与主体校验动作归属。对于启用 JEV legacy 写守门的运行模式，写工具预览后还会经过 `guardWrite` 再判定；被拒绝时终止本轮并记录审计。
 
 ### 4.3 预览、确认与一次性令牌
 
@@ -293,7 +298,16 @@ Agent 统一通过 `chatResponseBody` 构造响应；成功与处理中 500 都�
 | `pending_confirm` | boolean | 当前是否存在待确认操作 |
 | `pending_preview` | string | 待确认预览文本；无待确认时为 `""` |
 | `pending_tool` | string | 待确认工具名；无待确认时为 `""` |
-| `pending_action` | object \| null | 无待确认时为 `null`；存在时为下列结构 |
+| `pending_action` | object \| null | 旧客户端兼容镜像：当前激活卡片，无待确认时为 `null`；存在时为下列结构 |
+| `pending_actions` | array | 全部待确认卡片；每项包含 `pending_id`、`action_id`、`task_id`、`subagent`、`tool`、`args`、`preview`、`status`、`cancel_policy`、`confirmation_level`、`irreversible`、`display_name`、`running_label` 及可选 `expires_at` |
+| `tasks` | array | 会话状态栏任务快照（最近 20 条）；每项包含 `task_id`、`action_id`、`subagent`、`tool`、`display_name`、`running_label`、`state`、`visible_state`、`preview`、`checkpoint`、`compensation_status`、`attempts`、`cancel_policy`、`confirmation_level`、`irreversible`、`retryable`、`result`、`error`、`expires_at`、`created_at`、`updated_at` |
+
+`pending_actions` 项与 `tasks` 只包含展示与状态字段；`ConfirmationToken`、`IdemKey`、`TenantID` 保留在服务端会话中。卡片决策字段：
+- `action_id` 绑定单个动作，一次只确认一个卡片；
+- `decision` 支持 `confirm`、`cancel`、`pause`、`resume`；
+- 不可逆动作（`refund_recharge`，`confirmation_level=2`）确认时必须同时提交 `acknowledged_irreversible=true` 且 `confirmation_level >= 2`，自然语言“确认”拒绝执行；
+- `pause` 将待确认卡片置为 `paused`，`resume` 恢复为 `pending_confirmation` 或重试可重试的失败动作；
+- 卡片创建、二次确认、取消、暂停、恢复、执行、失败、过期与恢复事件写入 `agent_action_events`，任务状态写入 `agent_tasks` 并随 `task` SSE 事件 / `/tasks` 快照返回。
 
 `pending_action` 对象：
 
@@ -349,7 +363,7 @@ Agent 统一通过 `chatResponseBody` 构造响应；成功与处理中 500 都�
 |---|---|---|---|---|---|
 | `none` | 普通消息 | 命中写工具 | 生成预览与令牌（商城）或幂等键（计费），保存 `pendingAction`，写审计 `pending_confirmation`，写入助手预览消息 | `pending` | `pending_confirm=true`，`pending_action` 带预览、解析参数；商城带 `expires_at` |
 | `none` | `确认`（或完整确认同义词） | `classifyConfirmation == 1` | 不调用 LLM、不执行工具 | `none` | `reply`：`当前没有待确认操作，没有执行任何改动。若需办理，请重新提出申请。`；`pending_confirm=false`；`pending_action=null` |
-| `pending` | 普通消息 | 未过期 | 保留挂起操作；LLM 收到 `【待确认操作】` 提醒；若模型再次提议写工具则返回已有预览提醒并保留原挂起 | `pending` | 原 `pending_action` 保留 |
+| `pending` | 普通消息 | 未过期 | 保留现有挂起操作；模型再次提议其他写工具时追加新的 `pending_actions` 卡片并保留原激活卡片；旧版 `pending_action` 继续镜像第一张卡片 | `pending` | `pending_actions` 返回全部卡片，`pending_action` 保留旧激活项 |
 | `pending` | `确认` | 未过期，商城 | 清除挂起；消费一次性令牌并执行一次；成功写审计与执行 trace | `none` | `pending_confirm=false`；`trace` 含 `phase:"execute"`；成功 `outcome:"success"`；令牌错误/版本变化 `outcome:"failure"`；其他执行错误恢复挂起并回到 `pending` |
 | `pending` | `确认` | 未过期，计费 | 清除挂起；用 `IdemKey` 调用 Billing 执行一次 | `none`（成功）或恢复 `pending`（执行失败，回复带“账户已恢复到未处理状态”） | `pending_confirm` 反映执行后的挂起状态 |
 | `pending` | `取消`（或完整取消子句） | 未过期 | 清除挂起，写审计 `cancel_confirmation`，不调用工具 | `none` | `reply`：`好的，已取消本次操作，没有做任何改动。`；`pending_confirm=false`；`pending_action=null` |
@@ -360,7 +374,7 @@ Agent 统一通过 `chatResponseBody` 构造响应；成功与处理中 500 都�
 
 补充规则：
 
-- **单挂起项**：同一会话同一时刻只保留一个 `pendingAction`；挂起期间提出新的写操作时，服务端返回已有预览提醒并保留原挂起项。
+- **多待确认卡片与兼容确认**：会话通过 `pending_actions` 保存多个待确认卡片，新请求为已有会话追加卡片时保留原激活项。新旧客户端都可通过 `/actions` 按 `action_id` 决策；灰度兼容期 `/chat` 保留自然语言“确认/取消”，仅当会话只有一个非暂停、非不可逆卡片时执行，多卡片会话引导用户在卡片中逐项操作。
 - **可选确认词**：`classifyConfirmation` 支持完整词句（`确认`、`确定`、`好的`、`可以`、`是的`、`嗯`、`ok`、`yes`、`执行`、`没问题` 等）与取消词（`取消`、`算了`、`不要`、`不用`、`放弃`、`不了`、`no`、`stop`、`退出` 等）；混合业务请求（如“取消订阅”）继续走正常对话路径，不误触取消。
 - **过期边界**：`ExpiresAt` 为空表示不过期（计费写操作）；商城写操作由 `ConfirmationTTL` 设定 5 分钟后过期。服务端判定使用 `time.Now().After(*ExpiresAt)`；确认时令牌层还会独立校验过期时间。
 - **前端主动过期**：前端读取 `pending_action.expires_at` 设置计时器，到达时间后主动切换到 `expired` 页面并停止展示确认按钮；用户再次确认时会收到上述过期回复并保持 `pending_action=null`。
@@ -402,7 +416,7 @@ MARKET_E2E_BUYER_TOKEN=<临时买家 JWT> \
 MARKET_E2E_CALLBACK_SECRET=<PAY_CALLBACK_SECRET> \
 MARKET_E2E_ADMIN_TOKEN=<本地 ADMIN_TOKEN，可留空跳过管理端断言> \
 go test -tags e2e_agent_commerce ./tests/e2e \
-  -run '^(TestAgentCommerceToolsDriveTrade|TestAgentBrowserChatContract|TestAgentHistoryReadContract|TestAgentStreamingAndMessageArchiveContract|TestAgentKnowledgeSubagentContract)$' -count=1 -v
+  -run '^(TestAgentCommerceToolsDriveTrade|TestAgentBrowserChatContract|TestAgentHistoryReadContract|TestAgentStreamingAndMessageArchiveContract|TestAgentKnowledgeSubagentContract|TestAgentCommerceReadSubagentContract|TestAgentCommerceWriteSubagentContract)$' -count=1 -v
 ```
 
 - `TestAgentCommerceToolsDriveTrade`：商城工具预览→确认加购、重复令牌拒绝、订单/售后读取与售后申请；未提供 `MARKET_E2E_AFTERSALE_LINE_ID` 时，测试用当前购物车创建订单并通过签名支付回调完成支付，再对返回订单行提交售后申请，见[全链路联调矩阵](../evidence/full-chain-integration-matrix-2026-12-16.md)。
@@ -410,6 +424,8 @@ go test -tags e2e_agent_commerce ./tests/e2e \
 - `TestAgentHistoryReadContract`：经网关读取普通买家与个人工作空间的执行历史，验证会话过滤、`workspace_id` 作用域、`outcome` 字段和买家端引用清理。
 - `TestAgentStreamingAndMessageArchiveContract`：经网关发送 `stream:true` 对话，验证 `text/event-stream` 透传、`meta`/`delta`/`done` 事件、浏览器端无引用/诊断字段，并读取普通买家与个人工作空间的 `messages` 归档验证消息对与作用域。
 - `TestAgentKnowledgeSubagentContract`：`AGENT_A2A_ENABLED=1` 时经网关发送“优惠券怎么用”，断言回复非空且不含 `KB-`；设置 `MARKET_E2E_ADMIN_TOKEN` 时再查 `GET /admin/agent-events?session_id=<sid>&agent_id=knowledge`，断言至少一条 `task.completed`。未设置 `MARKET_E2E_GATEWAY_URL`/`MARKET_E2E_BUYER_TOKEN` 时测试跳过。
+- `TestAgentCommerceReadSubagentContract`：`AGENT_A2A_ENABLED=1` 且子 Agent 挂载商城只读服务时，以买家 JWT 经网关发送查询优惠券请求，断言回复包含优惠券内容，并查 `GET /admin/agent-events?session_id=<sid>&agent_id=commerce` 断言至少一条 `task.completed`。需要同时设置 `MARKET_E2E_GATEWAY_URL`、`MARKET_E2E_BUYER_TOKEN` 与 `MARKET_E2E_ADMIN_TOKEN`，缺失时测试跳过。
+- `TestAgentCommerceWriteSubagentContract`：`AGENT_A2A_ENABLED=1` 且商城子 Agent 已挂载时，经网关发起加购预览，调用 `POST /api/ai/assistant/actions` 结构化确认，断言任务进入 `succeeded`、响应不泄漏买家令牌；设置 `MARKET_E2E_ADMIN_TOKEN` 时再查 `GET /admin/agent-events` 验证 `commerce` 的 `task.completed` 与 `action.succeeded`。
 - `TestCommerceParity`、`TestCommerceApi`、`TestCommerceAsyncGrantsAnAiCredit`：Billing/Trade 计费与商城主链路，见同一证据文档。
 - 手动/前端联调命令见[前端接入契约](frontend-backend-integration-contract.md)第 7 节。
 
@@ -418,9 +434,9 @@ go test -tags e2e_agent_commerce ./tests/e2e \
 1. **流式输出协议**：Agent `/chat` 在请求 `stream:true` 或 `Accept: text/event-stream` 时返回 SSE（`meta`/`delta`/`done`）；OpenAI 与 Anthropic 上游均按增量解析文本与工具调用，网关逐块透传。客户端以 `done.reply` 与 `done.pending_*` 为最终状态；工具轮次若产生说明文本可能先出现在 `delta` 中，确认状态仍以 `done` 为准。上游未返回 SSE 时 Agent 退回整段一次 `delta`。
 2. **执行记录与消息归档**：`agent_audit_log` 记录每次工具执行与 `outcome`，`GET /api/ai/workspaces/:id/history` 与 `GET /api/ai/assistant/history` 分页读取；`agent_messages` 保存每轮成功对话的用户/助手消息对，Redis 会话过期后仍可通过 `GET /api/ai/workspaces/:id/messages` 与 `GET /api/ai/assistant/messages` 读取。工作空间消息接口按 `can_use_ai` 鉴权，普通买家只读本人无工作空间记录并移除资料编号；失败轮次不写入消息归档。
 3. **真实模型 E2E 依赖外部 Key**：单元测试使用假 LLM（脚本化 `llmChat`）与本地 `httptest` 上游；本地 Compose 用模拟 OpenAI 端点验证网关、Agent、工具、流式与响应契约，真实 DeepSeek/Anthropic 模型需配置 `AGENT_LLM_API_KEY` 后复跑 `TestAgentBrowserChatContract` 与 `TestAgentStreamingAndMessageArchiveContract`。前端确认页与工作空间授权页面仍需在桌面端接入后补浏览器 E2E。
-4. **商城确认令牌为共享状态**：HMAC 密钥来自 `AGENT_CONFIRMATION_SECRET` 或由 `CONTROL_PLANE_TOKEN` 派生；已消费 nonce 存在共享 Redis 并带过期 TTL，进程重启后重放仍被拒绝。Redis 不可用时确认失败关闭并提示稍后重试，不调用 Trade。
+4. **商城确认令牌为共享状态**：HMAC 密钥来自 `AGENT_CONFIRMATION_SECRET` 或由 `CONTROL_PLANE_TOKEN` 派生；A2A 启用时确认令牌、一次性消费 nonce、动作锁与动作记录保存在商城子 Agent 的共享 Redis，本地路径保存在主 Agent 共享 Redis，进程重启后重放仍被拒绝。Redis 不可用时确认失败关闭并提示稍后重试，不调用 Trade。
 5. **知识库为启动时不可变语料**：文档通过 manifest 与启动加载安装；更新内容需重新生成 manifest 并重启 Agent；当前不提供运行时文档写接口。
 6. **正式版业务入口**：正式客服配置（`customerServiceRevision > 0`）在提示词与门户接口层关闭充值、月卡开通与改套餐入口，保留余额兑换、退款与退订等现有路径；知识文档需与这一口径同步更新。
 7. **客服工具面边界**：商城工具只创建购物车变更与售后申请（`REQUESTED`）；售后审批、退款执行、支付、下单、改价与履约由商家/平台运营接口处理。计费写工具作用于当前身份所属 workspace，通过 `IdemKey` 保证确认幂等。
 8. **知识文档版本**：KB-001–KB-019 已纳入语料目录（KB-001–KB-012 既有规则，KB-013–KB-019 为 2026-12-16 审核的商城专题与使用指南）；每次修改文档后运行 `knowledge-manifest -check` 确认 JSON 与 `manifest.json` 同步，并按本节启动开关重启 Agent 加载新版本。
-9. **A2A 首个切片边界**：当前只落地知识子 Agent（`/a2a/knowledge`）；商城、计费子 Agent 与 `pending_actions` 卡片决策、暂停/取消/补偿仍在后续阶段。`AGENT_A2A_ENABLED=0` 时保持本地 `search_platform_knowledge`；置 `1` 后本地知识工具由子 Agent Card 的 `replaces_local_tool` 通用替换，子 Agent 失败时主 Agent 返回固定暂不可用提示，不编造规则。任务与审计事件写入 `agent_tasks`/`agent_action_events`，由管理端 `GET /admin/agent-events` 只读查询。
+9. **A2A 落地边界**：已落地知识子 Agent、商城读写子 Agent、计费读写子 Agent（`/a2a/knowledge`、`/a2a/commerce`、`/a2a/billing`）与主 Agent 通用确认/动作生命周期：`pending_actions` 多卡片、`POST /actions` 卡片决策、不可逆动作二次确认、暂停/恢复/取消、`task` SSE 事件与 `GET /tasks` 会话快照、checkpoint/重试与 `agent_tasks`/`agent_action_events` 台账。商城 `add_to_cart`、`request_after_sale` 与计费 `recharge`、`refund_recharge`、`subscribe_plan`、`change_plan`、`cancel_subscription` 写 skill 已迁移到各自子 Agent：子 Agent 负责确认令牌或 `IdemKey`、主体/会话/工作区绑定、动作状态与 `actions/decide` 决策，主 Agent 保存不透明 `action_id` 与展示信息并统一处理卡片、JEV 写守门、任务快照、SSE、审计与归档。`AGENT_A2A_ENABLED=0` 时保持本地知识、商城与计费工具；置 `1` 后对应本地工具由子 Agent Card 的 `replaces_local_tool` 通用替换，无买家身份时商城远程工具不暴露，无工作区买家不暴露计费远程工具，子 Agent 失败时主 Agent 返回明确暂不可用提示，不编造结果。任务与审计事件写入 `agent_tasks`/`agent_action_events`，由管理端 `GET /admin/agent-events` 只读查询。

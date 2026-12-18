@@ -239,49 +239,65 @@ func RegisterAdmin(g *gin.RouterGroup, billingAdminBase, routerBase, reconcilerB
 // agent 内部超时长：DeepSeek 多轮 tool loop 可能远超 5s。
 func RegisterAdminChat(g *gin.RouterGroup, agentBase, internalToken string, defaultTenant uint64, log *slog.Logger) {
 	g.POST("/chat", func(c *gin.Context) {
-		body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
-		if err != nil {
-			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request body too large"})
-			return
-		}
-		// 目标租户：body.tenant_id > 查询参数 > 默认
-		tenant := defaultTenant
+		proxyAdminAgent(c, http.MethodPost, agentBase+"/chat", internalToken, defaultTenant, log)
+	})
+	g.POST("/actions", func(c *gin.Context) {
+		proxyAdminAgent(c, http.MethodPost, agentBase+"/actions"+querySuffix(c), internalToken, defaultTenant, log)
+	})
+	g.GET("/tasks", func(c *gin.Context) {
+		proxyAdminAgent(c, http.MethodGet, agentBase+"/tasks"+querySuffix(c), internalToken, defaultTenant, log)
+	})
+}
+
+func proxyAdminAgent(c *gin.Context, method, target, internalToken string, defaultTenant uint64, log *slog.Logger) {
+	body, ok := readAdminBody(c, 64<<10)
+	if !ok {
+		return
+	}
+	// 目标租户：body.tenant_id > 查询参数 > 默认
+	tenant := defaultTenant
+	tenantSet := false
+	if method == http.MethodPost {
 		var probe struct {
 			TenantID uint64 `json:"tenant_id"`
 		}
 		_ = json.Unmarshal(body, &probe)
 		if probe.TenantID > 0 {
 			tenant = probe.TenantID
-		} else if q := c.Query("tenant_id"); q != "" {
+			tenantSet = true
+		}
+	}
+	if !tenantSet {
+		if q := c.Query("tenant_id"); q != "" {
 			if n, err := strconv.ParseUint(q, 10, 64); err == nil {
 				tenant = n
 			}
 		}
+	}
 
-		req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, agentBase+"/chat", bytes.NewReader(body))
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "build chat request failed"})
-			return
-		}
-		req.Header.Set("Content-Type", "application/json")
-		if accept := c.GetHeader("Accept"); accept != "" {
-			req.Header.Set("Accept", accept)
-		}
-		req.Header.Set("X-Agent-Internal", internalToken)
-		req.Header.Set("X-Agent-Tenant", strconv.FormatUint(tenant, 10))
-		if principal, ok := authcontext.PrincipalFrom(c.Request.Context()); ok && principal.SubjectID != "" {
-			req.Header.Set("X-Agent-Subject", principal.SubjectID)
-		}
+	req, err := http.NewRequestWithContext(c.Request.Context(), method, target, bytes.NewReader(body))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "build chat request failed"})
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if accept := c.GetHeader("Accept"); accept != "" {
+		req.Header.Set("Accept", accept)
+	}
+	req.Header.Set("X-Agent-Internal", internalToken)
+	req.Header.Set("X-Agent-Tenant", strconv.FormatUint(tenant, 10))
+	if principal, ok := authcontext.PrincipalFrom(c.Request.Context()); ok && principal.SubjectID != "" {
+		req.Header.Set("X-Agent-Subject", principal.SubjectID)
+	}
 
-		resp, err := chatHTTP.Do(req)
-		if err != nil {
-			log.Error("admin chat", "err", err)
-			c.JSON(http.StatusBadGateway, gin.H{"error": "agent unreachable"})
-			return
-		}
-		defer resp.Body.Close()
-		writeAgentChatResponse(c, resp)
-	})
+	resp, err := chatHTTP.Do(req)
+	if err != nil {
+		log.Error("admin agent request", "target", target, "err", err)
+		c.JSON(http.StatusBadGateway, gin.H{"error": "agent unreachable"})
+		return
+	}
+	defer resp.Body.Close()
+	writeAgentChatResponse(c, resp)
 }
 
 // readAdminBody bounds admin proxy request bodies and answers 413 on overflow.

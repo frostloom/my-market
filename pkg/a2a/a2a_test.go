@@ -1073,3 +1073,103 @@ func TestClientRoundTripAndCardFetch(t *testing.T) {
 		t.Fatalf("cross-session GetTask error = %v, want rpc code %d", err, RPCTaskNotFound)
 	}
 }
+
+// Fails if the client leaks the buyer bearer to a subagent other than via the
+// request header, or if the server forwards the header into persisted task
+// data/events.
+func TestBuyerTokenForwardedOnInternalRequestOnly(t *testing.T) {
+	var gotToken string
+	var gotOK bool
+	store := NewMemoryTaskStore()
+	secret := DeriveSecret("control-token")
+	srv, err := NewServer("demo", testCard(), store, "control-token", secret, map[string]SkillHandler{
+		"demo.echo": func(ctx context.Context, req SkillRequest) (SkillResult, error) {
+			gotToken, gotOK = BuyerTokenFromContext(ctx)
+			return echoHandler()(ctx, req)
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	client := NewClient(ts.URL, "control-token", secret, ts.Client())
+	caller := testCaller("sess-buyer", 1)
+
+	ctx := WithBuyerToken(context.Background(), "buyer-jwt-secret")
+	task, err := client.SendMessage(ctx, caller, "demo.echo", json.RawMessage(`{"text":"hi"}`))
+	if err != nil {
+		t.Fatalf("SendMessage with buyer token: %v", err)
+	}
+	if !gotOK || gotToken != "buyer-jwt-secret" {
+		t.Fatalf("handler buyer token = %q, ok=%v", gotToken, gotOK)
+	}
+	raw, _ := json.Marshal(task)
+	if strings.Contains(string(raw), "buyer-jwt-secret") {
+		t.Fatalf("task leaked buyer bearer: %s", raw)
+	}
+	for _, event := range store.Events() {
+		rawEvent, _ := json.Marshal(event)
+		if strings.Contains(string(rawEvent), "buyer-jwt-secret") {
+			t.Fatalf("event leaked buyer bearer: %s", rawEvent)
+		}
+	}
+
+	// Without a token in context the client sends no header and the handler sees none.
+	gotToken, gotOK = "", true
+	if _, err := client.SendMessage(context.Background(), caller, "demo.echo", json.RawMessage(`{"text":"hi"}`)); err != nil {
+		t.Fatalf("SendMessage without buyer token: %v", err)
+	}
+	if gotOK || gotToken != "" {
+		t.Fatalf("handler saw unintended buyer token = %q, ok=%v", gotToken, gotOK)
+	}
+
+	// A malformed header is treated as absent.
+	gotToken, gotOK = "", true
+	headers := map[string]string{
+		HeaderControlToken:       "control-token",
+		HeaderBuyerAuthorization: "buyer-jwt-secret",
+	}
+	payload, sig, err := SignCallerContext(secret, caller)
+	if err != nil {
+		t.Fatalf("SignCallerContext: %v", err)
+	}
+	headers[HeaderCallerContext] = payload
+	headers[HeaderCallerSignature] = sig
+	body := `{"jsonrpc":"2.0","id":1,"method":"message/send","params":{"agent_id":"demo","skill":"demo.echo","message":{"role":"user","parts":[{"type":"data","data":{"text":"hi"}}]}}}`
+	if status, resp := doRPCWithHeaders(t, ts.URL, headers, body); status != http.StatusOK || resp.Error != nil {
+		t.Fatalf("malformed buyer header rpc status=%d error=%+v", status, resp.Error)
+	}
+	if gotOK || gotToken != "" {
+		t.Fatalf("malformed buyer header was forwarded: token=%q ok=%v", gotToken, gotOK)
+	}
+}
+
+func TestInternalClientRejectsRedirects(t *testing.T) {
+	secret := DeriveSecret("control-token")
+	var targetHits int
+	var targetHeaders http.Header
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHits++
+		targetHeaders = r.Header.Clone()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
+	}))
+	defer target.Close()
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/stolen", http.StatusTemporaryRedirect)
+	}))
+	defer redirector.Close()
+
+	client := NewClient(redirector.URL, "control-token", secret, redirector.Client())
+	ctx := WithBuyerToken(context.Background(), "buyer-jwt-secret")
+	if _, err := client.SendMessage(ctx, testCaller("sess-buyer", 1), "demo.echo", json.RawMessage(`{"text":"hi"}`)); err == nil {
+		t.Fatal("SendMessage followed a redirect instead of failing closed")
+	}
+	if _, err := FetchCard(ctx, redirector.Client(), redirector.URL, "control-token"); err == nil {
+		t.Fatal("FetchCard followed a redirect instead of failing closed")
+	}
+	if targetHits != 0 {
+		t.Fatalf("redirect target received %d requests; leaked headers=%v", targetHits, targetHeaders)
+	}
+}

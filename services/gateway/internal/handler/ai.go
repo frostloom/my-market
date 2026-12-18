@@ -76,6 +76,12 @@ func RegisterAI(g *gin.RouterGroup, billingAdminBase, agentBase string, log *slo
 	g.POST("/assistant/chat", func(c *gin.Context) {
 		proxyAgentChat(c, agentBase, "", log)
 	})
+	g.POST("/assistant/actions", func(c *gin.Context) {
+		proxyAgentRequest(c, http.MethodPost, agentBase+"/actions", "", log)
+	})
+	g.GET("/assistant/tasks", func(c *gin.Context) {
+		proxyAgentRequest(c, http.MethodGet, agentBase+"/tasks"+querySuffix(c), "", log)
+	})
 	g.GET("/assistant/history", func(c *gin.Context) {
 		proxyBillingAI(c, http.MethodGet, billingAdminBase+"/ai/assistant/history"+querySuffix(c), nil, log, true)
 	})
@@ -84,6 +90,12 @@ func RegisterAI(g *gin.RouterGroup, billingAdminBase, agentBase string, log *slo
 	})
 	g.POST("/workspaces/:id/chat", func(c *gin.Context) {
 		proxyAgentChat(c, agentBase, c.Param("id"), log)
+	})
+	g.POST("/workspaces/:id/actions", func(c *gin.Context) {
+		proxyAgentRequest(c, http.MethodPost, agentBase+"/actions", c.Param("id"), log)
+	})
+	g.GET("/workspaces/:id/tasks", func(c *gin.Context) {
+		proxyAgentRequest(c, http.MethodGet, agentBase+"/tasks"+querySuffix(c), c.Param("id"), log)
 	})
 }
 
@@ -150,26 +162,35 @@ func proxyBillingAI(c *gin.Context, method, target string, body []byte, log *slo
 }
 
 func proxyAgentChat(c *gin.Context, agentBase, workspaceID string, log *slog.Logger) {
+	proxyAgentRequest(c, http.MethodPost, agentBase+"/chat", workspaceID, log)
+}
+
+func proxyAgentRequest(c *gin.Context, method, target, workspaceID string, log *slog.Logger) {
 	body, err := readLimited(c, 64<<10)
 	if err != nil {
 		return
 	}
-	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, agentBase+"/chat", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(c.Request.Context(), method, target, bytes.NewReader(body))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "build chat request failed"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "build agent request failed"})
 		return
 	}
-	req.Header.Set("Content-Type", "application/json")
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.Header.Set("Authorization", c.GetHeader("Authorization"))
 	if accept := c.GetHeader("Accept"); accept != "" {
 		req.Header.Set("Accept", accept)
+	}
+	if buyer := c.GetHeader("X-Buyer-Authorization"); buyer != "" {
+		req.Header.Set("X-Buyer-Authorization", buyer)
 	}
 	if workspaceID != "" {
 		req.Header.Set("X-Agent-Workspace-ID", workspaceID)
 	}
 	resp, err := chatHTTP.Do(req)
 	if err != nil {
-		log.Error("ai agent chat", "err", err)
+		log.Error("ai agent request", "target", target, "err", err)
 		c.JSON(http.StatusBadGateway, gin.H{"error": "agent unreachable"})
 		return
 	}

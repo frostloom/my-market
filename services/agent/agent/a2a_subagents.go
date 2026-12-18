@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -335,6 +336,50 @@ func (r *SubagentRegistry) Invoke(ctx context.Context, caller a2a.CallerContext,
 	return client.SendMessage(ctx, caller, skillID, input)
 }
 
+// isSubagentWriteSkill reports whether a remote skill replaces a commerce or
+// billing write tool that goes through preview + card confirmation.
+func isSubagentWriteSkill(skill a2a.Skill) bool {
+	return isCommerceWriteTool(skill.ReplacesLocalTool) || isBillingWriteTool(skill.ReplacesLocalTool)
+}
+
+// DecideAction routes a card decision to the subagent that owns the action.
+func (r *SubagentRegistry) DecideAction(ctx context.Context, caller a2a.CallerContext, agentID string, req a2a.ActionDecisionRequest) (*a2a.ActionDecisionResult, error) {
+	r.mu.RLock()
+	entry := r.entries[agentID]
+	var client *a2a.Client
+	if entry != nil {
+		client = entry.client
+	}
+	r.mu.RUnlock()
+	if client == nil {
+		return nil, fmt.Errorf("a2a: unknown subagent %s", agentID)
+	}
+	return client.DecideAction(ctx, caller, req)
+}
+
+// skillRequiresCommerceBuyer reports whether a subagent skill acts for the
+// buyer and therefore needs the buyer's bearer forwarded on the internal call.
+func skillRequiresCommerceBuyer(skill a2a.Skill) bool {
+	return isCommerceTool(skill.ReplacesLocalTool)
+}
+
+// traceToolIs reports whether a trace tool name refers to a local tool either
+// directly or through a registered remote skill that replaces it.
+func (h *Handler) traceToolIs(traceTool, localTool string) bool {
+	if traceTool == localTool {
+		return true
+	}
+	if h.subagents == nil {
+		return false
+	}
+	agentID, skillID, ok := h.subagents.ToolTarget(traceTool)
+	if !ok {
+		return false
+	}
+	skill, ok := h.subagents.skillDefinition(agentID, skillID)
+	return ok && skill.ReplacesLocalTool == localTool
+}
+
 func (h *Handler) SetSubagents(enabled bool, registry *SubagentRegistry) {
 	h.subagentsEnabled = enabled
 	h.subagents = registry
@@ -388,11 +433,22 @@ func (h *Handler) runSubagentTool(ctx context.Context, sessionID string, tenantI
 	if len(raw) == 0 {
 		raw = json.RawMessage("{}")
 	}
+	raw = normalizeCommerceRemoteInput(skill, raw)
 	if err := a2a.ValidateObject(skill.InputSchema, raw); err != nil {
 		result := subagentInvalidParamsReply
 		h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "failure")
 		*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "subagent", Outcome: "failure", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
 		return subagentToolOutcome{toolResult: result}
+	}
+	if skillRequiresCommerceBuyer(skill) {
+		runtime := commerceRuntimeFrom(ctx)
+		if runtime == nil {
+			result := "错误：" + commerceUnavailable()
+			h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "failure")
+			*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "subagent", Outcome: "failure", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
+			return subagentToolOutcome{toolResult: result}
+		}
+		ctx = a2a.WithBuyerToken(ctx, runtime.token)
 	}
 	caller := callerContextForTurn(ctx, sessionID, tenantID)
 	task, err := h.subagents.Invoke(ctx, caller, agentID, skillID, raw)
@@ -408,6 +464,16 @@ func (h *Handler) runSubagentTool(ctx context.Context, sessionID string, tenantI
 		h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "success")
 		*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "subagent", Outcome: "success", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
 		return subagentToolOutcome{toolResult: result}
+	case a2a.TaskFailed:
+		if task != nil && task.Error != nil && task.Error.Code == a2a.TaskErrorCodeUserFacing {
+			if message := strings.TrimSpace(task.StatusMessage); message != "" {
+				result := "错误：" + message
+				h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "failure")
+				*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "subagent", Outcome: "failure", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
+				return subagentToolOutcome{toolResult: result}
+			}
+		}
+		return h.subagentFailure(ctx, sessionID, tenantID, tc, args, name, started, trace)
 	case a2a.TaskInputRequired:
 		reply := strings.TrimSpace(task.StatusMessage)
 		if reply == "" {
@@ -419,6 +485,94 @@ func (h *Handler) runSubagentTool(ctx context.Context, sessionID string, tenantI
 	default:
 		return h.subagentFailure(ctx, sessionID, tenantID, tc, args, name, started, trace)
 	}
+}
+
+// normalizeCommerceRemoteInput accepts the numeric strings the local commerce
+// tools accept (for example {"limit":"10"} or {"product_id":"101"}) before
+// applying the strict remote card schema, so replacing a local tool does not
+// narrow model-call acceptance.
+func normalizeCommerceRemoteInput(skill a2a.Skill, raw json.RawMessage) json.RawMessage {
+	if !isCommerceTool(skill.ReplacesLocalTool) {
+		return raw
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return raw
+	}
+	coerceInt := func(value json.RawMessage) (json.RawMessage, bool) {
+		var text string
+		if err := json.Unmarshal(value, &text); err != nil {
+			return value, false
+		}
+		n, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
+		if err != nil {
+			return value, false
+		}
+		return json.RawMessage(strconv.FormatInt(n, 10)), true
+	}
+	changed := false
+	switch skill.ReplacesLocalTool {
+	case commerceSearchProducts:
+		for _, key := range []string{"shop_id", "limit", "offset"} {
+			value, ok := obj[key]
+			if !ok {
+				continue
+			}
+			if normalized, ok := coerceInt(value); ok {
+				obj[key] = normalized
+				changed = true
+			}
+		}
+	case commerceCompareProducts:
+		var ids []json.RawMessage
+		if err := json.Unmarshal(obj["product_ids"], &ids); err == nil {
+			idsChanged := false
+			for i := range ids {
+				if normalized, ok := coerceInt(ids[i]); ok {
+					ids[i] = normalized
+					idsChanged = true
+				}
+			}
+			if idsChanged {
+				encoded, err := json.Marshal(ids)
+				if err != nil {
+					return raw
+				}
+				obj["product_ids"] = encoded
+				changed = true
+			}
+		}
+	case commerceAddToCart:
+		for _, key := range []string{"product_id", "quantity"} {
+			value, ok := obj[key]
+			if !ok {
+				continue
+			}
+			if normalized, ok := coerceInt(value); ok {
+				obj[key] = normalized
+				changed = true
+			}
+		}
+	case commerceRequestAfterSale:
+		for _, key := range []string{"line_id", "quantity"} {
+			value, ok := obj[key]
+			if !ok {
+				continue
+			}
+			if normalized, ok := coerceInt(value); ok {
+				obj[key] = normalized
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return raw
+	}
+	encoded, err := json.Marshal(obj)
+	if err != nil {
+		return raw
+	}
+	return encoded
 }
 
 func (h *Handler) subagentFailure(ctx context.Context, sessionID string, tenantID uint64, tc ToolCall, args map[string]any, name string, started time.Time, trace *[]traceItem) subagentToolOutcome {

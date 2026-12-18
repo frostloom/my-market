@@ -1,8 +1,9 @@
-// subagents 子 Agent 进程入口：/a2a/knowledge（JSON-RPC 2.0）与 /healthz。
+// subagents 子 Agent 进程入口：/a2a/knowledge、/a2a/commerce（JSON-RPC 2.0）与 /healthz。
 package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,9 @@ import (
 	"github.com/frostloom/my-market/services/agent/agent"
 	corpus "github.com/frostloom/my-market/services/agent/internal/knowledge"
 	"github.com/frostloom/my-market/services/agent/subagents"
+	"github.com/frostloom/my-market/services/agent/subagents/actionstate"
+	billingagent "github.com/frostloom/my-market/services/agent/subagents/billing"
+	commerceagent "github.com/frostloom/my-market/services/agent/subagents/commerce"
 	"github.com/frostloom/my-market/services/agent/subagents/knowledge"
 	"github.com/frostloom/my-market/services/billing/store"
 )
@@ -31,18 +35,23 @@ import (
 const answerSystemPrompt = "只依据给定资料回答，不编造；资料不足说明无法核实"
 
 type subagentsConfig struct {
-	port          string
-	publicURL     string
-	controlToken  string
-	secret        []byte
-	dsn           string
-	redisAddr     string
-	redisPassword string
-	knowledgeDir  string
-	llmBaseURL    string
-	llmAPIKey     string
-	llmModel      string
-	corpus        *corpus.Corpus
+	port               string
+	publicURL          string
+	commercePublicURL  string
+	commerceTradeURL   string
+	billingPublicURL   string
+	billingAdminURL    string
+	controlToken       string
+	secret             []byte
+	confirmationSecret []byte
+	dsn                string
+	redisAddr          string
+	redisPassword      string
+	knowledgeDir       string
+	llmBaseURL         string
+	llmAPIKey          string
+	llmModel           string
+	corpus             *corpus.Corpus
 }
 
 func loadConfig(get func(string) string) (subagentsConfig, error) {
@@ -70,19 +79,29 @@ func loadConfig(get func(string) string) (subagentsConfig, error) {
 	if len(secret) == 0 {
 		secret = a2a.DeriveSecret(controlToken)
 	}
+	confirmationSecret := []byte(strings.TrimSpace(get("AGENT_CONFIRMATION_SECRET")))
+	if len(confirmationSecret) == 0 {
+		derived := sha256.Sum256([]byte("agent-confirmation:" + controlToken))
+		confirmationSecret = derived[:]
+	}
 	return subagentsConfig{
-		port:          valueOr(get, "SUBAGENTS_PORT", "9106"),
-		publicURL:     valueOr(get, "SUBAGENTS_PUBLIC_URL", "http://127.0.0.1:9106/a2a/knowledge"),
-		controlToken:  controlToken,
-		secret:        secret,
-		dsn:           valueOr(get, "MYSQL_DSN", "root:root@tcp(127.0.0.1:3307)/ai_gateway?charset=utf8mb4&parseTime=True&loc=Local"),
-		redisAddr:     valueOr(get, "REDIS_ADDR", "127.0.0.1:6381"),
-		redisPassword: get("REDIS_PASSWORD"),
-		knowledgeDir:  dir,
-		llmBaseURL:    valueOr(get, "AGENT_LLM_BASE_URL", "https://api.deepseek.com"),
-		llmAPIKey:     get("AGENT_LLM_API_KEY"),
-		llmModel:      valueOr(get, "AGENT_LLM_MODEL", "deepseek-flash"),
-		corpus:        loaded,
+		port:               valueOr(get, "SUBAGENTS_PORT", "9106"),
+		publicURL:          valueOr(get, "SUBAGENTS_PUBLIC_URL", "http://127.0.0.1:9106/a2a/knowledge"),
+		commercePublicURL:  valueOr(get, "SUBAGENTS_COMMERCE_PUBLIC_URL", "http://127.0.0.1:9106/a2a/commerce"),
+		commerceTradeURL:   strings.TrimSpace(get("COMMERCE_TRADE_URL")),
+		billingPublicURL:   valueOr(get, "SUBAGENTS_BILLING_PUBLIC_URL", "http://127.0.0.1:9106/a2a/billing"),
+		billingAdminURL:    strings.TrimSpace(get("BILLING_ADMIN_ADDR")),
+		controlToken:       controlToken,
+		secret:             secret,
+		confirmationSecret: confirmationSecret,
+		dsn:                valueOr(get, "MYSQL_DSN", "root:root@tcp(127.0.0.1:3307)/ai_gateway?charset=utf8mb4&parseTime=True&loc=Local"),
+		redisAddr:          valueOr(get, "REDIS_ADDR", "127.0.0.1:6381"),
+		redisPassword:      get("REDIS_PASSWORD"),
+		knowledgeDir:       dir,
+		llmBaseURL:         valueOr(get, "AGENT_LLM_BASE_URL", "https://api.deepseek.com"),
+		llmAPIKey:          get("AGENT_LLM_API_KEY"),
+		llmModel:           valueOr(get, "AGENT_LLM_MODEL", "deepseek-flash"),
+		corpus:             loaded,
 	}, nil
 }
 
@@ -93,7 +112,7 @@ func valueOr(get func(string) string, key, def string) string {
 	return def
 }
 
-func newSubagentsHandler(cfg subagentsConfig, taskStore a2a.TaskStore, answerer knowledge.Answerer) (http.Handler, error) {
+func newSubagentsHandler(cfg subagentsConfig, taskStore a2a.TaskStore, answerer knowledge.Answerer, commerceOpts []commerceagent.Option, billingOpts []billingagent.Option) (http.Handler, error) {
 	svc := knowledge.NewService(cfg.corpus, answerer)
 	server, err := a2a.NewServer(knowledge.AgentID, svc.Card(cfg.publicURL), taskStore, cfg.controlToken, cfg.secret, map[string]a2a.SkillHandler{
 		knowledge.SkillAnswer: svc.Handle,
@@ -109,6 +128,58 @@ func newSubagentsHandler(cfg subagentsConfig, taskStore a2a.TaskStore, answerer 
 	a2aHandler := server.Handler()
 	mux.Handle("/a2a/knowledge", a2aHandler)
 	mux.Handle("/a2a/knowledge/", a2aHandler)
+	if cfg.commerceTradeURL != "" {
+		opts := append([]commerceagent.Option{commerceagent.WithConfirmationSecret(cfg.confirmationSecret)}, commerceOpts...)
+		commerceSvc, err := commerceagent.NewServiceWithOptions(cfg.commerceTradeURL, opts...)
+		if err != nil {
+			return nil, err
+		}
+		commerceServer, err := a2a.NewServer(
+			commerceagent.AgentID,
+			commerceSvc.Card(cfg.commercePublicURL),
+			taskStore,
+			cfg.controlToken,
+			cfg.secret,
+			map[string]a2a.SkillHandler{
+				commerceagent.SkillSearchProducts:   commerceSvc.HandleSearch,
+				commerceagent.SkillCompareProducts:  commerceSvc.HandleCompare,
+				commerceagent.SkillGetOrder:         commerceSvc.HandleOrder,
+				commerceagent.SkillGetAfterSale:     commerceSvc.HandleAfterSale,
+				commerceagent.SkillGetCoupons:       commerceSvc.HandleCoupons,
+				commerceagent.SkillAddToCart:        commerceSvc.HandleAddToCart,
+				commerceagent.SkillRequestAfterSale: commerceSvc.HandleRequestAfterSale,
+			},
+		)
+		if err != nil {
+			return nil, err
+		}
+		commerceServer.SetActionHandler(commerceSvc.HandleActionDecision)
+		commerceHandler := commerceServer.Handler()
+		mux.Handle("/a2a/commerce", commerceHandler)
+		mux.Handle("/a2a/commerce/", commerceHandler)
+	}
+	if cfg.billingAdminURL != "" {
+		opts := append([]billingagent.Option{billingagent.WithControlToken(cfg.controlToken)}, billingOpts...)
+		billingSvc, err := billingagent.NewServiceWithOptions(cfg.billingAdminURL, opts...)
+		if err != nil {
+			return nil, err
+		}
+		billingServer, err := a2a.NewServer(
+			billingagent.AgentID,
+			billingSvc.Card(cfg.billingPublicURL),
+			taskStore,
+			cfg.controlToken,
+			cfg.secret,
+			billingSvc.SkillHandlers(),
+		)
+		if err != nil {
+			return nil, err
+		}
+		billingServer.SetActionHandler(billingSvc.HandleActionDecision)
+		billingHandler := billingServer.Handler()
+		mux.Handle("/a2a/billing", billingHandler)
+		mux.Handle("/a2a/billing/", billingHandler)
+	}
 	return mux, nil
 }
 
@@ -135,6 +206,38 @@ func (a *llmAnswerer) Answer(ctx context.Context, query string, hits []corpus.Hi
 		return "", errors.New("知识回答为空")
 	}
 	return msg.Content, nil
+}
+
+type storeActionEventRecorder struct {
+	st      *store.Store
+	agentID string
+}
+
+func (r storeActionEventRecorder) RecordActionEvent(ctx context.Context, ev actionstate.Event) error {
+	if r.st == nil {
+		return nil
+	}
+	detail, err := json.Marshal(ev.Detail)
+	if err != nil {
+		return err
+	}
+	agentID := r.agentID
+	if agentID == "" {
+		agentID = commerceagent.AgentID
+	}
+	return r.st.AppendAgentActionEvent(ctx, store.AgentActionEventRecord{
+		EventType:      ev.EventType,
+		SessionID:      ev.SessionID,
+		TaskID:         ev.TaskID,
+		ActionID:       ev.ActionID,
+		AgentID:        agentID,
+		Skill:          ev.Skill,
+		ActorSubjectID: ev.ActorSubjectID,
+		WorkspaceID:    ev.WorkspaceID,
+		State:          ev.State,
+		DetailJSON:     string(detail),
+		CreatedAt:      ev.CreatedAt,
+	})
 }
 
 func main() {
@@ -171,14 +274,33 @@ func main() {
 		os.Exit(1)
 	}
 	llm := agent.NewLLMClient(cfg.llmBaseURL, cfg.llmAPIKey, cfg.llmModel)
-	handler, err := newSubagentsHandler(cfg, subagents.NewTaskStore(st), &llmAnswerer{llm: llm})
+	handler, err := newSubagentsHandler(cfg, subagents.NewTaskStore(st), &llmAnswerer{llm: llm},
+		[]commerceagent.Option{
+			commerceagent.WithTokenUsage(agent.NewRedisTokenUsage(rdb)),
+			commerceagent.WithActionStore(commerceagent.NewRedisActionStore(rdb)),
+			commerceagent.WithEventRecorder(storeActionEventRecorder{st: st, agentID: commerceagent.AgentID}),
+		},
+		[]billingagent.Option{
+			billingagent.WithActionStore(billingagent.NewRedisActionStore(rdb)),
+			billingagent.WithEventRecorder(storeActionEventRecorder{st: st, agentID: billingagent.AgentID}),
+		},
+	)
 	if err != nil {
 		log.Error("build subagents handler", "err", err)
 		os.Exit(1)
 	}
 
+	if cfg.commerceTradeURL == "" {
+		log.Warn("COMMERCE_TRADE_URL 未配置：商城子 Agent 未挂载")
+	}
+	if cfg.billingAdminURL == "" {
+		log.Warn("BILLING_ADMIN_ADDR 未配置：计费子 Agent 未挂载")
+	}
 	log.Info("subagents service listening",
-		"port", cfg.port, "public_url", cfg.publicURL, "llm_base", cfg.llmBaseURL, "model", cfg.llmModel)
+		"port", cfg.port, "public_url", cfg.publicURL,
+		"commerce_public_url", cfg.commercePublicURL, "commerce_enabled", cfg.commerceTradeURL != "",
+		"billing_public_url", cfg.billingPublicURL, "billing_enabled", cfg.billingAdminURL != "",
+		"llm_base", cfg.llmBaseURL, "model", cfg.llmModel)
 	stopCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	server := &http.Server{Addr: config.ListenAddr(cfg.port), Handler: handler, ReadHeaderTimeout: 5 * time.Second}

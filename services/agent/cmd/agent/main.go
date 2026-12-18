@@ -321,13 +321,19 @@ func configureSubagents(h *agent.Handler, log *slog.Logger, get func(string) str
 	go func() {
 		ticker := time.NewTicker(refreshInterval)
 		defer ticker.Stop()
+		lastSyncErr := ""
 		for {
 			select {
 			case <-stopCh:
 				return
 			case <-ticker.C:
 				syncErr := registry.Sync(context.Background(), urls)
-				if syncErr != nil {
+				if syncErr == nil {
+					lastSyncErr = ""
+					continue
+				}
+				if errText := syncErr.Error(); errText != lastSyncErr {
+					lastSyncErr = errText
 					log.Error("sync subagents failed", "err", syncErr)
 				}
 			}

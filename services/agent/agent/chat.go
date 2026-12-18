@@ -29,18 +29,33 @@ const sessionTTL = 30 * time.Minute
 
 // pendingAction 写操作待确认状态：算好预览后挂起，等用户「确认/取消」。
 type pendingAction struct {
-	Tool          string         `json:"tool"`
-	Args          map[string]any `json:"args"`
-	Preview       string         `json:"preview"`
-	IdemKey       string         `json:"idem_key"` // 幂等锚点：重试同一次确认不重复入账
-	TenantID      uint64         `json:"tenant_id"`
-	CommerceToken string         `json:"commerce_token,omitempty"` // 商城写操作的一次性确认令牌
-	ExpiresAt     *time.Time     `json:"expires_at,omitempty"`     // 预览过期时间；计费写操作为空
+	ActionID          string         `json:"action_id,omitempty"`
+	PendingID         string         `json:"pending_id,omitempty"`
+	TaskID            string         `json:"task_id,omitempty"`
+	Subagent          string         `json:"subagent,omitempty"`
+	Status            string         `json:"status,omitempty"`
+	CancelPolicy      string         `json:"cancel_policy,omitempty"`
+	ConfirmationLevel int            `json:"confirmation_level,omitempty"`
+	Irreversible      bool           `json:"irreversible,omitempty"`
+	Retryable         bool           `json:"retryable,omitempty"`
+	CreatedAt         *time.Time     `json:"created_at,omitempty"`
+	UpdatedAt         *time.Time     `json:"updated_at,omitempty"`
+	Tool              string         `json:"tool"`
+	Args              map[string]any `json:"args"`
+	Preview           string         `json:"preview"`
+	IdemKey           string         `json:"idem_key"` // 幂等锚点：重试同一次确认不重复入账
+	TenantID          uint64         `json:"tenant_id"`
+	CommerceToken     string         `json:"commerce_token,omitempty"` // 本地商城写操作的一次性确认令牌；子 Agent 托管时为空
+	RemoteAgent       string         `json:"remote_agent,omitempty"`   // 子 Agent 托管的动作所属 Agent
+	RemoteSkill       string         `json:"remote_skill,omitempty"`   // 子 Agent 托管的写 skill
+	ExpiresAt         *time.Time     `json:"expires_at,omitempty"`     // 预览过期时间；计费写操作为空
 }
 
 type session struct {
-	History       []Message      `json:"history"`
-	PendingAction *pendingAction `json:"pending_action,omitempty"`
+	History        []Message        `json:"history"`
+	PendingAction  *pendingAction   `json:"pending_action,omitempty"`
+	PendingActions []*pendingAction `json:"pending_actions,omitempty"`
+	Tasks          []taskSnapshot   `json:"tasks,omitempty"`
 }
 
 // traceItem 单次工具执行的审计可见结果（回给前端渲染 trace）。
@@ -184,6 +199,14 @@ func (h *Handler) observabilitySummary(stats *TurnTelemetry, pending bool) obser
 //     X-Agent-Internal + X-Agent-Tenant（管理员以某个租户身份代为操作，默认租户由 gateway 决定）。
 //     内部头必须匹配 AGENT_INTERNAL_TOKEN，否则一律按未授权处理——防止直接打 :9105 伪造管理员。
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/actions":
+		h.handleAction(w, r)
+		return
+	case "/tasks":
+		h.handleTasks(w, r)
+		return
+	}
 	stats := &TurnTelemetry{JevEnabled: h.jev != nil && h.usesJevTurn(), Runtime: h.runtimeMetadata(), TurnStage: "request"}
 	tw := &telemetryWriter{ResponseWriter: w, stats: stats, started: time.Now(), status: 200}
 	w = tw
@@ -212,32 +235,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx = withRequestIdentity(ctx, identity)
 	tenantID, apiKeyID := identity.TenantID, identity.APIKeyID
 
-	if h.commerceBaseURL != "" {
-		buyerToken, hasBuyer := BuyerTokenFromRequest(r)
-		if identity.JWT {
-			if identity.WorkspaceAccess == nil && identity.BearerToken != "" {
-				buyerToken, hasBuyer = identity.BearerToken, true
-			} else {
-				buyerToken, hasBuyer = "", false
-			}
-		}
-		if hasBuyer {
-			secret := h.commerceConfirmationSecret
-			if len(secret) == 0 {
-				secret = commerceTokenSecret
-			}
-			var usage TokenUsage = commerceTokenUsage
-			if h.rdb != nil {
-				usage = NewRedisTokenUsage(h.rdb)
-			}
-			runtime, err := NewCommerceRuntimeWithConfirmation(h.commerceBaseURL, buyerToken, secret, usage)
-			if err != nil {
-				h.log.Error("commerce runtime", "err", err)
-			} else {
-				ctx = WithCommerceRuntime(ctx, runtime)
-			}
-		}
-	}
+	ctx = h.attachCommerceRuntime(ctx, r, identity)
 
 	req.Message = strings.TrimSpace(req.Message)
 	if req.Message == "" {
@@ -262,6 +260,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	unlock, lockErr := h.lockSession(ctx, req.SessionID)
+	if lockErr != nil {
+		if errors.Is(lockErr, errSessionBusy) || errors.Is(lockErr, context.Canceled) || errors.Is(lockErr, context.DeadlineExceeded) {
+			writeErrForContext(ctx, w, http.StatusConflict, "会话正在处理中，请稍后重试")
+			return
+		}
+		writeJSONForRequest(ctx, w, http.StatusInternalServerError, chatResponseBodyForRequest(
+			ctx, stats, req.SessionID, &session{}, map[string]any{
+				"error": "session 读取失败",
+				"trace": nil,
+			}))
+		return
+	}
+	defer unlock()
 
 	ses, err := h.loadSession(ctx, req.SessionID)
 	if err != nil {
@@ -293,6 +305,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return nil
 			}
 			return sse.event("delta", map[string]any{"delta": delta})
+		})
+		ctx = withTaskEmitter(ctx, func(task taskSnapshot) error {
+			return sse.event("task", taskEventPayload(req.SessionID, task))
 		})
 	}
 
@@ -378,7 +393,7 @@ func (h *Handler) finishSSE(ctx context.Context, sse *sseWriter, filter *citatio
 	stats.TotalLatencyMS = float64(time.Since(streamStartTime(w)).Milliseconds())
 	if tw, ok := w.(*telemetryWriter); ok {
 		tw.status = code
-		tw.pending = ses.PendingAction != nil
+		tw.pending = len(ses.pendingList()) > 0
 	}
 	body := chatResponseBodyForRequest(ctx, stats, sessionID, ses, fields)
 	_ = sse.event("done", body)
@@ -546,13 +561,22 @@ func pendingActionView(p *pendingAction) map[string]any {
 // chatResponseBody builds the shared chat response envelope so success and
 // process-error responses carry the same pending-action fields.
 func chatResponseBody(stats *TurnTelemetry, sessionID string, ses *session, fields map[string]any) map[string]any {
+	pending := activePendingView(ses)
+	var pendingList []*pendingAction
+	var tasks []taskSnapshot
+	if ses != nil {
+		pendingList = ses.pendingList()
+		tasks = ses.Tasks
+	}
 	body := map[string]any{
 		"telemetry":       stats,
 		"session_id":      sessionID,
-		"pending_confirm": ses.PendingAction != nil,
-		"pending_preview": previewOf(ses.PendingAction),
-		"pending_tool":    toolOf(ses.PendingAction),
-		"pending_action":  pendingActionView(ses.PendingAction),
+		"pending_confirm": len(pendingList) > 0,
+		"pending_preview": previewOf(pending),
+		"pending_tool":    toolOf(pending),
+		"pending_action":  pendingActionView(pending),
+		"pending_actions": pendingActionsView(pendingList),
+		"tasks":           taskSnapshotsView(tasks),
 	}
 	for key, value := range fields {
 		body[key] = value
@@ -571,95 +595,88 @@ func chatResponseBodyForRequest(ctx context.Context, stats *TurnTelemetry, sessi
 	return body
 }
 
-// expirePending clears a parked preview whose window has passed. A confirm or
-// cancel reply stops with an expiry notice; other messages continue as normal
-// dialogue with the stale pending cleared.
-func expirePending(ses *session, userMsg string, now time.Time) (expired *pendingAction, stopReply string) {
-	pa := ses.PendingAction
-	if pa == nil || pa.ExpiresAt == nil || !now.After(*pa.ExpiresAt) {
-		return nil, ""
-	}
-	ses.PendingAction = nil
-	switch classifyConfirmation(userMsg) {
-	case 1, -1:
-		reply := "这次预览已过期，没有做任何改动。如需办理，请重新提交申请以生成新的预览。"
-		ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
-		return pa, reply
-	default:
-		return pa, ""
-	}
-}
-
 // process 处理一条用户消息，返回答复 + 本次工具 trace。
 func (h *Handler) process(ctx context.Context, sessionID string, tenantID uint64, userMsg string, ses *session) (string, []traceItem, error) {
 	ses.History = append(ses.History, Message{Role: "user", Content: userMsg})
+	ses.normalizePending()
+	h.recoverInterruptedActions(ctx, sessionID, tenantID, ses)
+	h.ensurePendingTaskSnapshots(ctx, sessionID, tenantID, ses)
 
 	// 商城预览过期由服务端判定：清掉挂起项并审计，绝不执行过期操作。
-	if pa, stopReply := expirePending(ses, userMsg, time.Now()); pa != nil {
-		h.audit(ctx, sessionID, tenantID, "expire_confirmation", pa.Args, false, pa.Preview, "expired", "expired")
+	if expired, stopReply := h.expirePendingActions(ctx, sessionID, tenantID, ses, userMsg, time.Now()); len(expired) > 0 {
 		if stopReply != "" {
 			return stopReply, nil, nil
 		}
 	}
 
+	pendingList := ses.pendingList()
 	// 有挂起的写操作 → 先判定确认/取消（不依赖 LLM：完整词句匹配，避免幻觉误触发）。
-	if ses.PendingAction != nil {
+	if len(pendingList) > 0 {
 		switch classifyConfirmation(userMsg) {
 		case -1: // 取消
-			pa := ses.PendingAction
+			if len(pendingList) > 1 {
+				reply := "当前有多个待确认操作，请在操作卡片中选择要取消的一项。"
+				ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
+				return reply, nil, nil
+			}
+			pa := pendingList[0]
+			ensureActionMetadata(pa)
+			cancelReply := "好的，已取消本次操作，没有做任何改动。"
+			if pa.RemoteAgent != "" {
+				result, err := h.decideSubagentAction(ctx, sessionID, tenantID, pa.RemoteAgent, pa.ActionID, "cancel", false, 0)
+				if err != nil || result == nil || result.State != actionStatusCancelled || result.ErrorCode != "" {
+					reply := "取消没有完成，请稍后在操作卡片中重试。"
+					if result != nil && strings.TrimSpace(result.StatusMessage) != "" {
+						reply = result.StatusMessage
+					}
+					ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
+					return reply, nil, nil
+				}
+				if msg := strings.TrimSpace(result.StatusMessage); msg != "" {
+					cancelReply = msg
+				}
+			}
+			ses.removePendingPtr(pa)
+			pa.Status = actionStatusCancelled
+			pa.Retryable = false
+			pa.UpdatedAt = actionNowPtr()
+			h.updateActionTask(ctx, sessionID, tenantID, ses, pa, actionStatusCancelled, "", "", false)
+			h.recordActionEvent(ctx, sessionID, tenantID, pa, "card.cancelled", actionStatusCancelled, nil)
 			h.audit(ctx, sessionID, tenantID, "cancel_confirmation", pa.Args, false, pa.Preview, "cancelled", "cancelled")
-			ses.PendingAction = nil
-			reply := "好的，已取消本次操作，没有做任何改动。"
-			ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
-			return reply, nil, nil
+			ses.History = append(ses.History, Message{Role: "assistant", Content: cancelReply})
+			return cancelReply, nil, nil
 		case 1: // 确认 → 执行
-			pa := ses.PendingAction
-			ses.PendingAction = nil
-			started := time.Now()
-			var result string
-			var err error
-			if isCommerceWriteTool(pa.Tool) {
-				runtime := commerceRuntimeFrom(ctx)
-				if runtime == nil {
-					err = errCommerceUnavailable
-				} else {
-					result, err = confirmCommerceWrite(ctx, runtime, pa)
-				}
-			} else {
-				result, err = h.runTimedTool(ctx, pa.Tool, pa.Args, pa.TenantID, pa.IdemKey)
+			if len(pendingList) > 1 {
+				reply := "当前有多个待确认操作，请在操作卡片中逐项确认或取消。"
+				ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
+				return reply, nil, nil
 			}
-			outcome := "success"
-			reply := result
-			if err != nil {
-				if isCommerceWriteTool(pa.Tool) {
-					if h.log != nil {
-						h.log.Error("commerce confirmation failed", "tool", pa.Tool, "err", err)
-					}
-					if errors.Is(err, ErrConfirmationTokenExpired) || errors.Is(err, ErrConfirmationTokenUsed) ||
-						errors.Is(err, ErrConfirmationTokenMismatch) || errors.Is(err, ErrCartVersionChanged) ||
-						errors.Is(err, ErrConfirmationConsumed) {
-						reply = commerceErrorReply(err)
-					} else {
-						ses.PendingAction = pa
-						reply = "执行失败：" + commerceErrorReply(err)
-					}
-				} else {
-					ses.PendingAction = pa
-					reply = "执行失败：" + err.Error() + "账户已恢复到未处理状态。"
-				}
-				outcome = "failure"
+			pa := pendingList[0]
+			ensureActionMetadata(pa)
+			if pa.Status == actionStatusPaused {
+				reply := "该操作已暂停，请在操作卡片中恢复后再确认。"
+				ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
+				return reply, nil, nil
 			}
-			reply = sanitizeReply(reply)
-			h.audit(ctx, sessionID, tenantID, pa.Tool, pa.Args, true, pa.Preview, reply, outcome)
+			if requiresSecondaryConfirmation(pa) {
+				reply := "该操作不可逆，请点击确认卡片并完成二次确认后再执行。"
+				ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
+				return reply, nil, nil
+			}
+			h.recordActionEvent(ctx, sessionID, tenantID, pa, "card.confirmed", pa.Status, map[string]any{"decision_source": "chat"})
+			if pa.Status == actionStatusFailed {
+				h.recordActionEvent(ctx, sessionID, tenantID, pa, "action.retry_requested", pa.Status, map[string]any{"decision_source": "chat"})
+			}
+			reply, trace := h.executePendingAction(ctx, sessionID, tenantID, ses, pa, "confirm", false, 0)
 			ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
-			return reply, []traceItem{{Tool: pa.Tool, Args: jsonString(pa.Args), ResolvedArgs: jsonString(pa.Args), Confirmed: true, Preview: pa.Preview, Result: reply, Phase: "execute", Outcome: outcome, DurationMS: float64(time.Since(started)) / float64(time.Millisecond)}}, nil
+			return reply, []traceItem{trace}, nil
 		}
 		// other：保留挂起状态，继续正常对话（LLM 会提醒还有待确认操作）
 	}
 
 	// A bare confirmation cannot authorize or create a new proposal without
 	// pending state. Complete phrase matching keeps compound applications routed.
-	if ses.PendingAction == nil && classifyConfirmation(userMsg) == 1 {
+	if len(pendingList) == 0 && classifyConfirmation(userMsg) == 1 {
 		reply := "当前没有待确认操作，没有执行任何改动。若需办理，请重新提出申请。"
 		ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
 		return reply, nil, nil
@@ -799,7 +816,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 		}
 		if len(msg.ToolCalls) == 0 {
 			reason := replyRepairReason(msg.Content, lastUserMsg(ses), ses.PendingAction)
-			missingCashRead := cashBalanceClaimNeedsRead(msg.Content, trace)
+			missingCashRead := h.cashBalanceClaimNeedsRead(msg.Content, trace)
 			if missingCashRead {
 				reason = "本轮尚无成功的现金余额读取，不能沿用历史金额。需要现金余额时调用余额读工具，拿到本轮结果后再回答；无法读取就说明限制，不输出余额数值。"
 			}
@@ -866,7 +883,20 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 
 			if h.subagentsEnabled && h.subagents != nil {
 				if agentID, skillID, ok := h.subagents.ToolTarget(name); ok {
-					outcome := h.runSubagentTool(ctx, sessionID, tenantID, tc, args, name, agentID, skillID, &trace)
+					skill, _ := h.subagents.skillDefinition(agentID, skillID)
+					if isBillingTool(skill.ReplacesLocalTool) && !h.billingRemoteToolAllowed(ctx, skill.ReplacesLocalTool) {
+						result := "错误：当前对话中没有启用该工具"
+						h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "failure")
+						trace = append(trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "subagent", Outcome: "failure"})
+						toolResults = append(toolResults, Message{Role: "tool", ToolCallID: tc.ID, Content: result})
+						continue
+					}
+					var outcome subagentToolOutcome
+					if isSubagentWriteSkill(skill) {
+						outcome = h.runSubagentWritePreview(ctx, sessionID, tenantID, ses, tc, args, name, agentID, skillID, msg.Content, &trace)
+					} else {
+						outcome = h.runSubagentTool(ctx, sessionID, tenantID, tc, args, name, agentID, skillID, &trace)
+					}
 					if outcome.reply != "" {
 						ses.History = append(ses.History, Message{Role: "assistant", Content: outcome.reply})
 						return outcome.reply, trace, nil
@@ -948,11 +978,6 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 			}
 
 			// 写操作：先过 Jev 守门（P3，nil 时直接放行）→ 算预览 + 挂起，回确认文案，本轮结束。
-			if ses.PendingAction != nil {
-				reply := "已有待确认操作：" + ses.PendingAction.Preview + "\n请先回复「确认」或「取消」，再办理其他操作。"
-				ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
-				return reply, trace, nil
-			}
 			if clarification := writeProposalClarification(name, lastUserMsg(ses)); clarification != "" {
 				ses.History = append(ses.History, Message{Role: "assistant", Content: clarification})
 				return clarification, trace, nil
@@ -1003,19 +1028,21 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 					return result, trace, nil
 				}
 			}
-			pa := &pendingAction{
-				Tool: name, Args: resolvedArgs, Preview: preview,
-				IdemKey:       newIdemKey(name),
-				TenantID:      tenantID,
-				CommerceToken: commerceToken,
-				ExpiresAt:     expiresAt,
-			}
-			ses.PendingAction = pa
+			oldActive := ses.PendingAction
+			hadPending := len(ses.pendingList()) > 0
+			pa := h.newPendingAction(name, resolvedArgs, preview, tenantID, commerceToken, expiresAt)
+			ses.addPending(pa)
+			h.updateActionTask(ctx, sessionID, tenantID, ses, pa, actionStatusPendingConfirmation, "", "", false)
+			h.recordActionEvent(ctx, sessionID, tenantID, pa, "card.created", actionStatusPendingConfirmation, map[string]any{
+				"subagent":           pa.Subagent,
+				"confirmation_level": secondaryConfirmationLevel(pa),
+				"irreversible":       requiresSecondaryConfirmation(pa),
+			})
 			h.audit(ctx, sessionID, tenantID, name, args, false, preview, "pending_confirmation", "pending")
 			trace = append(trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Confirmed: false, Preview: preview, Result: "等待确认", Phase: "preview", Outcome: "pending", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
 			// 写操作挂起：不把含 tool_calls 的 assistant 消息写入历史（否则该消息的
 			// tool_call_id 没有完整配对，下一轮 LLM 校验会 400）。等确认时单独处理。
-			pendingReply = preview + "\n\n请回复「确认」执行，或「取消」放弃。"
+			pendingReply = pendingConfirmationReply(pa, oldActive, hadPending)
 			explanation := sanitizeReply(msg.Content)
 			if name == "recharge" && rechargeCompletion.MatchString(explanation) {
 				explanation = "本次仅生成充值预览，尚未执行。"
@@ -1023,7 +1050,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 			if name == "refund_recharge" && refundCompletion.MatchString(explanation) {
 				explanation = "本次仅生成退款预览，尚未执行。"
 			}
-			if cashBalanceClaimNeedsRead(explanation, trace) {
+			if h.cashBalanceClaimNeedsRead(explanation, trace) {
 				// A preview already exists: preserve its confirmation binding;
 				// do not call the model again or repeat the proposed operation.
 				explanation = "本轮未能核实当前现金余额。"
@@ -1055,6 +1082,23 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 	return "（工具循环次数过多，请换一种说法）", trace, nil
 }
 
+func pendingConfirmationReply(pa *pendingAction, oldActive *pendingAction, hadPending bool) string {
+	if pa == nil {
+		return ""
+	}
+	preview := pa.Preview
+	switch {
+	case hadPending && oldActive != nil && requiresSecondaryConfirmation(pa):
+		return preview + "\n\n已生成新的待确认卡片，该操作不可逆，请在确认卡片中完成二次确认后执行；当前还有待确认操作：" + oldActive.Preview + "。"
+	case hadPending && oldActive != nil:
+		return preview + "\n\n已生成新的待确认卡片；当前还有待确认操作：" + oldActive.Preview + "。请在操作卡片中确认或取消。"
+	case requiresSecondaryConfirmation(pa):
+		return preview + "\n\n该操作不可逆，请在确认卡片中完成二次确认后执行，或取消放弃。"
+	default:
+		return preview + "\n\n请回复「确认」执行，或「取消」放弃。"
+	}
+}
+
 // buildMessages 组装 LLM 消息：系统提示（含 JEV 判定行 + 挂起确认提醒）+ 会话历史。
 //
 // JEV 的两类提示行语义不同，都要带进去：
@@ -1072,9 +1116,24 @@ func buildMessages(ses *session, pending *pendingAction, v jevVerdict, basePromp
 	if v.Hint != "" {
 		sys += "\n\n" + v.Hint
 	}
+	var pendingList []*pendingAction
+	if ses != nil {
+		pendingList = ses.pendingList()
+	}
+	if pending == nil && len(pendingList) > 0 {
+		pending = pendingList[0]
+	}
 	if pending != nil {
-		sys += "\n\n【待确认操作】用户有一个写操作等待确认：" + pending.Preview +
-			"。请只引导用户回复「确认」或「取消」，不要代为执行、不要编造结果。"
+		switch {
+		case len(pendingList) > 1:
+			sys += fmt.Sprintf("\n\n【待确认操作】当前有 %d 个待确认操作，请提醒用户在操作卡片中逐项确认、暂停或取消，不要代为执行、不要编造结果。", len(pendingList))
+		case requiresSecondaryConfirmation(pending):
+			sys += "\n\n【待确认操作】用户有一个不可逆操作等待二次确认：" + pending.Preview +
+				"。请引导用户点击确认卡片完成二次确认，或取消放弃；不要代为执行、不要编造结果。"
+		default:
+			sys += "\n\n【待确认操作】用户有一个写操作等待确认：" + pending.Preview +
+				"。请只引导用户在操作卡片中确认或取消，不要代为执行、不要编造结果。"
+		}
 	}
 	msgs := make([]Message, 0, len(ses.History)+1)
 	msgs = append(msgs, Message{Role: "system", Content: sys})
@@ -1145,6 +1204,7 @@ func (h *Handler) loadSession(ctx context.Context, sid string) (*session, error)
 		h.log.Error("session corrupt", "sid", sid, "err", err)
 		return &session{}, nil
 	}
+	s.normalizePending()
 	return &s, nil
 }
 
