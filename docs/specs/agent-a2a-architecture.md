@@ -1,6 +1,6 @@
 # AI 客服 A2A 主从 Agent 架构规格
 
-> 状态：方案讨论已确认，知识子 Agent 与商城只读子 Agent 已落地，其余阶段按第 9 节推进。
+> 状态：方案讨论已确认，知识子 Agent、商城只读子 Agent 与主 Agent 通用确认/动作生命周期已落地，其余阶段按第 9 节推进。
 > 相关文档：[AI 客服服务规格](ai-customer-service.md)、[前端接入契约](frontend-backend-integration-contract.md)、[身份与工作空间模型](identity-workspace-model.md)。
 
 ## 1. 目标与边界
@@ -166,7 +166,7 @@ MARKET_E2E_ADMIN_TOKEN="$ADMIN_TOKEN" \
 go test -tags e2e_agent_commerce ./tests/e2e -run '^TestAgentKnowledgeSubagentContract$' -count=1 -v
 ```
 
-后续阶段按第 9 节推进：通用确认与动作生命周期、计费子 Agent 与灰度验收。
+后续阶段按第 9 节推进：商城写 skill 子 Agent 迁移、计费子 Agent 与灰度验收。
 
 ## 11. 第二阶段落地状态（商城只读子 Agent）
 
@@ -192,4 +192,18 @@ go test ./pkg/a2a ./services/agent/subagents/commerce ./services/agent/cmd/subag
 go vet ./pkg/a2a ./services/agent/... ./deploy/compose
 ```
 
-已知边界：商城写操作、共享 `pending_actions` 生命周期、计费子 Agent 与灰度对比仍按第 9 节后续阶段推进。
+已知边界：商城写操作、共享 `pending_actions` 生命周期已由主 Agent 统一承接，计费子 Agent 与灰度对比仍按第 9 节后续阶段推进。
+
+## 12. 第三阶段落地状态（通用确认与动作生命周期）
+
+已交付范围：
+
+- **多待确认卡片**：会话保存 `pending_actions`；响应新增 `pending_actions`（`pending_id`、`action_id`、`task_id`、`subagent`、`tool`、`args`、`preview`、`status`、`cancel_policy`、`confirmation_level`、`irreversible`、`display_name`、`running_label`、`expires_at`）与旧版 `pending_action` 镜像；内部 `IdemKey`、`CommerceToken`、`TenantID` 保留在服务端。新写预览追加卡片，不替换已有卡片。
+- **结构化卡片决策接口**：Agent `POST /actions`（网关 `/api/ai/assistant/actions`、`/api/ai/workspaces/:id/actions`、`/admin/actions`、`/api/ai/admin/actions`），请求包含 `session_id`、`action_id`、`decision`（`confirm`/`cancel`/`pause`/`resume`）、`acknowledged_irreversible`、`confirmation_level`。接口按会话租户归属与 `action_id` 校验，单次只执行一个动作，重复确认返回 404 且不重复执行。
+- **二次确认**：`refund_recharge` 声明为不可逆动作（`confirmation_level=2`、`irreversible=true`）；结构化确认缺少 `acknowledged_irreversible=true` 或 `confirmation_level < 2` 返回 400 并记录拒绝事件；`/chat` 自然语言“确认”对该动作返回卡片二次确认指引，不执行退款。
+- **暂停/恢复/取消与状态机**：卡片状态覆盖 `pending_confirmation`、`paused`、`executing`、`succeeded`、`failed`、`cancelled`、`expired`；`pause` 将待确认卡片置为暂停，`resume` 恢复待确认或重试可重试的失败动作；取消在确认前生效，不触发领域写入。执行中断的 `executing` 动作在下次加载时转为可重试失败状态，等待用户显式恢复，不自动重复写操作。
+- **checkpoint 与动作台账**：每次状态迁移记录 `checkpoint`、`attempts`、`compensation_status`（当前单步写工具由上游原子失败恢复，标记 `not_applicable`）并写入 `agent_tasks`；`agent_action_events` 记录 `card.created`、`card.confirmed`、`card.secondary_confirmed`、`action.secondary_confirmation_rejected`、`card.paused`、`card.resumed`、`card.cancelled`、`card.expired`、`action.executing`、`action.succeeded`、`action.failed`、`action.retry_requested`、`action.recovered`。管理端继续通过 `GET /admin/agent-events` 按 `session_id`/`task_id`/`action_id`/`event_type` 查询。
+- **状态栏 `task` SSE 事件与快照接口**：流式 `/chat` 在卡片创建与状态变化时发送 `event: task`，数据包含 `session_id` 与任务快照（`display_name`、`running_label`、`state`、`visible_state` 等）；Agent `GET /tasks?session_id=...`（网关 `/api/ai/assistant/tasks`、`/api/ai/workspaces/:id/tasks`、`/admin/tasks`、`/api/ai/admin/tasks`）返回 `tasks`、`pending_actions` 与旧版 pending 字段，供刷新/重连恢复。
+- **商城写操作**：`add_to_cart`、`request_after_sale` 通过通用待确认卡片、`/actions` 决策、暂停/取消、任务快照与审计事件运行；确认令牌仍由主 Agent 校验后直连 Trade。
+
+边界：现有写工具为同步单步执行，暂停在确认前卡片上生效，确认执行在同一请求内原子完成；补偿状态字段与事件结构已进入台账，真实多步补偿钩子、商城写 skill 子 Agent 迁移与计费子 Agent 在后续阶段接入。

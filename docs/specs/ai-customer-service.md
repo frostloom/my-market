@@ -32,8 +32,11 @@ Agent Handler
 |---|---|---|
 | `POST /api/ai/assistant/chat` | Keycloak JWT；无工作空间上下文 | 网关经 `JWTAuth` + `RequireUserPrincipal` 验签后转发到 Agent `/chat`，转发 `Authorization`；Agent 本地重新验签。商城工具从同一 JWT 取得买家身份。 |
 | `POST /api/ai/workspaces/:id/chat` | Keycloak JWT + 路径工作空间 ID | 网关把 `:id` 写入 `X-Agent-Workspace-ID`。Agent 验签后向 Billing 查询该主体在 workspace 的成员与角色能力，`CanUseAI` 为真才继续。买家商城工具同样从同一 JWT 启用。 |
+| `POST /api/ai/assistant/actions`、`POST /api/ai/workspaces/:id/actions` | Keycloak JWT + 可选工作空间路径 ID | 结构化卡片决策：`session_id`、`action_id`、`decision`（`confirm`/`cancel`/`pause`/`resume`）、`acknowledged_irreversible`、`confirmation_level`。网关转发到 Agent `/actions`，保留 `Authorization` 与 `X-Buyer-Authorization`。 |
+| `GET /api/ai/assistant/tasks`、`GET /api/ai/workspaces/:id/tasks` | Keycloak JWT + 可选工作空间路径 ID | 会话任务快照接口：`?session_id=...` 返回状态栏任务 `tasks`、待确认卡片 `pending_actions` 与旧版 `pending_action` 镜像；网关转发到 Agent `/tasks`。 |
 | `POST /portal/chat` | 租户 API Key `Authorization` + 可选 `X-Buyer-Authorization: Bearer <买家 JWT>` | 网关原样转发两个请求头。Agent 用 Billing `ValidateAPIKey` 解析 tenant，用买家请求头启用商城工具。 |
 | `POST /admin/chat`、`POST /api/ai/admin/chat` | 管理会话 / 平台角色 + 网关内部共享密钥头 | 网关注入 `X-Agent-Internal`、`X-Agent-Tenant`，Agent 以指定 tenant 代操作。 |
+| `POST /admin/actions`、`POST /api/ai/admin/actions`；`GET /admin/tasks`、`GET /api/ai/admin/tasks` | 管理会话 / 平台角色 + 网关内部共享密钥头 | 管理员代理卡片决策与会话任务快照；目标租户优先级为请求体/查询 `tenant_id` > 默认租户，网关设置 `X-Agent-Internal`、`X-Agent-Tenant`、`X-Agent-Subject`。 |
 | `GET /api/ai/workspaces/:id/history` | Keycloak JWT + 工作空间路径 ID | 网关转发到 Billing `/ai/workspaces/:id/history` 并注入已验证主体；`OWNER`/`DEVELOPER` 可读工作空间执行记录，`BILLING_VIEWER` 返回 403。 |
 | `GET /api/ai/assistant/history` | Keycloak JWT | 网关转发到 Billing `/ai/assistant/history`；只返回当前主体在无工作空间入口（`tenant_id=0`）的执行记录，并移除结果中的资料编号。 |
 | `GET /api/ai/workspaces/:id/messages` | Keycloak JWT + 工作空间路径 ID | 网关转发到 Billing `/ai/workspaces/:id/messages` 并注入已验证主体；`OWNER`/`DEVELOPER` 读取长期消息归档，`BILLING_VIEWER` 返回 403。 |
@@ -45,9 +48,9 @@ Agent Handler
 - 请求体 JSON：`{"session_id":"可选","message":"必填","stream":false}`，最大 64 KiB；`tenant_id` 只在管理内部路径生效。AI 聊天与工作空间路由超过 64 KiB 由网关返回 `413 {"error":"request body too large"}`；旧门户 `/portal/chat` 超限返回 `400 {"error":"read body failed"}`。
 - Agent 对 `message` 做 `TrimSpace`，空字符串返回 `400 {"error":"message 不能为空"}`；非法 JSON 返回 `400 {"error":"bad json body"}`。
 - 未携带 `session_id` 时生成 `sid_` + 16 位十六进制并随响应返回。
-- 响应公共字段：`telemetry`、`session_id`、`reply`、`trace`、`pending_confirm`、`pending_preview`、`pending_tool`、`pending_action`。详细字段和示例见[前端接入契约](frontend-backend-integration-contract.md)。
+- 响应公共字段：`telemetry`、`session_id`、`reply`、`trace`、`pending_confirm`、`pending_preview`、`pending_tool`、`pending_action`、`pending_actions`、`tasks`。详细字段和示例见[前端接入契约](frontend-backend-integration-contract.md)。
 - 会话历史保存在 Redis，TTL 30 分钟；送入模型前裁剪到最近 24 条，并保持 `tool_calls` 与 `tool` 消息配对完整。每轮成功对话把用户消息与最终助手回复成对归档到 MySQL `agent_messages`；浏览器 JWT 入口归档前移除引用标记。
-- 流式回复：请求体 `"stream": true` 或请求头 `Accept: text/event-stream` 时返回 SSE（`meta` → `delta`* → `done`），网关逐块透传并转发 `Accept`；`done` 携带与非流式响应一致的完整信封，浏览器端流式增量同样经过跨分片引用过滤。协议细节见[前端接入契约](frontend-backend-integration-contract.md) 2.2.1。
+- 流式回复：请求体 `"stream": true` 或请求头 `Accept: text/event-stream` 时返回 SSE（`meta` → 可选 `task` 事件 → `delta`* → `done`），网关逐块透传并转发 `Accept`；`task` 事件在流式 `/chat` 请求内待确认卡片创建、过期或兼容确认等状态变化时推送任务快照；`POST /actions` 决策从响应中的 `task`/`tasks` 同步，刷新/重连调用 `/tasks`；`done` 携带与非流式响应一致的完整信封，浏览器端流式增量同样经过跨分片引用过滤。协议细节见[前端接入契约](frontend-backend-integration-contract.md) 2.2.1。
 - 客服配置从 Billing supportconfig 按 revision 动态加载：每个在途请求持有独立快照；配置读取或校验失败时返回 `503 {"error":"客服配置暂不可用，请联系管理员或稍后重试"}`；`customerServiceRevision > 0` 时启用正式版提示词替换与业务范围。
 
 ## 2. 提示词编排
@@ -294,7 +297,16 @@ Agent 统一通过 `chatResponseBody` 构造响应；成功与处理中 500 都�
 | `pending_confirm` | boolean | 当前是否存在待确认操作 |
 | `pending_preview` | string | 待确认预览文本；无待确认时为 `""` |
 | `pending_tool` | string | 待确认工具名；无待确认时为 `""` |
-| `pending_action` | object \| null | 无待确认时为 `null`；存在时为下列结构 |
+| `pending_action` | object \| null | 旧客户端兼容镜像：当前激活卡片，无待确认时为 `null`；存在时为下列结构 |
+| `pending_actions` | array | 全部待确认卡片；每项包含 `pending_id`、`action_id`、`task_id`、`subagent`、`tool`、`args`、`preview`、`status`、`cancel_policy`、`confirmation_level`、`irreversible`、`display_name`、`running_label` 及可选 `expires_at` |
+| `tasks` | array | 会话状态栏任务快照（最近 20 条）；每项包含 `task_id`、`action_id`、`subagent`、`tool`、`display_name`、`running_label`、`state`、`visible_state`、`preview`、`checkpoint`、`compensation_status`、`attempts`、`cancel_policy`、`confirmation_level`、`irreversible`、`retryable`、`result`、`error`、`expires_at`、`created_at`、`updated_at` |
+
+`pending_actions` 项与 `tasks` 只包含展示与状态字段；`ConfirmationToken`、`IdemKey`、`TenantID` 保留在服务端会话中。卡片决策字段：
+- `action_id` 绑定单个动作，一次只确认一个卡片；
+- `decision` 支持 `confirm`、`cancel`、`pause`、`resume`；
+- 不可逆动作（`refund_recharge`，`confirmation_level=2`）确认时必须同时提交 `acknowledged_irreversible=true` 且 `confirmation_level >= 2`，自然语言“确认”拒绝执行；
+- `pause` 将待确认卡片置为 `paused`，`resume` 恢复为 `pending_confirmation` 或重试可重试的失败动作；
+- 卡片创建、二次确认、取消、暂停、恢复、执行、失败、过期与恢复事件写入 `agent_action_events`，任务状态写入 `agent_tasks` 并随 `task` SSE 事件 / `/tasks` 快照返回。
 
 `pending_action` 对象：
 
@@ -350,7 +362,7 @@ Agent 统一通过 `chatResponseBody` 构造响应；成功与处理中 500 都�
 |---|---|---|---|---|---|
 | `none` | 普通消息 | 命中写工具 | 生成预览与令牌（商城）或幂等键（计费），保存 `pendingAction`，写审计 `pending_confirmation`，写入助手预览消息 | `pending` | `pending_confirm=true`，`pending_action` 带预览、解析参数；商城带 `expires_at` |
 | `none` | `确认`（或完整确认同义词） | `classifyConfirmation == 1` | 不调用 LLM、不执行工具 | `none` | `reply`：`当前没有待确认操作，没有执行任何改动。若需办理，请重新提出申请。`；`pending_confirm=false`；`pending_action=null` |
-| `pending` | 普通消息 | 未过期 | 保留挂起操作；LLM 收到 `【待确认操作】` 提醒；若模型再次提议写工具则返回已有预览提醒并保留原挂起 | `pending` | 原 `pending_action` 保留 |
+| `pending` | 普通消息 | 未过期 | 保留现有挂起操作；模型再次提议其他写工具时追加新的 `pending_actions` 卡片并保留原激活卡片；旧版 `pending_action` 继续镜像第一张卡片 | `pending` | `pending_actions` 返回全部卡片，`pending_action` 保留旧激活项 |
 | `pending` | `确认` | 未过期，商城 | 清除挂起；消费一次性令牌并执行一次；成功写审计与执行 trace | `none` | `pending_confirm=false`；`trace` 含 `phase:"execute"`；成功 `outcome:"success"`；令牌错误/版本变化 `outcome:"failure"`；其他执行错误恢复挂起并回到 `pending` |
 | `pending` | `确认` | 未过期，计费 | 清除挂起；用 `IdemKey` 调用 Billing 执行一次 | `none`（成功）或恢复 `pending`（执行失败，回复带“账户已恢复到未处理状态”） | `pending_confirm` 反映执行后的挂起状态 |
 | `pending` | `取消`（或完整取消子句） | 未过期 | 清除挂起，写审计 `cancel_confirmation`，不调用工具 | `none` | `reply`：`好的，已取消本次操作，没有做任何改动。`；`pending_confirm=false`；`pending_action=null` |
@@ -361,7 +373,7 @@ Agent 统一通过 `chatResponseBody` 构造响应；成功与处理中 500 都�
 
 补充规则：
 
-- **单挂起项**：同一会话同一时刻只保留一个 `pendingAction`；挂起期间提出新的写操作时，服务端返回已有预览提醒并保留原挂起项。
+- **多待确认卡片与兼容确认**：会话通过 `pending_actions` 保存多个待确认卡片，新请求为已有会话追加卡片时保留原激活项。新旧客户端都可通过 `/actions` 按 `action_id` 决策；灰度兼容期 `/chat` 保留自然语言“确认/取消”，仅当会话只有一个非暂停、非不可逆卡片时执行，多卡片会话引导用户在卡片中逐项操作。
 - **可选确认词**：`classifyConfirmation` 支持完整词句（`确认`、`确定`、`好的`、`可以`、`是的`、`嗯`、`ok`、`yes`、`执行`、`没问题` 等）与取消词（`取消`、`算了`、`不要`、`不用`、`放弃`、`不了`、`no`、`stop`、`退出` 等）；混合业务请求（如“取消订阅”）继续走正常对话路径，不误触取消。
 - **过期边界**：`ExpiresAt` 为空表示不过期（计费写操作）；商城写操作由 `ConfirmationTTL` 设定 5 分钟后过期。服务端判定使用 `time.Now().After(*ExpiresAt)`；确认时令牌层还会独立校验过期时间。
 - **前端主动过期**：前端读取 `pending_action.expires_at` 设置计时器，到达时间后主动切换到 `expired` 页面并停止展示确认按钮；用户再次确认时会收到上述过期回复并保持 `pending_action=null`。
@@ -425,4 +437,4 @@ go test -tags e2e_agent_commerce ./tests/e2e \
 6. **正式版业务入口**：正式客服配置（`customerServiceRevision > 0`）在提示词与门户接口层关闭充值、月卡开通与改套餐入口，保留余额兑换、退款与退订等现有路径；知识文档需与这一口径同步更新。
 7. **客服工具面边界**：商城工具只创建购物车变更与售后申请（`REQUESTED`）；售后审批、退款执行、支付、下单、改价与履约由商家/平台运营接口处理。计费写工具作用于当前身份所属 workspace，通过 `IdemKey` 保证确认幂等。
 8. **知识文档版本**：KB-001–KB-019 已纳入语料目录（KB-001–KB-012 既有规则，KB-013–KB-019 为 2026-12-16 审核的商城专题与使用指南）；每次修改文档后运行 `knowledge-manifest -check` 确认 JSON 与 `manifest.json` 同步，并按本节启动开关重启 Agent 加载新版本。
-9. **A2A 落地边界**：已落地知识子 Agent 与商城只读子 Agent（`/a2a/knowledge`、`/a2a/commerce`）；商城写操作、通用 `pending_actions` 卡片决策、暂停/取消/补偿与计费子 Agent 仍在后续阶段。`AGENT_A2A_ENABLED=0` 时保持本地商城读工具与 `search_platform_knowledge`；置 `1` 后对应本地读工具由子 Agent Card 的 `replaces_local_tool` 通用替换，无买家身份时商城远程工具不暴露，子 Agent 失败时主 Agent 返回固定暂不可用提示，不编造结果。任务与审计事件写入 `agent_tasks`/`agent_action_events`，由管理端 `GET /admin/agent-events` 只读查询。
+9. **A2A 落地边界**：已落地知识子 Agent、商城只读子 Agent（`/a2a/knowledge`、`/a2a/commerce`）与主 Agent 通用确认/动作生命周期：`pending_actions` 多卡片、`POST /actions` 卡片决策、不可逆动作二次确认、暂停/恢复/取消、`task` SSE 事件与 `GET /tasks` 会话快照、checkpoint/重试与 `agent_tasks`/`agent_action_events` 台账。商城写操作已纳入卡片生命周期（确认令牌仍由主 Agent 校验后直连 Trade）；商城写 skill 迁移到子 Agent、多步异步动作补偿与计费子 Agent 在后续阶段推进。`AGENT_A2A_ENABLED=0` 时保持本地商城读工具与 `search_platform_knowledge`；置 `1` 后对应本地读工具由子 Agent Card 的 `replaces_local_tool` 通用替换，无买家身份时商城远程工具不暴露，子 Agent 失败时主 Agent 返回固定暂不可用提示，不编造结果。任务与审计事件写入 `agent_tasks`/`agent_action_events`，由管理端 `GET /admin/agent-events` 只读查询。

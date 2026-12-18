@@ -4,7 +4,7 @@ agent：AI 域客服（代码位于根模块 `github.com/frostloom/my-market`）
 
 ## 端口
 
-`:9105` HTTP。`/healthz` 供 compose 探活。
+`:9105` HTTP。`/chat` 对话与 SSE、`POST /actions` 结构化卡片决策（`confirm`/`cancel`/`pause`/`resume`）、`GET /tasks?session_id=...` 会话任务快照、`/healthz` 供 compose 探活。
 
 子 Agent 进程（`cmd/subagents`）监听 `:9106` HTTP：`/healthz`、`/a2a/knowledge`（知识子 Agent）与 `/a2a/commerce`（商城只读子 Agent，挂载前提是配置 `COMMERCE_TRADE_URL`），镜像 `my-market/agent-subagents:local`。
 
@@ -24,6 +24,7 @@ agent：AI 域客服（代码位于根模块 `github.com/frostloom/my-market`）
 | 路径 | 说明 |
 |---|---|
 | 快路径（fast_path） | 无需 LLM 的确定性意图（如查余额），直接走 billing 读 |
+| 确认与动作生命周期 | 待确认操作保存在会话 `pending_actions`，保留旧版 `pending_action` 镜像；写操作通过卡片 `action_id` 决策，不可逆动作执行二次确认，状态迁移写入 `agent_tasks`/`agent_action_events` 并在 SSE 推送 `task` 事件 |
 | LLM 路由 | function calling 选择工具，带上下文预过滤（context_prefilter） |
 | 澄清（clarification） | 意图不明确时反问，而不是猜 |
 | A2A 子 Agent（`AGENT_A2A_ENABLED=1`） | 启动时拉取 `AGENT_SUBAGENTS` 的 Agent Card，把远程 skill 以 `subagent__<agent>__<skill>` 工具暴露给 LLM；主 Agent 构造签名 `CallerContext` 调用子 Agent，知识子 Agent 替换 `search_platform_knowledge`，商城只读子 Agent 替换五个商城读工具并按需经内部请求头透传买家 bearer；浏览器端继续剥离引用、`trace` 与 `telemetry` |

@@ -185,7 +185,7 @@ func (h *Handler) billingToolAllowed(ctx context.Context, name string) bool {
 const commerceEnabledPrompt = `【商城工具】本轮已携带买家身份，可使用商城只读工具（search_products、compare_products、get_order、get_after_sale、get_coupons，或已注册并替代它们的商城子 Agent 工具），以及 add_to_cart、request_after_sale 写工具。
 - 推荐：用商品搜索工具（search_products 或对应子 Agent 工具）按用户预算/用途筛选（query、shop_id、kind、sort、limit、offset）；只推荐本轮工具返回的商品，不编造目录条目；有 2 个及以上候选时先比较商品；摘要价格、店铺、规格/权益、库存；用户条件不足时先问一个简短澄清问题；结果给出总数时可按 offset/limit 继续翻页。
 - 规则问答：平台、购物、支付、优惠券、售后规则使用当前可用的平台规则知识工具（本地 search_platform_knowledge 或已注册规则子 Agent），并按当前端的输出规则决定是否标注资料编号；余额、订单、库存、价格和资格只用本轮实时工具返回。
-- 写操作：add_to_cart 只在用户选定商品或明确要求时调用；预览不是执行，用户回复「确认」后才执行，「取消」中止；预览 5 分钟内有效，购物车版本变化即失效，失效后需重新预览；同一时间只保留一个待确认操作；不声称订单、支付或退款已完成；request_after_sale 只创建售后申请。
+- 写操作：add_to_cart 只在用户选定商品或明确要求时调用；预览不是执行，用户在操作卡片中确认后才执行、可暂停/恢复/取消（灰度兼容期也可回复「确认」或「取消」）；可同时存在多个待确认卡片；预览 5 分钟内有效，购物车版本变化即失效，失效后需重新预览；不声称订单、支付或退款已完成；request_after_sale 只创建售后申请。
 - 默认简洁回答。`
 
 const commerceUnavailablePrompt = `【商城工具】本轮没有携带商城买家登录令牌，商城工具不可用。用户要求购物车、订单、优惠券或售后操作时，说明需要以商城买家身份登录后再试，不要编造结果。`

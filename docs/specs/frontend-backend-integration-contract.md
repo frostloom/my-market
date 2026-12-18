@@ -14,6 +14,9 @@
 | 浏览器 AI 客服（工作空间） | `POST /api/ai/workspaces/:id/chat` | Keycloak JWT + 路径 workspace ID | 同上，并设置 `X-Agent-Workspace-ID: <id>` | 401；workspace ID 非法：400；无成员资格或角色 `CanUseAI=false`：403；授权依赖不可用：503；Agent 不可达：502 |
 | 旧门户聊天 | `POST /portal/chat` | 租户 API Key `Authorization: Bearer <agw/sk key>` + 可选 `X-Buyer-Authorization: Bearer <买家 JWT>` | Gateway 转发 `Authorization` 与 `X-Buyer-Authorization` 到 Agent `/chat` | 未授权：401；请求体 >64 KiB：400 `{"error":"read body failed"}`；Agent 不可达：502 |
 | 管理端聊天 | `POST /admin/chat`、`POST /api/ai/admin/chat` | 旧管理会话或平台角色 JWT（`platform-operator`/`admin`） | 网关注入 `X-Agent-Internal`、`X-Agent-Tenant` | 401/403 |
+| 浏览器卡片决策 | `POST /api/ai/assistant/actions`、`POST /api/ai/workspaces/:id/actions` | Keycloak JWT + 可选工作空间路径 ID | Gateway 转发到 Agent `/actions`，保留 `Authorization`、`X-Buyer-Authorization`；工作空间路由设置 `X-Agent-Workspace-ID` | 400 参数/二次确认缺失；403 会话归属；404 动作不存在；409 状态冲突/已过期 |
+| 浏览器任务快照 | `GET /api/ai/assistant/tasks?session_id=...`、`GET /api/ai/workspaces/:id/tasks?session_id=...` | Keycloak JWT + 可选工作空间路径 ID | Gateway 转发到 Agent `/tasks`，保留查询串与上述请求头 | 400 缺少 `session_id`；403 会话归属；503 会话服务不可用 |
+| 管理端卡片决策与任务快照 | `POST /admin/actions`、`POST /api/ai/admin/actions`；`GET /admin/tasks`、`GET /api/ai/admin/tasks` | 管理会话或平台角色 JWT | 网关注入 `X-Agent-Internal`、`X-Agent-Tenant`、`X-Agent-Subject`，租户来自请求体/查询 `tenant_id` 或默认租户 | 401/403；Agent 不可达 502 |
 | AI 工作空间自助 | `/api/ai/workspaces*` | Keycloak JWT | Gateway 转发到 Billing `/ai/...`，设置 `X-Market-Subject` 为已验证 `sub`，覆盖客户端同名头；携带 `X-Control-Token`（配置时） | 401/403/400/404/409；Billing 不可达：502 |
 | AI 执行历史 | `GET /api/ai/workspaces/:id/history`、`GET /api/ai/assistant/history` | Keycloak JWT | 同 AI 工作空间自助，设置 `X-Market-Subject` 为已验证 `sub`；查询参数原样透传到 Billing | 401/403/400/404/500；Billing 不可达：502 |
 | AI 模型/套餐目录 | `GET /api/ai/models`、`GET /api/ai/plans` | Keycloak JWT | 分别代理到 Billing `/portal/models`、`/admin/plans`，只携带控制面令牌 | 401/403/503/502 |
@@ -86,7 +89,9 @@ Billing `store.workspaceAccess` 按成员角色返回能力；`/api/ai/workspace
 | `pending_confirm` | boolean | 是否存在待确认写操作 |
 | `pending_preview` | string | 待确认预览文本；无待确认时为 `""` |
 | `pending_tool` | string | 待确认工具名；无待确认时为 `""` |
-| `pending_action` | object \| null | 结构化待确认对象；无待确认时为 `null` |
+| `pending_action` | object \| null | 旧客户端兼容镜像：当前激活卡片；无待确认时为 `null` |
+| `pending_actions` | array | 全部待确认卡片，每项包含 `pending_id`、`action_id`、`task_id`、`subagent`、`tool`、`args`、`preview`、`status`、`cancel_policy`、`confirmation_level`、`irreversible`、`display_name`、`running_label`、可选 `expires_at` |
+| `tasks` | array | 状态栏任务快照（最近 20 条），每项包含 `task_id`、`action_id`、`subagent`、`tool`、`display_name`、`running_label`、`state`、`visible_state`、`preview`、`checkpoint`、`compensation_status`、`attempts`、`cancel_policy`、`confirmation_level`、`irreversible`、`retryable`、`result`、`error`、`expires_at`、`created_at`、`updated_at` |
 
 `trace` 数组元素：
 
@@ -119,18 +124,19 @@ Billing `store.workspaceAccess` 按成员角色返回能力；`/api/ai/workspace
 
 请求设置 `"stream": true` 或 `Accept: text/event-stream` 时，Agent 以 `Content-Type: text/event-stream; charset=utf-8` 返回 SSE，网关逐块透传并转发 `Accept` 请求头。认证失败、非法 JSON、空消息、工作空间 403 与会话读取失败仍在开始流之前返回普通 JSON 与对应 HTTP 状态。
 
-SSE 事件按顺序为 `meta`、零或多个 `delta`、`done`：
+SSE 事件按顺序为 `meta`、可选 `task`、零或多个 `delta`、`done`：
 
 | 事件 | `data` 结构 | 说明 |
 |---|---|---|
 | `meta` | `{"session_id":"sid_..."}` | 首个事件，返回会话 ID；后续请求复用该值 |
+| `task` | `{"session_id":"sid_...","task_id":"task_...","action_id":"act_...","state":"pending_confirmation","visible_state":"awaiting_confirmation","display_name":"...","running_label":"...", ...}` | 可选事件：当前流式 `/chat` 请求内发生待确认卡片创建、过期或 `/chat` 兼容确认等状态变化时推送任务快照；旧客户端可忽略。通过 `POST /actions` 决策时，状态变化从该响应顶层的 `task`/`tasks` 与 `pending_actions` 同步，刷新/重连调用 `/tasks` |
 | `delta` | `{"delta":"..."}` | 回答文本增量片段；浏览器 JWT 路由在转发前已移除 `[KB-xxx]`/`【KB-xxx】` 引用标记（支持跨分片切分）。中间工具轮次若产生说明文本也可能出现在 `delta` 中 |
-| `done` | 与 2.2 非流式成功响应相同的 JSON 对象 | 终止事件，始终发送；`reply` 为最终权威回复，`pending_*` 与确认卡片状态以该事件为准。处理失败时 `done` 携带 `error`、`session_id` 与 `pending_*`，管理员/旧门户额外携带 `trace`、`telemetry`；浏览器路由省略诊断字段 |
+| `done` | 与 2.2 非流式成功响应相同的 JSON 对象 | 终止事件，始终发送；`reply` 为最终权威回复，`pending_*`、`pending_actions`、`tasks` 与确认卡片状态以该事件为准。处理失败时 `done` 携带 `error`、`session_id` 与 `pending_*`，管理员/旧门户额外携带 `trace`、`telemetry`；浏览器路由省略诊断字段 |
 
 前端接入规则：
 
 - 使用 `fetch` + `ReadableStream` 解析 SSE（`POST` 请求不能直接用 `EventSource`），按空行分隔事件，忽略未知事件与注释行。
-- 收到 `delta` 时追加到当前助手气泡；收到 `done` 后用 `done.reply` 校正最终文本，并用 `done.pending_confirm`/`done.pending_action` 更新确认卡片与状态机；随后关闭读取流，不自动重试确认请求。
+- 收到 `task` 时按 `task_id` 更新状态栏任务；收到 `delta` 时追加到当前助手气泡；收到 `done` 后用 `done.reply` 校正最终文本，并用 `done.pending_confirm`/`done.pending_action`/`done.pending_actions`/`done.tasks` 更新确认卡片与状态机；随后关闭读取流，不自动重试确认请求。
 - 流中断或 `done` 携带 `error` 时按 6 节归一错误，保留 `session_id` 与已有挂起卡片；浏览器路由仍不展示 `trace`/`telemetry`/引用。
 - 非流式客户端保持原 JSON 行为，无需传 `stream` 字段。
 
@@ -288,16 +294,17 @@ SSE 事件按顺序为 `meta`、零或多个 `delta`、`done`：
 | `idle` | 进入页面 / 新会话 | 展示输入框与欢迎语；无 `session_id` |
 | `sending` | 发送普通消息 | 锁定重复提交（保留取消按钮可 AbortController）；显示加载态；等待响应 |
 | `answered` | 返回 200 且 `pending_action=null` | 追加 `reply` 气泡；可选展示 `trace` 折叠面板；保持 `session_id` |
-| `pendingConfirm`（`confirmAI` 页面状态） | 返回 200 且 `pending_confirm=true` / `pending_action != null` | 渲染单个确认卡片：`pending_action.preview`、`tool`、`args` 摘要；有 `expires_at` 时启动倒计时；保留触发该预览的用户消息原文用于重新预览 |
-| `confirming` | 点击「确认」 | 发送 `{"session_id": 同值, "message": "确认"}`；禁用按钮；不做本地购物车/订单乐观更新 |
-| `cancelling` | 点击「取消」 | 发送 `{"session_id": 同值, "message": "取消"}`；禁用按钮 |
+| `pendingConfirm`（`confirmAI` 页面状态） | 返回 200 且 `pending_confirm=true` / `pending_actions` 非空 | 新版页面按 `pending_actions` 渲染每张卡片（`preview`/`tool`/`args`/`status`/`irreversible` 等）；旧版页面读取 `pending_action` 镜像渲染单卡。有 `expires_at` 时启动倒计时；保留触发该预览的用户消息原文用于重新预览 |
+| `confirming` | 点击「确认」 | 新版发送 `POST /actions`：`{"session_id": 同值, "action_id": 卡片 action_id, "decision": "confirm"}`；不可逆卡片先展示二次确认弹窗，最终确认再带 `"acknowledged_irreversible": true, "confirmation_level": 2`。旧版页面在单卡片非不可逆场景兼容发送 `{"session_id": 同值, "message": "确认"}`。禁用按钮；不做本地购物车/订单乐观更新 |
+| `cancelling` | 点击「取消」 | 新版发送 `POST /actions`：`{"session_id": 同值, "action_id": 卡片 action_id, "decision": "cancel"}`；旧版页面兼容发送 `{"session_id": 同值, "message": "取消"}`；禁用按钮 |
 | `expired`（`expired` 页面状态） | 前端计时器到达 `expires_at`，或服务端返回过期/失效回复且 `pending_confirm=false` | 清除本地 `pending_action` 与计时器；展示“本次确认已过期”与「重新预览」引导；保留 `session_id` 与原始请求消息 |
 | `error` | 请求失败、非 2xx、网络超时 | 按 6 节归一错误；显示可重试提示；聊天 500 保留 `session_id` 与挂起卡片 |
 
 转换规则：
 
-- **预览卡片**：`pendingConfirm` 只渲染一个待确认操作（服务端同时只保留一个挂起项）。挂起期间用户提出新的写请求，服务端返回已有预览提醒并保留原 `pending_action`；前端用响应中的 `pending_action` 刷新卡片，不并行创建第二个确认框。
-- **确认/取消后状态**：以响应为准更新 `pending_confirm`/`pending_action`。`pending_confirm=false` 时清除卡片、计时器与本地挂起；`reply` 展示执行结果或失败指引。
+- **预览卡片**：旧版页面可继续读取 `pending_action` 展示单卡；新版页面使用 `pending_actions` 逐卡展示，并通过 `POST /actions` 发送 `{session_id, action_id, decision}`。存在多个卡片时先选择卡片再提交决策；不可逆卡片（`irreversible=true` / `confirmation_level=2`）点击确认先展示二次确认弹窗，最终确认携带 `acknowledged_irreversible:true` 与 `confirmation_level:2`。刷新或重连调用 `/tasks` 恢复 `tasks` 与 `pending_actions`。
+- **状态栏**：根据 `tasks[].display_name`、`running_label` 与 `visible_state` 展示当前任务（`awaiting_confirmation`/`running`/`paused`/`succeeded`/`failed`/`cancelled`）；流式 `/chat` 期间监听 SSE `task` 事件增量更新并在 `done` 后以 `done.tasks` 校对；`POST /actions` 决策后用响应中的 `task`/`tasks` 更新，刷新/重连调用 `/tasks` 恢复。
+- **确认/取消后状态**：以响应为准更新 `pending_confirm`/`pending_action`/`pending_actions`/`tasks`。无待确认项时清除卡片、计时器与本地挂起；`reply` 展示执行结果或失败指引。
 - **确认失败保留挂起**：执行失败且响应仍返回 `pending_confirm=true` 时保留/更新确认卡片并展示 `reply`；若返回 `pending_confirm=false`，清除挂起。
 - **商城确认失效**：服务端清除挂起并返回 `这次确认已失效或不匹配当前操作，请重新预览后再确认。` 或 `购物车已变化，请重新预览后再确认。`；前端进入 `expired`/重新预览引导，不自动再次确认。
 - **过期计时器**：解析 `pending_action.expires_at`（RFC3339 UTC）计算 `remaining = Date.parse(expires_at) - Date.now()`；`remaining <= 0` 立即进入 `expired`；否则设置定时器（到期同时清理组件卸载时的 timer）。计费写操作没有 `expires_at`，不显示倒计时。
@@ -506,11 +513,11 @@ Agent 在每轮对话成功后把用户消息与助手最终回复成对写入 M
 - [ ] 首次聊天返回新 `session_id`；空 `message`（含纯空白）返回 400。
 - [ ] 商城只读问题在浏览器 JWT 响应中返回基于实时目录的回答，`reply` 不含 `[KB-xxx]`，响应不含 `trace`/`telemetry`；管理员聊天响应保留 `trace`、`telemetry` 与资料编号。
 - [ ] 加购/售后请求返回 `pending_confirm=true`、`pending_action` 含 `tool/args/preview/expires_at`（UTC RFC3339），响应不含 `ConfirmationToken`/`IdemKey`/`TenantID`。
-- [ ] 同一 `session_id` 发送 `"确认"` 执行一次成功；再次发送 `"确认"` 返回无待确认回复且 `pending_action=null`。
+- [ ] 单卡片非不可逆场景同一 `session_id` 发送 `"确认"` 或 `POST /actions` `decision=confirm` 执行一次成功；再次操作返回无待确认提示且不重复执行。
 - [ ] 同一 `session_id` 发送 `"取消"` 清除挂起且无写入；响应 `pending_confirm=false`。
 - [ ] 等待超过 `expires_at` 后确认/取消：服务端返回含“过期/没有做任何改动/重新提交”的回复、清除挂起、`pending_action=null`；前端计时器在到期时主动进入 `expired` 页。
 - [ ] 预览后修改购物车（另一标签页加购）再确认：返回重新预览指引并清除挂起。
-- [ ] 挂起期间请求新的写操作：返回已有预览提醒，原 `pending_action` 保留。
+- [ ] 挂起期间请求新的写操作：服务端保留原卡片并追加新卡片（`pending_actions` 长度为 2，旧 `pending_action` 仍指向第一张卡片）；多卡片会话发送自然语言“确认/取消”返回卡片引导且不执行写操作。
 - [ ] 计费写预览 `pending_action` 省略 `expires_at`；商城预览包含 `expires_at`。
 - [ ] 模拟 Agent 处理 500：浏览器 JWT 响应包含 `error`、`session_id` 与 `pending_*`，不含 `trace`/`telemetry`；管理员/旧门户保留 `telemetry`/`trace`；前端可继续会话。
 
