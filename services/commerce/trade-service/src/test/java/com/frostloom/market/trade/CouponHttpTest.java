@@ -128,6 +128,9 @@ class CouponHttpTest {
             }
         }
         executeRoot("CREATE DATABASE commerce");
+        for (String sql : MigrationSql.statements("db/migration/V1__account_merchant.sql")) {
+            executeRoot("USE commerce", sql);
+        }
         for (String sql : MigrationSql.statements("db/migration/V2__catalog_pricing.sql")) {
             executeRoot("USE commerce", sql);
         }
@@ -142,6 +145,7 @@ class CouponHttpTest {
         }
         executeRoot("GRANT SELECT ON commerce.product TO 'trade'@'%'");
         executeRoot("GRANT SELECT ON commerce.sku_price TO 'trade'@'%'");
+        executeRoot("GRANT SELECT ON commerce.shop TO 'trade'@'%'");
         // The ledger account in the deployment owns the core tables; here the
         // container's single account stands in for it.
         executeRoot("GRANT ALL ON commerce.coupon_template TO 'trade'@'%'");
@@ -152,6 +156,9 @@ class CouponHttpTest {
 
         execute(openTrade(), "INSERT INTO inventory_ledger (sku_id, ordinary_available,"
                 + " traceable_total) VALUES (" + SKU + ", 10, 10)");
+        executeRoot("USE commerce",
+                "INSERT INTO shop (id, merchant_id, name, status, version)"
+                        + " VALUES (" + SHOP + ", 80, '福利店铺', 'ACTIVE', 1)");
         executeRoot("USE commerce",
                 "INSERT INTO product (id, shop_id, name, spec, ai_product, entitlement_plan_ref,"
                         + " entitlement_kind, status, version)"
