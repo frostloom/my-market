@@ -2,13 +2,13 @@
 
 **一个正在从 Go 算力商城演进为「实体电商 + AI 算力商品 + 安全 AI 客服」的多语言平台。**
 
-保留 Go 的模型网关、路由、计费、Agent 和高并发秒杀，用 Java 建设规则密集的商城与交易核心。浏览器前端暂时全部移除，等待统一设计后重建。
+保留 Go 的模型网关、路由、计费、Agent 和高并发秒杀，用 Java 建设规则密集的商城与交易核心。浏览器前端按 `docs/design-v2` 视觉基线重建为 pnpm workspace 下的 `apps/customer-web` 与 `apps/operations-web`，共享认证、API 客户端、遥测、UI 与测试工具包。
 
 - [最终成品架构与请求流转图集](docs/architecture/my-market-final-atlas.html)：一个可离线打开的 HTML，内含 12 张交互图。
 - [已批准的整体设计](docs/superpowers/specs/2026-12-01-AI商城平台演进与多语言微服务-design.md)
 - [实施路线图](docs/superpowers/plans/2026-12-01-AI商城平台演进-roadmap.md)
 
-> **当前定位：已有 Go AI／旧商城资产、Java 领域实现、持久化适配器和 HTTP API；浏览器前端已暂时移除，下一步统一设计后重建。** 架构图展示最终目标，不等于全部能力已经部署或通过端到端验收。
+> **当前定位：已有 Go AI／旧商城资产、Java 领域实现、持久化适配器和 HTTP API；两个桌面前端应用与共享包已重建并通过单测、类型检查与构建，真实浏览器 E2E 与业务栈联调仍待验收。** 架构图展示最终目标，不等于全部能力已经部署或通过端到端验收。
 
 ## 1. 项目要做什么
 
@@ -87,8 +87,8 @@
 
 | 部分 | 当前已有 | 不能据此宣称 |
 | --- | --- | --- |
-| 浏览器前端 | 当前无前端源码、构建产物或部署工作负载；旧 Portal、Dashboard、Customer、Merchant、Operations 和浏览器 E2E 已移除 | 不能宣称存在可操作页面；统一设计后重新建立 |
-| 经营分析 | 事件目录、异步 envelope、14 项 v1 指标、维度、归因和质量规则；Behavior Collector、Kafka Connect→ClickHouse 与指标 Query API 保留 | 指标查询是 API，当前没有运营看板页面 |
+| 浏览器前端 | `apps/customer-web`、`apps/operations-web` 与 `packages/web/{api-client,auth,telemetry,ui,test-utils}` 已重建，支持 OIDC PKCE、商城购买链路、商家与运营后台、AI 客服确认卡片、工作空间与 AI 管理页面；`docs/design-v2` 保留为视觉基线 | 单测、类型检查与 Vite 构建通过；真实 Keycloak 登录、后端联调与桌面浏览器 E2E 尚未执行，部署工作负载尚未接入 |
+| 经营分析 | 事件目录、异步 envelope、14 项 v1 指标、维度、归因和质量规则；Behavior Collector、Kafka Connect→ClickHouse、指标 Query API，以及经网关鉴权的 `/api/analytics/metrics/:metric` 运营查询页面 | query-api live E2E、ClickHouse 数据与看板联调尚未验收 |
 | 本地部署 | Go Compose、Keycloak 配置、Java Edge／Trade 的 `commerce` profile、RocketMQ `rocketmq` profile、SQL 迁移与授权脚本 | 三个 Java 单元都已独立部署：Compose 不单独启动 Commerce Core，它作为模块被 Edge 引用。 |
 | K8s | 三个 Java 单元的 Deployment／Service、ConfigMap、dev overlay、迁移 Job 骨架与独立 ServiceAccount | 全平台 K8s 交付、多副本 HA、HPA／PDB／mTLS／NetworkPolicy、备份恢复或生产 SLO 已验证。 |
 
@@ -100,13 +100,13 @@
 
 - Go 秒杀到 Java Trade 的运行切换、单一订单写权威、旧通道 drain 与回滚证明（Java 侧秒杀消费者默认 `ROCKETMQ_SECKILL_CONSUMER_ENABLED=false`，Go 消费者仍走旧 `mall-order:9112`）。
 - 支付／履约／退款到真实渠道的接线：`BILLING_TARGET` 未配置时 AI 履约不装配；渠道是 mock。
-- 经营事件摄取、ClickHouse 语义读模型、指标 Query API 与运营看板的完整运行闭环。
+- 经营事件摄取、ClickHouse 语义读模型、指标 Query API 与运营看板的完整运行闭环联调与 live E2E。
 - 全平台 K8s 生产化：多副本 HA、HPA／PDB／mTLS／NetworkPolicy、备份恢复与 SLO 尚未验收。
-- 浏览器前端整体重建：当前没有页面可执行真实登录、支付或端到端操作。
+- 浏览器前端真实运行验收：已完成源码重建与构建，仍需真实 Keycloak 会话、支付/确认/售后/商家运营浏览器 E2E 与部署接线。
 
 已具备但曾在此列为「未完成」的项，按当前源码已补齐：Java 购物车／结算／下单／售后／营销的 HTTP 控制器（Trade 14 个、Edge 6 个）、商家审批与店铺成员的 REST 入口、结算用券（`previewWithCoupons` 已实现，缺券连接时拒收而非静默全价）、商城 AI 客服的两阶段 Preview／Confirm 一次性确认令牌。
 
-`docs/superpowers/plans` 中的模板、unchecked checklist 或 `Expected: PASS` 不是执行结果。历史 [R4 冻结结果](docs/evidence/r4-freeze/RESULTS.md) 也明确记录了失败和 carry-over；本文没有把它们改写成当前全绿。本次 README 更新未启动业务栈或重跑业务测试。
+`docs/superpowers/plans` 中的模板、unchecked checklist 或 `Expected: PASS` 不是执行结果。历史 [R4 冻结结果](docs/evidence/r4-freeze/RESULTS.md) 也明确记录了失败和 carry-over；本文没有把它们改写成当前全绿。本次 README 更新未启动业务栈，前端验证范围见各 workspace 的单测、类型检查与构建命令。
 
 R4 policy2 的 legacy/managed 边界已在 2026-12-12 按设计统一：legacy
 timeout/sync 明确返回 `ErrPolicyNotReady`，legacy create 队列对 policy2 做

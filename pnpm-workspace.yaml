@@ -1,0 +1,8 @@
+packages:
+  - "apps/customer-web"
+  - "apps/operations-web"
+  - "packages/web/api-client"
+  - "packages/web/auth"
+  - "packages/web/telemetry"
+  - "packages/web/ui"
+  - "packages/web/test-utils"

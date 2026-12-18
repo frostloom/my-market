@@ -961,3 +961,100 @@ func TestSubagentsTaskStoreRoundTripContextAndSource(t *testing.T) {
 		t.Fatalf("roundtrip meta = %+v, want %+v", gotMeta, meta)
 	}
 }
+
+func TestReadSubagentRetriesOnceAfterInvalidOutput(t *testing.T) {
+	h, _, db, done := newAgentHandler(t)
+	defer done()
+	svc := knowledgeagent.NewService(testPlatformKnowledge(t), &a2aFakeAnswerer{answer: "unused"})
+	card := svc.Card("http://subagent.test/a2a/knowledge")
+	var calls atomic.Int32
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/.well-known/agent-card.json") {
+			_ = json.NewEncoder(w).Encode(card)
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		n := calls.Add(1)
+		now := time.Now().UTC()
+		data := json.RawMessage(`{"wrong":true}`)
+		if n > 1 {
+			data = json.RawMessage(`{"answer":"优惠券规则见 [KB-016]。","matched":true,"citations":[{"document_id":"KB-016","chunk_id":"016-1"}]}`)
+		}
+		task := a2a.Task{
+			ID:        fmt.Sprintf("task_retry_%d", n),
+			AgentID:   knowledgeagent.AgentID,
+			Skill:     knowledgeagent.SkillAnswer,
+			State:     a2a.TaskCompleted,
+			Artifacts: []a2a.Artifact{{Name: knowledgeagent.AnswerArtifact, MIMEType: "application/json", Data: data}},
+			CreatedAt: now,
+			UpdatedAt: now,
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": task})
+	})
+	ts := httptest.NewServer(handler)
+	t.Cleanup(ts.Close)
+	registry := registerKnowledgeSubagent(t, ts.URL+"/a2a/knowledge")
+	h.SetSubagents(true, registry)
+	h.tb.SetKnowledge(testPlatformKnowledge(t))
+	trace := []traceItem{}
+	outcome := h.runSubagentTool(context.Background(), "sid-read-retry", 42,
+		toolCallMsg("call_1", "subagent__knowledge__knowledge_answer", `{"query":"优惠券怎么用"}`).ToolCalls[0],
+		map[string]any{"query": "优惠券怎么用"}, "subagent__knowledge__knowledge_answer", knowledgeagent.AgentID, knowledgeagent.SkillAnswer, &trace)
+	if calls.Load() != 2 {
+		t.Fatalf("subagent calls = %d, want 2", calls.Load())
+	}
+	if outcome.reply != "" || !strings.Contains(outcome.toolResult, "优惠券规则见") {
+		t.Fatalf("outcome = %+v, want valid retried result", outcome)
+	}
+	if len(trace) != 1 || trace[0].Outcome != "success" {
+		t.Fatalf("trace = %+v, want one success", trace)
+	}
+	if got := countAudit(t, db, "session_id = ? AND tool = ? AND outcome = ?", "sid-read-retry", "subagent__knowledge__knowledge_answer", "success"); got != 1 {
+		t.Fatalf("success audit rows = %d, want 1", got)
+	}
+}
+
+func TestReadSubagentStopsAfterSecondFailure(t *testing.T) {
+	h, _, _, done := newAgentHandler(t)
+	defer done()
+	svc := knowledgeagent.NewService(testPlatformKnowledge(t), &a2aFakeAnswerer{answer: "unused"})
+	card := svc.Card("http://subagent.test/a2a/knowledge")
+	var calls atomic.Int32
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/.well-known/agent-card.json") {
+			_ = json.NewEncoder(w).Encode(card)
+			return
+		}
+		n := calls.Add(1)
+		now := time.Now().UTC()
+		task := a2a.Task{
+			ID:        fmt.Sprintf("task_fail_%d", n),
+			AgentID:   knowledgeagent.AgentID,
+			Skill:     knowledgeagent.SkillAnswer,
+			State:     a2a.TaskCompleted,
+			Artifacts: []a2a.Artifact{{Name: knowledgeagent.AnswerArtifact, MIMEType: "application/json", Data: json.RawMessage(`{"wrong":true}`)}},
+			CreatedAt: now,
+			UpdatedAt: now,
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": task})
+	})
+	ts := httptest.NewServer(handler)
+	t.Cleanup(ts.Close)
+	registry := registerKnowledgeSubagent(t, ts.URL+"/a2a/knowledge")
+	h.SetSubagents(true, registry)
+	trace := []traceItem{}
+	outcome := h.runSubagentTool(context.Background(), "sid-read-fail-twice", 42,
+		toolCallMsg("call_1", "subagent__knowledge__knowledge_answer", `{"query":"优惠券怎么用"}`).ToolCalls[0],
+		map[string]any{"query": "优惠券怎么用"}, "subagent__knowledge__knowledge_answer", knowledgeagent.AgentID, knowledgeagent.SkillAnswer, &trace)
+	if calls.Load() != 2 {
+		t.Fatalf("subagent calls = %d, want 2 retries", calls.Load())
+	}
+	if outcome.reply != subagentUnavailableReply {
+		t.Fatalf("reply = %q, want fixed degradation", outcome.reply)
+	}
+}

@@ -411,6 +411,9 @@ func callerContextForTurn(ctx context.Context, sessionID string, tenantID uint64
 		if identity.WorkspaceAccess != nil && identity.WorkspaceAccess.Role != "" {
 			caller.Roles = []string{identity.WorkspaceAccess.Role}
 		}
+		if identity.Source == "agent_admin" {
+			caller.Roles = append(caller.Roles, "admin")
+		}
 	}
 	if stats := turnTelemetry(ctx); stats != nil {
 		caller.TraceID = stats.LangfuseTraceID
@@ -450,41 +453,57 @@ func (h *Handler) runSubagentTool(ctx context.Context, sessionID string, tenantI
 		}
 		ctx = a2a.WithBuyerToken(ctx, runtime.token)
 	}
-	caller := callerContextForTurn(ctx, sessionID, tenantID)
-	task, err := h.subagents.Invoke(ctx, caller, agentID, skillID, raw)
-	if err != nil {
-		return h.subagentFailure(ctx, sessionID, tenantID, tc, args, name, started, trace)
-	}
-	switch task.State {
-	case a2a.TaskCompleted:
-		result, err := subagentTaskResult(skill, task)
-		if err != nil {
-			return h.subagentFailure(ctx, sessionID, tenantID, tc, args, name, started, trace)
-		}
-		h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "success")
-		*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "subagent", Outcome: "success", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
-		return subagentToolOutcome{toolResult: result}
-	case a2a.TaskFailed:
-		if task != nil && task.Error != nil && task.Error.Code == a2a.TaskErrorCodeUserFacing {
-			if message := strings.TrimSpace(task.StatusMessage); message != "" {
-				result := "错误：" + message
-				h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "failure")
-				*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "subagent", Outcome: "failure", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
-				return subagentToolOutcome{toolResult: result}
+	// Read skills are retried once on transport, task or output-schema failure:
+	// they are side-effect free, and the spec allows one retry before degradation.
+	// Write skills never reach this path; their preview/card execution stays
+	// single-shot so a lost response can never duplicate a domain write.
+	for attempt := 0; attempt < 2; attempt++ {
+		caller := callerContextForTurn(ctx, sessionID, tenantID)
+		task, err := h.subagents.Invoke(ctx, caller, agentID, skillID, raw)
+		if err == nil && task != nil {
+			switch task.State {
+			case a2a.TaskCompleted:
+				result, resultErr := subagentTaskResult(skill, task)
+				if resultErr == nil {
+					h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "success")
+					*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "subagent", Outcome: "success", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
+					return subagentToolOutcome{toolResult: result}
+				}
+				err = resultErr
+			case a2a.TaskFailed:
+				if task.Error != nil && task.Error.Code == a2a.TaskErrorCodeUserFacing {
+					if message := strings.TrimSpace(task.StatusMessage); message != "" {
+						result := "错误：" + message
+						h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "failure")
+						*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "subagent", Outcome: "failure", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
+						return subagentToolOutcome{toolResult: result}
+					}
+				}
+				err = errors.New("subagent task failed")
+			case a2a.TaskInputRequired:
+				reply := strings.TrimSpace(task.StatusMessage)
+				if reply == "" {
+					reply = "请补充必要信息后再试。"
+				}
+				h.audit(ctx, sessionID, tenantID, name, args, false, "", reply, "clarification")
+				*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: reply, Phase: "subagent", Outcome: "clarification", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
+				return subagentToolOutcome{reply: reply}
+			default:
+				err = fmt.Errorf("unexpected subagent task state %q", task.State)
 			}
 		}
-		return h.subagentFailure(ctx, sessionID, tenantID, tc, args, name, started, trace)
-	case a2a.TaskInputRequired:
-		reply := strings.TrimSpace(task.StatusMessage)
-		if reply == "" {
-			reply = "请补充必要信息后再试。"
+		if err == nil {
+			err = errors.New("subagent returned no task")
 		}
-		h.audit(ctx, sessionID, tenantID, name, args, false, "", reply, "clarification")
-		*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: reply, Phase: "subagent", Outcome: "clarification", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
-		return subagentToolOutcome{reply: reply}
-	default:
-		return h.subagentFailure(ctx, sessionID, tenantID, tc, args, name, started, trace)
+		if attempt == 0 && ctx.Err() == nil {
+			if h.log != nil {
+				h.log.Warn("retrying read subagent call", "agent", agentID, "skill", skillID, "err", err)
+			}
+			continue
+		}
+		break
 	}
+	return h.subagentFailure(ctx, sessionID, tenantID, tc, args, name, started, trace)
 }
 
 // normalizeCommerceRemoteInput accepts the numeric strings the local commerce

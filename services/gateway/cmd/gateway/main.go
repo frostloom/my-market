@@ -36,6 +36,7 @@ func main() {
 	routerAddr := config.Getenv("ROUTER_ADDR", "http://127.0.0.1:9102")
 	agentAddr := config.Getenv("AGENT_ADDR", "http://127.0.0.1:9105")
 	reconcilerAddr := config.Getenv("RECONCILER_ADDR", "http://127.0.0.1:9106")
+	queryAPIAddr := config.Getenv("QUERY_API_ADDR", "http://127.0.0.1:18120")
 	redisAddr := config.Getenv("REDIS_ADDR", "127.0.0.1:6381")
 	redisPwd := config.Getenv("REDIS_PASSWORD", "")
 	ratePerMin := config.GetenvInt("RATE_LIMIT_PER_MIN", 600)
@@ -154,6 +155,14 @@ func main() {
 	handler.RegisterAdminChat(aiAdmin, agentAddr,
 		config.Getenv("AGENT_INTERNAL_TOKEN", ""),
 		uint64(config.GetenvInt64("ADMIN_DEFAULT_TENANT", 1)), log)
+
+	// Read-only analytics metrics for platform operators. query-api exposes
+	// global catalogue projections, so the route requires a platform role.
+	analytics := r.Group("/api/analytics")
+	analytics.Use(middleware.JWTAuth(verifier))
+	analytics.Use(middleware.RequireUserPrincipal())
+	analytics.Use(middleware.RequirePlatformRole("platform-operator", "admin"))
+	handler.RegisterAnalytics(analytics, queryAPIAddr, log)
 
 	// Legacy portal APIs stay reachable for existing API-key and session clients.
 	portal := r.Group("/portal")
