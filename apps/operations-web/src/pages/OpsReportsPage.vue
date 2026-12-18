@@ -11,6 +11,7 @@ const busy = ref(false)
 const error = ref<unknown>(null)
 const message = ref('')
 const details = ref<Record<number, string>>({})
+const evidence = ref<Record<string, any> | null>(null)
 
 async function load() {
   loading.value = true
@@ -50,6 +51,14 @@ async function showTimeline(id: number) {
     error.value = caught
   }
 }
+async function showEvidence(id: number) {
+  error.value = null
+  try {
+    evidence.value = (await api.reportEvidence(id)) as Record<string, any>
+  } catch (caught) {
+    error.value = caught
+  }
+}
 onMounted(load)
 </script>
 
@@ -77,10 +86,16 @@ onMounted(load)
           <button class="btn ghost" :disabled="busy" @click="act(item, 'reject')">驳回</button>
           <button class="btn ghost" :disabled="busy" @click="act(item, 'close')">关闭</button>
           <button class="btn ghost" @click="showTimeline(Number(item.reportId))">时间线</button>
+          <button class="btn ghost" @click="showEvidence(Number(item.reportId))">查看证据</button>
         </div>
       </div>
     </article>
   </div>
+  <section v-if="evidence" class="panel mt">
+    <h3>举报 #{{ evidence.reportId }} 证据 · {{ evidence.evidenceRef }}</h3>
+    <p>{{ evidence.content }}</p>
+    <small v-for="(value, key) in evidence.attributes" :key="key" class="note">{{ key }}: {{ value }}</small>
+  </section>
   <section v-if="timelineId" class="panel mt">
     <h3>举报 #{{ timelineId }} 时间线</h3>
     <div class="timeline mt">

@@ -1,5 +1,6 @@
 package com.frostloom.market.trade.checkout;
 
+import com.frostloom.market.trade.order.ShippingAddress;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -29,7 +30,17 @@ public record PreviewSnapshot(
         List<PreviewLine> lines,
         List<PreviewMerchantOrder> merchantOrders,
         long discountCents,
-        List<Long> couponIds) {
+        List<Long> couponIds,
+        ShippingAddress shippingAddress) {
+
+    /** Preserves the original snapshot shape when no shipping address was chosen. */
+    public PreviewSnapshot(String subjectId, long cartVersion, String hash, long quoteVersion,
+            ShippingSelection shipping, Instant expiresAt, Map<Long, String> planRefs,
+            List<PreviewLine> lines, List<PreviewMerchantOrder> merchantOrders,
+            long discountCents, List<Long> couponIds) {
+        this(subjectId, cartVersion, hash, quoteVersion, shipping, expiresAt, planRefs, lines,
+                merchantOrders, discountCents, couponIds, null);
+    }
 
     public PreviewSnapshot {
         // A physical SKU has no entitlement plan, so the value is legitimately

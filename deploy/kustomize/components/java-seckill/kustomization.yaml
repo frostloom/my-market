@@ -1,0 +1,20 @@
+# Java Trade seckill cutover component.
+#
+# Enables the Trade RocketMQ consumer and routes mall-bff's S-voucher reads and
+# payments to Trade gRPC. The base manifests deploy no legacy Go seckill
+# consumer, so enabling Trade leaves a single order authority. Keep channels
+# fail-closed until a provider overlay supplies real endpoints and secrets.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+patches:
+  - target:
+      kind: ConfigMap
+      name: commerce-config
+    patch: |-
+      - op: replace
+        path: /data/ROCKETMQ_SECKILL_CONSUMER_ENABLED
+        value: "true"
+      - op: add
+        path: /data/SECKILL_ORDER_ADDR
+        value: "trade-service:9091"

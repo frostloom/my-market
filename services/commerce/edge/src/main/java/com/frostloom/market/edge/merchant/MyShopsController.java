@@ -44,7 +44,12 @@ public class MyShopsController {
 
     @GetMapping
     public ResponseEntity<List<ShopView>> mine(PrincipalContext principal) {
-        List<ShopView> shops = memberships.forSubject(principal.subjectId()).stream()
+        return ResponseEntity.ok(shopsFor(principal.subjectId()));
+    }
+
+    /** Shops for one verified subject, shared with the login-context aggregate. */
+    public List<ShopView> shopsFor(String subjectId) {
+        return memberships.forSubject(subjectId).stream()
                 .map(membership -> {
                     Map<String, Object> row = label(membership.shopId());
                     return new ShopView(membership.shopId(),
@@ -53,7 +58,6 @@ public class MyShopsController {
                             membership.role());
                 })
                 .toList();
-        return ResponseEntity.ok(shops);
     }
 
     /**

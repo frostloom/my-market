@@ -97,11 +97,11 @@ class CatalogControllerTest {
 
     static final class FakeOffers implements OfferReader {
         private final List<CatalogueEntry> entries = List.of(
-                new CatalogueEntry(5001L, 5001L, 7L, "店铺 A", "机械键盘", "500ml", false,
+                new CatalogueEntry(5001L, 5001L, 7L, 70L, "店铺 A", "机械键盘", "500ml", false,
                         EntitlementKind.NONE, null, 1990L, 1L, 9L, 2L),
-                new CatalogueEntry(5003L, 5003L, 7L, "店铺 A", "AI 积分包", "1000 积分", true,
+                new CatalogueEntry(5003L, 5003L, 7L, 70L, "店铺 A", "AI 积分包", "1000 积分", true,
                         EntitlementKind.CREDIT, "plan-credit-1000", 990L, 2L, 0L, 1L),
-                new CatalogueEntry(5010L, 5010L, 9L, "店铺 B", "保温杯", "1L", false,
+                new CatalogueEntry(5010L, 5010L, 9L, 90L, "店铺 B", "保温杯", "1L", false,
                         EntitlementKind.NONE, null, 5000L, 1L, 4L, 1L));
 
         @Override

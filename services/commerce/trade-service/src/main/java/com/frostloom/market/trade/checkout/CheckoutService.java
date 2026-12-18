@@ -8,6 +8,7 @@ import com.frostloom.market.trade.order.Checkout;
 import com.frostloom.market.trade.order.FulfillmentGroup;
 import com.frostloom.market.trade.order.MerchantOrder;
 import com.frostloom.market.trade.order.OrderLine;
+import com.frostloom.market.trade.order.ShippingAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -18,6 +19,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.function.Supplier;
 
@@ -53,6 +55,7 @@ public final class CheckoutService {
     private final CouponPort coupons;
     private final TradeFactRecorder facts;
     private final CheckoutTransactions transactions;
+    private final ShippingAddressReader addresses;
 
     /** Runs the confirm's writes in one transaction. */
     @FunctionalInterface
@@ -93,6 +96,14 @@ public final class CheckoutService {
             InventoryPort inventory, OutboxPort outbox, Clock clock,
             BeneficiaryWorkspacePort workspaces, CouponPort coupons, TradeFactRecorder facts,
             CheckoutTransactions transactions) {
+        this(carts, offers, checkouts, inventory, outbox, clock, workspaces, coupons, facts,
+                transactions, ShippingAddressReader.none());
+    }
+
+    public CheckoutService(CartRepository carts, OfferReader offers, CheckoutRepository checkouts,
+            InventoryPort inventory, OutboxPort outbox, Clock clock,
+            BeneficiaryWorkspacePort workspaces, CouponPort coupons, TradeFactRecorder facts,
+            CheckoutTransactions transactions, ShippingAddressReader addresses) {
         this.carts = carts;
         this.offers = offers;
         this.checkouts = checkouts;
@@ -103,6 +114,7 @@ public final class CheckoutService {
         this.coupons = coupons;
         this.facts = facts;
         this.transactions = transactions;
+        this.addresses = addresses;
     }
 
     /**
@@ -123,11 +135,19 @@ public final class CheckoutService {
      */
     public CheckoutPreview preview(String subjectId, Long cartVersion, ShippingSelection shipping,
             Long beneficiaryWorkspaceId) {
+        return preview(subjectId, cartVersion, shipping, beneficiaryWorkspaceId, null);
+    }
+
+    /** Builds the preview with an optional shipping address from the address book. */
+    public CheckoutPreview preview(String subjectId, Long cartVersion, ShippingSelection shipping,
+            Long beneficiaryWorkspaceId, Long addressId) {
         long current = carts.versionFor(subjectId);
         if (cartVersion != null && cartVersion != current) {
             throw new PreviewStaleException("the cart changed");
         }
-        return buildPreview(subjectId, current, shipping, List.of(), beneficiaryWorkspaceId);
+        ShippingAddress address = resolveAddress(subjectId, addressId);
+        return buildPreview(subjectId, current, shipping, List.of(), beneficiaryWorkspaceId,
+                address);
     }
 
     /**
@@ -147,11 +167,20 @@ public final class CheckoutService {
     public CheckoutPreview previewWithCoupons(String subjectId, Long cartVersion,
             List<Long> couponIds, ShippingSelection shipping, String couponOperationId,
             Long beneficiaryWorkspaceId) {
+        return previewWithCoupons(subjectId, cartVersion, couponIds, shipping, couponOperationId,
+                beneficiaryWorkspaceId, null);
+    }
+
+    public CheckoutPreview previewWithCoupons(String subjectId, Long cartVersion,
+            List<Long> couponIds, ShippingSelection shipping, String couponOperationId,
+            Long beneficiaryWorkspaceId, Long addressId) {
         long current = carts.versionFor(subjectId);
         if (cartVersion != null && cartVersion != current) {
             throw new PreviewStaleException("the cart changed");
         }
-        return buildPreview(subjectId, current, shipping, couponIds, beneficiaryWorkspaceId);
+        ShippingAddress address = resolveAddress(subjectId, addressId);
+        return buildPreview(subjectId, current, shipping, couponIds, beneficiaryWorkspaceId,
+                address);
     }
 
     public Checkout confirm(String subjectId, long previewId, String previewHash, String idemKey) {
@@ -188,7 +217,7 @@ public final class CheckoutService {
                 .findFirst()
                 .orElse(null);
         CheckoutPreview live = buildPreview(subjectId, snapshot.cartVersion(), snapshot.shipping(),
-                snapshot.couponIds(), frozenWorkspace);
+                snapshot.couponIds(), frozenWorkspace, snapshot.shippingAddress());
         if (!live.hash().equals(previewHash)) {
             throw new PreviewStaleException("the offer changed since the preview was taken");
         }
@@ -218,7 +247,7 @@ public final class CheckoutService {
             }
             Checkout checkout = new Checkout(checkoutId, live.payableCents(), live.discountCents(),
                     snapshot.quoteVersion(), "PENDING_PAYMENT", lines, merchantOrders(live),
-                    fulfillmentGroups(live));
+                    fulfillmentGroups(live), snapshot.shippingAddress());
             // Saved before the event is enqueued: an event that points at a
             // checkout which failed to save is a durable intent nothing can act on.
             // The holds are written with the checkout: payment runs from the
@@ -231,7 +260,7 @@ public final class CheckoutService {
                 }
                 Checkout stored = checkouts.save(checkout, subjectId, idemKey,
                         snapshot.quoteVersion(), snapshot.shipping(), reservationByLine,
-                        live.discountCents(), live.couponIds());
+                        live.discountCents(), live.couponIds(), snapshot.shippingAddress());
                 Instant confirmedAt = clock.instant();
                 facts.checkoutConfirmed(stored, subjectId, confirmedAt,
                         confirmedAt.plus(Duration.ofMinutes(15)));
@@ -269,8 +298,20 @@ public final class CheckoutService {
         return List.copyOf(unique);
     }
 
+    private ShippingAddress resolveAddress(String subjectId, Long addressId) {
+        if (addressId == null) {
+            return null;
+        }
+        if (addressId <= 0) {
+            throw new IllegalArgumentException("addressId must be positive");
+        }
+        return addresses.find(subjectId, addressId).orElseThrow(() ->
+                new NoSuchElementException("shipping address " + addressId
+                        + " does not belong to " + subjectId));
+    }
+
     private CheckoutPreview buildPreview(String subjectId, long cartVersion, ShippingSelection shipping,
-            List<Long> couponIds, Long beneficiaryWorkspaceId) {
+            List<Long> couponIds, Long beneficiaryWorkspaceId, ShippingAddress shippingAddress) {
         if (beneficiaryWorkspaceId != null && beneficiaryWorkspaceId <= 0) {
             throw new IllegalArgumentException("beneficiaryWorkspaceId must be positive");
         }
@@ -328,9 +369,10 @@ public final class CheckoutService {
         Instant expiresAt = clock.instant().plus(PREVIEW_TTL);
         List<PreviewMerchantOrder> merchantOrders = previewMerchantOrders(lines);
         checkouts.savePreview(previewId, new PreviewSnapshot(subjectId, cartVersion, hash, cartVersion,
-                effectiveShipping, expiresAt, planRefs, lines, merchantOrders, discount, couponIds));
+                effectiveShipping, expiresAt, planRefs, lines, merchantOrders, discount, couponIds,
+                shippingAddress));
         return new CheckoutPreview(previewId, hash, payable, discount, couponIds, lines, merchantOrders,
-                expiresAt);
+                expiresAt, shippingAddress);
     }
 
     private static List<PreviewMerchantOrder> previewMerchantOrders(List<PreviewLine> lines) {

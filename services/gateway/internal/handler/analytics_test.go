@@ -111,3 +111,23 @@ func TestAnalyticsProxyMapsTruncatedUpstreamBodyTo502(t *testing.T) {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
 }
+
+func TestAnalyticsProxyServesMetricCatalog(t *testing.T) {
+	var gotPath string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"metrics":[{"name":"ai_tokens"}]}`))
+	}))
+	defer upstream.Close()
+
+	router := newAnalyticsTestRouter(upstream.URL)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/analytics/catalog", nil))
+	if w.Code != http.StatusOK || gotPath != "/v1/metrics" {
+		t.Fatalf("status=%d path=%q body=%s", w.Code, gotPath, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "ai_tokens") {
+		t.Fatalf("body=%s", w.Body.String())
+	}
+}

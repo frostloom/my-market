@@ -1,0 +1,29 @@
+# Java Trade seckill cutover overlay.
+#
+# Layer this on top of docker-compose.yml with the mall and commerce profiles:
+#   docker compose -f deploy/compose/docker-compose.yml \
+#     -f deploy/compose/docker-compose.java-seckill.yml \
+#     --profile mall --profile commerce --profile rocketmq up -d
+#
+# Single write authority: trade-service consumes SeckillReserved events and
+# writes seckill_reservation in the commerce database, while the legacy Go
+# seckill consumer is scaled to zero and mall-bff routes S-voucher reads and
+# payments to Trade gRPC. Ordinary commerce entry is already Java by default.
+services:
+  trade-service:
+    environment:
+      ROCKETMQ_SECKILL_CONSUMER_ENABLED: "true"
+      SECKILL_REFUND_EXECUTION_ENABLED: ${SECKILL_REFUND_EXECUTION_ENABLED:-true}
+      COMMERCE_PAYMENT_CHANNEL: ${COMMERCE_PAYMENT_CHANNEL:-mock}
+      COMMERCE_SHIPPING_CHANNEL: ${COMMERCE_SHIPPING_CHANNEL:-mock}
+      COMMERCE_REFUND_CHANNEL: ${COMMERCE_REFUND_CHANNEL:-mock}
+
+  # Stop the legacy Go consumer before Java starts consuming the same topic;
+  # two consumers on different order schemas are two authorities, not HA.
+  mall-seckill-consumer:
+    deploy:
+      replicas: 0
+
+  mall-bff:
+    environment:
+      SECKILL_ORDER_ADDR: trade-service:9091

@@ -6,6 +6,7 @@ export interface ProductView {
   productId: number
   skuId: number
   shopId: number
+  merchantId: number
   shopName: string
   name: string
   spec: string
@@ -69,13 +70,24 @@ export interface ChatResponse {
 
 export interface CustomerApi {
   me(): Promise<Json>
+  meContext(): Promise<Json>
+  contentColumns(): Promise<Json[]>
+  profile(): Promise<Json>
+  saveProfile(body: Json): Promise<Json>
+  addresses(): Promise<Json[]>
+  createAddress(body: Json): Promise<Json>
+  updateAddress(addressId: number, body: Json): Promise<Json>
+  deleteAddress(addressId: number): Promise<void>
+  favorites(): Promise<number[]>
+  addFavorite(productId: number): Promise<void>
+  removeFavorite(productId: number): Promise<void>
   catalog(query?: { q?: string; shopId?: number; kind?: string; sort?: string; limit?: number; offset?: number }): Promise<ProductView[]>
   catalogDetail(productId: number): Promise<ProductView>
   cart(): Promise<CartView>
   addToCart(body: { productId: number; quantity: number; operationId: string }): Promise<CartView>
   updateCartLine(skuId: number, quantity: number): Promise<CartView>
   removeCartLine(skuId: number): Promise<CartView>
-  checkoutPreview(body: { cartVersion: number; couponIds?: number[]; beneficiaryWorkspaceId?: number }): Promise<Json>
+  checkoutPreview(body: { cartVersion: number; couponIds?: number[]; beneficiaryWorkspaceId?: number; addressId?: number }): Promise<Json>
   checkoutConfirm(body: { previewId: number; previewHash: string; operationId: string }): Promise<Json>
   orders(): Promise<Json[]>
   order(orderId: number): Promise<Json>
@@ -136,6 +148,17 @@ export function createCustomerApi(client: ApiClient): CustomerApi {
     workspaceId ? `/api/ai/workspaces/${workspaceId}${suffix}` : `/api/ai/assistant${suffix}`
   return {
     me: () => client.get('/api/ai/me'),
+    meContext: () => client.get('/api/me/context'),
+    contentColumns: () => client.get('/api/content/columns'),
+    profile: () => client.get('/api/me/profile'),
+    saveProfile: (body) => client.put('/api/me/profile', body),
+    addresses: () => client.get('/api/me/addresses'),
+    createAddress: (body) => client.post('/api/me/addresses', body),
+    updateAddress: (addressId, body) => client.put(`/api/me/addresses/${addressId}`, body),
+    deleteAddress: (addressId) => client.delete(`/api/me/addresses/${addressId}`),
+    favorites: () => client.get('/api/me/favorites'),
+    addFavorite: (productId) => client.post(`/api/me/favorites/${productId}`, {}),
+    removeFavorite: (productId) => client.delete(`/api/me/favorites/${productId}`),
     catalog: (query) => client.get('/api/catalog/products', { query }),
     catalogDetail: (productId) => client.get(`/api/catalog/products/${productId}`),
     cart: () => client.get('/api/cart'),
@@ -202,13 +225,18 @@ export interface OperationsApi {
   addShopMember(shopId: number, body: Json): Promise<Json>
   removeShopMember(shopId: number, subjectId: string): Promise<Json>
   products(shopId: number): Promise<Json[]>
+  pendingProducts(): Promise<Json[]>
   createProduct(body: Json): Promise<Json>
   submitProduct(productId: number, expectedVersion: number): Promise<Json>
   reviewProduct(productId: number, body: { decision: string; expectedVersion: number }): Promise<Json>
   publishPrice(body: { skuId: number; priceCents: number; expectedVersion: number }): Promise<Json>
+  shopOverview(shopId: number): Promise<Json>
   shopOrders(shopId: number): Promise<Json[]>
   shopOrder(shopId: number, orderId: number): Promise<Json>
   shipLine(shopId: number, orderId: number, lineId: number, body: { trackingRef: string; expectedVersion: number }): Promise<Json>
+  shopInventory(shopId: number): Promise<Json[]>
+  stockIn(shopId: number, skuId: number, body: { quantity: number; reason: string; idemKey: string }): Promise<Json>
+  inventoryMovements(shopId: number, skuId: number, limit?: number): Promise<Json[]>
   shopAfterSales(shopId: number): Promise<Json>
   decideAfterSale(requestId: number, body: Json): Promise<Json>
   shopReviews(shopId: number): Promise<Json>
@@ -222,6 +250,7 @@ export interface OperationsApi {
   rejectReport(reportId: number, body: Json): Promise<Json>
   closeReport(reportId: number): Promise<Json>
   reportTimeline(reportId: number): Promise<Json>
+  reportEvidence(reportId: number): Promise<Json>
   afterSaleQueue(): Promise<Json>
   refundAfterSale(requestId: number, generation: number): Promise<Json>
   fulfillmentQueue(): Promise<Json>
@@ -232,8 +261,21 @@ export interface OperationsApi {
   seckillPoison(): Promise<Json[]>
   closeSeckillCampaign(allocationId: number, activityId: number): Promise<Json>
   analyticsMetric(metric: string, query?: Query): Promise<Json>
+  analyticsCatalog(): Promise<Json>
+  couponTemplates(): Promise<Json[]>
+  createCouponTemplate(body: Json): Promise<Json>
+  changeCouponTemplateStatus(templateId: number, status: string): Promise<Json>
+  couponInstances(query?: Query): Promise<Json[]>
+  couponLedger(couponId: number): Promise<Json[]>
+  contentAdminColumns(): Promise<Json[]>
+  createContentColumn(body: Json): Promise<Json>
+  updateContentColumn(columnId: number, body: Json): Promise<Json>
+  changeContentColumnStatus(columnId: number, body: Json): Promise<Json>
+  assignContentProduct(columnId: number, body: Json): Promise<Json>
+  removeContentProduct(columnId: number, productId: number): Promise<Json>
   adminGet<T = Json>(path: string, query?: Query): Promise<T>
   adminPost<T = Json>(path: string, body?: unknown): Promise<T>
+  adminDelete<T = Json>(path: string): Promise<T>
   adminChat(body: { message: string; session_id?: string; tenant_id?: number }): Promise<ChatResponse>
 }
 
@@ -250,13 +292,18 @@ export function createOperationsApi(client: ApiClient): OperationsApi {
     addShopMember: (shopId, body) => client.post(`/api/shops/${shopId}/members`, body),
     removeShopMember: (shopId, subjectId) => client.delete(`/api/shops/${shopId}/members/${encodeURIComponent(subjectId)}`),
     products: (shopId) => client.get('/api/products', { query: { shopId } }),
+    pendingProducts: () => client.get('/api/products/review-queue'),
     createProduct: (body) => client.post('/api/products', body),
     submitProduct: (productId, expectedVersion) => client.post(`/api/products/${productId}/submit`, { expectedVersion }),
     reviewProduct: (productId, body) => client.post(`/api/products/${productId}/review`, body),
     publishPrice: (body) => client.post('/api/products/prices', body),
+    shopOverview: (shopId) => client.get(`/api/shops/${shopId}/overview`),
     shopOrders: (shopId) => client.get(`/api/shops/${shopId}/orders`),
     shopOrder: (shopId, orderId) => client.get(`/api/shops/${shopId}/orders/${orderId}`),
     shipLine: (shopId, orderId, lineId, body) => client.post(`/api/shops/${shopId}/orders/${orderId}/lines/${lineId}/ship`, body),
+    shopInventory: (shopId) => client.get(`/api/shops/${shopId}/inventory`),
+    stockIn: (shopId, skuId, body) => client.post(`/api/shops/${shopId}/inventory/${skuId}/stock-in`, body),
+    inventoryMovements: (shopId, skuId, limit = 100) => client.get(`/api/shops/${shopId}/inventory/${skuId}/movements`, { query: { limit } }),
     shopAfterSales: (shopId) => client.get(`/api/shops/${shopId}/after-sales`),
     decideAfterSale: (requestId, body) => client.post(`/api/after-sales/${requestId}/decision`, body),
     shopReviews: (shopId) => client.get(`/api/shops/${shopId}/reviews`),
@@ -270,6 +317,7 @@ export function createOperationsApi(client: ApiClient): OperationsApi {
     rejectReport: (reportId, body) => client.post(`/api/reports/${reportId}/reject`, body),
     closeReport: (reportId) => client.post(`/api/reports/${reportId}/close`, {}),
     reportTimeline: (reportId) => client.get(`/api/reports/${reportId}/timeline`),
+    reportEvidence: (reportId) => client.get(`/api/reports/${reportId}/evidence`),
     afterSaleQueue: () => client.get('/api/after-sales/queue'),
     refundAfterSale: (requestId, generation) => client.post(`/api/after-sales/${requestId}/refund`, { generation }),
     fulfillmentQueue: () => client.get('/api/fulfillment/queue'),
@@ -280,8 +328,21 @@ export function createOperationsApi(client: ApiClient): OperationsApi {
     seckillPoison: () => client.get('/api/seckill/poison'),
     closeSeckillCampaign: (allocationId, activityId) => client.post(`/api/seckill/campaigns/${allocationId}/close`, { activityId }),
     analyticsMetric: (metric, query) => client.get(`/api/analytics/metrics/${encodeURIComponent(metric)}`, { query }),
+    analyticsCatalog: () => client.get('/api/analytics/catalog'),
+    couponTemplates: () => client.get('/api/coupons/templates'),
+    createCouponTemplate: (body) => client.post('/api/coupons/templates', body),
+    changeCouponTemplateStatus: (templateId, status) => client.post(`/api/coupons/templates/${templateId}/status`, { status }),
+    couponInstances: (query) => client.get('/api/coupons/instances', { query }),
+    couponLedger: (couponId) => client.get(`/api/coupons/instances/${couponId}/ledger`),
+    contentAdminColumns: () => client.get('/api/content/admin/columns'),
+    createContentColumn: (body) => client.post('/api/content/admin/columns', body),
+    updateContentColumn: (columnId, body) => client.put(`/api/content/admin/columns/${columnId}`, body),
+    changeContentColumnStatus: (columnId, body) => client.post(`/api/content/admin/columns/${columnId}/status`, body),
+    assignContentProduct: (columnId, body) => client.post(`/api/content/admin/columns/${columnId}/products`, body),
+    removeContentProduct: (columnId, productId) => client.delete(`/api/content/admin/columns/${columnId}/products/${productId}`),
     adminGet: (path, query) => client.get(`/api/ai/admin${path}`, { query }),
     adminPost: (path, body) => client.post(`/api/ai/admin${path}`, body ?? {}),
+    adminDelete: (path) => client.delete(`/api/ai/admin${path}`),
     adminChat: (body) => client.post('/api/ai/admin/chat', body),
   }
 }

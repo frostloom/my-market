@@ -15,6 +15,7 @@ const error = ref<unknown>(null)
 const quantity = ref(1)
 const busy = ref(false)
 const message = ref('')
+const favorite = ref(false)
 const productId = computed(() => Number(route.params.productId))
 const artStyle = computed(() => {
   const id = productId.value
@@ -27,6 +28,12 @@ async function load() {
   try {
     product.value = await api.catalogDetail(productId.value)
     try {
+      const favoriteIds = await api.favorites()
+      favorite.value = favoriteIds.includes(productId.value)
+    } catch {
+      favorite.value = false
+    }
+    try {
       reviews.value = (await api.shopReviews(product.value.shopId)) as unknown as Array<Record<string, any>>
     } catch {
       reviews.value = []
@@ -35,6 +42,21 @@ async function load() {
     error.value = caught
   } finally {
     loading.value = false
+  }
+}
+async function toggleFavorite() {
+  if (!product.value) return
+  error.value = null
+  try {
+    if (favorite.value) {
+      await api.removeFavorite(product.value.productId)
+      favorite.value = false
+    } else {
+      await api.addFavorite(product.value.productId)
+      favorite.value = true
+    }
+  } catch (caught) {
+    error.value = caught
   }
 }
 async function addToCart() {
@@ -82,6 +104,9 @@ onMounted(load)
         </label>
         <button class="btn" type="button" :disabled="busy || product.availableStock <= 0" @click="addToCart">
           {{ product.availableStock > 0 ? '加入购物车' : '暂时缺货' }}
+        </button>
+        <button class="btn ghost" type="button" @click="toggleFavorite">
+          {{ favorite ? '已收藏' : '收藏' }}
         </button>
       </div>
       <p class="note">当前库存 {{ product.availableStock }}，价格版本 {{ product.priceVersion }}。</p>

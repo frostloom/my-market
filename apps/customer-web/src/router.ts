@@ -15,6 +15,7 @@ import ReviewsPage from './pages/ReviewsPage.vue'
 import MessagesPage from './pages/MessagesPage.vue'
 import AssistantPage from './pages/AssistantPage.vue'
 import WorkspacePage from './pages/WorkspacePage.vue'
+import AccountPage from './pages/AccountPage.vue'
 import PageHome from './pages/PageHome.vue'
 
 export const router = createRouter({
@@ -36,6 +37,7 @@ export const router = createRouter({
     { path: '/messages', component: MessagesPage },
     { path: '/assistant', component: AssistantPage },
     { path: '/workspace', component: WorkspacePage },
+    { path: '/account', component: AccountPage },
     { path: '/:pathMatch(.*)*', redirect: '/not-found' },
   ],
 })

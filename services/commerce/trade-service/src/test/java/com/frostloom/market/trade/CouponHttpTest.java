@@ -122,6 +122,7 @@ class CouponHttpTest {
             "db/migration/V10__checkout_reservation.sql",
             "db/migration/V12__checkout_coupon.sql",
         "db/migration/V19__preview_consumption.sql",
+        "db/migration/V20__checkout_shipping_address.sql",
             "db/migration/V7__analytics_outbox.sql"}) {
             for (String sql : MigrationSql.statements(migration)) {
                 execute(openTrade(), sql);

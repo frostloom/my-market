@@ -98,11 +98,11 @@
 
 以下内容仍属于后续建设／验收，不应标记为已完成：
 
-- Go 秒杀到 Java Trade 的运行切换、单一订单写权威、旧通道 drain 与回滚证明（Java 侧秒杀消费者默认 `ROCKETMQ_SECKILL_CONSUMER_ENABLED=false`，Go 消费者仍走旧 `mall-order:9112`）。
-- 支付／履约／退款到真实渠道的接线：`BILLING_TARGET` 未配置时 AI 履约不装配；渠道是 mock。
+- Go 秒杀到 Java Trade 的运行切换：仓库提供显式切流覆盖 `deploy/compose/docker-compose.java-seckill.yml` 与 Kustomize `components/java-seckill`，同时停用旧 Go consumer、启用 Trade RocketMQ consumer 并把 BFF 秒杀支付路由到 Trade gRPC；真实栈上的旧通道 drain、回滚演练与对账证明仍需在部署环境执行（基础 Compose 默认仍保留 `ROCKETMQ_SECKILL_CONSUMER_ENABLED=false` 与旧 `mall-order:9112`）。
+- 支付／履约／退款到真实渠道的接线：`BILLING_TARGET` 未配置时 AI 履约不装配；切流覆盖中的渠道默认 mock，真实渠道通过 `http` 适配器与凭据配置接入。
 - 经营事件摄取、ClickHouse 语义读模型、指标 Query API 与运营看板的完整运行闭环联调与 live E2E。
 - 全平台 K8s 生产化：多副本 HA、HPA／PDB／mTLS／NetworkPolicy、备份恢复与 SLO 尚未验收。
-- 浏览器前端真实运行验收：已完成源码重建与构建，仍需真实 Keycloak 会话、支付/确认/售后/商家运营浏览器 E2E 与部署接线。
+- 浏览器前端真实运行验收：已完成源码重建、单测、类型检查、生产构建与组件级页面测试，仍需真实 Keycloak 会话、支付/确认/售后/商家运营浏览器 E2E 与部署接线。
 
 已具备但曾在此列为「未完成」的项，按当前源码已补齐：Java 购物车／结算／下单／售后／营销的 HTTP 控制器（Trade 14 个、Edge 6 个）、商家审批与店铺成员的 REST 入口、结算用券（`previewWithCoupons` 已实现，缺券连接时拒收而非静默全价）、商城 AI 客服的两阶段 Preview／Confirm 一次性确认令牌。
 
@@ -122,6 +122,14 @@ timeout/sync 明确返回 `ErrPolicyNotReady`，legacy create 队列对 policy2 
 - **Agent 身份分层。** Gateway `/api/ai/assistant/chat` 与 `/api/ai/workspaces/:id/chat` 只接受 Keycloak JWT；纯买家没有 Workspace 时只获得商城工具并使用同一 JWT 调 Trade，Workspace 成员按角色获得计费工具，Owner 可管理成员与 Key，Developer 仅使用只读／确认型工具与 Key，Billing Viewer 仅查看账单与用量。
 - **秒杀入口统一。** `mall-bff` 买家路由接受 Keycloak Bearer JWT，并按已验证 `sub` 生成稳定数字 buyer key 适配冻结的 policy2 `tenant_id` 字段；运营 `/api/v1/admin/*` 支持 `platform-operator`／`admin` JWT 并保留旧管理员会话。Keycloak 服务账号不能作为买家或管理员。Billing 表结构以 `services/billing/scripts/schema.sql` 与启动 `AutoMigrate()` 为准。
 
+### 2.6 2026-12-18 平台缺口补齐
+
+- **商城与运营后端契约：** 新增商品审核待审队列与运营代建草稿；顾客账户资料、地址簿、收藏与 `/api/me/context`（V8 迁移）；优惠券模板／实例／流水运营接口；店铺库存、入库流水与经营概览接口；举报证据内容读取；内容栏目编排与首页发布栏目读取（V9 迁移，公开读取只返回已发布商品卡片）；结算地址选择与收货地址快照冻结（Trade V20 迁移，预览、确认、订单读取与页面展示一致）。
+- **经营分析：** Query API 新增 `/v1/metrics` 指标目录、`/api/analytics/catalog` 网关入口、标量与分组的 `sample_count`、按小时／天的时间序列、质量与单位元数据；运营分析页接入指标目录、粒度、样本数与返回质量展示。
+- **行为遥测：** 浏览器遥测包输出共享异步 envelope（`event_id`、`business_id`、`idempotency_key`、`domain_owner`、`payload` 等），Gateway 新增 `/api/events` 代理到 Behavior Collector `/v1/events:batch` 并透传 Bearer；客户站按同意状态记录页面浏览、商品曝光／点击、搜索、优惠券曝光与消息事件。
+- **Agent A2A：** 主 Agent 对同一轮多个只读子 Agent 调用执行并发请求并保留部分成功结果，全部失败返回统一降级提示，同时继续只向模型历史回填单个工具结果以规避上游多工具历史缺陷；新增管理端动作干预页、灰度对比指标接口 `/admin/agent-metrics`、运行时知识文档 CRUD（`knowledge_documents`，审批文档合并进知识子 Agent 语料）与 `SUBAGENTS_ROLES` 角色拆分开关。
+- **部署与页面：** 新增栏目编排、优惠券运营、商家库存／概览、动作干预、灰度对比、运行时知识库页面及对应 API 客户端方法；新增 Java 秒杀切流 Compose 覆盖、Kustomize 组件与覆盖测试。验证结果与未验证边界见 [平台缺口补齐证据](docs/evidence/platform-backlog-2026-12-18.md)。
+
 ## 3. 最终架构与当前目录
 
 ### 最终职责划分
@@ -133,7 +141,7 @@ timeout/sync 明确返回 `ErrPolicyNotReady`，legacy create 队列对 policy2 
 | Trade Service（Java） | Cart／Inventory／Checkout／MerchantOrder／Payment／Fulfillment／AfterSale／Reconciliation／Outbox。API 与 Worker 复用领域规则。 |
 | Gateway／Router／Agent／Billing（Go） | AI 请求数据面、路由决策、受控助手、AI 计费与权益权威，保留而不重写。 |
 | Seckill（Go） | 活动分配库存和高并发预留；最终订单、支付与退款属于 Java Trade。 |
-| 统一 Web（未来） | 前端设计确定后重建；当前仓库不包含浏览器前端。 |
+| 统一 Web | `apps/customer-web` 与 `apps/operations-web` 按 `docs/design-v2` 视觉基线重建，共享 `packages/web/*`；部署接线与真实浏览器 E2E 按证据文档验收。 |
 
 ### 不变的设计原则
 

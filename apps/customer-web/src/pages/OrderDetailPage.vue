@@ -118,6 +118,13 @@ onMounted(load)
         <div class="stat"><small>下单时间</small><div class="num" style="font-size:16px">{{ formatDate(order.createdAt) }}</div></div>
       </div>
     </section>
+    <section v-if="order.shippingAddress" class="panel">
+      <h3>收货地址</h3>
+      <p class="mt">
+        {{ order.shippingAddress.recipient }} {{ order.shippingAddress.phone }} ·
+        {{ order.shippingAddress.province }}{{ order.shippingAddress.city }}{{ order.shippingAddress.district }}{{ order.shippingAddress.detail }}
+      </p>
+    </section>
     <section class="panel">
       <div class="row between">
         <h3>订单行</h3>

@@ -1,10 +1,19 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import type { ProductView } from '@my-market/web-api-client'
+import { newEventId } from '@my-market/web-telemetry'
 import { EmptyState, ErrorNotice, LoadingState, formatMoney } from '@my-market/web-ui'
-import { api } from '../api'
+import { api, telemetry } from '../api'
 
+interface HomeColumn {
+  columnId: number
+  name: string
+  slug: string
+  description: string
+  products: ProductView[]
+}
 const products = ref<ProductView[]>([])
+const columns = ref<HomeColumn[]>([])
 const loading = ref(false)
 const error = ref<unknown>(null)
 const q = ref('')
@@ -12,11 +21,39 @@ const kind = ref('')
 const sort = ref('default')
 const offset = ref(0)
 const limit = 12
+const exposures = new Map<number, string>()
 
-async function load() {
+function recordExposures(rows: ProductView[]) {
+  for (const product of rows) {
+    if (exposures.has(product.productId)) continue
+    const exposureId = newEventId('exp')
+    exposures.set(product.productId, exposureId)
+    telemetry.record('ProductExposed', {
+      exposure_id: exposureId,
+      product_id: product.productId,
+      shop_id: product.shopId,
+      merchant_id: product.merchantId ?? 0,
+    })
+  }
+}
+function onProductClick(product: ProductView) {
+  const exposureId = exposures.get(product.productId)
+  if (!exposureId) return
+  telemetry.record('ProductClicked', {
+    click_id: newEventId('clk'),
+    exposure_id: exposureId,
+    product_id: product.productId,
+    shop_id: product.shopId,
+    merchant_id: product.merchantId ?? 0,
+  })
+}
+async function load(trackSearch = false) {
   loading.value = true
   error.value = null
   try {
+    if (!columns.value.length) {
+      columns.value = (await api.contentColumns()) as unknown as HomeColumn[]
+    }
     products.value = await api.catalog({
       q: q.value || undefined,
       kind: kind.value || undefined,
@@ -24,6 +61,13 @@ async function load() {
       limit,
       offset: offset.value,
     })
+    recordExposures([...columns.value.flatMap((column) => column.products ?? []), ...products.value])
+    if (trackSearch) {
+      telemetry.record('SearchPerformed', {
+        search_id: newEventId('search'),
+        result_count: products.value.length,
+      })
+    }
   } catch (caught) {
     error.value = caught
   } finally {
@@ -32,7 +76,7 @@ async function load() {
 }
 function search() {
   offset.value = 0
-  void load()
+  void load(true)
 }
 function move(delta: number) {
   offset.value = Math.max(0, offset.value + delta * limit)
@@ -44,7 +88,7 @@ function artStyle(productId: number) {
   return { backgroundPosition: `${col * 50}% ${row * 50}%` }
 }
 watch([kind, sort], search)
-onMounted(load)
+onMounted(() => load(false))
 </script>
 
 <template>
@@ -54,6 +98,32 @@ onMounted(load)
     <p>浏览商品、领取优惠券，使用 AI 客服确认加购与售后。</p>
     <router-link class="btn" to="/assistant">打开 AI 客服</router-link>
   </section>
+
+  <template v-for="column in columns" :key="column.columnId">
+  <div v-if="column.products?.length" class="section">
+    <div class="row between">
+      <h2>{{ column.name }}</h2>
+      <small class="muted">{{ column.description }}</small>
+    </div>
+    <div class="grid" style="--n: 4">
+      <router-link
+        v-for="product in column.products"
+        :key="`${column.columnId}-${product.productId}`"
+        class="card"
+        :to="`/products/${product.productId}`"
+        @click="onProductClick(product)"
+      >
+        <div class="pic" :style="artStyle(product.productId)"></div>
+        <h3>{{ product.name }}</h3>
+        <small>{{ product.spec || product.entitlementKind }}</small>
+        <div class="row between">
+          <b>{{ formatMoney(product.priceCents) }}</b>
+          <span class="muted">{{ product.shopName }}</span>
+        </div>
+      </router-link>
+    </div>
+  </div>
+  </template>
 
   <div class="section">
     <div class="row between">
@@ -80,7 +150,13 @@ onMounted(load)
     <LoadingState v-if="loading" />
     <EmptyState v-else-if="!products.length" title="没有找到商品" hint="换个关键词或筛选条件再试试。" />
     <div v-else class="grid" style="--n: 4">
-      <router-link v-for="product in products" :key="product.productId" class="card" :to="`/products/${product.productId}`">
+      <router-link
+        v-for="product in products"
+        :key="product.productId"
+        class="card"
+        :to="`/products/${product.productId}`"
+        @click="onProductClick(product)"
+      >
         <div class="pic" :style="artStyle(product.productId)"></div>
         <h3>{{ product.name }}</h3>
         <small>{{ product.spec || product.entitlementKind }}</small>

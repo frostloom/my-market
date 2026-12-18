@@ -1,13 +1,23 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { oidc } from './api'
+import { newEventId } from '@my-market/web-telemetry'
+import { oidc, telemetry } from './api'
 
 const route = useRoute()
 const router = useRouter()
 const menuOpen = ref(false)
 const layout = computed(() => (route.meta.layout === 'plain' ? 'plain' : 'store'))
 const signedIn = computed(() => Boolean(route.fullPath) && oidc.isAuthenticated())
+const CONSENT_KEY = 'my-market:telemetry-consent'
+const storedConsent = typeof localStorage === 'undefined' ? null : localStorage.getItem(CONSENT_KEY)
+const consent = ref<boolean | null>(storedConsent === 'true' ? true : storedConsent === 'false' ? false : null)
+telemetry.setConsent(consent.value === true)
+function chooseConsent(value: boolean) {
+  consent.value = value
+  try { localStorage.setItem(CONSENT_KEY, String(value)) } catch { /* storage unavailable */ }
+  telemetry.setConsent(value)
+}
 const workspaceLinks = [
   { to: '/', label: '逛商城' },
   { to: '/cart', label: '购物车' },
@@ -18,10 +28,15 @@ const workspaceLinks = [
   { to: '/messages', label: '消息' },
   { to: '/assistant', label: 'AI 客服' },
   { to: '/workspace', label: 'AI 工作台' },
+  { to: '/account', label: '我的' },
 ]
 watch(() => route.fullPath, () => {
   menuOpen.value = false
 })
+watch(() => route.path, (path) => {
+  if (!oidc.isAuthenticated()) return
+  telemetry.record('PageViewed', { page_view_id: newEventId('pv'), page_route: path })
+}, { immediate: true })
 function logout() {
   window.location.assign(oidc.logout())
 }
@@ -46,6 +61,13 @@ function active(path: string) {
         <router-link v-else class="btn" to="/signin">登录</router-link>
       </div>
     </header>
+    <div v-if="signedIn && consent === null" class="panel consent" role="region" aria-label="统计偏好">
+      <span>允许收集浏览与点击统计，用于改进商品与客服体验；记录不含文本与联系方式。</span>
+      <div class="row">
+        <button class="btn" type="button" @click="chooseConsent(true)">允许统计</button>
+        <button class="btn ghost" type="button" @click="chooseConsent(false)">暂不统计</button>
+      </div>
+    </div>
     <main>
       <router-view />
     </main>

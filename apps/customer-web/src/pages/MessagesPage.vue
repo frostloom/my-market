@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { EmptyState, ErrorNotice, LoadingState, StatusBadge, formatDate } from '@my-market/web-ui'
-import { api } from '../api'
+import { newEventId } from '@my-market/web-telemetry'
+import { api, telemetry } from '../api'
 import { operationId } from '../ids'
 
 const conversations = ref<Array<Record<string, any>>>([])
@@ -28,7 +29,11 @@ async function open(conversation: Record<string, any>) {
   error.value = null
   try {
     active.value = conversation
-    messages.value = (await api.messages(Number(conversation.conversationId))) as unknown as Array<Record<string, any>>
+    messages.value = (await api.messages(Number(conversation.conversationId)))
+    telemetry.record('ConversationOpened', {
+      open_observation_id: newEventId('copen'),
+      conversation_id: Number(conversation.conversationId),
+    }) as unknown as Array<Record<string, any>>
     if (conversation.status === 'DRAFT') {
       const updated = (await api.openConversation(Number(conversation.conversationId), Number(conversation.version))) as Record<string, any>
       active.value = updated
@@ -45,6 +50,10 @@ async function send() {
     await api.sendMessage(Number(active.value.conversationId), {
       clientMessageId: operationId('msg'),
       body: draft.value.trim(),
+    })
+    telemetry.record('ConversationMessageSent', {
+      message_observation_id: newEventId('cmsg'),
+      conversation_id: Number(active.value.conversationId),
     })
     draft.value = ''
     messages.value = (await api.messages(Number(active.value.conversationId))) as unknown as Array<Record<string, any>>

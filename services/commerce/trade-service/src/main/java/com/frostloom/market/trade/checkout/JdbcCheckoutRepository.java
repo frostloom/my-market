@@ -1,6 +1,7 @@
 package com.frostloom.market.trade.checkout;
 
 import com.frostloom.market.trade.order.Checkout;
+import com.frostloom.market.trade.order.ShippingAddress;
 import java.sql.Statement;
 import java.sql.Timestamp;
 import java.util.List;
@@ -123,6 +124,22 @@ public final class JdbcCheckoutRepository implements CheckoutRepository, AutoClo
                 "SELECT quote_version FROM checkout WHERE id = ?", Long.class, checkoutId);
         String status = jdbc.queryForObject(
                 "SELECT status FROM checkout WHERE id = ?", String.class, checkoutId);
+        List<ShippingAddress> addresses = jdbc.query(
+                "SELECT shipping_address_id, shipping_recipient, shipping_phone,"
+                        + " shipping_province, shipping_city, shipping_district,"
+                        + " shipping_detail, shipping_label FROM checkout WHERE id = ?",
+                (rs, rowNum) -> {
+                    if (rs.getObject("shipping_address_id") == null) {
+                        return null;
+                    }
+                    return new ShippingAddress(rs.getLong("shipping_address_id"),
+                            rs.getString("shipping_recipient"), rs.getString("shipping_phone"),
+                            rs.getString("shipping_province"), rs.getString("shipping_city"),
+                            rs.getString("shipping_district"), rs.getString("shipping_detail"),
+                            rs.getString("shipping_label"));
+                }, checkoutId);
+        ShippingAddress shippingAddress = addresses.stream().filter(java.util.Objects::nonNull)
+                .findFirst().orElse(null);
         List<com.frostloom.market.trade.order.OrderLine> lines = jdbc.query(
                 "SELECT id, sku_id, product_id, shop_id, quantity, unit_price_cents,"
                         + " allocated_cents, entitlement_plan_ref, beneficiary_workspace_id"
@@ -178,7 +195,7 @@ public final class JdbcCheckoutRepository implements CheckoutRepository, AutoClo
                 },
                 checkoutId);
         return new Checkout(checkoutId, payable, discount, quoteVersion, status, lines, merchants,
-                groups);
+                groups, shippingAddress);
     }
 
     /**
@@ -209,14 +226,32 @@ public final class JdbcCheckoutRepository implements CheckoutRepository, AutoClo
     public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
             ShippingSelection shipping, java.util.Map<Long, Long> reservationByLine,
             long discountCents, java.util.List<Long> couponIds) {
+        return save(checkout, subjectId, idemKey, quoteVersion, shipping, reservationByLine,
+                discountCents, couponIds, null);
+    }
+
+    @Override
+    public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
+            ShippingSelection shipping, java.util.Map<Long, Long> reservationByLine,
+            long discountCents, java.util.List<Long> couponIds, ShippingAddress shippingAddress) {
         try {
             return transaction.execute(status -> {
                 jdbc.update("INSERT INTO checkout (id, subject_id, idem_key, payable_cents,"
                                 + " shipping_method, shipping_fee_cents, status, quote_version,"
-                                + " discount_cents)"
-                                + " VALUES (?, ?, ?, ?, ?, ?, 'PENDING_PAYMENT', ?, ?)",
+                                + " discount_cents, shipping_address_id, shipping_recipient,"
+                                + " shipping_phone, shipping_province, shipping_city,"
+                                + " shipping_district, shipping_detail, shipping_label)"
+                                + " VALUES (?, ?, ?, ?, ?, ?, 'PENDING_PAYMENT', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         checkout.checkoutId(), subjectId, idemKey, checkout.payableCents(),
-                        shipping.method(), shipping.feeCents(), quoteVersion, discountCents);
+                        shipping.method(), shipping.feeCents(), quoteVersion, discountCents,
+                        shippingAddress == null ? null : shippingAddress.addressId(),
+                        shippingAddress == null ? null : shippingAddress.recipient(),
+                        shippingAddress == null ? null : shippingAddress.phone(),
+                        shippingAddress == null ? null : shippingAddress.province(),
+                        shippingAddress == null ? null : shippingAddress.city(),
+                        shippingAddress == null ? null : shippingAddress.district(),
+                        shippingAddress == null ? null : shippingAddress.detail(),
+                        shippingAddress == null ? null : shippingAddress.label());
                 for (long couponId : couponIds) {
                     // The checkout remembers which coupons paid for it, so a
                     // refund can decide whether to compensate and a dispute can

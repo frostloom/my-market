@@ -54,7 +54,8 @@ public interface OfferReader {
      * is absent in storage is represented as an empty string or zero rather than
      * omitted from the shape.
      */
-    record CatalogueEntry(long productId, long skuId, long shopId, String shopName, String name,
+    record CatalogueEntry(long productId, long skuId, long shopId, long merchantId,
+            String shopName, String name,
             String spec, boolean aiProduct, EntitlementKind entitlementKind,
             String entitlementPlanRef, long priceCents, long priceVersion, long availableStock,
             long productVersion) {

@@ -1058,3 +1058,40 @@ func TestReadSubagentStopsAfterSecondFailure(t *testing.T) {
 		t.Fatalf("reply = %q, want fixed degradation", outcome.reply)
 	}
 }
+
+type conditionalAnswerer struct{}
+
+func (conditionalAnswerer) Answer(_ context.Context, query string, _ []corpus.Hit, _ string) (string, error) {
+	if strings.Contains(query, "失败") {
+		return "", errors.New("answer failed")
+	}
+	return "优惠券规则见 [KB-016]。", nil
+}
+
+func TestParallelReadSubagentsKeepPartialSuccess(t *testing.T) {
+	h, _, _, done := newAgentHandler(t)
+	defer done()
+	ts, _ := newTestKnowledgeSubagentServer(t, a2a.NewMemoryTaskStore(), conditionalAnswerer{})
+	registry := registerKnowledgeSubagent(t, ts.URL+"/a2a/knowledge")
+	h.SetSubagents(true, registry)
+	calls := []ToolCall{
+		toolCallMsg("call_ok", "subagent__knowledge__knowledge_answer", `{"query":"优惠券怎么用"}`).ToolCalls[0],
+		toolCallMsg("call_bad", "subagent__knowledge__knowledge_answer", `{"query":"优惠券失败"}`).ToolCalls[0],
+	}
+	selected, ok := h.parallelReadCalls(context.Background(), calls)
+	if !ok || len(selected) != 2 {
+		t.Fatalf("parallelReadCalls = %d, %v", len(selected), ok)
+	}
+	var trace []traceItem
+	merged, allFailed := h.runParallelReadTools(context.Background(), "sid-parallel", 42, selected, &trace)
+	if allFailed {
+		t.Fatal("partial success reported as all failed")
+	}
+	if !strings.Contains(merged, "parallel_results") || !strings.Contains(merged, `"status":"success"`) ||
+		!strings.Contains(merged, `"status":"failure"`) {
+		t.Fatalf("merged = %s", merged)
+	}
+	if len(trace) != 2 || trace[0].Outcome == trace[1].Outcome {
+		t.Fatalf("trace = %+v, want one success and one failure", trace)
+	}
+}

@@ -6,6 +6,8 @@ import PageHome from './pages/PageHome.vue'
 import OnboardingPage from './pages/OnboardingPage.vue'
 import ShopsPage from './pages/ShopsPage.vue'
 import MerchantProductsPage from './pages/MerchantProductsPage.vue'
+import MerchantInventoryPage from './pages/MerchantInventoryPage.vue'
+import MerchantOverviewPage from './pages/MerchantOverviewPage.vue'
 import MerchantOrdersPage from './pages/MerchantOrdersPage.vue'
 import MerchantAfterSalesPage from './pages/MerchantAfterSalesPage.vue'
 import MerchantReviewsPage from './pages/MerchantReviewsPage.vue'
@@ -18,8 +20,13 @@ import OpsAfterSalesPage from './pages/OpsAfterSalesPage.vue'
 import OpsFulfillmentPage from './pages/OpsFulfillmentPage.vue'
 import OpsSeckillPage from './pages/OpsSeckillPage.vue'
 import OpsAnalyticsPage from './pages/OpsAnalyticsPage.vue'
+import OpsCouponsPage from './pages/OpsCouponsPage.vue'
+import OpsColumnsPage from './pages/OpsColumnsPage.vue'
 import AdminResourcePage from './pages/AdminResourcePage.vue'
 import AdminAssistantPage from './pages/AdminAssistantPage.vue'
+import AdminInterventionPage from './pages/AdminInterventionPage.vue'
+import AdminA2AMetricsPage from './pages/AdminA2AMetricsPage.vue'
+import AdminKnowledgePage from './pages/AdminKnowledgePage.vue'
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -31,7 +38,9 @@ export const router = createRouter({
     { path: '/', redirect: '/merchant/shops' },
     { path: '/merchant/onboarding', component: OnboardingPage },
     { path: '/merchant/shops', component: ShopsPage },
+    { path: '/merchant/overview', component: MerchantOverviewPage },
     { path: '/merchant/products', component: MerchantProductsPage },
+    { path: '/merchant/inventory', component: MerchantInventoryPage },
     { path: '/merchant/orders', component: MerchantOrdersPage },
     { path: '/merchant/after-sales', component: MerchantAfterSalesPage },
     { path: '/merchant/reviews', component: MerchantReviewsPage },
@@ -44,6 +53,8 @@ export const router = createRouter({
     { path: '/ops/fulfillment', component: OpsFulfillmentPage },
     { path: '/ops/seckill', component: OpsSeckillPage },
     { path: '/ops/analytics', component: OpsAnalyticsPage },
+    { path: '/ops/coupons', component: OpsCouponsPage },
+    { path: '/ops/columns', component: OpsColumnsPage },
     {
       path: '/ai-admin/overview',
       component: AdminResourcePage,
@@ -105,6 +116,9 @@ export const router = createRouter({
       props: { title: '服务健康', endpoint: '/health' },
     },
     { path: '/ai-admin/assistant', component: AdminAssistantPage },
+    { path: '/ai-admin/actions', component: AdminInterventionPage },
+    { path: '/ai-admin/a2a-metrics', component: AdminA2AMetricsPage },
+    { path: '/ai-admin/knowledge', component: AdminKnowledgePage },
     { path: '/:pathMatch(.*)*', redirect: '/not-found' },
   ],
 })

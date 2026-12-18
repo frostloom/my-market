@@ -15,14 +15,16 @@ export default defineConfig({
     proxy: {
       '/api/conversations': { target: edge, changeOrigin: true },
       '/api/reports': { target: edge, changeOrigin: true },
+      '/api/content': { target: edge, changeOrigin: true },
       '/api/merchants': { target: edge, changeOrigin: true },
-      '/api/me/shops': { target: edge, changeOrigin: true },
+      '^/api/me/(context|profile|addresses|favorites|shops)': { target: edge, changeOrigin: true },
       // Shop-scoped trade resources share the /api/shops prefix with Edge
       // membership routes; list them before the broader Edge context.
-      '^/api/shops/[^/]+/(orders|after-sales|reviews)': { target: trade, changeOrigin: true },
+      '^/api/shops/[^/]+/(orders|after-sales|reviews|inventory|overview)': { target: trade, changeOrigin: true },
       '/api/shops': { target: edge, changeOrigin: true },
       '/api/products': { target: edge, changeOrigin: true },
       '/api/reviews': { target: trade, changeOrigin: true },
+      '/api/coupons': { target: trade, changeOrigin: true },
       '/api/after-sales': { target: trade, changeOrigin: true },
       '/api/fulfillment': { target: trade, changeOrigin: true },
       '/api/seckill': { target: trade, changeOrigin: true },

@@ -18,7 +18,15 @@ public record OrderView(
         String status,
         Instant createdAt,
         List<OrderLineView> lines,
-        List<Long> merchantOrderIds) {
+        List<Long> merchantOrderIds,
+        ShippingAddress shippingAddress) {
+
+    public OrderView(long orderId, String subjectId, long payableCents, long quoteVersion,
+            String status, Instant createdAt, List<OrderLineView> lines,
+            List<Long> merchantOrderIds) {
+        this(orderId, subjectId, payableCents, quoteVersion, status, createdAt, lines,
+                merchantOrderIds, null);
+    }
 
     public OrderView {
         lines = List.copyOf(lines);

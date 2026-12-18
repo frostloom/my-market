@@ -375,6 +375,7 @@ services:
     image: my-market/gateway:local
     restart: unless-stopped
     environment:
+      SUBAGENTS_ADDR: ${SUBAGENTS_ADDR:-http://subagents:9106}
       LISTEN_HOST: 0.0.0.0
       LOG_LEVEL: ${LOG_LEVEL:-info}
       CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?CONTROL_PLANE_TOKEN is required - see deploy/compose/.env.example}
@@ -393,6 +394,7 @@ services:
       # reconciler 暂无容器（R0 不起）；面板 /admin/health 聚合该项会显示不可达，不影响其余功能
       RECONCILER_ADDR: http://reconciler:9106
       QUERY_API_ADDR: http://query-api:18120
+      COLLECTOR_ADDR: http://behavior-collector:18110
       REDIS_ADDR: redis:6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-}

@@ -619,3 +619,106 @@ func (h *Handler) blockReplacedLocalTool(ctx context.Context, sessionID string, 
 	*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "read", Outcome: "failure", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
 	return result
 }
+
+// parallelReadCall is one remote read skill selected for concurrent execution
+// within a single LLM turn. Only side-effect-free skills are eligible.
+type parallelReadCall struct {
+	tc      ToolCall
+	name    string
+	agentID string
+	skillID string
+}
+
+// parallelReadCalls reports whether every tool call in a turn is a registered
+// read-only subagent skill that this conversation may invoke. Mixed turns with
+// writes, local tools or disallowed billing tools keep the single-call trim.
+func (h *Handler) parallelReadCalls(ctx context.Context, calls []ToolCall) ([]parallelReadCall, bool) {
+	if h.subagents == nil || len(calls) < 2 {
+		return nil, false
+	}
+	out := make([]parallelReadCall, 0, len(calls))
+	for _, tc := range calls {
+		name := tc.Function.Name
+		agentID, skillID, ok := h.subagents.ToolTarget(name)
+		if !ok {
+			return nil, false
+		}
+		skill, ok := h.subagents.skillDefinition(agentID, skillID)
+		if !ok || isSubagentWriteSkill(skill) {
+			return nil, false
+		}
+		if isBillingTool(skill.ReplacesLocalTool) && !h.billingRemoteToolAllowed(ctx, skill.ReplacesLocalTool) {
+			return nil, false
+		}
+		if skillRequiresCommerceBuyer(skill) && commerceRuntimeFrom(ctx) == nil {
+			return nil, false
+		}
+		out = append(out, parallelReadCall{tc: tc, name: name, agentID: agentID, skillID: skillID})
+	}
+	return out, true
+}
+
+// runParallelReadTools invokes each read skill concurrently in its own task.
+// Successful results are preserved when another call fails; the caller only
+// receives a unified failure reply when every call failed.
+func (h *Handler) runParallelReadTools(ctx context.Context, sessionID string, tenantID uint64,
+	calls []parallelReadCall, trace *[]traceItem) (string, bool) {
+	type result struct {
+		call    parallelReadCall
+		outcome subagentToolOutcome
+		trace   []traceItem
+	}
+	results := make([]result, len(calls))
+	var wg sync.WaitGroup
+	for i, call := range calls {
+		wg.Add(1)
+		go func(idx int, c parallelReadCall) {
+			defer wg.Done()
+			var localTrace []traceItem
+			var args map[string]any
+			if err := json.Unmarshal([]byte(c.tc.Function.Arguments), &args); err != nil || args == nil {
+				args = map[string]any{}
+			}
+			outcome := h.runSubagentTool(ctx, sessionID, tenantID, c.tc, args, c.name, c.agentID, c.skillID, &localTrace)
+			results[idx] = result{call: c, outcome: outcome, trace: localTrace}
+		}(i, call)
+	}
+	wg.Wait()
+
+	items := make([]map[string]any, 0, len(results))
+	allFailed := true
+	for _, res := range results {
+		*trace = append(*trace, res.trace...)
+		status := "success"
+		if len(res.trace) > 0 {
+			switch res.trace[0].Outcome {
+			case "failure":
+				status = "failure"
+			case "clarification":
+				status = "clarification"
+			}
+		}
+		if status != "failure" {
+			allFailed = false
+		}
+		text := res.outcome.toolResult
+		if res.outcome.reply != "" {
+			text = res.outcome.reply
+		}
+		item := map[string]any{"tool": res.call.name, "status": status}
+		if json.Valid([]byte(text)) {
+			item["result"] = json.RawMessage(text)
+		} else {
+			item["result"] = text
+		}
+		items = append(items, item)
+	}
+	if allFailed {
+		return "", true
+	}
+	encoded, err := json.Marshal(map[string]any{"parallel_results": items})
+	if err != nil {
+		return subagentUnavailableReply, true
+	}
+	return string(encoded), false
+}

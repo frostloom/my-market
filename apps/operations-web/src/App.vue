@@ -11,7 +11,9 @@ const sections = [
     links: [
       ['/merchant/onboarding', '入驻申请'],
       ['/merchant/shops', '店铺与成员'],
+      ['/merchant/overview', '经营概览'],
       ['/merchant/products', '商品与价格'],
+      ['/merchant/inventory', '库存与流水'],
       ['/merchant/orders', '订单与发货'],
       ['/merchant/after-sales', '售后处理'],
       ['/merchant/reviews', '店铺评价'],
@@ -28,6 +30,8 @@ const sections = [
       ['/ops/after-sales', '售后仲裁'],
       ['/ops/fulfillment', '履约队列'],
       ['/ops/seckill', '秒杀运营'],
+      ['/ops/coupons', '优惠券运营'],
+      ['/ops/columns', '栏目编排'],
       ['/ops/analytics', '经营分析'],
     ],
   },
@@ -47,6 +51,9 @@ const sections = [
       ['/ai-admin/reconcile', '对账检查'],
       ['/ai-admin/health', '服务健康'],
       ['/ai-admin/assistant', '运营助手'],
+      ['/ai-admin/actions', '动作干预'],
+      ['/ai-admin/a2a-metrics', '灰度对比'],
+      ['/ai-admin/knowledge', '运行时知识库'],
     ],
   },
 ]

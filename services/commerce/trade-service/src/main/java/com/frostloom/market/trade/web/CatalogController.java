@@ -133,14 +133,15 @@ public class CatalogController {
     }
 
     /** One catalogue row, in the shape the customer client renders. */
-    public record ProductView(long productId, long skuId, long shopId, String shopName, String name,
+    public record ProductView(long productId, long skuId, long shopId, long merchantId,
+            String shopName, String name,
             String spec, boolean aiProduct, String entitlementKind, String entitlementPlanRef,
             long priceCents, long priceVersion, long availableStock, long productVersion) {
 
         static ProductView of(OfferReader.CatalogueEntry entry) {
             String planRef = entry.entitlementPlanRef() == null ? "" : entry.entitlementPlanRef();
             return new ProductView(entry.productId(), entry.skuId(), entry.shopId(),
-                    entry.shopName(), entry.name(), entry.spec(), entry.aiProduct(),
+                    entry.merchantId(), entry.shopName(), entry.name(), entry.spec(), entry.aiProduct(),
                     entry.entitlementKind().name(), planRef,
                     entry.priceCents(), entry.priceVersion(), entry.availableStock(),
                     entry.productVersion());

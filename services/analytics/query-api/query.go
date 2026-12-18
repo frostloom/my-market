@@ -27,6 +27,7 @@ var (
 	// projection for its declared dimensions. Every catalogue metric defines
 	// one; this stays as a fail-closed guard if a future metric omits it.
 	ErrDimensionsNotSupported = errors.New("query api: dimensioned queries are not implemented for this metric")
+	ErrInvalidGranularity     = errors.New("query api: granularity must be day or hour, and the range must fit the bucket cap")
 )
 
 // Runner executes one SQL statement and returns rows of strings.
@@ -58,15 +59,26 @@ func New(cfg Config) (*API, error) {
 
 // Request is one approved query. Metric is a key, never a fragment.
 type Request struct {
-	Metric     string
-	From, To   time.Time
-	Dimensions []string
+	Metric             string
+	From, To           time.Time
+	Dimensions         []string
+	Granularity        string
+	IncludeSampleCount bool
 }
 
 // Group is one bucket of a dimensioned query.
 type Group struct {
-	Dimensions map[string]string `json:"dimensions"`
-	Value      *float64          `json:"value"`
+	Dimensions  map[string]string `json:"dimensions"`
+	Value       *float64          `json:"value"`
+	SampleCount *int64            `json:"sample_count,omitempty"`
+}
+
+// Point is one bucket of a scalar time series.
+type Point struct {
+	From        string   `json:"from"`
+	To          string   `json:"to"`
+	Value       *float64 `json:"value"`
+	SampleCount *int64   `json:"sample_count,omitempty"`
 }
 
 // Result is the answer, with the window it measured.
@@ -75,13 +87,21 @@ type Group struct {
 // says "nobody converted", null says "nobody was measured". A dimensioned
 // query leaves Value nil and reports one Group per dimension tuple.
 type Result struct {
-	Metric     string   `json:"metric"`
-	Kind       string   `json:"kind"`
-	From       string   `json:"from"`
-	To         string   `json:"to"`
-	Value      *float64 `json:"value"`
-	Dimensions []string `json:"dimensions,omitempty"`
-	Groups     []Group  `json:"groups,omitempty"`
+	Metric          string   `json:"metric"`
+	Kind            string   `json:"kind"`
+	From            string   `json:"from"`
+	To              string   `json:"to"`
+	Value           *float64 `json:"value"`
+	SampleCount     *int64   `json:"sample_count,omitempty"`
+	Dimensions      []string `json:"dimensions,omitempty"`
+	Groups          []Group  `json:"groups,omitempty"`
+	Granularity     string   `json:"granularity,omitempty"`
+	Timeseries      []Point  `json:"timeseries,omitempty"`
+	Label           string   `json:"label,omitempty"`
+	Description     string   `json:"description,omitempty"`
+	Unit            string   `json:"unit,omitempty"`
+	Quality         string   `json:"quality,omitempty"`
+	SampleCountRule string   `json:"sample_count_rule,omitempty"`
 }
 
 // Definition is one metric's executable form.
@@ -435,14 +455,9 @@ func (a *API) Query(ctx context.Context, request Request) (Result, error) {
 			return Result{}, fmt.Errorf("%w: %q", ErrUnknownDimension, dimension)
 		}
 	}
-
-	// occurred_at is the RFC3339Nano text Go marshals time.Time to. Comparing
-	// it as a string only works when both sides carry the same precision: a
-	// boundary formatted with RFC3339 (whole seconds) sorts after "…:00.5Z"
-	// because '.' < 'Z', so events in the boundary's own first second would be
-	// excluded. Formatting with RFC3339Nano keeps the comparison exact.
-	window := fmt.Sprintf("occurred_at >= '%s' AND occurred_at < '%s'",
-		request.From.UTC().Format(time.RFC3339Nano), request.To.UTC().Format(time.RFC3339Nano))
+	if request.Granularity != "" && len(dimensions) > 0 {
+		return Result{}, ErrInvalidGranularity
+	}
 
 	result := Result{
 		Metric: def.Name,
@@ -450,28 +465,158 @@ func (a *API) Query(ctx context.Context, request Request) (Result, error) {
 		From:   request.From.UTC().Format(time.RFC3339),
 		To:     request.To.UTC().Format(time.RFC3339),
 	}
+	if meta, ok := metricMetadata[def.Name]; ok {
+		result.Label = meta.Label
+		result.Description = meta.Description
+		result.Unit = meta.Unit
+		result.Quality = meta.Quality
+		if result.Quality == "" {
+			result.Quality = "provisional"
+		}
+		result.SampleCountRule = meta.SampleCountRule
+	}
+	if request.Granularity != "" {
+		points, err := a.timeseries(ctx, def, request)
+		if err != nil {
+			return Result{}, err
+		}
+		result.Granularity = request.Granularity
+		result.Timeseries = points
+		return result, nil
+	}
 	if len(dimensions) > 0 {
 		builder := groupedQueries[def.Name]
 		if builder == nil {
 			return Result{}, ErrDimensionsNotSupported
 		}
+		window := windowSQL(request.From, request.To)
 		rows, err := a.runner.Query(ctx, builder(window, dimensions))
 		if err != nil {
 			return Result{}, fmt.Errorf("query api: %w", err)
 		}
 		result.Dimensions = dimensions
-		result.Groups = groupedValues(rows, dimensions)
+		result.Groups = groupedValues(rows, dimensions, request.IncludeSampleCount)
 		return result, nil
 	}
 
+	value, sample, err := a.scalar(ctx, def, request.From, request.To, request.IncludeSampleCount)
+	if err != nil {
+		return Result{}, err
+	}
+	result.Value = value
+	result.SampleCount = sample
+	return result, nil
+}
+
+func windowSQL(from, to time.Time) string {
+	return fmt.Sprintf("occurred_at >= '%s' AND occurred_at < '%s'",
+		from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
+}
+
+func (a *API) scalar(ctx context.Context, def Definition, from, to time.Time,
+	includeSample bool) (*float64, *int64, error) {
+	window := windowSQL(from, to)
 	rows, err := a.runner.Query(ctx, def.Query(window))
 	if err != nil {
-		return Result{}, fmt.Errorf("query api: %w", err)
+		return nil, nil, fmt.Errorf("query api: %w", err)
 	}
-	if value, ok := firstValue(rows); ok {
-		result.Value = &value
+	var value *float64
+	if parsed, ok := firstValue(rows); ok {
+		value = &parsed
 	}
-	return result, nil
+	var sample *int64
+	if includeSample {
+		if sampleSQL, ok := sampleQuery(def.Name, window); ok {
+			sampleRows, err := a.runner.Query(ctx, sampleSQL)
+			if err != nil {
+				return nil, nil, fmt.Errorf("query api: %w", err)
+			}
+			if parsed, ok := firstCount(sampleRows); ok {
+				sample = &parsed
+			}
+		}
+	}
+	return value, sample, nil
+}
+
+func (a *API) timeseries(ctx context.Context, def Definition, request Request) ([]Point, error) {
+	step := 24 * time.Hour
+	switch request.Granularity {
+	case "day":
+	case "hour":
+		step = time.Hour
+	default:
+		return nil, ErrInvalidGranularity
+	}
+	start := request.From.UTC().Truncate(step)
+	if start.Before(request.From.UTC()) {
+		// Keep the first bucket starting at its natural boundary; the value
+		// covers the intersection of the bucket and the requested window.
+	}
+	const maxBuckets = 400
+	points := make([]Point, 0)
+	for cursor := start; cursor.Before(request.To); cursor = cursor.Add(step) {
+		if len(points) >= maxBuckets {
+			return nil, ErrInvalidGranularity
+		}
+		from := cursor
+		if from.Before(request.From) {
+			from = request.From.UTC()
+		}
+		to := cursor.Add(step)
+		if to.After(request.To) {
+			to = request.To.UTC()
+		}
+		if !to.After(from) {
+			continue
+		}
+		value, sample, err := a.scalar(ctx, def, from, to, request.IncludeSampleCount)
+		if err != nil {
+			return nil, err
+		}
+		points = append(points, Point{
+			From: from.Format(time.RFC3339), To: to.Format(time.RFC3339),
+			Value: value, SampleCount: sample,
+		})
+	}
+	return points, nil
+}
+
+// CatalogMetadata returns the approved metric definitions in name order.
+func CatalogMetadata() []Metadata {
+	out := make([]Metadata, 0, len(catalogue))
+	for name, def := range catalogue {
+		meta, ok := metricMetadata[name]
+		if !ok {
+			meta = Metadata{Name: name, Kind: def.Kind, Unit: "ratio"}
+		}
+		if meta.Quality == "" {
+			meta.Quality = "provisional"
+		}
+		meta.Dimensions = append([]string(nil), def.Dimensions...)
+		out = append(out, meta)
+	}
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j].Name < out[j-1].Name; j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+	return out
+}
+
+func firstCount(rows [][]string) (int64, bool) {
+	if len(rows) == 0 || len(rows[0]) == 0 {
+		return 0, false
+	}
+	text := strings.TrimSpace(rows[0][0])
+	if text == "" {
+		return 0, false
+	}
+	var value int64
+	if _, err := fmt.Sscanf(text, "%d", &value); err != nil {
+		return 0, false
+	}
+	return value, true
 }
 
 func uniqueDimensions(dimensions []string) []string {
@@ -492,7 +637,7 @@ func uniqueDimensions(dimensions []string) []string {
 
 // groupedValues decodes rows shaped [dimension values..., value]. A NULL
 // aggregate stays nil, the same contract as a scalar rate with no cohort.
-func groupedValues(rows [][]string, dimensions []string) []Group {
+func groupedValues(rows [][]string, dimensions []string, includeSample bool) []Group {
 	groups := make([]Group, 0, len(rows))
 	for _, row := range rows {
 		if len(row) < len(dimensions)+1 {
@@ -509,7 +654,16 @@ func groupedValues(rows [][]string, dimensions []string) []Group {
 				value = &parsed
 			}
 		}
-		groups = append(groups, Group{Dimensions: bucket, Value: value})
+		group := Group{Dimensions: bucket, Value: value}
+		if includeSample && len(row) > len(dimensions)+1 {
+			if text := strings.TrimSpace(row[len(dimensions)+1]); text != "" {
+				var parsed int64
+				if _, err := fmt.Sscanf(text, "%d", &parsed); err == nil {
+					group.SampleCount = &parsed
+				}
+			}
+		}
+		groups = append(groups, group)
 	}
 	return groups
 }
@@ -606,30 +760,30 @@ func dimAliases(count int) string {
 	return strings.Join(parts, ", ")
 }
 
-func groupedAggregateSQL(dimensions []string, selectDims, groupDims, valueExpr, fromWhere string) string {
-	return fmt.Sprintf("SELECT %s, %s FROM %s GROUP BY %s ORDER BY %s",
-		selectDims, valueExpr, fromWhere, groupDims, groupDims)
+func groupedAggregateSQL(dimensions []string, selectDims, groupDims, valueExpr, sampleExpr, fromWhere string) string {
+	return fmt.Sprintf("SELECT %s, %s, toInt64(%s) AS sample_count FROM %s GROUP BY %s ORDER BY %s",
+		selectDims, valueExpr, sampleExpr, fromWhere, groupDims, groupDims)
 }
 
 func groupedRateSimple(numerator, denominator, source, filter, window string, dimensions []string) string {
 	value := fmt.Sprintf("if(%[2]s = 0, NULL, toFloat64(%[1]s) / %[2]s)", numerator, denominator)
 	return groupedAggregateSQL(dimensions,
 		subDimColumns(dimensions, func(d string) string { return columnDim("", d) }),
-		dimAliases(len(dimensions)), value,
+		dimAliases(len(dimensions)), value, denominator,
 		fmt.Sprintf("%s WHERE %s AND %s", source, filter, window))
 }
 
-func groupedSumSimple(expression, source, filter, window string, dimensions []string) string {
+func groupedSumSimple(expression, sampleExpr, source, filter, window string, dimensions []string) string {
 	return groupedAggregateSQL(dimensions,
 		subDimColumns(dimensions, func(d string) string { return columnDim("", d) }),
-		dimAliases(len(dimensions)), expression,
+		dimAliases(len(dimensions)), expression, sampleExpr,
 		fmt.Sprintf("%s WHERE %s AND %s", source, filter, window))
 }
 
-func groupedJoinRate(leftAlias string, dimensions []string, valueExpr, from string) string {
+func groupedJoinRate(leftAlias string, dimensions []string, valueExpr, sampleExpr, from string) string {
 	return groupedAggregateSQL(dimensions,
 		outerDimColumns(leftAlias, len(dimensions)),
-		outerDimColumns(leftAlias, len(dimensions)), valueExpr, from)
+		outerDimColumns(leftAlias, len(dimensions)), valueExpr, sampleExpr, from)
 }
 
 // groupedQueries maps each reviewed metric to its grouped SQL builder. The
@@ -644,14 +798,16 @@ var groupedQueries = map[string]func(window string, dimensions []string) string{
 	},
 	"provider_p99_ms": func(window string, dimensions []string) string {
 		return groupedSumSimple("quantileExact(0.99)(JSONExtractFloat(payload, 'latency_ms'))",
-			"analytics.raw_fact FINAL", "type = 'ProviderAttemptCompleted'", window, dimensions)
+			"count()", "analytics.raw_fact FINAL", "type = 'ProviderAttemptCompleted'", window, dimensions)
 	},
 	"ai_tokens": func(window string, dimensions []string) string {
 		return groupedSumSimple("sum(JSONExtractInt(payload, 'input_tokens') + JSONExtractInt(payload, 'output_tokens'))",
+			"uniqExact(JSONExtractString(payload, 'usage_settlement_id'))",
 			"analytics.raw_fact FINAL", "type = 'AIUsageSettled'", window, dimensions)
 	},
 	"ai_cost_rmb_minor": func(window string, dimensions []string) string {
 		return groupedSumSimple("sum(JSONExtractInt(payload, 'cost_rmb_minor'))",
+			"uniqExact(JSONExtractString(payload, 'usage_settlement_id'))",
 			"analytics.raw_fact FINAL", "type = 'AIUsageSettled'", window, dimensions)
 	},
 	"product_exposure_click_rate": func(window string, dimensions []string) string {
@@ -663,7 +819,7 @@ var groupedQueries = map[string]func(window string, dimensions []string) string{
 			"FROM analytics.raw_behavior FINAL WHERE type = 'ProductClicked' AND " + window + ") c"
 		value := "if(uniqExact(b.join_exposure_id) = 0, NULL, toFloat64(uniqExactIf(b.join_exposure_id, c.join_click_id != '')) / uniqExact(b.join_exposure_id))"
 		from := left + " LEFT JOIN " + right + " ON b.join_exposure_id = c.join_exposure_id AND b.join_subject_id = c.join_subject_id"
-		return groupedJoinRate("b", dimensions, value, from)
+		return groupedJoinRate("b", dimensions, value, "uniqExact(b.join_exposure_id)", from)
 	},
 	"add_to_cart_rate": func(window string, dimensions []string) string {
 		left := "(SELECT JSONExtractString(payload, 'click_id') AS join_click_id, coalesce(subject_id, '') AS join_subject_id, " +
@@ -674,7 +830,7 @@ var groupedQueries = map[string]func(window string, dimensions []string) string{
 			"FROM analytics.raw_fact FINAL WHERE type = 'CartAdded' AND " + window + ") ca"
 		value := "if(uniqExact(cl.join_click_id) = 0, NULL, toFloat64(uniqExactIf(cl.join_click_id, ca.join_cart_mutation_id != '')) / uniqExact(cl.join_click_id))"
 		from := left + " LEFT JOIN " + right + " ON cl.join_click_id = ca.join_click_id AND cl.join_subject_id = ca.join_subject_id"
-		return groupedJoinRate("cl", dimensions, value, from)
+		return groupedJoinRate("cl", dimensions, value, "uniqExact(cl.join_click_id)", from)
 	},
 	"payment_conversion_rate": func(window string, dimensions []string) string {
 		productSplit := hasDimension(dimensions, "product_id")
@@ -698,7 +854,7 @@ var groupedQueries = map[string]func(window string, dimensions []string) string{
 			"WHERE type = 'PaymentSucceeded' AND " + window + ") ps"
 		value := "if(uniqExact(cc.join_checkout_id) = 0, NULL, toFloat64(uniqExactIf(cc.join_checkout_id, ps.business_id != '')) / uniqExact(cc.join_checkout_id))"
 		from := left + " LEFT JOIN " + right + " ON cc.join_checkout_id = ps.business_id AND cc.join_subject_id = ps.join_subject_id"
-		return groupedJoinRate("cc", dimensions, value, from)
+		return groupedJoinRate("cc", dimensions, value, "uniqExact(cc.join_checkout_id)", from)
 	},
 	"refund_quantity_rate": func(window string, dimensions []string) string {
 		productSplit := hasDimension(dimensions, "product_id")
@@ -734,9 +890,10 @@ var groupedQueries = map[string]func(window string, dimensions []string) string{
 			"WHERE type = 'PaymentSucceeded' AND " + window + ") ps " +
 			"ON JSONExtractString(cc.payload, 'checkout_id') = ps.business_id AND coalesce(cc.subject_id, '') = ps.join_subject_id"
 		value := "if(sumIf(units, side = 'paid') = 0, NULL, toFloat64(sumIf(units, side = 'refund')) / sumIf(units, side = 'paid'))"
+		sample := "toInt64(sumIf(units, side = 'paid'))"
 		aliases := dimAliases(len(dimensions))
-		return fmt.Sprintf("SELECT %s, %s FROM (%s UNION ALL %s) GROUP BY %s ORDER BY %s",
-			aliases, value, refund, paid, aliases, aliases)
+		return fmt.Sprintf("SELECT %s, %s, %s AS sample_count FROM (%s UNION ALL %s) GROUP BY %s ORDER BY %s",
+			aliases, value, sample, refund, paid, aliases, aliases)
 	},
 	"review_rate": func(window string, dimensions []string) string {
 		productSplit := hasDimension(dimensions, "product_id")
@@ -757,7 +914,7 @@ var groupedQueries = map[string]func(window string, dimensions []string) string{
 			"WHERE type = 'ReviewSubmitted' AND " + window + ") rs"
 		value := "if(uniqExact(fc.business_id) = 0, NULL, toFloat64(uniqExactIf(fc.business_id, rs.business_id != '')) / uniqExact(fc.business_id))"
 		from := left + " LEFT JOIN " + right + " ON fc.business_id = rs.business_id AND fc.join_subject_id = rs.join_subject_id"
-		return groupedJoinRate("fc", dimensions, value, from)
+		return groupedJoinRate("fc", dimensions, value, "uniqExact(fc.business_id)", from)
 	},
 	"chat_initiated_purchase_rate": func(window string, dimensions []string) string {
 		left := "(SELECT business_id, coalesce(subject_id, '') AS join_subject_id, " +
@@ -771,7 +928,7 @@ var groupedQueries = map[string]func(window string, dimensions []string) string{
 		value := "if(uniqExact(ci.business_id) = 0, NULL, toFloat64(uniqExactIf(ci.business_id, ps.business_id != '')) / uniqExact(ci.business_id))"
 		from := left + " LEFT JOIN " + cc + " ON cc.join_conversation_id = ci.business_id AND cc.join_subject_id = ci.join_subject_id" +
 			" LEFT JOIN " + ps + " ON ps.business_id = cc.join_checkout_id AND ps.join_subject_id = cc.join_subject_id"
-		return groupedJoinRate("ci", dimensions, value, from)
+		return groupedJoinRate("ci", dimensions, value, "uniqExact(ci.business_id)", from)
 	},
 	"coupon_claim_rate": func(window string, dimensions []string) string {
 		left := "(SELECT JSONExtractString(payload, 'exposure_id') AS join_exposure_id, coalesce(subject_id, '') AS join_subject_id, " +
@@ -782,7 +939,7 @@ var groupedQueries = map[string]func(window string, dimensions []string) string{
 			"FROM analytics.raw_fact FINAL WHERE type = 'CouponClaimed' AND " + window + ") cr"
 		value := "if(uniqExact(co.join_exposure_id) = 0, NULL, toFloat64(uniqExactIf(co.join_exposure_id, cr.join_coupon_instance_id != '')) / uniqExact(co.join_exposure_id))"
 		from := left + " LEFT JOIN " + right + " ON co.join_exposure_id = cr.join_exposure_id AND co.join_subject_id = cr.join_subject_id"
-		return groupedJoinRate("co", dimensions, value, from)
+		return groupedJoinRate("co", dimensions, value, "uniqExact(co.join_exposure_id)", from)
 	},
 	"coupon_redemption_rate": func(window string, dimensions []string) string {
 		left := "(SELECT JSONExtractString(payload, 'coupon_instance_id') AS join_coupon_instance_id, coalesce(subject_id, '') AS join_subject_id, " +
@@ -792,7 +949,7 @@ var groupedQueries = map[string]func(window string, dimensions []string) string{
 			"FROM analytics.raw_fact FINAL WHERE type = 'CouponRedeemed' AND " + window + ") cd"
 		value := "if(uniqExact(cr.join_coupon_instance_id) = 0, NULL, toFloat64(uniqExactIf(cr.join_coupon_instance_id, cd.join_coupon_instance_id != '')) / uniqExact(cr.join_coupon_instance_id))"
 		from := left + " LEFT JOIN " + right + " ON cr.join_coupon_instance_id = cd.join_coupon_instance_id AND cr.join_subject_id = cd.join_subject_id"
-		return groupedJoinRate("cr", dimensions, value, from)
+		return groupedJoinRate("cr", dimensions, value, "uniqExact(cr.join_coupon_instance_id)", from)
 	},
 	"seckill_success_rate": func(window string, dimensions []string) string {
 		left := "(SELECT JSONExtractString(payload, 'seckill_attempt_id') AS join_attempt_id, coalesce(subject_id, '') AS join_subject_id, " +
@@ -803,7 +960,7 @@ var groupedQueries = map[string]func(window string, dimensions []string) string{
 			"FROM analytics.raw_fact FINAL WHERE type = 'SeckillReservationAccepted' AND " + window + ") sr"
 		value := "if(uniqExact(sa.join_attempt_id) = 0, NULL, toFloat64(uniqExactIf(sa.join_attempt_id, sr.join_reservation_id != '')) / uniqExact(sa.join_attempt_id))"
 		from := left + " LEFT JOIN " + right + " ON sa.join_attempt_id = sr.join_attempt_id AND sa.join_subject_id = sr.join_subject_id"
-		return groupedJoinRate("sa", dimensions, value, from)
+		return groupedJoinRate("sa", dimensions, value, "uniqExact(sa.join_attempt_id)", from)
 	},
 	"ai_recommendation_conversion_rate": func(window string, dimensions []string) string {
 		left := "(SELECT nullIf(JSONExtractString(payload, 'recommendation_id'), '') AS join_recommendation_id, coalesce(subject_id, '') AS join_subject_id, " +
@@ -817,6 +974,6 @@ var groupedQueries = map[string]func(window string, dimensions []string) string{
 		value := "if(uniqExact(pe.join_recommendation_id) = 0, NULL, toFloat64(uniqExactIf(pe.join_recommendation_id, ps.business_id != '')) / uniqExact(pe.join_recommendation_id))"
 		from := left + " LEFT JOIN " + cc + " ON cc.join_recommendation_id = pe.join_recommendation_id AND cc.join_subject_id = pe.join_subject_id" +
 			" LEFT JOIN " + ps + " ON ps.business_id = cc.join_checkout_id AND ps.join_subject_id = cc.join_subject_id"
-		return groupedJoinRate("pe", dimensions, value, from)
+		return groupedJoinRate("pe", dimensions, value, "uniqExact(pe.join_recommendation_id)", from)
 	},
 }

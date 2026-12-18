@@ -11,6 +11,8 @@ import com.frostloom.market.trade.checkout.JdbcCartRepository;
 import com.frostloom.market.trade.checkout.JdbcCheckoutRepository;
 import com.frostloom.market.trade.checkout.JdbcInventoryPort;
 import com.frostloom.market.trade.checkout.JdbcOfferReader;
+import com.frostloom.market.trade.checkout.JdbcShippingAddressReader;
+import com.frostloom.market.trade.checkout.ShippingAddressReader;
 import com.frostloom.market.trade.checkout.JdbcOutboxPort;
 import com.frostloom.market.trade.checkout.LedgerCouponPort;
 import com.frostloom.market.trade.inventory.InventoryLedgerService;
@@ -56,6 +58,12 @@ public class TradeWebConfiguration {
     }
 
     @Bean
+    public com.frostloom.market.trade.inventory.ShopInventoryReader shopInventoryReader(
+            DataSource dataSource) {
+        return new com.frostloom.market.trade.inventory.JdbcShopInventoryReader(dataSource);
+    }
+
+    @Bean
     public JdbcCartRepository cartRepository(DataSource dataSource) {
         return new JdbcCartRepository(dataSource);
     }
@@ -71,6 +79,12 @@ public class TradeWebConfiguration {
     }
 
     /** The merchant's order read, scoped to the shop's own lines. */
+    @Bean
+    public com.frostloom.market.trade.order.ShopOverviewReader shopOverviewReader(
+            DataSource dataSource) {
+        return new com.frostloom.market.trade.order.JdbcShopOverviewReader(dataSource);
+    }
+
     @Bean
     public com.frostloom.market.trade.order.JdbcShopOrderReader shopOrderReader(
             DataSource dataSource, ProductNameReader productNames) {
@@ -94,6 +108,11 @@ public class TradeWebConfiguration {
     @Bean
     public JdbcCheckoutRepository checkoutRepository(DataSource dataSource) {
         return new JdbcCheckoutRepository(dataSource);
+    }
+
+    @Bean
+    public ShippingAddressReader shippingAddressReader(DataSource dataSource) {
+        return new JdbcShippingAddressReader(dataSource);
     }
 
     @Bean
@@ -209,13 +228,24 @@ public class TradeWebConfiguration {
     }
 
     @Bean
+    @org.springframework.context.annotation.Conditional(CouponLedgerConfigured.class)
+    public com.frostloom.market.marketing.CouponAdminRepository couponAdminRepository(
+            @Value("${commerce.coupons.ledger-url:}") String ledgerUrl,
+            @Value("${commerce.coupons.ledger-username:commerce}") String username,
+            @Value("${commerce.coupons.ledger-password:}") String password) {
+        return new com.frostloom.market.marketing.JdbcCouponAdminRepository(
+                ledgerUrl, username, password);
+    }
+
+    @Bean
     public CheckoutService checkoutService(JdbcCartRepository carts, JdbcOfferReader offers,
             JdbcCheckoutRepository checkouts, JdbcInventoryPort inventory, JdbcOutboxPort outbox,
             BeneficiaryWorkspacePort workspaces, CouponPort coupons,
             com.frostloom.market.trade.analytics.TradeFactRecorder tradeFacts,
-            CheckoutService.CheckoutTransactions checkoutTransactions) {
+            CheckoutService.CheckoutTransactions checkoutTransactions,
+            ShippingAddressReader shippingAddresses) {
         return new CheckoutService(carts, offers, checkouts, inventory, outbox, Clock.systemUTC(),
-                workspaces, coupons, tradeFacts, checkoutTransactions);
+                workspaces, coupons, tradeFacts, checkoutTransactions, shippingAddresses);
     }
 
     @Bean

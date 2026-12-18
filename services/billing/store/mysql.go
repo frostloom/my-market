@@ -192,12 +192,17 @@ func (s *Store) AutoMigrate() error {
 	return s.db.AutoMigrate(&Tenant{}, &APIKey{}, &WorkspaceMember{}, &Provider{}, &Model{}, &Bill{},
 		&Plan{}, &Subscription{}, &RechargeOrder{}, &Topup{}, &BalanceVoucher{}, &AgentSession{}, &AgentAuditLog{}, &AgentMessage{},
 		&OutboxEvent{}, &AuditEvent{}, &AdminUser{}, &AdminSession{}, &PortalUser{}, &PortalSession{}, &CustomerServiceSettings{},
-		&AgentTask{}, &AgentActionEvent{})
+		&AgentTask{}, &AgentActionEvent{}, &KnowledgeDocument{})
 }
 
 // AutoMigrateAgentTasks creates or updates the A2A task and audit event tables.
 func (s *Store) AutoMigrateAgentTasks() error {
 	return s.db.AutoMigrate(&AgentTask{}, &AgentActionEvent{})
+}
+
+// AutoMigrateKnowledgeDocuments creates or updates the runtime knowledge table.
+func (s *Store) AutoMigrateKnowledgeDocuments() error {
+	return s.db.AutoMigrate(&KnowledgeDocument{})
 }
 
 // ---------- 预占（核心） ----------

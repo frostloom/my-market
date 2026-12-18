@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { EmptyState, ErrorNotice, LoadingState, StatusBadge, formatMoney } from '@my-market/web-ui'
-import { api } from '../api'
+import { newEventId } from '@my-market/web-telemetry'
+import { api, telemetry } from '../api'
 import { operationId } from '../ids'
 
 const coupons = ref<Array<Record<string, any>>>([])
@@ -18,6 +19,13 @@ async function load() {
     const data = (await api.coupons()) as { coupons?: Array<Record<string, any>>; offers?: Array<Record<string, any>> }
     coupons.value = data.coupons ?? []
     offers.value = data.offers ?? []
+    for (const offer of offers.value) {
+      telemetry.record('CouponOfferExposed', {
+        exposure_id: newEventId('cexp'),
+        coupon_template_id: Number(offer.templateId),
+        shop_id: 0,
+      })
+    }
   } catch (caught) {
     error.value = caught
   } finally {

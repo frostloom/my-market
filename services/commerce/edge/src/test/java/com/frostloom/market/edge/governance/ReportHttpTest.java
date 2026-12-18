@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.frostloom.market.account.ShopMembership;
 import com.frostloom.market.governance.AuditTrail;
 import com.frostloom.market.governance.EvidenceStore;
+import com.frostloom.market.governance.EvidenceStore.EvidenceContent;
 import com.frostloom.market.governance.Report;
 import com.frostloom.market.governance.ReportRepository;
 import com.frostloom.market.governance.ReportService;
@@ -371,6 +372,31 @@ class ReportHttpTest {
 
     // ---- fakes ----
 
+    /** Fails if report evidence is open to non-operators or missing for operators. */
+    @Test
+    void operatorsReadReportEvidenceContent() throws Exception {
+        String body = mvc.perform(post("/api/reports").header("Authorization", "Bearer reporter-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetType\":\"REVIEW\",\"targetId\":9001,\"shopId\":12,"
+                                + "\"reason\":\"不实评价\",\"contentVersion\":2,"
+                                + "\"operationId\":\"evidence-test-1\"}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        long reportId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(body)
+                .get("reportId").asLong();
+
+        mvc.perform(get("/api/reports/" + reportId + "/evidence")
+                        .header("Authorization", "Bearer reporter-token"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+        mvc.perform(get("/api/reports/" + reportId + "/evidence")
+                        .header("Authorization", "Bearer operator-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.targetType").value("REVIEW"))
+                .andExpect(jsonPath("$.targetId").value(9001))
+                .andExpect(jsonPath("$.content").value("被举报内容 9001"));
+    }
+
     static final class InMemoryReports implements ReportRepository {
         private final Map<Long, Report> rows = new LinkedHashMap<>();
         private final Map<String, Long> commandKeys = new HashMap<>();
@@ -462,6 +488,12 @@ class ReportHttpTest {
                 return "message:" + targetId + ":seq7";
             }
             throw new IllegalArgumentException("unknown report target type: " + targetType);
+        }
+
+        @Override
+        public EvidenceContent content(String targetType, long targetId) {
+            return new EvidenceContent(targetType, targetId, "被举报内容 " + targetId,
+                    Map.of("version", 1L));
         }
     }
 
