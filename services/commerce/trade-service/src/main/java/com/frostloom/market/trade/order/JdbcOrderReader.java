@@ -36,11 +36,11 @@ public final class JdbcOrderReader implements OrderReader, AutoCloseable {
     @Override
     public Optional<OrderView> find(long checkoutId) {
         List<Head> heads = jdbc.query(
-                "SELECT id, subject_id, payable_cents, quote_version, status, created_at"
-                        + " FROM checkout WHERE id = ?",
-                (rs, rowNum) -> new Head(rs.getLong("id"), rs.getString("subject_id"),
-                        rs.getLong("payable_cents"), rs.getLong("quote_version"),
-                        rs.getString("status"), rs.getTimestamp("created_at").toInstant()),
+                "SELECT id, subject_id, payable_cents, quote_version, status, created_at,"
+                        + " shipping_address_id, shipping_recipient, shipping_phone,"
+                        + " shipping_province, shipping_city, shipping_district,"
+                        + " shipping_detail, shipping_label FROM checkout WHERE id = ?",
+                (rs, rowNum) -> head(rs),
                 checkoutId);
         return heads.stream().findFirst().map(head -> read(head, linesOf(List.of(head.id())),
                 merchantOrdersOf(head.id())));
@@ -49,11 +49,11 @@ public final class JdbcOrderReader implements OrderReader, AutoCloseable {
     @Override
     public List<OrderView> listFor(String subjectId) {
         List<Head> heads = jdbc.query(
-                "SELECT id, subject_id, payable_cents, quote_version, status, created_at"
-                        + " FROM checkout WHERE subject_id = ? ORDER BY id DESC",
-                (rs, rowNum) -> new Head(rs.getLong("id"), rs.getString("subject_id"),
-                        rs.getLong("payable_cents"), rs.getLong("quote_version"),
-                        rs.getString("status"), rs.getTimestamp("created_at").toInstant()),
+                "SELECT id, subject_id, payable_cents, quote_version, status, created_at,"
+                        + " shipping_address_id, shipping_recipient, shipping_phone,"
+                        + " shipping_province, shipping_city, shipping_district,"
+                        + " shipping_detail, shipping_label FROM checkout WHERE subject_id = ? ORDER BY id DESC",
+                (rs, rowNum) -> head(rs),
                 subjectId);
         if (heads.isEmpty()) {
             return List.of();
@@ -70,7 +70,21 @@ public final class JdbcOrderReader implements OrderReader, AutoCloseable {
             List<Long> merchantOrderIds) {
         return new OrderView(head.id(), head.subjectId(), head.payableCents(), head.quoteVersion(),
                 head.status(), head.createdAt(), linesById.getOrDefault(head.id(), List.of()),
-                merchantOrderIds);
+                merchantOrderIds, head.shippingAddress());
+    }
+
+    private static Head head(java.sql.ResultSet rs) throws java.sql.SQLException {
+        ShippingAddress address = null;
+        if (rs.getObject("shipping_address_id") != null) {
+            address = new ShippingAddress(rs.getLong("shipping_address_id"),
+                    rs.getString("shipping_recipient"), rs.getString("shipping_phone"),
+                    rs.getString("shipping_province"), rs.getString("shipping_city"),
+                    rs.getString("shipping_district"), rs.getString("shipping_detail"),
+                    rs.getString("shipping_label"));
+        }
+        return new Head(rs.getLong("id"), rs.getString("subject_id"),
+                rs.getLong("payable_cents"), rs.getLong("quote_version"),
+                rs.getString("status"), rs.getTimestamp("created_at").toInstant(), address);
     }
 
     /** The lines of several checkouts in one query, keyed by checkout. */
@@ -107,7 +121,7 @@ public final class JdbcOrderReader implements OrderReader, AutoCloseable {
     }
 
     private record Head(long id, String subjectId, long payableCents, long quoteVersion,
-            String status, java.time.Instant createdAt) {
+            String status, java.time.Instant createdAt, ShippingAddress shippingAddress) {
     }
 
     private record LineRow(long checkoutId, long id, long skuId, long productId, long shopId,

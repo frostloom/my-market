@@ -63,9 +63,12 @@ public class ProductController {
             @RequestBody CreateProductRequest request) {
         EntitlementKind kind = request.entitlementKind() == null
                 ? EntitlementKind.NONE : EntitlementKind.valueOf(request.entitlementKind());
-        long productId = products.createDraft(principal.subjectId(), request.shopId(),
-                new ProductDraftCommand(request.name(), request.spec() == null ? "" : request.spec(),
-                        request.aiProduct(), request.entitlementPlanRef(), kind));
+        ProductDraftCommand command = new ProductDraftCommand(request.name(),
+                request.spec() == null ? "" : request.spec(), request.aiProduct(),
+                request.entitlementPlanRef(), kind);
+        long productId = request.shopId() > 0 && isOperator(principal)
+                ? products.createDraftOnBehalf(request.shopId(), command)
+                : products.createDraft(principal.subjectId(), request.shopId(), command);
         prices.publish(productId, new Money(request.priceCents()), 0L);
         return ResponseEntity.status(HttpStatus.CREATED).body(view(productId));
     }
@@ -83,15 +86,18 @@ public class ProductController {
         return ResponseEntity.ok(view(productId));
     }
 
+    /** The review queue, newest submissions last. Operators only. */
+    @GetMapping("/review-queue")
+    public ResponseEntity<List<ProductView>> reviewQueue(PrincipalContext principal) {
+        requireOperator(principal);
+        return ResponseEntity.ok(products.pendingReview().stream().map(this::view).toList());
+    }
+
     /** Approves or rejects a pending product. Operators only. */
     @PostMapping("/{productId}/review")
     public ResponseEntity<ProductView> review(PrincipalContext principal, @PathVariable long productId,
             @RequestBody ReviewRequest request) {
-        if (!principal.roleSet().contains("platform-operator")
-                && !principal.roleSet().contains("admin")) {
-            throw new ForbiddenException(principal.subjectId()
-                    + " is not a platform operator; only an operator may review a product");
-        }
+        requireOperator(principal);
         if (request.decision() == null || request.decision().isBlank()) {
             throw new IllegalArgumentException("decision is required");
         }
@@ -122,6 +128,18 @@ public class ProductController {
         long version = prices.publish(request.skuId(), new Money(request.priceCents()),
                 request.expectedVersion());
         return ResponseEntity.ok(new PriceView(request.skuId(), request.priceCents(), version));
+    }
+
+    private void requireOperator(PrincipalContext principal) {
+        if (!isOperator(principal)) {
+            throw new ForbiddenException(principal.subjectId()
+                    + " is not a platform operator; only an operator may review a product");
+        }
+    }
+
+    private static boolean isOperator(PrincipalContext principal) {
+        return principal.roleSet().contains("platform-operator")
+                || principal.roleSet().contains("admin");
     }
 
     /**

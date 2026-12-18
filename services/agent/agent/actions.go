@@ -1049,6 +1049,12 @@ func actionDecisionUserMessage(decision string) string {
 		return "暂停该操作。"
 	case "resume":
 		return "恢复该操作。"
+	case "terminate":
+		return "管理员终止该操作。"
+	case "retry":
+		return "管理员重试该操作。"
+	case "compensate":
+		return "管理员补偿该操作。"
 	default:
 		return decision
 	}
@@ -1080,9 +1086,24 @@ func (h *Handler) handleAction(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := withRequestIdentity(r.Context(), identity)
 	ctx = h.attachCommerceRuntime(ctx, r, identity)
+	isAdmin := identity.Source == "agent_admin"
 	req.SessionID = strings.TrimSpace(req.SessionID)
 	req.ActionID = strings.TrimSpace(req.ActionID)
 	req.Decision = strings.ToLower(strings.TrimSpace(req.Decision))
+	requestedDecision := req.Decision
+	adminAction := ""
+	if isAdmin {
+		switch req.Decision {
+		case "terminate":
+			adminAction = "terminate"
+			req.Decision = "cancel"
+		case "retry":
+			adminAction = "retry"
+			req.Decision = "resume"
+		case "compensate":
+			adminAction = "compensate"
+		}
+	}
 	if req.SessionID == "" || utf8.RuneCountInString(req.SessionID) > 64 {
 		writeJSONForRequest(ctx, w, http.StatusBadRequest, map[string]any{"error": "session_id 无效"})
 		return
@@ -1091,11 +1112,16 @@ func (h *Handler) handleAction(w http.ResponseWriter, r *http.Request) {
 		writeJSONForRequest(ctx, w, http.StatusBadRequest, map[string]any{"error": "action_id 不能为空"})
 		return
 	}
-	switch req.Decision {
-	case "confirm", "cancel", "pause", "resume":
-	default:
-		writeJSONForRequest(ctx, w, http.StatusBadRequest, map[string]any{"error": "decision 必须是 confirm、cancel、pause 或 resume"})
-		return
+	if adminAction == "compensate" {
+		// Validated after the action lookup so non-admin callers keep the
+		// standard card decision contract.
+	} else {
+		switch req.Decision {
+		case "confirm", "cancel", "pause", "resume":
+		default:
+			writeJSONForRequest(ctx, w, http.StatusBadRequest, map[string]any{"error": "decision 必须是 confirm、cancel、pause 或 resume"})
+			return
+		}
 	}
 	tenantID := identity.TenantID
 	if h.st != nil {
@@ -1156,6 +1182,17 @@ func (h *Handler) handleAction(w http.ResponseWriter, r *http.Request) {
 	}
 	if pa.ExpiresAt != nil && time.Now().After(*pa.ExpiresAt) {
 		writeJSONForRequest(ctx, w, http.StatusConflict, map[string]any{"error": "该预览已过期，请重新提交申请"})
+		return
+	}
+	if adminAction == "compensate" {
+		h.recordActionEvent(ctx, req.SessionID, tenantID, pa, "action.admin_compensate_rejected", pa.Status, map[string]any{
+			"reason": "not_applicable",
+		})
+		writeJSONForRequest(ctx, w, http.StatusConflict, map[string]any{"error": "当前动作没有可执行的补偿步骤"})
+		return
+	}
+	if adminAction == "retry" && !(pa.Status == actionStatusFailed && pa.Retryable) {
+		writeJSONForRequest(ctx, w, http.StatusConflict, map[string]any{"error": "当前状态不能重试该操作"})
 		return
 	}
 
@@ -1231,6 +1268,9 @@ func (h *Handler) handleAction(w http.ResponseWriter, r *http.Request) {
 		pa.UpdatedAt = actionNowPtr()
 		h.updateActionTask(ctx, req.SessionID, tenantID, ses, pa, actionStatusCancelled, "", "", false)
 		h.recordActionEvent(ctx, req.SessionID, tenantID, pa, "card.cancelled", actionStatusCancelled, nil)
+		if adminAction == "terminate" {
+			h.recordActionEvent(ctx, req.SessionID, tenantID, pa, "action.admin_terminated", actionStatusCancelled, nil)
+		}
 		h.audit(ctx, req.SessionID, tenantID, "cancel_confirmation", pa.Args, false, pa.Preview, "cancelled", "cancelled")
 		fields["reply"] = cancelReply
 		if snap := h.findTaskSnapshot(ses, pa.TaskID); snap != nil {
@@ -1308,6 +1348,9 @@ func (h *Handler) handleAction(w http.ResponseWriter, r *http.Request) {
 				})
 			}
 			h.recordActionEvent(ctx, req.SessionID, tenantID, pa, "action.retry_requested", pa.Status, nil)
+			if adminAction == "retry" {
+				h.recordActionEvent(ctx, req.SessionID, tenantID, pa, "action.admin_retried", pa.Status, nil)
+			}
 			h.recordActionEvent(ctx, req.SessionID, tenantID, pa, "card.resumed", pa.Status, nil)
 			reply, trace := h.executePendingAction(ctx, req.SessionID, tenantID, ses, pa, "confirm", req.AcknowledgedIrreversible, req.ConfirmationLevel)
 			fields["reply"] = reply
@@ -1322,7 +1365,7 @@ func (h *Handler) handleAction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	reply, _ := fields["reply"].(string)
-	decisionMessage := actionDecisionUserMessage(req.Decision)
+	decisionMessage := actionDecisionUserMessage(requestedDecision)
 	ses.History = append(ses.History,
 		Message{Role: "user", Content: decisionMessage},
 		Message{Role: "assistant", Content: reply},

@@ -304,6 +304,59 @@ class ProductControllerTest {
         assertEquals(1790L, prices.priceOf(id).orElseThrow());
     }
 
+    /** Fails if an operator cannot draft a product on a shop's behalf. */
+    @Test
+    void anOperatorCreatesADraftOnBehalfOfAShop() {
+        catalog.grant("owner-1", 7L);
+
+        ProductController.ProductView view = controller.create(principal("ops-1", "platform-operator"),
+                new ProductController.CreateProductRequest(7L, "运营代建", "礼盒", 2990L, false,
+                        null, null, null)).getBody();
+
+        assertEquals(7L, view.shopId());
+        assertEquals("DRAFT", view.status());
+        assertEquals(2990L, view.priceCents());
+    }
+
+    /** Fails if an operator can draft for a shop that does not exist. */
+    @Test
+    void anOperatorDraftNeedsAnExistingShop() {
+        catalog.grant("owner-1", 7L);
+        assertThrows(java.util.NoSuchElementException.class, () -> controller.create(
+                principal("ops-1", "platform-operator"),
+                new ProductController.CreateProductRequest(999L, "无店铺", "", 1000L, false,
+                        null, null, null)));
+    }
+
+    /** Fails if operators have no way to discover products waiting for review. */
+    @Test
+    void anOperatorReadsThePendingReviewQueue() {
+        catalog.grant("owner-1", 7L);
+        long submitted = controller.create(principal("owner-1", "merchant-user"),
+                new ProductController.CreateProductRequest(7L, "保温杯", "500ml", 1990L, false,
+                        null, null, null)).getBody().productId();
+        controller.create(principal("owner-1", "merchant-user"),
+                new ProductController.CreateProductRequest(7L, "草稿", "", 1000L, false,
+                        null, null, null));
+        controller.submit(principal("owner-1", "merchant-user"), submitted,
+                new ProductController.VersionRequest(1L));
+
+        List<ProductController.ProductView> queue =
+                controller.reviewQueue(principal("operator-1", "platform-operator")).getBody();
+
+        assertEquals(1, queue.size());
+        assertEquals(submitted, queue.getFirst().productId());
+        assertEquals("PENDING_REVIEW", queue.getFirst().status());
+        assertEquals(1990L, queue.getFirst().priceCents());
+    }
+
+    /** Fails if any signed-in buyer can read the shared review queue. */
+    @Test
+    void theReviewQueueNeedsThePlatformOperatorRole() {
+        assertThrows(ForbiddenException.class,
+                () -> controller.reviewQueue(principal("buyer-1", "customer")));
+    }
+
     // ---- fakes ----
 
     static final class InMemoryCatalog implements CatalogRepository {
@@ -318,6 +371,12 @@ class ProductControllerTest {
         @Override
         public boolean isMember(String subjectId, long shopId) {
             return members.getOrDefault(shopId, java.util.Set.of()).contains(subjectId);
+        }
+
+        @Override
+        public boolean shopExists(long shopId) {
+            return members.getOrDefault(shopId, java.util.Set.of()).size() > 0
+                    || products.values().stream().anyMatch(p -> p.shopId() == shopId);
         }
 
         @Override
@@ -344,6 +403,11 @@ class ProductControllerTest {
         @Override
         public List<Product> findByShop(long shopId) {
             return products.values().stream().filter(p -> p.shopId() == shopId).toList();
+        }
+
+        @Override
+        public List<Product> findByStatus(ProductStatus status) {
+            return products.values().stream().filter(p -> p.status() == status).toList();
         }
 
         @Override

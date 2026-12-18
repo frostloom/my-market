@@ -477,3 +477,36 @@ func TestSubagentsHandlerServesBillingCardReadAndRefundDecision(t *testing.T) {
 		t.Fatalf("refund result=%+v err=%v bodies=%v", result, err, refundBodies)
 	}
 }
+
+func TestSubagentsRolesFilterMountedCards(t *testing.T) {
+	if _, err := loadConfig(mapGetter(map[string]string{
+		"CONTROL_PLANE_TOKEN": "internal-token",
+		"AGENT_KNOWLEDGE_DIR": "../../knowledge/platform",
+		"SUBAGENTS_ROLES":     "unknown",
+	})); err == nil {
+		t.Fatal("unsupported role accepted")
+	}
+	cfg, err := loadConfig(mapGetter(map[string]string{
+		"CONTROL_PLANE_TOKEN": "internal-token",
+		"AGENT_KNOWLEDGE_DIR": "../../knowledge/platform",
+		"SUBAGENTS_ROLES":     "billing",
+	}))
+	if err != nil {
+		t.Fatalf("load roles config: %v", err)
+	}
+	handler, err := newSubagentsHandler(cfg, a2a.NewMemoryTaskStore(), &stubAnswerer{}, nil, nil)
+	if err != nil {
+		t.Fatalf("build handler: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/a2a/knowledge/.well-known/agent-card.json", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("knowledge card status = %d, want 404 when role is not mounted", rec.Code)
+	}
+	health := httptest.NewRecorder()
+	handler.ServeHTTP(health, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if health.Code != http.StatusOK {
+		t.Fatalf("healthz status = %d", health.Code)
+	}
+}

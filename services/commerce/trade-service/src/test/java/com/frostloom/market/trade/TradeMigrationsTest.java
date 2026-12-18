@@ -53,6 +53,7 @@ class TradeMigrationsTest {
         "db/migration/V17__seckill_refund.sql",
         "db/migration/V18__seckill_refund_execution.sql",
         "db/migration/V19__preview_consumption.sql",
+        "db/migration/V20__checkout_shipping_address.sql",
     };
 
     @BeforeAll
@@ -230,6 +231,16 @@ class TradeMigrationsTest {
                         + " AND index_name = '" + index + "'")) {
             rows.next();
             return rows.getInt(1);
+        }
+    }
+
+    /** Fails if the checkout cannot persist the frozen shipping address snapshot. */
+    @Test
+    void theCheckoutCarriesShippingAddressSnapshotColumns() throws Exception {
+        try (Connection connection = open(); Statement statement = connection.createStatement()) {
+            assertEquals(1, countColumns(statement, "checkout", "shipping_address_id"));
+            assertEquals(1, countColumns(statement, "checkout", "shipping_recipient"));
+            assertEquals(1, countColumns(statement, "checkout", "shipping_detail"));
         }
     }
 }

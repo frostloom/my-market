@@ -194,6 +194,9 @@ func RegisterAdmin(g *gin.RouterGroup, billingAdminBase, routerBase, reconcilerB
 	g.GET("/agent-events", func(c *gin.Context) {
 		proxyJSON(c, billingAdminBase+"/admin/agent-events?"+c.Request.URL.RawQuery, log)
 	})
+	g.GET("/agent-metrics", func(c *gin.Context) {
+		proxyJSON(c, billingAdminBase+"/admin/agent-metrics?"+c.Request.URL.RawQuery, log)
+	})
 	g.GET("/reconcile-check", func(c *gin.Context) {
 		proxyJSON(c, billingAdminBase+"/admin/reconcile-check", log)
 	})
@@ -389,4 +392,28 @@ func proxyWithClient(c *gin.Context, method, target string, body []byte, log *sl
 		return
 	}
 	c.Data(resp.StatusCode, "application/json", b)
+}
+
+// RegisterKnowledgeAdmin proxies runtime knowledge document management to
+// the subagents process. The admin session and platform-role middleware guard
+// the browser route; controlToken authenticates the gateway to subagents.
+func RegisterKnowledgeAdmin(g *gin.RouterGroup, subagentsBase string, log *slog.Logger) {
+	g.GET("/knowledge", func(c *gin.Context) {
+		proxyJSON(c, subagentsBase+"/admin/knowledge", log)
+	})
+	g.POST("/knowledge", func(c *gin.Context) {
+		body, ok := readAdminBody(c, 128<<10)
+		if !ok {
+			return
+		}
+		proxy(c, http.MethodPost, subagentsBase+"/admin/knowledge", body, log)
+	})
+	g.DELETE("/knowledge/:id", func(c *gin.Context) {
+		id := c.Param("id")
+		if !strings.HasPrefix(id, "KB-") {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid document id"})
+			return
+		}
+		proxy(c, http.MethodDelete, subagentsBase+"/admin/knowledge/"+id, nil, log)
+	})
 }

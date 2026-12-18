@@ -476,13 +476,28 @@ func isRetryableCommerceError(err error) bool {
 }
 
 func actionOwned(rec ActionRecord, caller a2a.CallerContext) bool {
-	if rec.SubjectID == "" || rec.SubjectID != caller.SubjectID {
+	if rec.SubjectID == "" {
+		return false
+	}
+	if rec.SubjectID != caller.SubjectID && !adminCaller(caller) {
 		return false
 	}
 	if rec.SessionID != "" && rec.SessionID != caller.SessionID {
 		return false
 	}
 	return rec.WorkspaceID == caller.WorkspaceID
+}
+
+func adminCaller(caller a2a.CallerContext) bool {
+	if caller.Source != "agent_admin" {
+		return false
+	}
+	for _, role := range caller.Roles {
+		if role == "admin" {
+			return true
+		}
+	}
+	return false
 }
 
 func actionExpired(rec ActionRecord, now time.Time) bool {

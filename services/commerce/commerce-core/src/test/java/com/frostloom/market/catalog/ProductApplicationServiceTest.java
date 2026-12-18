@@ -229,6 +229,12 @@ class ProductApplicationServiceTest {
         }
 
         @Override
+        public boolean shopExists(long shopId) {
+            return members.getOrDefault(shopId, java.util.Set.of()).size() > 0
+                    || products.values().stream().anyMatch(p -> p.shopId() == shopId);
+        }
+
+        @Override
         public Product save(Product product) {
             Product stored = product.id() == 0
                     ? new Product(nextId++, product.shopId(), product.name(), product.spec(),
@@ -256,6 +262,11 @@ class ProductApplicationServiceTest {
 
         void recordPrice(long skuId, long priceCents) {
             prices.put(skuId, priceCents);
+        }
+
+        @Override
+        public List<Product> findByStatus(ProductStatus status) {
+            return products.values().stream().filter(p -> p.status() == status).toList();
         }
 
         @Override

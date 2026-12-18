@@ -1,5 +1,6 @@
 package com.frostloom.market.trade.checkout;
 
+import com.frostloom.market.trade.order.ShippingAddress;
 import java.time.Instant;
 import java.util.List;
 
@@ -25,7 +26,15 @@ public record CheckoutPreview(
         List<Long> couponIds,
         List<PreviewLine> lines,
         List<PreviewMerchantOrder> merchantOrders,
-        Instant expiresAt) {
+        Instant expiresAt,
+        ShippingAddress shippingAddress) {
+
+    public CheckoutPreview(long previewId, String hash, long payableCents, long discountCents,
+            List<Long> couponIds, List<PreviewLine> lines,
+            List<PreviewMerchantOrder> merchantOrders, Instant expiresAt) {
+        this(previewId, hash, payableCents, discountCents, couponIds, lines, merchantOrders,
+                expiresAt, null);
+    }
 
     public CheckoutPreview {
         couponIds = List.copyOf(couponIds);

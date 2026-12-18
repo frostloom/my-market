@@ -29,7 +29,15 @@ public record Checkout(
         String status,
         List<OrderLine> lines,
         List<MerchantOrder> merchantOrders,
-        List<FulfillmentGroup> fulfillmentGroups) {
+        List<FulfillmentGroup> fulfillmentGroups,
+        ShippingAddress shippingAddress) {
+
+    public Checkout(long checkoutId, long payableCents, long discountCents, long quoteVersion,
+            String status, List<OrderLine> lines, List<MerchantOrder> merchantOrders,
+            List<FulfillmentGroup> fulfillmentGroups) {
+        this(checkoutId, payableCents, discountCents, quoteVersion, status, lines, merchantOrders,
+                fulfillmentGroups, null);
+    }
 
     public Checkout {
         if (status == null || status.isBlank()) {

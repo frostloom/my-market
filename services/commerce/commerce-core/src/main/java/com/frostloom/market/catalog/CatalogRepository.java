@@ -8,6 +8,9 @@ public interface CatalogRepository {
 
     boolean isMember(String subjectId, long shopId);
 
+    /** Whether the shop exists, for an operator drafting on its behalf. */
+    boolean shopExists(long shopId);
+
     Product save(Product product);
 
     Optional<Product> findById(long id);
@@ -21,6 +24,9 @@ public interface CatalogRepository {
      * own console is the only reader, and it never sees another shop's rows.
      */
     List<Product> findByShop(long shopId);
+
+    /** Products submitted for platform review, oldest first. */
+    List<Product> findByStatus(ProductStatus status);
 
     /**
      * The immutable offer Trade may order from, or empty when the product is

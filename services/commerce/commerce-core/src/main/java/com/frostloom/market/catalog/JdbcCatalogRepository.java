@@ -56,6 +56,13 @@ public final class JdbcCatalogRepository implements CatalogRepository, AutoClose
         return count != null && count > 0;
     }
 
+    @Override
+    public boolean shopExists(long shopId) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM shop WHERE id = ?", Integer.class, shopId);
+        return count != null && count > 0;
+    }
+
     /**
      * Stores a product.
      *
@@ -156,6 +163,20 @@ public final class JdbcCatalogRepository implements CatalogRepository, AutoClose
                         EntitlementKind.valueOf(rs.getString("entitlement_kind")),
                         ProductStatus.valueOf(rs.getString("status")), rs.getLong("version")),
                 shopId);
+    }
+
+    @Override
+    public List<Product> findByStatus(ProductStatus status) {
+        return jdbc.query(
+                "SELECT id, shop_id, name, spec, ai_product, entitlement_plan_ref,"
+                        + " entitlement_kind, status, version FROM product WHERE status = ?"
+                        + " ORDER BY id",
+                (rs, rowNum) -> new Product(rs.getLong("id"), rs.getLong("shop_id"),
+                        rs.getString("name"), rs.getString("spec"), rs.getBoolean("ai_product"),
+                        rs.getString("entitlement_plan_ref"),
+                        EntitlementKind.valueOf(rs.getString("entitlement_kind")),
+                        ProductStatus.valueOf(rs.getString("status")), rs.getLong("version")),
+                status.name());
     }
 
     /**

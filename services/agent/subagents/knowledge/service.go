@@ -3,12 +3,15 @@ package knowledge
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/frostloom/my-market/pkg/a2a"
@@ -66,13 +69,75 @@ type Answerer interface {
 	Answer(ctx context.Context, query string, hits []corpus.Hit, channel string) (string, error)
 }
 
+// RuntimeDocumentLoader returns runtime-authored approved documents from the
+// operations knowledge API. Returning an error degrades the skill explicitly.
+type RuntimeDocumentLoader func(ctx context.Context) ([]corpus.Document, error)
+
 type Service struct {
 	corpus   *corpus.Corpus
 	answerer Answerer
+
+	mu           sync.Mutex
+	runtime      RuntimeDocumentLoader
+	runtimeKey   string
+	mergedCorpus *corpus.Corpus
 }
 
 func NewService(c *corpus.Corpus, answerer Answerer) *Service {
 	return &Service{corpus: c, answerer: answerer}
+}
+
+// SetRuntimeDocuments installs the runtime document provider. The merged
+// corpus is cached by content digest and rebuilt when an admin write changes it.
+func (s *Service) SetRuntimeDocuments(loader RuntimeDocumentLoader) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.runtime = loader
+	s.runtimeKey = ""
+	s.mergedCorpus = nil
+}
+
+func (s *Service) activeCorpus(ctx context.Context) (*corpus.Corpus, error) {
+	if s == nil || s.corpus == nil {
+		return nil, errors.New("知识语料不可用")
+	}
+	s.mu.Lock()
+	loader := s.runtime
+	s.mu.Unlock()
+	if loader == nil {
+		return s.corpus, nil
+	}
+	docs, err := loader(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("读取运行时知识文档失败: %w", err)
+	}
+	valid := make([]corpus.Document, 0, len(docs))
+	for _, doc := range docs {
+		if doc.Status == "approved" {
+			valid = append(valid, doc)
+		}
+	}
+	encoded, err := json.Marshal(valid)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(encoded)
+	key := hex.EncodeToString(sum[:])
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.runtimeKey == key && s.mergedCorpus != nil {
+		return s.mergedCorpus, nil
+	}
+	merged, err := corpus.Merge(s.corpus, valid)
+	if err != nil {
+		return nil, err
+	}
+	s.runtimeKey = key
+	s.mergedCorpus = merged
+	return merged, nil
 }
 
 func (s *Service) Card(baseURL string) a2a.AgentCard {
@@ -118,7 +183,11 @@ func (s *Service) Handle(ctx context.Context, req a2a.SkillRequest) (a2a.SkillRe
 	if s == nil || s.corpus == nil {
 		return a2a.SkillResult{}, errors.New("知识语料不可用")
 	}
-	result, err := s.corpus.Search(query)
+	active, err := s.activeCorpus(ctx)
+	if err != nil {
+		return a2a.SkillResult{}, err
+	}
+	result, err := active.Search(query)
 	if err != nil {
 		return a2a.SkillResult{}, err
 	}

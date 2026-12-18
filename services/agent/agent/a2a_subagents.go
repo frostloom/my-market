@@ -411,6 +411,9 @@ func callerContextForTurn(ctx context.Context, sessionID string, tenantID uint64
 		if identity.WorkspaceAccess != nil && identity.WorkspaceAccess.Role != "" {
 			caller.Roles = []string{identity.WorkspaceAccess.Role}
 		}
+		if identity.Source == "agent_admin" {
+			caller.Roles = append(caller.Roles, "admin")
+		}
 	}
 	if stats := turnTelemetry(ctx); stats != nil {
 		caller.TraceID = stats.LangfuseTraceID
@@ -450,41 +453,57 @@ func (h *Handler) runSubagentTool(ctx context.Context, sessionID string, tenantI
 		}
 		ctx = a2a.WithBuyerToken(ctx, runtime.token)
 	}
-	caller := callerContextForTurn(ctx, sessionID, tenantID)
-	task, err := h.subagents.Invoke(ctx, caller, agentID, skillID, raw)
-	if err != nil {
-		return h.subagentFailure(ctx, sessionID, tenantID, tc, args, name, started, trace)
-	}
-	switch task.State {
-	case a2a.TaskCompleted:
-		result, err := subagentTaskResult(skill, task)
-		if err != nil {
-			return h.subagentFailure(ctx, sessionID, tenantID, tc, args, name, started, trace)
-		}
-		h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "success")
-		*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "subagent", Outcome: "success", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
-		return subagentToolOutcome{toolResult: result}
-	case a2a.TaskFailed:
-		if task != nil && task.Error != nil && task.Error.Code == a2a.TaskErrorCodeUserFacing {
-			if message := strings.TrimSpace(task.StatusMessage); message != "" {
-				result := "错误：" + message
-				h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "failure")
-				*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "subagent", Outcome: "failure", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
-				return subagentToolOutcome{toolResult: result}
+	// Read skills are retried once on transport, task or output-schema failure:
+	// they are side-effect free, and the spec allows one retry before degradation.
+	// Write skills never reach this path; their preview/card execution stays
+	// single-shot so a lost response can never duplicate a domain write.
+	for attempt := 0; attempt < 2; attempt++ {
+		caller := callerContextForTurn(ctx, sessionID, tenantID)
+		task, err := h.subagents.Invoke(ctx, caller, agentID, skillID, raw)
+		if err == nil && task != nil {
+			switch task.State {
+			case a2a.TaskCompleted:
+				result, resultErr := subagentTaskResult(skill, task)
+				if resultErr == nil {
+					h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "success")
+					*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "subagent", Outcome: "success", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
+					return subagentToolOutcome{toolResult: result}
+				}
+				err = resultErr
+			case a2a.TaskFailed:
+				if task.Error != nil && task.Error.Code == a2a.TaskErrorCodeUserFacing {
+					if message := strings.TrimSpace(task.StatusMessage); message != "" {
+						result := "错误：" + message
+						h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "failure")
+						*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "subagent", Outcome: "failure", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
+						return subagentToolOutcome{toolResult: result}
+					}
+				}
+				err = errors.New("subagent task failed")
+			case a2a.TaskInputRequired:
+				reply := strings.TrimSpace(task.StatusMessage)
+				if reply == "" {
+					reply = "请补充必要信息后再试。"
+				}
+				h.audit(ctx, sessionID, tenantID, name, args, false, "", reply, "clarification")
+				*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: reply, Phase: "subagent", Outcome: "clarification", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
+				return subagentToolOutcome{reply: reply}
+			default:
+				err = fmt.Errorf("unexpected subagent task state %q", task.State)
 			}
 		}
-		return h.subagentFailure(ctx, sessionID, tenantID, tc, args, name, started, trace)
-	case a2a.TaskInputRequired:
-		reply := strings.TrimSpace(task.StatusMessage)
-		if reply == "" {
-			reply = "请补充必要信息后再试。"
+		if err == nil {
+			err = errors.New("subagent returned no task")
 		}
-		h.audit(ctx, sessionID, tenantID, name, args, false, "", reply, "clarification")
-		*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: reply, Phase: "subagent", Outcome: "clarification", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
-		return subagentToolOutcome{reply: reply}
-	default:
-		return h.subagentFailure(ctx, sessionID, tenantID, tc, args, name, started, trace)
+		if attempt == 0 && ctx.Err() == nil {
+			if h.log != nil {
+				h.log.Warn("retrying read subagent call", "agent", agentID, "skill", skillID, "err", err)
+			}
+			continue
+		}
+		break
 	}
+	return h.subagentFailure(ctx, sessionID, tenantID, tc, args, name, started, trace)
 }
 
 // normalizeCommerceRemoteInput accepts the numeric strings the local commerce
@@ -599,4 +618,107 @@ func (h *Handler) blockReplacedLocalTool(ctx context.Context, sessionID string, 
 	h.audit(ctx, sessionID, tenantID, name, args, false, "", result, "failure")
 	*trace = append(*trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Result: result, Phase: "read", Outcome: "failure", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
 	return result
+}
+
+// parallelReadCall is one remote read skill selected for concurrent execution
+// within a single LLM turn. Only side-effect-free skills are eligible.
+type parallelReadCall struct {
+	tc      ToolCall
+	name    string
+	agentID string
+	skillID string
+}
+
+// parallelReadCalls reports whether every tool call in a turn is a registered
+// read-only subagent skill that this conversation may invoke. Mixed turns with
+// writes, local tools or disallowed billing tools keep the single-call trim.
+func (h *Handler) parallelReadCalls(ctx context.Context, calls []ToolCall) ([]parallelReadCall, bool) {
+	if h.subagents == nil || len(calls) < 2 {
+		return nil, false
+	}
+	out := make([]parallelReadCall, 0, len(calls))
+	for _, tc := range calls {
+		name := tc.Function.Name
+		agentID, skillID, ok := h.subagents.ToolTarget(name)
+		if !ok {
+			return nil, false
+		}
+		skill, ok := h.subagents.skillDefinition(agentID, skillID)
+		if !ok || isSubagentWriteSkill(skill) {
+			return nil, false
+		}
+		if isBillingTool(skill.ReplacesLocalTool) && !h.billingRemoteToolAllowed(ctx, skill.ReplacesLocalTool) {
+			return nil, false
+		}
+		if skillRequiresCommerceBuyer(skill) && commerceRuntimeFrom(ctx) == nil {
+			return nil, false
+		}
+		out = append(out, parallelReadCall{tc: tc, name: name, agentID: agentID, skillID: skillID})
+	}
+	return out, true
+}
+
+// runParallelReadTools invokes each read skill concurrently in its own task.
+// Successful results are preserved when another call fails; the caller only
+// receives a unified failure reply when every call failed.
+func (h *Handler) runParallelReadTools(ctx context.Context, sessionID string, tenantID uint64,
+	calls []parallelReadCall, trace *[]traceItem) (string, bool) {
+	type result struct {
+		call    parallelReadCall
+		outcome subagentToolOutcome
+		trace   []traceItem
+	}
+	results := make([]result, len(calls))
+	var wg sync.WaitGroup
+	for i, call := range calls {
+		wg.Add(1)
+		go func(idx int, c parallelReadCall) {
+			defer wg.Done()
+			var localTrace []traceItem
+			var args map[string]any
+			if err := json.Unmarshal([]byte(c.tc.Function.Arguments), &args); err != nil || args == nil {
+				args = map[string]any{}
+			}
+			outcome := h.runSubagentTool(ctx, sessionID, tenantID, c.tc, args, c.name, c.agentID, c.skillID, &localTrace)
+			results[idx] = result{call: c, outcome: outcome, trace: localTrace}
+		}(i, call)
+	}
+	wg.Wait()
+
+	items := make([]map[string]any, 0, len(results))
+	allFailed := true
+	for _, res := range results {
+		*trace = append(*trace, res.trace...)
+		status := "success"
+		if len(res.trace) > 0 {
+			switch res.trace[0].Outcome {
+			case "failure":
+				status = "failure"
+			case "clarification":
+				status = "clarification"
+			}
+		}
+		if status != "failure" {
+			allFailed = false
+		}
+		text := res.outcome.toolResult
+		if res.outcome.reply != "" {
+			text = res.outcome.reply
+		}
+		item := map[string]any{"tool": res.call.name, "status": status}
+		if json.Valid([]byte(text)) {
+			item["result"] = json.RawMessage(text)
+		} else {
+			item["result"] = text
+		}
+		items = append(items, item)
+	}
+	if allFailed {
+		return "", true
+	}
+	encoded, err := json.Marshal(map[string]any{"parallel_results": items})
+	if err != nil {
+		return subagentUnavailableReply, true
+	}
+	return string(encoded), false
 }

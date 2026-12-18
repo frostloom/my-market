@@ -52,6 +52,8 @@ type subagentsConfig struct {
 	llmAPIKey          string
 	llmModel           string
 	corpus             *corpus.Corpus
+	knowledgeStore     knowledge.DocumentStore
+	roles              map[string]bool
 }
 
 func loadConfig(get func(string) string) (subagentsConfig, error) {
@@ -84,6 +86,21 @@ func loadConfig(get func(string) string) (subagentsConfig, error) {
 		derived := sha256.Sum256([]byte("agent-confirmation:" + controlToken))
 		confirmationSecret = derived[:]
 	}
+	rolesRaw := valueOr(get, "SUBAGENTS_ROLES", "knowledge,commerce,billing")
+	roles := map[string]bool{}
+	for _, part := range strings.Split(rolesRaw, ",") {
+		role := strings.TrimSpace(part)
+		if role == "" {
+			continue
+		}
+		if role != "knowledge" && role != "commerce" && role != "billing" {
+			return cfg, fmt.Errorf("unsupported SUBAGENTS_ROLES entry %q", role)
+		}
+		roles[role] = true
+	}
+	if len(roles) == 0 {
+		return cfg, errors.New("SUBAGENTS_ROLES must name at least one role")
+	}
 	return subagentsConfig{
 		port:               valueOr(get, "SUBAGENTS_PORT", "9106"),
 		publicURL:          valueOr(get, "SUBAGENTS_PUBLIC_URL", "http://127.0.0.1:9106/a2a/knowledge"),
@@ -102,7 +119,15 @@ func loadConfig(get func(string) string) (subagentsConfig, error) {
 		llmAPIKey:          get("AGENT_LLM_API_KEY"),
 		llmModel:           valueOr(get, "AGENT_LLM_MODEL", "deepseek-flash"),
 		corpus:             loaded,
+		roles:              roles,
 	}, nil
+}
+
+func roleEnabled(cfg subagentsConfig, role string) bool {
+	if len(cfg.roles) == 0 {
+		return true
+	}
+	return cfg.roles[role]
 }
 
 func valueOr(get func(string) string, key, def string) string {
@@ -114,6 +139,12 @@ func valueOr(get func(string) string, key, def string) string {
 
 func newSubagentsHandler(cfg subagentsConfig, taskStore a2a.TaskStore, answerer knowledge.Answerer, commerceOpts []commerceagent.Option, billingOpts []billingagent.Option) (http.Handler, error) {
 	svc := knowledge.NewService(cfg.corpus, answerer)
+	if roleEnabled(cfg, "knowledge") && cfg.knowledgeStore != nil {
+		storeRef := cfg.knowledgeStore
+		svc.SetRuntimeDocuments(func(ctx context.Context) ([]corpus.Document, error) {
+			return knowledge.RuntimeDocuments(ctx, storeRef)
+		})
+	}
 	server, err := a2a.NewServer(knowledge.AgentID, svc.Card(cfg.publicURL), taskStore, cfg.controlToken, cfg.secret, map[string]a2a.SkillHandler{
 		knowledge.SkillAnswer: svc.Handle,
 	})
@@ -125,10 +156,15 @@ func newSubagentsHandler(cfg subagentsConfig, taskStore a2a.TaskStore, answerer 
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true,"svc":"subagents"}`))
 	})
+	if roleEnabled(cfg, "knowledge") && cfg.knowledgeStore != nil {
+		knowledge.RegisterAdmin(mux, cfg.knowledgeStore, cfg.controlToken)
+	}
 	a2aHandler := server.Handler()
-	mux.Handle("/a2a/knowledge", a2aHandler)
-	mux.Handle("/a2a/knowledge/", a2aHandler)
-	if cfg.commerceTradeURL != "" {
+	if roleEnabled(cfg, "knowledge") {
+		mux.Handle("/a2a/knowledge", a2aHandler)
+		mux.Handle("/a2a/knowledge/", a2aHandler)
+	}
+	if roleEnabled(cfg, "commerce") && cfg.commerceTradeURL != "" {
 		opts := append([]commerceagent.Option{commerceagent.WithConfirmationSecret(cfg.confirmationSecret)}, commerceOpts...)
 		commerceSvc, err := commerceagent.NewServiceWithOptions(cfg.commerceTradeURL, opts...)
 		if err != nil {
@@ -158,7 +194,7 @@ func newSubagentsHandler(cfg subagentsConfig, taskStore a2a.TaskStore, answerer 
 		mux.Handle("/a2a/commerce", commerceHandler)
 		mux.Handle("/a2a/commerce/", commerceHandler)
 	}
-	if cfg.billingAdminURL != "" {
+	if roleEnabled(cfg, "billing") && cfg.billingAdminURL != "" {
 		opts := append([]billingagent.Option{billingagent.WithControlToken(cfg.controlToken)}, billingOpts...)
 		billingSvc, err := billingagent.NewServiceWithOptions(cfg.billingAdminURL, opts...)
 		if err != nil {
@@ -273,6 +309,11 @@ func main() {
 		log.Error("migrate agent tasks", "err", err)
 		os.Exit(1)
 	}
+	if err := st.AutoMigrateKnowledgeDocuments(); err != nil {
+		log.Error("migrate knowledge documents", "err", err)
+		os.Exit(1)
+	}
+	cfg.knowledgeStore = st
 	llm := agent.NewLLMClient(cfg.llmBaseURL, cfg.llmAPIKey, cfg.llmModel)
 	handler, err := newSubagentsHandler(cfg, subagents.NewTaskStore(st), &llmAnswerer{llm: llm},
 		[]commerceagent.Option{

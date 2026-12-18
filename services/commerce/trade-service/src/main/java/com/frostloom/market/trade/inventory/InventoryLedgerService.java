@@ -30,7 +30,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * unit; the unique index makes that true even under concurrent retries, where
  * the loser of the insert race reads back the winner's row.
  */
-public final class InventoryLedgerService implements AutoCloseable {
+public final class InventoryLedgerService implements AutoCloseable, ShopStockWriter {
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;

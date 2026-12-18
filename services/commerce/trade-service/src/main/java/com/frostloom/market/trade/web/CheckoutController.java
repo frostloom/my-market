@@ -7,6 +7,7 @@ import com.frostloom.market.trade.checkout.PreviewLine;
 import com.frostloom.market.trade.checkout.PreviewMerchantOrder;
 import com.frostloom.market.trade.checkout.ShippingRate;
 import com.frostloom.market.trade.order.Checkout;
+import com.frostloom.market.trade.order.ShippingAddress;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -60,10 +61,11 @@ public class CheckoutController {
             @RequestBody PreviewRequest request) {
         CheckoutPreview preview = request.couponIds() == null || request.couponIds().isEmpty()
                 ? checkouts.preview(principal.subjectId(), request.cartVersion(),
-                        ShippingRate.standard(), request.beneficiaryWorkspaceId())
+                        ShippingRate.standard(), request.beneficiaryWorkspaceId(),
+                        request.addressId())
                 : checkouts.previewWithCoupons(principal.subjectId(), request.cartVersion(),
                         request.couponIds(), ShippingRate.standard(), "preview",
-                        request.beneficiaryWorkspaceId());
+                        request.beneficiaryWorkspaceId(), request.addressId());
         return ResponseEntity.ok(PreviewView.of(preview));
     }
 
@@ -82,7 +84,7 @@ public class CheckoutController {
     public ResponseEntity<OrderView> checkout(PrincipalContext principal,
             @RequestBody CheckoutRequest request) {
         CheckoutPreview preview = checkouts.preview(principal.subjectId(), null,
-                ShippingRate.standard(), request.beneficiaryWorkspaceId());
+                ShippingRate.standard(), request.beneficiaryWorkspaceId(), request.addressId());
         Checkout checkout = checkouts.confirm(principal.subjectId(), preview.previewId(),
                 preview.hash(), request.operationId());
         return ResponseEntity.status(HttpStatus.CREATED).body(OrderView.of(checkout));
@@ -115,18 +117,25 @@ public class CheckoutController {
      * confirms membership and ownership before the selection is frozen.
      */
     public record PreviewRequest(Long cartVersion, List<Long> couponIds, String shippingMethod,
-            long shippingFeeCents, String subjectId, Long beneficiaryWorkspaceId) {
+            long shippingFeeCents, String subjectId, Long beneficiaryWorkspaceId, Long addressId) {
+
+        /** A request in the shape before shipping addresses were selectable. */
+        public PreviewRequest(Long cartVersion, List<Long> couponIds, String shippingMethod,
+                long shippingFeeCents, String subjectId, Long beneficiaryWorkspaceId) {
+            this(cartVersion, couponIds, shippingMethod, shippingFeeCents, subjectId,
+                    beneficiaryWorkspaceId, null);
+        }
 
         /** A request in the original shape, with no workspace selection. */
         public PreviewRequest(Long cartVersion, List<Long> couponIds, String shippingMethod,
                 long shippingFeeCents, String subjectId) {
-            this(cartVersion, couponIds, shippingMethod, shippingFeeCents, subjectId, null);
+            this(cartVersion, couponIds, shippingMethod, shippingFeeCents, subjectId, null, null);
         }
 
         /** A request with no coupons, for a client that predates them. */
         public PreviewRequest(Long cartVersion, String shippingMethod, long shippingFeeCents,
                 String subjectId) {
-            this(cartVersion, List.of(), shippingMethod, shippingFeeCents, subjectId, null);
+            this(cartVersion, List.of(), shippingMethod, shippingFeeCents, subjectId, null, null);
         }
     }
 
@@ -135,11 +144,17 @@ public class CheckoutController {
      * ignored. {@code beneficiaryWorkspaceId} selects an authorized workspace.
      */
     public record CheckoutRequest(String cartId, String operationId, String subjectId,
-            Long beneficiaryWorkspaceId) {
+            Long beneficiaryWorkspaceId, Long addressId) {
+
+        /** A command before shipping addresses were selectable. */
+        public CheckoutRequest(String cartId, String operationId, String subjectId,
+                Long beneficiaryWorkspaceId) {
+            this(cartId, operationId, subjectId, beneficiaryWorkspaceId, null);
+        }
 
         /** A command in the original shape, with no workspace selection. */
         public CheckoutRequest(String cartId, String operationId, String subjectId) {
-            this(cartId, operationId, subjectId, null);
+            this(cartId, operationId, subjectId, null, null);
         }
     }
 
@@ -161,14 +176,15 @@ public class CheckoutController {
     /** The preview as the client sees it. */
     public record PreviewView(long previewId, String hash, long payableCents, long discountCents,
             List<Long> couponIds, List<PreviewLineView> lines,
-            List<PreviewMerchantOrderView> merchantOrders, Instant expiresAt) {
+            List<PreviewMerchantOrderView> merchantOrders, Instant expiresAt,
+            ShippingAddress shippingAddress) {
 
         static PreviewView of(CheckoutPreview preview) {
             return new PreviewView(preview.previewId(), preview.hash(), preview.payableCents(),
                     preview.discountCents(), preview.couponIds(),
                     preview.lines().stream().map(PreviewView::line).toList(),
                     preview.merchantOrders().stream().map(PreviewView::order).toList(),
-                    preview.expiresAt());
+                    preview.expiresAt(), preview.shippingAddress());
         }
 
         private static PreviewLineView line(PreviewLine line) {
@@ -196,13 +212,13 @@ public class CheckoutController {
      * pay twice.
      */
     public record OrderView(long orderId, long payableCents, long quoteVersion, String status,
-            List<Long> merchantOrderIds) {
+            List<Long> merchantOrderIds, ShippingAddress shippingAddress) {
 
         static OrderView of(Checkout checkout) {
             return new OrderView(checkout.checkoutId(), checkout.payableCents(),
                     checkout.quoteVersion(), checkout.status(), checkout.merchantOrders().stream()
                             .map(com.frostloom.market.trade.order.MerchantOrder::merchantOrderId)
-                            .toList());
+                            .toList(), checkout.shippingAddress());
         }
     }
 }

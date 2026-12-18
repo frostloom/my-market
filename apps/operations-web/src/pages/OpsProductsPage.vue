@@ -1,0 +1,150 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { EmptyState, ErrorNotice, LoadingState, StatusBadge, formatMoney } from '@my-market/web-ui'
+import { api } from '../api'
+
+const queue = ref<Array<Record<string, any>>>([])
+const loading = ref(false)
+const productId = ref<number | null>(null)
+const expectedVersion = ref(0)
+const decision = ref<'APPROVE' | 'REJECT'>('APPROVE')
+const busy = ref(false)
+const error = ref<unknown>(null)
+const result = ref<Record<string, any> | null>(null)
+const message = ref('')
+const draft = ref({
+  shopId: 1,
+  name: '',
+  spec: '',
+  priceCents: 1000,
+  aiProduct: false,
+  entitlementKind: 'NONE',
+  entitlementPlanRef: '',
+})
+
+async function loadQueue() {
+  loading.value = true
+  error.value = null
+  try {
+    queue.value = (await api.pendingProducts()) as Array<Record<string, any>>
+  } catch (caught) {
+    error.value = caught
+  } finally {
+    loading.value = false
+  }
+}
+function select(product: Record<string, any>) {
+  productId.value = Number(product.productId)
+  expectedVersion.value = Number(product.version)
+  result.value = null
+}
+async function createOnBehalf() {
+  if (!draft.value.name.trim()) return
+  busy.value = true
+  error.value = null
+  message.value = ''
+  try {
+    const created = (await api.createProduct({
+      shopId: Number(draft.value.shopId),
+      name: draft.value.name.trim(),
+      spec: draft.value.spec.trim(),
+      priceCents: Number(draft.value.priceCents),
+      aiProduct: draft.value.aiProduct,
+      entitlementKind: draft.value.entitlementKind,
+      entitlementPlanRef: draft.value.entitlementPlanRef.trim() || undefined,
+    })) as Record<string, any>
+    message.value = `已代建草稿 #${created.productId}（版本 ${created.version}）`
+    draft.value.name = ''
+    draft.value.spec = ''
+  } catch (caught) {
+    error.value = caught
+  } finally {
+    busy.value = false
+  }
+}
+async function review() {
+  if (!productId.value) return
+  busy.value = true
+  error.value = null
+  result.value = null
+  try {
+    result.value = (await api.reviewProduct(Number(productId.value), {
+      decision: decision.value,
+      expectedVersion: Number(expectedVersion.value),
+    })) as Record<string, any>
+    await loadQueue()
+  } catch (caught) {
+    error.value = caught
+  } finally {
+    busy.value = false
+  }
+}
+onMounted(loadQueue)
+</script>
+
+<template>
+  <div class="heading">
+    <div><div class="cap">平台运营</div><h1>商品审核</h1></div>
+    <button class="btn ghost" type="button" :disabled="loading" @click="loadQueue">刷新队列</button>
+  </div>
+  <ErrorNotice :error="error" />
+  <p v-if="message" class="note">{{ message }}</p>
+  <section class="panel">
+    <div class="row between">
+      <h2>待审核商品</h2>
+      <small class="muted">{{ queue.length }} 件</small>
+    </div>
+    <LoadingState v-if="loading" />
+    <EmptyState v-else-if="!queue.length" title="暂无待审核商品" hint="商家提交商品后会出现在这里。" />
+    <table v-else class="table mt">
+      <thead>
+        <tr><th>商品</th><th>店铺</th><th>价格</th><th>版本</th><th>状态</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+        <tr v-for="product in queue" :key="product.productId">
+          <td>#{{ product.productId }} {{ product.name }}<br /><small class="muted">{{ product.spec }}</small></td>
+          <td>{{ product.shopId }}</td>
+          <td>{{ formatMoney(product.priceCents) }}</td>
+          <td>{{ product.version }}</td>
+          <td><StatusBadge :status="product.status" /></td>
+          <td><button class="btn ghost" type="button" @click="select(product)">选择审核</button></td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+  <section class="panel">
+    <h2>运营代建商品草稿</h2>
+    <p class="muted">为指定店铺创建草稿，草稿进入商家商品列表后可继续提交审核。</p>
+    <div class="field-row mt">
+      <label class="field"><span>店铺 ID</span><input v-model.number="draft.shopId" type="number" min="1" /></label>
+      <label class="field"><span>名称</span><input v-model="draft.name" /></label>
+      <label class="field"><span>规格</span><input v-model="draft.spec" /></label>
+      <label class="field"><span>价格（分）</span><input v-model.number="draft.priceCents" type="number" min="0" /></label>
+      <label class="field"><span>权益类型</span>
+        <select v-model="draft.entitlementKind">
+          <option value="NONE">NONE</option>
+          <option value="CREDIT">CREDIT</option>
+          <option value="SUBSCRIPTION">SUBSCRIPTION</option>
+        </select>
+      </label>
+      <label class="field"><span>套餐引用</span><input v-model="draft.entitlementPlanRef" /></label>
+      <label class="row"><input v-model="draft.aiProduct" type="checkbox" /> <span>AI 商品</span></label>
+      <button class="btn" type="button" :disabled="busy || !draft.name.trim() || draft.shopId < 1" @click="createOnBehalf">代建草稿</button>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>审核决定</h2>
+    <p v-if="!productId" class="muted mt">从队列选择商品，或填写商品 ID 与当前版本。</p>
+    <div class="field-row mt">
+      <label class="field"><span>商品 ID</span><input v-model.number="productId" type="number" min="1" /></label>
+      <label class="field"><span>期望版本</span><input v-model.number="expectedVersion" type="number" min="0" /></label>
+      <label class="field"><span>决定</span>
+        <select v-model="decision"><option value="APPROVE">通过</option><option value="REJECT">退回</option></select>
+      </label>
+      <button class="btn" :disabled="busy || !productId" @click="review">提交审核</button>
+    </div>
+    <div v-if="result" class="note mt">
+      商品 #{{ result.productId }} {{ result.name }} → {{ result.status }}（版本 {{ result.version }}）
+    </div>
+  </section>
+</template>

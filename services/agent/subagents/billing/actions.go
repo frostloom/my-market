@@ -305,7 +305,19 @@ func actionOwned(rec actionstate.Record, caller a2a.CallerContext) bool {
 	if rec.SessionID == "" || rec.SessionID != caller.SessionID {
 		return false
 	}
-	return rec.SubjectID == caller.SubjectID
+	return rec.SubjectID == caller.SubjectID || adminCaller(caller)
+}
+
+func adminCaller(caller a2a.CallerContext) bool {
+	if caller.Source != "agent_admin" {
+		return false
+	}
+	for _, role := range caller.Roles {
+		if role == "admin" {
+			return true
+		}
+	}
+	return false
 }
 
 func actionExpired(rec actionstate.Record, now time.Time) bool {

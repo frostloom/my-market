@@ -1,6 +1,8 @@
 package com.frostloom.market.edge.governance;
 
 import com.frostloom.market.governance.AuditTrail;
+import com.frostloom.market.governance.EvidenceStore;
+import com.frostloom.market.governance.EvidenceStore.EvidenceContent;
 import com.frostloom.market.governance.Report;
 import com.frostloom.market.governance.ReportService;
 import com.frostloom.market.merchant.Actor;
@@ -53,9 +55,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class ReportController {
 
     private final ReportService reports;
+    private final EvidenceStore evidence;
 
-    public ReportController(ReportService reports) {
+    public ReportController(ReportService reports, EvidenceStore evidence) {
         this.reports = reports;
+        this.evidence = evidence;
     }
 
     /**
@@ -168,6 +172,26 @@ public class ReportController {
                 .map(AuditView::of).toList());
     }
 
+    /**
+     * The reported content an operator reviews before deciding. Platform
+     * operators only; the reference is fixed on the report row.
+     */
+    @GetMapping("/{reportId}/evidence")
+    public ResponseEntity<EvidenceView> evidence(PrincipalContext principal,
+            @PathVariable long reportId) {
+        if (!isOperator(principal)) {
+            throw new com.frostloom.market.merchant.ForbiddenException(principal.subjectId()
+                    + " is not a platform operator; only an operator may read report evidence");
+        }
+        Report report = require(reportId);
+        EvidenceContent content = evidence.content(report.targetType(), report.targetId());
+        if (content == null) {
+            throw new NoSuchElementException("no evidence for report " + reportId);
+        }
+        return ResponseEntity.ok(new EvidenceView(reportId, report.targetType(), report.targetId(),
+                report.evidenceRef(), content.content(), content.attributes()));
+    }
+
     /** The acting identity, derived from the verified token. */
     private static Actor actor(PrincipalContext principal) {
         return new Actor(principal.subjectId(), isOperator(principal));
@@ -210,6 +234,11 @@ public class ReportController {
             return new ReportView(report.id(), report.targetType(), report.targetId(),
                     report.shopId(), report.reason(), report.evidenceRef(), report.status());
         }
+    }
+
+    /** The captured content an operator reads to adjudicate a report. */
+    public record EvidenceView(long reportId, String targetType, long targetId,
+            String evidenceRef, String content, java.util.Map<String, Object> attributes) {
     }
 
     /** One audit entry. */

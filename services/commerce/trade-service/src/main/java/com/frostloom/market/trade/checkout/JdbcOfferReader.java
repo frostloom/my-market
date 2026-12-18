@@ -34,6 +34,7 @@ public final class JdbcOfferReader implements OfferReader, AutoCloseable {
             + " WHERE p.id = ? AND p.status = 'PUBLISHED'";
 
     private static final String CATALOGUE_SELECT = "SELECT p.id, p.shop_id,"
+            + " COALESCE(s.merchant_id, 0) AS merchant_id,"
             + " COALESCE(s.name, '') AS shop_name, p.name, p.spec, p.ai_product,"
             + " p.entitlement_kind, p.entitlement_plan_ref, p.version AS product_version,"
             + " sp.version AS price_version, sp.price_cents,"
@@ -106,7 +107,7 @@ public final class JdbcOfferReader implements OfferReader, AutoCloseable {
 
     private static CatalogueEntry catalogueEntry(java.sql.ResultSet rs) throws java.sql.SQLException {
         return new CatalogueEntry(rs.getLong("id"), rs.getLong("id"), rs.getLong("shop_id"),
-                rs.getString("shop_name"), rs.getString("name"), rs.getString("spec"),
+                rs.getLong("merchant_id"), rs.getString("shop_name"), rs.getString("name"), rs.getString("spec"),
                 rs.getBoolean("ai_product"),
                 EntitlementKind.valueOf(rs.getString("entitlement_kind")),
                 rs.getString("entitlement_plan_ref"), rs.getLong("price_cents"),

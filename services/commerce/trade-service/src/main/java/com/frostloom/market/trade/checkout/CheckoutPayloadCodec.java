@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.frostloom.market.catalog.EntitlementKind;
+import com.frostloom.market.trade.order.ShippingAddress;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -66,6 +67,18 @@ final class CheckoutPayloadCodec {
             node.put("entitlementKind", line.entitlementKind().name());
             node.put("beneficiaryWorkspaceId", line.beneficiaryWorkspaceId());
         }
+        if (snapshot.shippingAddress() != null) {
+            ObjectNode address = root.putObject("shippingAddress");
+            ShippingAddress a = snapshot.shippingAddress();
+            address.put("addressId", a.addressId());
+            address.put("recipient", a.recipient());
+            address.put("phone", a.phone());
+            address.put("province", a.province());
+            address.put("city", a.city());
+            address.put("district", a.district());
+            address.put("detail", a.detail());
+            address.put("label", a.label());
+        }
         ArrayNode orders = root.putArray("merchantOrders");
         for (PreviewMerchantOrder order : snapshot.merchantOrders()) {
             ObjectNode node = orders.addObject();
@@ -110,13 +123,22 @@ final class CheckoutPayloadCodec {
             if (root.has("couponIds")) {
                 root.get("couponIds").forEach(id -> couponIds.add(id.asLong()));
             }
+            ShippingAddress address = null;
+            if (root.has("shippingAddress") && !root.get("shippingAddress").isNull()) {
+                JsonNode a = root.get("shippingAddress");
+                address = new ShippingAddress(a.get("addressId").asLong(),
+                        a.get("recipient").asText(), a.get("phone").asText(),
+                        a.get("province").asText(), a.get("city").asText(),
+                        a.get("district").asText(), a.get("detail").asText(),
+                        a.get("label").asText());
+            }
             return new PreviewSnapshot(root.get("subjectId").asText(),
                     root.get("cartVersion").asLong(), root.get("hash").asText(),
                     root.get("quoteVersion").asLong(),
                     new ShippingSelection(shipping.get("method").asText(),
                             shipping.get("feeCents").asLong()),
                     Instant.parse(root.get("expiresAt").asText()), planRefs, lines, orders,
-                    discount, couponIds);
+                    discount, couponIds, address);
         } catch (JsonProcessingException broken) {
             throw new IllegalStateException("the stored preview is not readable", broken);
         }

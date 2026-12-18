@@ -1,6 +1,7 @@
 package com.frostloom.market.trade.checkout;
 
 import com.frostloom.market.trade.order.Checkout;
+import com.frostloom.market.trade.order.ShippingAddress;
 import java.util.Optional;
 
 /** Persistence port for previews and confirmed checkouts. */
@@ -64,4 +65,12 @@ public interface CheckoutRepository {
     Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
             ShippingSelection shipping, java.util.Map<Long, Long> reservationByLine,
             long discountCents, java.util.List<Long> couponIds);
+
+    /** Writes the checkout including its frozen shipping address snapshot. */
+    default Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
+            ShippingSelection shipping, java.util.Map<Long, Long> reservationByLine,
+            long discountCents, java.util.List<Long> couponIds, ShippingAddress shippingAddress) {
+        return save(checkout, subjectId, idemKey, quoteVersion, shipping, reservationByLine,
+                discountCents, couponIds);
+    }
 }

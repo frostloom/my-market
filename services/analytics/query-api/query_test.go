@@ -48,6 +48,40 @@ func (r *recordingRunner) statements() []string {
 	return append([]string(nil), r.sql...)
 }
 
+type scriptedRunner struct {
+	mu        sync.Mutex
+	responses [][][]string
+	calls     int
+	sql       []string
+}
+
+func (r *scriptedRunner) Query(_ context.Context, sql string) ([][]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sql = append(r.sql, sql)
+	if r.calls >= len(r.responses) {
+		return nil, nil
+	}
+	rows := r.responses[r.calls]
+	r.calls++
+	return rows, nil
+}
+
+func (r *scriptedRunner) statements() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.sql...)
+}
+
+func newAPIWithRunner(t *testing.T, runner queryapi.Runner) *queryapi.API {
+	t.Helper()
+	api, err := queryapi.New(queryapi.Config{Runner: runner})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return api
+}
+
 func newAPI(t *testing.T, runner *recordingRunner) *queryapi.API {
 	t.Helper()
 	api, err := queryapi.New(queryapi.Config{Runner: runner})
@@ -403,5 +437,126 @@ func TestTheWindowKeepsFractionalPrecision(t *testing.T) {
 	sql := runner.statements()[0]
 	if !strings.Contains(sql, "2026-12-01T00:00:00.5Z") {
 		t.Fatalf("the window dropped fractional seconds:\n%s", sql)
+	}
+}
+
+// Fails if sample_count is not returned alongside a scalar value when asked.
+func TestScalarQueryIncludesSampleCount(t *testing.T) {
+	runner := &scriptedRunner{responses: [][][]string{
+		{{"0.75"}},
+		{{"4"}},
+	}}
+	api := newAPIWithRunner(t, runner)
+	result, err := api.Query(context.Background(), queryapi.Request{
+		Metric: "ai_request_success_rate", From: day(), To: day().Add(24 * time.Hour),
+		IncludeSampleCount: true,
+	})
+	if err != nil {
+		t.Fatalf("Query: %v", err)
+	}
+	if result.SampleCount == nil || *result.SampleCount != 4 {
+		t.Fatalf("sample_count = %v, want 4", result.SampleCount)
+	}
+	if result.Quality != "provisional" || result.Unit != "ratio" || result.Label == "" {
+		t.Fatalf("metadata missing: %+v", result)
+	}
+	if len(runner.statements()) != 2 {
+		t.Fatalf("sent %d statements, want value + sample_count", len(runner.statements()))
+	}
+}
+
+
+// Fails if grouped rows omit the sample-count column when asked.
+func TestGroupedQueryIncludesSampleCount(t *testing.T) {
+	runner := &scriptedRunner{responses: [][][]string{
+		{{"shop-1", "0.5", "7"}, {"shop-2", "", "0"}},
+	}}
+	api := newAPIWithRunner(t, runner)
+	result, err := api.Query(context.Background(), queryapi.Request{
+		Metric: "product_exposure_click_rate", From: day(), To: day().Add(24 * time.Hour),
+		Dimensions: []string{"shop_id"}, IncludeSampleCount: true,
+	})
+	if err != nil {
+		t.Fatalf("Query: %v", err)
+	}
+	if len(result.Groups) != 2 || result.Groups[0].SampleCount == nil || *result.Groups[0].SampleCount != 7 {
+		t.Fatalf("groups = %+v", result.Groups)
+	}
+	if result.Groups[1].Value != nil || result.Groups[1].SampleCount == nil || *result.Groups[1].SampleCount != 0 {
+		t.Fatalf("null bucket = %+v", result.Groups[1])
+	}
+	if !strings.Contains(runner.statements()[0], "sample_count") {
+		t.Fatalf("grouped SQL missing sample_count: %s", runner.statements()[0])
+	}
+}
+
+// Fails if a time series returns one scalar instead of aligned buckets.
+func TestTimeseriesReturnsDailyBuckets(t *testing.T) {
+	runner := &scriptedRunner{responses: [][][]string{
+		{{"0.5"}}, {{"0.25"}},
+	}}
+	api := newAPIWithRunner(t, runner)
+	result, err := api.Query(context.Background(), queryapi.Request{
+		Metric: "ai_request_success_rate", From: day(), To: day().Add(48 * time.Hour),
+		Granularity: "day",
+	})
+	if err != nil {
+		t.Fatalf("Query: %v", err)
+	}
+	if result.Value != nil {
+		t.Fatalf("timeseries also carried a scalar value")
+	}
+	if len(result.Timeseries) != 2 || result.Granularity != "day" {
+		t.Fatalf("timeseries = %+v granularity=%q", result.Timeseries, result.Granularity)
+	}
+	if result.Timeseries[0].From != "2026-12-01T00:00:00Z" ||
+		result.Timeseries[1].To != "2026-12-03T00:00:00Z" {
+		t.Fatalf("buckets = %+v", result.Timeseries)
+	}
+	if result.Timeseries[1].Value == nil || *result.Timeseries[1].Value != 0.25 {
+		t.Fatalf("second bucket = %+v", result.Timeseries[1])
+	}
+}
+
+// Fails if the metadata endpoint omits reviewed metrics or dimensions.
+func TestMetadataListsAllMetrics(t *testing.T) {
+	runner := &scriptedRunner{}
+	api := newAPIWithRunner(t, runner)
+	handler := queryapi.HTTPHandler(api)
+	req := httptest.NewRequest(http.MethodGet, "/v1/metrics", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`"name":"ai_request_success_rate"`, `"label":"AI 请求成功率"`,
+		`"quality":"provisional"`, `"sample_count_rule"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("metadata missing %s: %s", want, body)
+		}
+	}
+	if len(queryapi.CatalogMetadata()) != len(queryapi.Catalog()) {
+		t.Fatalf("metadata count != catalogue count")
+	}
+}
+
+// Fails if invalid granularity or unsupported combinations are accepted.
+func TestInvalidGranularityIsRefused(t *testing.T) {
+	runner := &scriptedRunner{}
+	api := newAPIWithRunner(t, runner)
+	if _, err := api.Query(context.Background(), queryapi.Request{
+		Metric: "ai_tokens", From: day(), To: day().Add(24 * time.Hour),
+		Granularity: "week",
+	}); !errors.Is(err, queryapi.ErrInvalidGranularity) {
+		t.Fatalf("bad granularity error = %v", err)
+	}
+	if _, err := api.Query(context.Background(), queryapi.Request{
+		Metric: "ai_tokens", From: day(), To: day().Add(24 * time.Hour),
+		Granularity: "day", Dimensions: []string{"model_id"},
+	}); !errors.Is(err, queryapi.ErrInvalidGranularity) {
+		t.Fatalf("dimensioned timeseries error = %v", err)
 	}
 }

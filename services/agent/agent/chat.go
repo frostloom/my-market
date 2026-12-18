@@ -862,6 +862,18 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 		// 注意：assistant 消息与 tool 结果必须严格配对（缺配对上游会 400），
 		// 所以裁剪 tool_calls 的同时也必须裁掉对应的 tool 消息 —— 这里通过
 		// 只遍历首个 tc 自然实现（toolResults 只会有 1 条）。
+		parallelContent := ""
+		if len(msg.ToolCalls) > 1 && h.subagentsEnabled && h.subagents != nil {
+			if calls, ok := h.parallelReadCalls(ctx, msg.ToolCalls); ok {
+				merged, allFailed := h.runParallelReadTools(ctx, sessionID, tenantID, calls, &trace)
+				if allFailed {
+					ses.History = append(ses.History, Message{Role: "assistant", Content: subagentUnavailableReply})
+					return subagentUnavailableReply, trace, nil
+				}
+				parallelContent = merged
+				msg.ToolCalls = msg.ToolCalls[:1]
+			}
+		}
 		if len(msg.ToolCalls) > 1 {
 			h.log.Info("trim multi tool_calls", "sid", sessionID, "iter", iter,
 				"got", len(msg.ToolCalls), "keep", msg.ToolCalls[0].Function.Name,
@@ -879,6 +891,10 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 			var args map[string]any
 			if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil || args == nil {
 				args = map[string]any{}
+			}
+			if parallelContent != "" {
+				toolResults = append(toolResults, Message{Role: "tool", ToolCallID: tc.ID, Content: parallelContent})
+				continue
 			}
 
 			if h.subagentsEnabled && h.subagents != nil {

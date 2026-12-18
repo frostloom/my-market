@@ -11,6 +11,8 @@ import com.frostloom.market.catalog.SellableOfferSnapshot;
 import com.frostloom.market.trade.inventory.InsufficientStockException;
 import com.frostloom.market.trade.order.Checkout;
 import com.frostloom.market.trade.order.OrderLine;
+import com.frostloom.market.trade.order.ShippingAddress;
+import com.frostloom.market.trade.analytics.TradeFactRecorder;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -19,6 +21,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -49,6 +52,47 @@ class CheckoutAllocationTest {
             carts, offers, checkouts, inventory, outbox, CLOCK, workspaces);
 
     private static final ShippingSelection SHIPPING = new ShippingSelection("flat", 800L);
+
+
+    /**
+     * Fails if a chosen address is not validated against the buyer, frozen in
+     * the preview, and copied into the confirmed order. Preview and confirm
+     * must carry the same snapshot even if the address book changes later.
+     */
+    @Test
+    void previewAndConfirmFreezeTheBuyersShippingAddress() {
+        String subject = "address-buyer-1";
+        carts.seed(subject, SHOP_A, 101L, 1L, 1L, "c1");
+        offers.offer(101L, 1L, 1990L, null);
+        ShippingAddress address = new ShippingAddress(5L, "张三", "13800000000",
+                "浙江省", "杭州市", "西湖区", "文三路 1 号", "家");
+        ShippingAddressReader reader = (subjectId, addressId) ->
+                subject.equals(subjectId) && addressId == 5L ? Optional.of(address) : Optional.empty();
+        CheckoutService withAddress = new CheckoutService(carts, offers, checkouts, inventory,
+                outbox, CLOCK, workspaces, CouponPort.none(), TradeFactRecorder.none(),
+                CheckoutService.CheckoutTransactions.direct(), reader);
+
+        CheckoutPreview preview = withAddress.preview(subject, carts.versionFor(subject), SHIPPING,
+                null, 5L);
+        assertEquals(address, preview.shippingAddress());
+        Checkout checkout = withAddress.confirm(subject, preview.previewId(), preview.hash(),
+                "confirm-address-1");
+        assertEquals(address, checkout.shippingAddress());
+        assertThrows(NoSuchElementException.class, () -> withAddress.preview(subject,
+                carts.versionFor(subject), SHIPPING, null, 99L));
+    }
+
+    @Test
+    void previewPayloadRoundTripsShippingAddress() {
+        ShippingAddress address = new ShippingAddress(8L, "李四", "13900000000", "上海市",
+                "上海市", "浦东新区", "世纪大道 2 号", "公司");
+        PreviewSnapshot snapshot = new PreviewSnapshot("subject-a", 1L, "hash", 1L,
+                SHIPPING, Instant.parse("2026-12-06T10:15:00Z"), Map.of(), List.of(), List.of(),
+                0L, List.of(), address);
+        CheckoutPayloadCodec codec = new CheckoutPayloadCodec();
+        PreviewSnapshot decoded = codec.decodePreview(codec.encodePreview(snapshot));
+        assertEquals(address, decoded.shippingAddress());
+    }
 
     /**
      * Fails if the allocation drops or duplicates a cent across the tail.
@@ -650,7 +694,7 @@ class CheckoutAllocationTest {
             SellableOfferSnapshot offer = bySku.values().stream()
                     .filter(o -> o.productId() == productId).findFirst().orElse(null);
             long skuId = offer == null ? productId : offer.skuId();
-            return java.util.Optional.of(new CatalogueEntry(productId, skuId, shopId, "shop", "p",
+            return java.util.Optional.of(new CatalogueEntry(productId, skuId, shopId, 1L, "shop", "p",
                     "", false, EntitlementKind.NONE, "", offer == null ? 0 : offer.priceCents(),
                     1, 10, 1));
         }

@@ -5,7 +5,7 @@
 # 会绕开前端那层同源边界，等于多开一个入口。
 #
 # 出站按各自真实的依赖：
-#   gateway   → billing / router / agent / reconciler / Redis
+#   gateway   → billing / router / agent / reconciler / query-api / behavior-collector / Redis
 #   query-api → ClickHouse
 # 端口与 compose 里的 *_ADDR 一致；改了一边忘了另一边，症状是超时而不是
 # 一个可读的配置错误。
@@ -45,7 +45,7 @@ spec:
     - to:
         - podSelector: {}
       ports:
-        # billing gRPC / admin、router、agent、reconciler、Redis。
+        # billing gRPC / admin、router、agent、reconciler、query-api、Redis。
         - port: 9101
           protocol: TCP
         - port: 9102
@@ -55,6 +55,10 @@ spec:
         - port: 9105
           protocol: TCP
         - port: 9106
+          protocol: TCP
+        - port: 18120
+          protocol: TCP
+        - port: 18110
           protocol: TCP
         - port: 6379
           protocol: TCP

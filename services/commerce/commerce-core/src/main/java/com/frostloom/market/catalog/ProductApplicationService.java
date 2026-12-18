@@ -36,6 +36,21 @@ public final class ProductApplicationService {
         if (!catalog.isMember(subjectId, shopId)) {
             throw new ForbiddenException(subjectId + " is not a member of shop " + shopId);
         }
+        return saveDraft(shopId, command);
+    }
+
+    /**
+     * Creates a draft for a shop without membership, for a verified platform
+     * operator acting on the merchant's behalf. The shop must still exist.
+     */
+    public long createDraftOnBehalf(long shopId, ProductDraftCommand command) {
+        if (!catalog.shopExists(shopId)) {
+            throw new NoSuchElementException("unknown shop " + shopId);
+        }
+        return saveDraft(shopId, command);
+    }
+
+    private long saveDraft(long shopId, ProductDraftCommand command) {
         if (command.aiProduct()
                 && (command.entitlementPlanRef() == null || command.entitlementPlanRef().isBlank())) {
             throw new IllegalArgumentException("an AI product must name the entitlement plan it grants");
@@ -81,6 +96,11 @@ public final class ProductApplicationService {
             throw new ForbiddenException(subjectId + " is not a member of shop " + shopId);
         }
         return catalog.findByShop(shopId);
+    }
+
+    /** The products waiting for platform review, oldest first. */
+    public List<Product> pendingReview() {
+        return catalog.findByStatus(ProductStatus.PENDING_REVIEW);
     }
 
     /** Moves a draft into the review queue; only a draft may be submitted. */

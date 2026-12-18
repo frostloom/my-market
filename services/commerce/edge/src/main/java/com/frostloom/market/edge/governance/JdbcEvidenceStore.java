@@ -1,6 +1,7 @@
 package com.frostloom.market.edge.governance;
 
 import com.frostloom.market.governance.EvidenceStore;
+import com.frostloom.market.governance.EvidenceStore.EvidenceContent;
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -49,6 +50,54 @@ public final class JdbcEvidenceStore implements EvidenceStore {
             case "MESSAGE" -> requireShop("SELECT c.shop_id FROM conversation_message m"
                     + " JOIN conversation c ON c.id = m.conversation_id WHERE m.id = ?",
                     targetId, "message");
+            default -> throw new IllegalArgumentException(
+                    "unknown report target type: " + targetType);
+        };
+    }
+
+    @Override
+    public EvidenceContent content(String targetType, long targetId) {
+        return switch (targetType == null ? "" : targetType) {
+            case "REVIEW" -> jdbc.query(
+                    "SELECT id, subject_id, order_id, line_id, shop_id, rating, text, status,"
+                            + " merchant_reply, version, created_at FROM review WHERE id = ?",
+                    rs -> {
+                        if (!rs.next()) {
+                            return null;
+                        }
+                        java.util.Map<String, Object> attributes = new java.util.LinkedHashMap<>();
+                        attributes.put("subjectId", rs.getString("subject_id"));
+                        attributes.put("orderId", rs.getLong("order_id"));
+                        attributes.put("lineId", rs.getLong("line_id"));
+                        attributes.put("shopId", rs.getLong("shop_id"));
+                        attributes.put("rating", rs.getInt("rating"));
+                        attributes.put("status", rs.getString("status"));
+                        attributes.put("merchantReply", rs.getString("merchant_reply"));
+                        attributes.put("version", rs.getLong("version"));
+                        attributes.put("createdAt", rs.getTimestamp("created_at").toInstant().toString());
+                        return new EvidenceContent("REVIEW", targetId, rs.getString("text"),
+                                attributes);
+                    }, targetId);
+            case "MESSAGE" -> jdbc.query(
+                    "SELECT m.id, m.conversation_id, m.sequence_no, m.sender_subject_id, m.body,"
+                            + " m.created_at, c.shop_id, c.status AS conversation_status"
+                            + " FROM conversation_message m JOIN conversation c"
+                            + " ON c.id = m.conversation_id WHERE m.id = ?",
+                    rs -> {
+                        if (!rs.next()) {
+                            return null;
+                        }
+                        java.util.Map<String, Object> attributes = new java.util.LinkedHashMap<>();
+                        attributes.put("subjectId", rs.getString("sender_subject_id"));
+                        attributes.put("conversationId", rs.getLong("conversation_id"));
+                        attributes.put("sequence", rs.getLong("sequence_no"));
+                        attributes.put("shopId", rs.getLong("shop_id"));
+                        attributes.put("conversationStatus", rs.getString("conversation_status"));
+                        attributes.put("version", 1L);
+                        attributes.put("createdAt", rs.getTimestamp("created_at").toInstant().toString());
+                        return new EvidenceContent("MESSAGE", targetId, rs.getString("body"),
+                                attributes);
+                    }, targetId);
             default -> throw new IllegalArgumentException(
                     "unknown report target type: " + targetType);
         };

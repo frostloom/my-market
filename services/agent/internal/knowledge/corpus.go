@@ -223,3 +223,52 @@ func Load(fsys fs.FS) (*Corpus, error) {
 	c.buildIndex()
 	return c, nil
 }
+
+// ValidateDocument exposes the corpus document invariants to the runtime
+// write API so stored documents fail before they reach retrieval.
+func ValidateDocument(d Document) error { return validate(d) }
+
+// Merge builds a new immutable corpus from the baseline plus runtime documents.
+// Runtime rows replace baseline documents with the same ID. Invalid runtime
+// documents are rejected so a malformed admin write cannot corrupt retrieval.
+func Merge(base *Corpus, extra []Document) (*Corpus, error) {
+	if base == nil {
+		return nil, fmt.Errorf("knowledge unavailable")
+	}
+	merged := make(map[string]Document, len(base.docs)+len(extra))
+	for _, d := range base.docs {
+		merged[d.ID] = d
+	}
+	total := 0
+	for _, d := range extra {
+		if err := validate(d); err != nil {
+			return nil, fmt.Errorf("document %s: %w", d.ID, err)
+		}
+		merged[d.ID] = d
+	}
+	docs := make([]Document, 0, len(merged))
+	for _, d := range merged {
+		docs = append(docs, d)
+	}
+	if len(docs) > MaxDocuments {
+		return nil, fmt.Errorf("too many documents")
+	}
+	sort.Slice(docs, func(i, j int) bool { return docs[i].ID < docs[j].ID })
+	for _, d := range docs {
+		raw, err := json.Marshal(d)
+		if err != nil {
+			return nil, err
+		}
+		total += len(raw)
+	}
+	if total > MaxCorpusBytes {
+		return nil, fmt.Errorf("corpus too large")
+	}
+	// Include the full document payload in the version so updates that keep the
+	// same count and size still invalidate cached retrieval results.
+	material, _ := json.Marshal(docs)
+	versionBytes := digest(append([]byte(base.version+":"), material...))
+	c := &Corpus{docs: docs, version: versionBytes, cache: newSearchCache()}
+	c.buildIndex()
+	return c, nil
+}

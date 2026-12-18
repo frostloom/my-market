@@ -115,6 +115,7 @@ Gateway
 
 - 子 Agent 不可达/超时：只读任务可重试一次，写操作不重试；主 Agent 返回明确暂不可用提示，不编造结果。
 - 输出 Schema 校验失败：不展示原始内容；可重试一次，仍失败转错误/回退。
+- 只读 skill 在传输失败、任务失败或输出 Schema 校验失败时自动重试一次；写 skill 保持单次调用，不自动重试。
 - `input-required`：主 Agent 向用户澄清后重调。
 - `rejected`：说明拒绝原因，不自动绕路执行。
 - 并行只读任务允许部分成功：保留成功结果并说明未完成部分；全部失败统一报错。
@@ -129,7 +130,7 @@ Gateway
 - checkpoint 保存、重试/续跑、补偿开始/成功/失败
 - 操作者主体、`session_id`、`action_id`、`task_id`、`agent_id`、`skill`、工作空间、时间、错误原因
 
-管理端提供只读审计时间线接口 `/admin/agent-events`（支持 `session_id`、`task_id`、`action_id`、`agent_id`、`event_type`、`before_id`、`limit` 过滤与游标翻页），并与现有执行历史、消息归档按会话/任务关联。管理员人工终止/重试/补偿放到后续阶段。
+管理端提供只读审计时间线接口 `/admin/agent-events`（支持 `session_id`、`task_id`、`action_id`、`agent_id`、`event_type`、`before_id`、`limit` 过滤与游标翻页），并与现有执行历史、消息归档按会话/任务关联。管理员通过受内部令牌保护的 `/admin/actions`（或 `/api/ai/admin/actions`）对动作执行人工干预：`terminate` 终止待确认/已暂停/可重试失败动作，`retry` 对可重试失败动作重新发起一次执行，`compensate` 对当前单步无副作用动作返回 409 并记录 `action.admin_compensate_rejected`。子 Agent 对签名 `CallerContext` 中 `source=agent_admin` 且含 `admin` 角色的调用放行管理员动作归属校验，同时继续校验工作区与会话一致。
 
 ## 9. 迁移与灰度
 
@@ -206,7 +207,7 @@ go vet ./pkg/a2a ./services/agent/... ./deploy/compose
 - **状态栏 `task` SSE 事件与快照接口**：流式 `/chat` 在卡片创建与状态变化时发送 `event: task`，数据包含 `session_id` 与任务快照（`display_name`、`running_label`、`state`、`visible_state` 等）；Agent `GET /tasks?session_id=...`（网关 `/api/ai/assistant/tasks`、`/api/ai/workspaces/:id/tasks`、`/admin/tasks`、`/api/ai/admin/tasks`）返回 `tasks`、`pending_actions` 与旧版 pending 字段，供刷新/重连恢复。
 - **商城写操作**：`add_to_cart`、`request_after_sale` 通过通用待确认卡片、`/actions` 决策、暂停/取消、任务快照与审计事件运行。`AGENT_A2A_ENABLED=1` 时写 skill 由 `/a2a/commerce` 托管，确认令牌与动作状态留在子 Agent；`0` 时保持主 Agent 本地直连 Trade 路径。
 
-边界：现有写工具为同步单步执行，暂停在确认前卡片上生效，确认执行在同一请求内原子完成；补偿状态字段与事件结构已进入台账，真实多步补偿钩子在后续阶段接入；计费子 Agent 已接入，见第 14 节。
+边界：现有写工具为同步单步执行，暂停在确认前卡片上生效，确认执行在同一请求内原子完成；补偿状态字段与事件结构已进入台账，当前单步动作没有可执行补偿步骤，管理员 `terminate`/`retry` 已接入；计费子 Agent 已接入，见第 14 节。
 
 
 ## 13. 商城写 skill 子 Agent 迁移（第三阶段收尾）
@@ -229,7 +230,7 @@ go vet ./pkg/a2a ./services/agent/... ./deploy/compose
 go vet -tags 'e2e_agent_commerce,e2e_commerce,e2e_analytics' ./tests/e2e/
 ```
 
-边界：当前写工具为同步单步执行，真实多步补偿钩子与灰度验收在后续阶段接入；计费子 Agent 已接入，见第 14 节。
+边界：当前写工具为同步单步执行，写操作以原子单步执行，管理员可终止待确认/可重试失败动作并重试失败动作；多步补偿钩子与灰度验收在后续阶段接入。计费子 Agent 已接入，见第 14 节。
 
 
 ## 14. 计费子 Agent 迁移（第四阶段）
@@ -241,7 +242,7 @@ go vet -tags 'e2e_agent_commerce,e2e_commerce,e2e_analytics' ./tests/e2e/
 - **确认产物与动作状态**：写 skill 先生成 `billing_confirmation` 产物（`summary`、`action_id`、`status`、`expires_at`、`cancel_policy`、`confirmation_level`、`irreversible`、`args`），`expires_at` 为空表示与本地计费写路径一致不设预览过期；主 Agent 确认解析兼容该产物并保留不透明 `action_id`、`remote_agent=billing` 与展示参数。`refund_recharge` 的 `IdemKey` 由子 Agent 在动作记录内生成并保管，失败重试复用同一键；动作状态支持 `pending_confirmation`、`paused`、`executing`、`succeeded`、`failed`（带 `retryable`）、`cancelled`、`expired`，重复确认返回已记录结果且不重复调用 Billing Admin，可重试失败由用户显式确认/恢复后重试。
 - **共享动作存储**：抽取 `services/agent/subagents/actionstate` 承载 `Record`、`Store`、`Recorder`、内存实现与带命名空间的 Redis 实现；商城继续使用 `agent:commerce:action:` 前缀，计费使用 `agent:billing:action:` 前缀，两者共用动作锁与 24 小时台账 TTL。`subagents` 进程按 Agent ID 写入 `agent_action_events`，管理端可分别按 `agent_id=commerce`、`agent_id=billing` 查询。
 - **主 Agent 接线**：`AGENT_A2A_ENABLED=1` 且注册 `/a2a/billing` 后，主 Agent 用远程 skill 通用替换 11 个本地计费工具；`POST /actions` 的确认/暂停/恢复/取消与自然语言兼容流程按 `action_id` 经 `actions/decide` 路由回计费子 Agent。`executeRemotePendingAction` 失败文案按子 Agent 类型区分商城/计费服务，远程失败结果透传 `retryable` 以保留可重试卡片。`AGENT_A2A_ENABLED=0` 或未注册 `/a2a/billing` 时保持本地计费工具路径。
-- **部署配置**：`subagents` 读取 `BILLING_ADMIN_ADDR`（为空时不挂载 `/a2a/billing`）与 `SUBAGENTS_BILLING_PUBLIC_URL`（默认 `http://127.0.0.1:9106/a2a/billing`）；Compose 的 `subagents` 注入 `BILLING_ADMIN_ADDR: http://billing:9103` 与 `SUBAGENTS_BILLING_PUBLIC_URL`，主 Agent 默认 `AGENT_SUBAGENTS` 同时包含 `/a2a/knowledge`、`/a2a/commerce`、`/a2a/billing`。灰度阶段通过 `AGENT_A2A_ENABLED` 与 `AGENT_SUBAGENTS` 列表控制计费子 Agent 是否参与；对比新旧路径的任务成功率、工具调用正确率、P95 延迟、token 成本与确认安全回归后逐租户放量。
+- **部署配置**：`subagents` 读取 `BILLING_ADMIN_ADDR`（为空时不挂载 `/a2a/billing`）与 `SUBAGENTS_BILLING_PUBLIC_URL`（默认 `http://127.0.0.1:9106/a2a/billing`）；Compose 的 `subagents` 注入可覆盖且可显式置空的 `BILLING_ADMIN_ADDR: ${BILLING_ADMIN_ADDR-http://billing:9103}` 与 `SUBAGENTS_BILLING_PUBLIC_URL`，主 Agent 默认 `AGENT_SUBAGENTS` 同时包含 `/a2a/knowledge`、`/a2a/commerce`、`/a2a/billing`。灰度阶段通过 `AGENT_A2A_ENABLED` 与 `AGENT_SUBAGENTS` 列表控制计费子 Agent 是否参与；对比新旧路径的任务成功率、工具调用正确率、P95 延迟、token 成本与确认安全回归后逐租户放量。
 
 验证命令：
 

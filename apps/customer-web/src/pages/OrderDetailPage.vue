@@ -1,0 +1,174 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { ErrorNotice, LoadingState, StatusBadge, formatDate, formatMoney } from '@my-market/web-ui'
+import { api } from '../api'
+import { operationId } from '../ids'
+
+const route = useRoute()
+const order = ref<Record<string, any> | null>(null)
+const loading = ref(true)
+const busy = ref(false)
+const error = ref<unknown>(null)
+const message = ref('')
+const payUrl = ref('')
+const afterSale = ref<{ lineId: number; quantity: number; reason: string } | null>(null)
+const review = ref<{ lineId: number; rating: number; text: string } | null>(null)
+const orderId = computed(() => Number(route.params.orderId))
+
+async function load() {
+  loading.value = true
+  error.value = null
+  try {
+    order.value = (await api.order(orderId.value)) as Record<string, any>
+  } catch (caught) {
+    error.value = caught
+  } finally {
+    loading.value = false
+  }
+}
+async function run(task: () => Promise<void>) {
+  busy.value = true
+  error.value = null
+  message.value = ''
+  try {
+    await task()
+  } catch (caught) {
+    error.value = caught
+  } finally {
+    busy.value = false
+  }
+}
+function cancelOrder() {
+  return run(async () => {
+    order.value = (await api.cancelOrder(orderId.value)) as Record<string, any>
+    message.value = '订单已取消'
+  })
+}
+function pay() {
+  return run(async () => {
+    if (!order.value) return
+    const started = (await api.beginPayment(orderId.value, {
+      amountCents: Number(order.value.payableCents),
+      quoteVersion: Number(order.value.quoteVersion),
+      operationId: operationId('pay'),
+    })) as Record<string, any>
+    if (started.provider === 'mock') {
+      await api.completeMockPayment(Number(started.tradeId))
+      message.value = '模拟支付已完成'
+      await load()
+    } else if (started.payUrl) {
+      payUrl.value = String(started.payUrl)
+    } else {
+      message.value = `支付已发起（${started.provider ?? '未配置渠道'}），请按渠道指引完成支付`
+    }
+  })
+}
+function deliver(lineId: number) {
+  return run(async () => {
+    await api.confirmDelivery(orderId.value, lineId, operationId('deliver'))
+    message.value = '已确认收货'
+    await load()
+  })
+}
+function submitAfterSale() {
+  if (!afterSale.value) return
+  return run(async () => {
+    await api.applyAfterSale(afterSale.value!.lineId, {
+      quantity: afterSale.value!.quantity,
+      reason: afterSale.value!.reason,
+      operationId: operationId('aftersale'),
+    })
+    message.value = '售后申请已提交'
+    afterSale.value = null
+    await load()
+  })
+}
+function submitReview() {
+  if (!review.value) return
+  return run(async () => {
+    await api.createReview(orderId.value, review.value!.lineId, {
+      rating: review.value!.rating,
+      text: review.value!.text,
+      operationId: operationId('review'),
+    })
+    message.value = '评价已提交'
+    review.value = null
+  })
+}
+watch(orderId, load)
+onMounted(load)
+</script>
+
+<template>
+  <div class="heading">
+    <div><div class="cap">订单详情</div><h1>订单 #{{ orderId }}</h1></div>
+    <router-link class="btn ghost" to="/orders">返回订单列表</router-link>
+  </div>
+  <ErrorNotice :error="error" />
+  <p v-if="message" class="note">{{ message }}</p>
+  <p v-if="payUrl" class="note">支付链接：<a :href="payUrl" class="text">{{ payUrl }}</a></p>
+  <LoadingState v-if="loading" />
+  <template v-else-if="order">
+    <section class="metrics">
+      <div class="grid" style="--n: 4">
+        <div class="stat"><small>状态</small><div class="num"><StatusBadge :status="order.status" /></div></div>
+        <div class="stat"><small>应付金额</small><div class="num">{{ formatMoney(Number(order.payableCents)) }}</div></div>
+        <div class="stat"><small>报价版本</small><div class="num">{{ order.quoteVersion }}</div></div>
+        <div class="stat"><small>下单时间</small><div class="num" style="font-size:16px">{{ formatDate(order.createdAt) }}</div></div>
+      </div>
+    </section>
+    <section v-if="order.shippingAddress" class="panel">
+      <h3>收货地址</h3>
+      <p class="mt">
+        {{ order.shippingAddress.recipient }} {{ order.shippingAddress.phone }} ·
+        {{ order.shippingAddress.province }}{{ order.shippingAddress.city }}{{ order.shippingAddress.district }}{{ order.shippingAddress.detail }}
+      </p>
+    </section>
+    <section class="panel">
+      <div class="row between">
+        <h3>订单行</h3>
+        <div class="row">
+          <button v-if="order.status === 'PENDING_PAYMENT'" class="btn" :disabled="busy" @click="pay">去支付</button>
+          <button v-if="order.status === 'PENDING_PAYMENT'" class="btn ghost" :disabled="busy" @click="cancelOrder">取消订单</button>
+        </div>
+      </div>
+      <div class="scroll mt">
+        <table>
+          <thead><tr><th>商品</th><th>数量</th><th>实付分摊</th><th>履约状态</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="line in order.lines" :key="line.lineId">
+              <td>{{ line.productName || `SKU ${line.skuId}` }}</td>
+              <td>{{ line.quantity }}</td>
+              <td>{{ formatMoney(Number(line.allocatedCents)) }}</td>
+              <td><StatusBadge :status="line.fulfilmentState" /></td>
+              <td>
+                <div class="row">
+                  <button v-if="line.fulfilmentState === 'SHIPPED'" class="btn ghost" :disabled="busy" @click="deliver(Number(line.lineId))">确认收货</button>
+                  <button v-if="['PAID', 'PENDING_PAYMENT'].includes(String(order.status))" class="btn ghost" :disabled="busy" @click="afterSale = { lineId: Number(line.lineId), quantity: 1, reason: '' }">申请售后</button>
+                  <button v-if="line.fulfilmentState === 'DELIVERED'" class="btn ghost" :disabled="busy" @click="review = { lineId: Number(line.lineId), rating: 5, text: '' }">写评价</button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section v-if="afterSale" class="panel">
+      <h3>申请售后</h3>
+      <div class="field-row mt">
+        <label class="field"><span>数量</span><input v-model.number="afterSale.quantity" type="number" min="1" /></label>
+        <label class="field"><span>原因</span><input v-model="afterSale.reason" /></label>
+        <button class="btn" :disabled="busy || !afterSale.reason" @click="submitAfterSale">提交申请</button>
+      </div>
+    </section>
+    <section v-if="review" class="panel">
+      <h3>撰写评价</h3>
+      <div class="field-row mt">
+        <label class="field"><span>评分</span><input v-model.number="review.rating" type="number" min="1" max="5" /></label>
+        <label class="field"><span>评价内容</span><input v-model="review.text" /></label>
+        <button class="btn" :disabled="busy" @click="submitReview">提交评价</button>
+      </div>
+    </section>
+  </template>
+</template>

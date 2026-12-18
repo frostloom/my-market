@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.frostloom.market.catalog.CatalogRepository;
 import com.frostloom.market.catalog.Product;
 import com.frostloom.market.catalog.ProductApplicationService;
+import com.frostloom.market.catalog.ProductStatus;
 import com.frostloom.market.catalog.SellableOfferSnapshot;
 import com.frostloom.market.pricing.PriceBook;
 import com.frostloom.market.pricing.PriceRepository;
@@ -68,7 +69,8 @@ class ProductHttpTest {
     static class Stub {
         private static final Map<String, String> SUBJECTS = Map.of(
                 "owner-token", OWNER,
-                "outsider-token", OUTSIDER);
+                "outsider-token", OUTSIDER,
+                "operator-token", "operator-1");
 
         /**
          * One store shared by the product service and the price book, so the
@@ -90,7 +92,10 @@ class ProductHttpTest {
                         .claim("sub", subject)
                         .claim("iss", ISSUER)
                         .claim("aud", List.of("my-market-api"))
-                        .claim("realm_access", Map.of("roles", List.of("merchant-user")))
+                        .claim("realm_access", Map.of("roles",
+                                "operator-token".equals(token)
+                                        ? List.of("platform-operator")
+                                        : List.of("merchant-user")))
                         .issuedAt(Instant.parse("2026-12-06T09:00:00Z"))
                         .expiresAt(Instant.parse("2030-01-01T00:00:00Z"))
                         .build();
@@ -190,6 +195,39 @@ class ProductHttpTest {
                 .andExpect(jsonPath("$[?(@.shopId != 7)]").isEmpty());
     }
 
+    /** Fails if HTTP operators cannot create an on-behalf draft. */
+    @Test
+    void anOperatorCreatesADraftOverHttp() throws Exception {
+        mvc.perform(post("/api/products").header("Authorization", "Bearer operator-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"shopId\":7,\"name\":\"运营代建\",\"priceCents\":1990}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.shopId").value(7))
+                .andExpect(jsonPath("$.status").value("DRAFT"));
+    }
+
+    /** Fails if the HTTP review queue is missing or exposes drafts. */
+    @Test
+    void anOperatorReadsTheReviewQueueOverHttp() throws Exception {
+        long productId = draftBy("owner-token", 7L, 1990L);
+        mvc.perform(post("/api/products/" + productId + "/submit")
+                        .header("Authorization", "Bearer owner-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expectedVersion\":1}"))
+                .andExpect(status().isOk());
+
+        mvc.perform(get("/api/products/review-queue")
+                        .header("Authorization", "Bearer operator-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.productId == " + productId + ")].status")
+                        .value("PENDING_REVIEW"));
+
+        mvc.perform(get("/api/products/review-queue")
+                        .header("Authorization", "Bearer owner-token"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+    }
+
     /** Fails if a listing is open to anyone holding a token. */
     @Test
     void anOutsiderCannotListAnotherShopsProducts() throws Exception {
@@ -238,6 +276,12 @@ class ProductHttpTest {
         }
 
         @Override
+        public boolean shopExists(long shopId) {
+            return members.getOrDefault(shopId, java.util.Set.of()).size() > 0
+                    || products.values().stream().anyMatch(p -> p.shopId() == shopId);
+        }
+
+        @Override
         public Product save(Product product) {
             Product stored = product.id() == 0
                     ? new Product(nextId.getAndIncrement(), product.shopId(), product.name(),
@@ -261,6 +305,11 @@ class ProductHttpTest {
         @Override
         public List<Product> findByShop(long shopId) {
             return products.values().stream().filter(p -> p.shopId() == shopId).toList();
+        }
+
+        @Override
+        public List<Product> findByStatus(ProductStatus status) {
+            return products.values().stream().filter(p -> p.status() == status).toList();
         }
 
         @Override
