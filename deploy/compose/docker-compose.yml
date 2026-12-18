@@ -333,8 +333,8 @@ services:
       SUBAGENTS_BILLING_PUBLIC_URL: http://subagents:9106/a2a/billing
       # 商城子 Agent 调用的 trade-service 地址；同栈默认启用，显式置空可关闭挂载
       COMMERCE_TRADE_URL: ${COMMERCE_TRADE_URL-http://trade-service:8080}
-      # 计费子 Agent 调用的 billing admin 地址；同栈默认指向 billing
-      BILLING_ADMIN_ADDR: http://billing:9103
+      # 计费子 Agent 调用的 billing admin 地址；同栈默认指向 billing，显式置空可关闭挂载
+      BILLING_ADMIN_ADDR: ${BILLING_ADMIN_ADDR-http://billing:9103}
       MYSQL_DSN: root:${MYSQL_ROOT_PASSWORD:-root}@tcp(mysql:3306)/ai_gateway?charset=utf8mb4&parseTime=True&loc=Local
       REDIS_ADDR: redis:6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}

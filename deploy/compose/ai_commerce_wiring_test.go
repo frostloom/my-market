@@ -34,7 +34,7 @@ func TestSubagentsExposeCommerceReadSubagentWiring(t *testing.T) {
 		"SUBAGENTS_COMMERCE_PUBLIC_URL: http://subagents:9106/a2a/commerce",
 		"COMMERCE_TRADE_URL: ${COMMERCE_TRADE_URL-http://trade-service:8080}",
 		"SUBAGENTS_BILLING_PUBLIC_URL: http://subagents:9106/a2a/billing",
-		"BILLING_ADMIN_ADDR: http://billing:9103",
+		"BILLING_ADMIN_ADDR: ${BILLING_ADMIN_ADDR-http://billing:9103}",
 	} {
 		if !strings.Contains(subagents, want) {
 			t.Fatalf("subagents compose config missing %q", want)

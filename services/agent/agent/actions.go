@@ -713,11 +713,31 @@ func (h *Handler) newPendingAction(name string, args map[string]any, preview str
 	return pa
 }
 
+func (h *Handler) billingActionAllowed(ctx context.Context, pa *pendingAction) bool {
+	if pa == nil || !isBillingWriteTool(pa.Tool) {
+		return true
+	}
+	if pa.RemoteAgent != "" {
+		return h.billingRemoteToolAllowed(ctx, pa.Tool)
+	}
+	return h.billingToolAllowed(ctx, pa.Tool)
+}
+
 func (h *Handler) executePendingAction(ctx context.Context, sessionID string, tenantID uint64, ses *session, pa *pendingAction, decision string, acknowledged bool, confirmationLevel int) (string, traceItem) {
 	started := time.Now()
 	ensureActionMetadata(pa)
 	if tenantID == 0 {
 		tenantID = pa.TenantID
+	}
+	if !h.billingActionAllowed(ctx, pa) {
+		reply := "错误：当前对话中没有启用该工具"
+		h.audit(ctx, sessionID, tenantID, pa.Tool, pa.Args, true, pa.Preview, reply, "failure")
+		trace := traceItem{
+			Tool: pa.Tool, Args: jsonString(pa.Args), ResolvedArgs: jsonString(pa.Args),
+			Confirmed: true, Preview: pa.Preview, Result: reply, Phase: "execute", Outcome: "failure",
+			DurationMS: float64(time.Since(started)) / float64(time.Millisecond),
+		}
+		return reply, trace
 	}
 	pa.Status = actionStatusExecuting
 	pa.UpdatedAt = actionNowPtr()
@@ -1146,6 +1166,10 @@ func (h *Handler) handleAction(w http.ResponseWriter, r *http.Request) {
 	}
 	switch req.Decision {
 	case "confirm":
+		if !h.billingActionAllowed(ctx, pa) {
+			writeJSONForRequest(ctx, w, http.StatusForbidden, map[string]any{"error": "当前对话中没有启用该工具"})
+			return
+		}
 		if pa.Status == actionStatusPaused {
 			writeJSONForRequest(ctx, w, http.StatusConflict, map[string]any{"error": "操作已暂停，请先恢复后再确认"})
 			return
@@ -1266,6 +1290,10 @@ func (h *Handler) handleAction(w http.ResponseWriter, r *http.Request) {
 			h.audit(ctx, req.SessionID, tenantID, "resume_action", pa.Args, false, pa.Preview, "pending_confirmation", "pending")
 			fields["reply"] = resumeReply
 		case pa.Status == actionStatusFailed && pa.Retryable:
+			if !h.billingActionAllowed(ctx, pa) {
+				writeJSONForRequest(ctx, w, http.StatusForbidden, map[string]any{"error": "当前对话中没有启用该工具"})
+				return
+			}
 			if requiresSecondaryConfirmation(pa) {
 				level := secondaryConfirmationLevel(pa)
 				if !req.AcknowledgedIrreversible || req.ConfirmationLevel < level {

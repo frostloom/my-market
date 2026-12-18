@@ -345,3 +345,36 @@ func TestSubagentCommerceWritePauseResumeCancelRoutesToSubagent(t *testing.T) {
 		t.Fatalf("subagent state = %q, want cancelled", fake.actions[actionID].state)
 	}
 }
+
+func TestParseSubagentConfirmationRequiresCommerceExpiryAndArtifact(t *testing.T) {
+	confirmation := func(name, expiresAt string) *a2a.Task {
+		data, _ := json.Marshal(map[string]any{
+			"summary": "预览", "action_id": "act_1", "status": actionStatusPendingConfirmation,
+			"expires_at": expiresAt, "cancel_policy": cancelPolicyBeforeExecute,
+			"confirmation_level": 1, "irreversible": false, "args": map[string]any{},
+		})
+		return &a2a.Task{
+			State:     a2a.TaskInputRequired,
+			Artifacts: []a2a.Artifact{{Name: name, MIMEType: "application/json", Data: data}},
+		}
+	}
+	commerce := a2a.Skill{ReplacesLocalTool: "add_to_cart", OutputSchema: remoteConfirmationSchema()}
+	billing := a2a.Skill{ReplacesLocalTool: "refund_recharge", OutputSchema: remoteConfirmationSchema()}
+	expiry := time.Now().Add(5 * time.Minute).UTC().Format(time.RFC3339)
+
+	if _, _, err := parseSubagentConfirmation(commerce, confirmation("commerce_confirmation", "")); err == nil {
+		t.Fatal("commerce confirmation without expiry was accepted")
+	}
+	if _, _, err := parseSubagentConfirmation(commerce, confirmation("billing_confirmation", expiry)); err == nil {
+		t.Fatal("commerce skill accepted billing confirmation artifact")
+	}
+	if _, _, err := parseSubagentConfirmation(billing, confirmation("commerce_confirmation", "")); err == nil {
+		t.Fatal("billing skill accepted commerce confirmation artifact")
+	}
+	if _, expiresAt, err := parseSubagentConfirmation(billing, confirmation("billing_confirmation", "")); err != nil || !expiresAt.IsZero() {
+		t.Fatalf("billing empty expiry rejected: expires=%v err=%v", expiresAt, err)
+	}
+	if _, _, err := parseSubagentConfirmation(commerce, confirmation("commerce_confirmation", expiry)); err != nil {
+		t.Fatalf("valid commerce confirmation rejected: %v", err)
+	}
+}

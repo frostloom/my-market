@@ -86,6 +86,9 @@ func (h *Handler) fastPathReason(userMsg string, ses *session, v jevVerdict) str
 	if !exists || tool == nil || tool.confirm || tool.run == nil {
 		return "tool_not_supported"
 	}
+	if h.subagentsEnabled && h.subagents != nil && h.subagents.HasLocalReplacement(v.Intent) {
+		return "tool_replaced"
+	}
 	return "eligible"
 }
 

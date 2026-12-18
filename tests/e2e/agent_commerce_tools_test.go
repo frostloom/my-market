@@ -829,14 +829,18 @@ func TestAgentCommerceWriteSubagentContract(t *testing.T) {
 		t.Fatalf("commerce write preview leaked buyer token: %s", raw)
 	}
 	sessionID, _ := preview["session_id"].(string)
-	action, _ := preview["pending_action"].(map[string]any)
-	if sessionID == "" || action == nil {
-		t.Fatalf("commerce write preview has no session or pending_action: %s", raw)
+	cards, _ := preview["pending_actions"].([]any)
+	if sessionID == "" || len(cards) == 0 {
+		t.Fatalf("commerce write preview has no session or pending_actions: %s", raw)
+	}
+	action, _ := cards[0].(map[string]any)
+	if action == nil {
+		t.Fatalf("commerce pending_actions[0] = %v", cards[0])
 	}
 	actionID, _ := action["action_id"].(string)
 	if actionID == "" || action["tool"] != "add_to_cart" || action["subagent"] != "commerce" ||
 		action["status"] != "pending_confirmation" || action["expires_at"] == "" {
-		t.Fatalf("commerce pending_action = %+v", action)
+		t.Fatalf("commerce pending card = %+v", action)
 	}
 
 	confirmRaw := agentE2EMustDo(t, client, http.MethodPost, gatewayURL+"/api/ai/assistant/actions", token,

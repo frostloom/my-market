@@ -33,7 +33,11 @@ func parseSubagentConfirmation(skill a2a.Skill, task *a2a.Task) (subagentConfirm
 		return zero, time.Time{}, errors.New("a2a: confirmation task must return one artifact")
 	}
 	artifact := task.Artifacts[0]
-	if artifact.Name != subagentConfirmationArtifact && artifact.Name != billingSubagentConfirmationArtifact {
+	expectedArtifact := subagentConfirmationArtifact
+	if isBillingWriteTool(skill.ReplacesLocalTool) {
+		expectedArtifact = billingSubagentConfirmationArtifact
+	}
+	if artifact.Name != expectedArtifact {
 		return zero, time.Time{}, fmt.Errorf("a2a: unexpected artifact %q", artifact.Name)
 	}
 	if err := a2a.ValidateObject(skill.OutputSchema, artifact.Data); err != nil {
@@ -60,6 +64,8 @@ func parseSubagentConfirmation(skill a2a.Skill, task *a2a.Task) (subagentConfirm
 			return zero, time.Time{}, fmt.Errorf("a2a: invalid confirmation expiry: %w", err)
 		}
 		expiresAt = parsed
+	} else if expectedArtifact != billingSubagentConfirmationArtifact {
+		return zero, time.Time{}, errors.New("a2a: confirmation expiry is required")
 	}
 	if out.CancelPolicy == "" {
 		out.CancelPolicy = cancelPolicyBeforeExecute

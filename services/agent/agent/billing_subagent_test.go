@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/frostloom/my-market/pkg/a2a"
+	"github.com/frostloom/my-market/pkg/jev"
 	"github.com/frostloom/my-market/services/billing/store"
 )
 
@@ -502,5 +503,108 @@ func TestBillingSubagentRetryableFailureKeepsCardAndReusesConfirm(t *testing.T) 
 	defer fake.mu.Unlock()
 	if fake.executions != 1 || fake.confirmedFailures != 1 || len(fake.decisions) != 2 {
 		t.Fatalf("executions=%d failures=%d decisions=%+v", fake.executions, fake.confirmedFailures, fake.decisions)
+	}
+}
+
+func TestBillingConfirmRechecksWorkspaceRole(t *testing.T) {
+	h, _, _, done := newAgentHandler(t)
+	defer done()
+	var mu sync.Mutex
+	access := store.WorkspaceAccess{
+		WorkspaceID: 7, Kind: store.WorkspaceKindOrganization, Role: store.WorkspaceRoleOwner,
+		CanManageMembers: true, CanManageKeys: true, CanUseAI: true, CanViewBilling: true, CanViewUsage: true,
+	}
+	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ai/workspaces/7/access" {
+			http.NotFound(w, r)
+			return
+		}
+		mu.Lock()
+		current := access
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(current)
+	}))
+	defer admin.Close()
+	h.tb = NewToolbox(NewAdminClientWithToken(admin.URL, ""))
+	h.jwtVerifier = &fakeFrontendJWTVerifier{subjects: map[string]string{"eyJ.valid.sig": "member-1"}}
+	fake := newFakeRemoteBilling()
+	ts := fake.server(t)
+	h.SetSubagents(true, registerFakeRemoteBilling(t, ts))
+	h.llm = &scriptedLLM{steps: []*Message{
+		toolCallMsg("refund_1", "subagent__billing__billing_refund_recharge", `{"amount_money":10}`),
+	}}
+	headers := map[string]string{
+		"Authorization":        "Bearer eyJ.valid.sig",
+		"X-Agent-Workspace-ID": "7",
+	}
+	w, out := postFrontendChat(t, h, map[string]any{"message": "退款10元"}, headers)
+	if w.Code != http.StatusOK {
+		t.Fatalf("preview status=%d body=%s", w.Code, w.Body.String())
+	}
+	sessionID, _ := out["session_id"].(string)
+	cards, _ := out["pending_actions"].([]any)
+	if sessionID == "" || len(cards) != 1 {
+		t.Fatalf("preview missed billing card: %s", w.Body.String())
+	}
+	actionID, _ := cards[0].(map[string]any)["action_id"].(string)
+	if actionID == "" {
+		t.Fatalf("pending card = %v", cards[0])
+	}
+
+	mu.Lock()
+	access.Role = store.WorkspaceRoleDeveloper
+	access.CanViewBilling = false
+	access.CanManageMembers = false
+	mu.Unlock()
+	w, _ = postActionRequest(t, h, headers, map[string]any{
+		"session_id": sessionID, "action_id": actionID, "decision": "confirm",
+		"acknowledged_irreversible": true, "confirmation_level": 2,
+	})
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("downgraded confirm status=%d body=%s", w.Code, w.Body.String())
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.decisions) != 0 || fake.executions != 0 {
+		t.Fatalf("downgraded confirm reached subagent: decisions=%+v executions=%d", fake.decisions, fake.executions)
+	}
+}
+
+func TestBillingReplacementSkipsFastPathAndLocalCashRecovery(t *testing.T) {
+	h, fa, _, done := newAgentHandler(t)
+	defer done()
+	fake := newFakeRemoteBilling()
+	ts := fake.server(t)
+	h.SetSubagents(true, registerFakeRemoteBilling(t, ts))
+	if err := h.SetRoutingMode(string(RoutingJevSelective)); err != nil {
+		t.Fatal(err)
+	}
+	h.SetJev(jev.NewFake(fastVerdict("get_balance", .98)))
+	h.llm = &scriptedLLM{steps: []*Message{
+		toolCallMsg("read_1", "subagent__billing__billing_get_balance", `{}`),
+		contentMsg("当前可用余额 ¥100.00。"),
+	}}
+	stats := &TurnTelemetry{}
+	ctx := context.WithValue(context.Background(), telemetryKey{}, stats)
+	reply, trace, err := h.process(ctx, "sid-billing-fast-replaced", 42, "查询余额", &session{})
+	if err != nil || stats.JevFastPath || stats.JevFastPathReason != "tool_replaced" ||
+		len(trace) != 1 || trace[0].Tool != "subagent__billing__billing_get_balance" || !strings.Contains(reply, "¥100.00") {
+		t.Fatalf("replaced read bypassed subagent: reply=%q trace=%+v stats=%+v err=%v", reply, trace, stats, err)
+	}
+	fake.mu.Lock()
+	calls := append([]string(nil), fake.calls...)
+	fake.mu.Unlock()
+	if len(calls) != 1 || calls[0] != "billing.get_balance" {
+		t.Fatalf("subagent calls = %v, want billing.get_balance", calls)
+	}
+	reply, tr, handled := h.recoverCashRead(context.Background(), "sid-billing-recovery-skip", 42, "查询本人现金余额", nil, nil)
+	if handled || reply != "" || tr.Tool != "" {
+		t.Fatalf("local recovery bypassed replacement: reply=%q trace=%+v handled=%v", reply, tr, handled)
+	}
+	fa.mu.Lock()
+	defer fa.mu.Unlock()
+	if len(fa.meCalls) != 0 {
+		t.Fatalf("local billing admin called %d times after replacement", len(fa.meCalls))
 	}
 }
