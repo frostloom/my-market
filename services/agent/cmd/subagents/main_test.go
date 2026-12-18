@@ -280,7 +280,7 @@ func TestSubagentsHandlerServesCommerceCardAndTask(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fetch commerce card: %v", err)
 	}
-	if card.ID != commerceagent.AgentID || len(card.Skills) != 5 {
+	if card.ID != commerceagent.AgentID || len(card.Skills) != 7 {
 		t.Fatalf("commerce card = %+v", card)
 	}
 	now := time.Now()
@@ -308,4 +308,72 @@ func TestSubagentsHandlerServesCommerceCardAndTask(t *testing.T) {
 func isRPCError(err error, code int) bool {
 	var rpcErr *a2a.RPCError
 	return errors.As(err, &rpcErr) && rpcErr.Code == code
+}
+
+func TestSubagentsHandlerCommerceWriteDecide(t *testing.T) {
+	var writes int
+	var auth string
+	trade := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/products/101":
+			_, _ = w.Write([]byte(`{"productId":101,"skuId":1011,"shopId":7,"shopName":"店铺甲","name":"模型A","availableStock":5}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/cart":
+			_, _ = w.Write([]byte(`{"cartVersion":4,"lines":[]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/cart/lines":
+			writes++
+			auth = r.Header.Get("Authorization")
+			_, _ = w.Write([]byte(`{"cartVersion":5,"lines":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer trade.Close()
+	cfg, err := loadConfig(mapGetter(map[string]string{
+		"CONTROL_PLANE_TOKEN":           "internal-token",
+		"AGENT_KNOWLEDGE_DIR":           "../../knowledge/platform",
+		"SUBAGENTS_COMMERCE_PUBLIC_URL": "http://subagents:9106/a2a/commerce",
+		"COMMERCE_TRADE_URL":            trade.URL,
+	}))
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	handler, err := newSubagentsHandler(cfg, a2a.NewMemoryTaskStore(), &stubAnswerer{})
+	if err != nil {
+		t.Fatalf("build handler: %v", err)
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	client := a2a.NewClient(server.URL+"/a2a/commerce", cfg.controlToken, cfg.secret, server.Client())
+	now := time.Now()
+	caller := a2a.CallerContext{
+		SessionID: "sid-commerce-write", SubjectID: "buyer-1", Source: "browser",
+		IssuedAt: now.Unix(), ExpiresAt: now.Add(5 * time.Minute).Unix(),
+	}
+	buyerCtx := a2a.WithBuyerToken(context.Background(), "buyer-token")
+	task, err := client.SendMessage(buyerCtx, caller, commerceagent.SkillAddToCart, json.RawMessage(`{"product_id":101,"quantity":2}`))
+	if err != nil {
+		t.Fatalf("preview write: %v", err)
+	}
+	if task.State != a2a.TaskInputRequired || len(task.Artifacts) != 1 || task.Artifacts[0].Name != commerceagent.ArtifactConfirmation {
+		t.Fatalf("preview task = %+v", task)
+	}
+	var confirmation struct {
+		ActionID string `json:"action_id"`
+	}
+	if err := json.Unmarshal(task.Artifacts[0].Data, &confirmation); err != nil || confirmation.ActionID == "" {
+		t.Fatalf("confirmation = %s err=%v", task.Artifacts[0].Data, err)
+	}
+	if writes != 0 {
+		t.Fatalf("preview wrote trade %d times", writes)
+	}
+	result, err := client.DecideAction(buyerCtx, caller, a2a.ActionDecisionRequest{
+		ActionID: confirmation.ActionID, Decision: "confirm",
+	})
+	if err != nil {
+		t.Fatalf("decide confirm: %v", err)
+	}
+	if result.State != "succeeded" || writes != 1 || auth != "Bearer buyer-token" {
+		t.Fatalf("result=%+v writes=%d auth=%q", result, writes, auth)
+	}
 }

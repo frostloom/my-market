@@ -137,6 +137,39 @@ type SkillRequest struct {
 	Caller    CallerContext   `json:"caller"`
 }
 
+// ActionDecisionRequest asks a subagent that owns an action to advance its
+// state machine. The main agent only forwards an opaque action_id and the
+// card decision; it never replays domain parameters or confirmation tokens.
+type ActionDecisionRequest struct {
+	ActionID                 string `json:"action_id"`
+	Decision                 string `json:"decision"`
+	AcknowledgedIrreversible bool   `json:"acknowledged_irreversible,omitempty"`
+	ConfirmationLevel        int    `json:"confirmation_level,omitempty"`
+}
+
+// ActionDecisionResult is the subagent's authoritative action state after a
+// decision. StatusMessage is safe to show to the buyer when it is present.
+type ActionDecisionResult struct {
+	ActionID      string `json:"action_id"`
+	State         string `json:"state"`
+	StatusMessage string `json:"status_message,omitempty"`
+	ErrorCode     string `json:"error_code,omitempty"`
+	Retryable     bool   `json:"retryable,omitempty"`
+}
+
+// ActionErrorCode values describe why a decision did not advance the action.
+const (
+	ActionErrorNotFound             = "not_found"
+	ActionErrorExpired              = "expired"
+	ActionErrorConfirmationRequired = "confirmation_required"
+	ActionErrorInvalidState         = "invalid_state"
+	ActionErrorCancelRejected       = "cancel_rejected"
+	ActionErrorBuyerRequired        = "buyer_required"
+)
+
+// ActionHandler advances a subagent-owned action for actions/decide.
+type ActionHandler func(context.Context, CallerContext, ActionDecisionRequest) (ActionDecisionResult, error)
+
 type SkillResult struct {
 	State         TaskState  `json:"state"`
 	StatusMessage string     `json:"status_message"`

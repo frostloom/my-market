@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/frostloom/my-market/pkg/a2a"
 	"github.com/frostloom/my-market/services/billing/store"
 )
 
@@ -712,7 +713,7 @@ func (h *Handler) newPendingAction(name string, args map[string]any, preview str
 	return pa
 }
 
-func (h *Handler) executePendingAction(ctx context.Context, sessionID string, tenantID uint64, ses *session, pa *pendingAction) (string, traceItem) {
+func (h *Handler) executePendingAction(ctx context.Context, sessionID string, tenantID uint64, ses *session, pa *pendingAction, decision string, acknowledged bool, confirmationLevel int) (string, traceItem) {
 	started := time.Now()
 	ensureActionMetadata(pa)
 	if tenantID == 0 {
@@ -727,6 +728,10 @@ func (h *Handler) executePendingAction(ctx context.Context, sessionID string, te
 		"attempts":           h.taskAttempts(ses, pa.TaskID),
 	})
 	h.saveSessionIfPossible(ctx, sessionID, ses)
+
+	if pa.RemoteAgent != "" {
+		return h.executeRemotePendingAction(ctx, sessionID, tenantID, ses, pa, decision, acknowledged, confirmationLevel, started)
+	}
 
 	var result string
 	var err error
@@ -787,6 +792,133 @@ func (h *Handler) executePendingAction(ctx context.Context, sessionID string, te
 	}
 	h.saveSessionIfPossible(ctx, sessionID, ses)
 	return reply, trace
+}
+
+func (h *Handler) executeRemotePendingAction(ctx context.Context, sessionID string, tenantID uint64, ses *session, pa *pendingAction, decision string, acknowledged bool, confirmationLevel int, started time.Time) (string, traceItem) {
+	if decision == "" {
+		decision = "confirm"
+	}
+	result, err := h.decideSubagentAction(ctx, sessionID, tenantID, pa.RemoteAgent, pa.ActionID, decision, acknowledged, confirmationLevel)
+	outcome := "success"
+	reply := ""
+	if err != nil {
+		outcome = "failure"
+		reply = "执行失败：商城服务暂不可用，请稍后重试。"
+		if h.log != nil {
+			h.log.Error("remote action decision failed", "tool", pa.Tool, "action", pa.ActionID, "err", err)
+		}
+		pa.Status = actionStatusFailed
+		pa.Retryable = true
+		h.updateActionTask(ctx, sessionID, tenantID, ses, pa, actionStatusFailed, "", reply, true)
+		h.recordActionEvent(ctx, sessionID, tenantID, pa, "action.failed", actionStatusFailed, map[string]any{"retryable": true, "reason": "subagent_unavailable"})
+	} else if result == nil {
+		outcome = "failure"
+		reply = "执行失败：商城服务暂不可用，请稍后重试。"
+		pa.Status = actionStatusFailed
+		pa.Retryable = true
+		h.updateActionTask(ctx, sessionID, tenantID, ses, pa, actionStatusFailed, "", reply, true)
+		h.recordActionEvent(ctx, sessionID, tenantID, pa, "action.failed", actionStatusFailed, map[string]any{"retryable": true, "reason": "empty_result"})
+	} else {
+		switch result.State {
+		case actionStatusSucceeded:
+			reply = strings.TrimSpace(result.StatusMessage)
+			if reply == "" {
+				reply = "操作已完成。"
+			}
+			ses.removePendingPtr(pa)
+			pa.Status = actionStatusSucceeded
+			pa.Retryable = false
+			reply = sanitizeReply(reply)
+			h.updateActionTask(ctx, sessionID, tenantID, ses, pa, actionStatusSucceeded, reply, "", false)
+			h.recordActionEvent(ctx, sessionID, tenantID, pa, "action.succeeded", actionStatusSucceeded, nil)
+		case actionStatusFailed:
+			outcome = "failure"
+			reply = strings.TrimSpace(result.StatusMessage)
+			if reply == "" {
+				reply = "执行失败，请稍后重试。"
+			}
+			pa.Status = actionStatusFailed
+			pa.Retryable = result.Retryable
+			if !result.Retryable {
+				ses.removePendingPtr(pa)
+			}
+			h.updateActionTask(ctx, sessionID, tenantID, ses, pa, actionStatusFailed, "", reply, pa.Retryable)
+			h.recordActionEvent(ctx, sessionID, tenantID, pa, "action.failed", actionStatusFailed, map[string]any{"retryable": pa.Retryable})
+		case actionStatusExpired:
+			outcome = "expired"
+			reply = strings.TrimSpace(result.StatusMessage)
+			if reply == "" {
+				reply = "该预览已过期，请重新提交申请"
+			}
+			ses.removePendingPtr(pa)
+			pa.Status = actionStatusExpired
+			pa.Retryable = false
+			h.updateActionTask(ctx, sessionID, tenantID, ses, pa, actionStatusExpired, "", reply, false)
+			h.recordActionEvent(ctx, sessionID, tenantID, pa, "card.expired", actionStatusExpired, nil)
+		default:
+			outcome = "failure"
+			reply = strings.TrimSpace(result.StatusMessage)
+			if reply == "" {
+				reply = "执行失败，请稍后重试。"
+			}
+			if result.ErrorCode == a2a.ActionErrorNotFound {
+				ses.removePendingPtr(pa)
+			}
+			pa.Status = actionStatusFailed
+			pa.Retryable = false
+			h.updateActionTask(ctx, sessionID, tenantID, ses, pa, actionStatusFailed, "", reply, false)
+			h.recordActionEvent(ctx, sessionID, tenantID, pa, "action.failed", actionStatusFailed, map[string]any{"retryable": false, "error_code": result.ErrorCode})
+		}
+	}
+	reply = sanitizeReply(reply)
+	h.audit(ctx, sessionID, tenantID, pa.Tool, pa.Args, true, pa.Preview, reply, outcome)
+	trace := traceItem{
+		Tool: pa.Tool, Args: jsonString(pa.Args), ResolvedArgs: jsonString(pa.Args),
+		Confirmed: true, Preview: pa.Preview, Result: reply, Phase: "execute", Outcome: outcome,
+		DurationMS: float64(time.Since(started)) / float64(time.Millisecond),
+	}
+	h.saveSessionIfPossible(ctx, sessionID, ses)
+	return reply, trace
+}
+
+func (h *Handler) writeRemoteDecisionFailure(ctx context.Context, w http.ResponseWriter, sessionID string, tenantID uint64, pa *pendingAction, result *a2a.ActionDecisionResult, decision string) bool {
+	if result == nil {
+		writeJSONForRequest(ctx, w, http.StatusServiceUnavailable, map[string]any{"error": "商城服务暂不可用，请稍后重试"})
+		return true
+	}
+	if result.ErrorCode == a2a.ActionErrorNotFound {
+		writeJSONForRequest(ctx, w, http.StatusNotFound, map[string]any{"error": "没有找到对应的待确认操作"})
+		return true
+	}
+	if result.ErrorCode == a2a.ActionErrorExpired || result.State == actionStatusExpired {
+		writeJSONForRequest(ctx, w, http.StatusConflict, map[string]any{"error": "该预览已过期，请重新提交申请"})
+		return true
+	}
+	if result.ErrorCode == a2a.ActionErrorConfirmationRequired {
+		writeJSONForRequest(ctx, w, http.StatusBadRequest, map[string]any{"error": "该操作不可逆，请完成二次确认后再提交"})
+		return true
+	}
+	if result.ErrorCode == a2a.ActionErrorBuyerRequired {
+		writeJSONForRequest(ctx, w, http.StatusBadRequest, map[string]any{"error": "这项操作需要你以商城买家的身份登录后再试；当前会话没有可验证的买家身份。"})
+		return true
+	}
+	if result.ErrorCode == a2a.ActionErrorCancelRejected {
+		if decision == "cancel" {
+			h.recordActionEvent(ctx, sessionID, tenantID, pa, "action.cancel_rejected", pa.Status, nil)
+		}
+		message := strings.TrimSpace(result.StatusMessage)
+		if message == "" {
+			message = "操作正在执行，暂时不能取消"
+		}
+		writeJSONForRequest(ctx, w, http.StatusConflict, map[string]any{"error": message})
+		return true
+	}
+	message := strings.TrimSpace(result.StatusMessage)
+	if message == "" {
+		message = "当前状态不能执行该操作"
+	}
+	writeJSONForRequest(ctx, w, http.StatusConflict, map[string]any{"error": message})
+	return true
 }
 
 func (h *Handler) taskAttempts(ses *session, taskID string) int {
@@ -1031,7 +1163,7 @@ func (h *Handler) handleAction(w http.ResponseWriter, r *http.Request) {
 		if pa.Status == actionStatusFailed {
 			h.recordActionEvent(ctx, req.SessionID, tenantID, pa, "action.retry_requested", pa.Status, nil)
 		}
-		reply, trace := h.executePendingAction(ctx, req.SessionID, tenantID, ses, pa)
+		reply, trace := h.executePendingAction(ctx, req.SessionID, tenantID, ses, pa, "confirm", req.AcknowledgedIrreversible, req.ConfirmationLevel)
 		fields["reply"] = reply
 		fields["trace"] = []traceItem{trace}
 		if snap := h.findTaskSnapshot(ses, pa.TaskID); snap != nil {
@@ -1043,6 +1175,21 @@ func (h *Handler) handleAction(w http.ResponseWriter, r *http.Request) {
 			writeJSONForRequest(ctx, w, http.StatusConflict, map[string]any{"error": "操作正在执行，暂时不能取消"})
 			return
 		}
+		cancelReply := "好的，已取消本次操作，没有做任何改动。"
+		if pa.RemoteAgent != "" {
+			result, err := h.decideSubagentAction(ctx, req.SessionID, tenantID, pa.RemoteAgent, pa.ActionID, "cancel", req.AcknowledgedIrreversible, req.ConfirmationLevel)
+			if err != nil {
+				result = nil
+			}
+			if result == nil || result.State != actionStatusCancelled || result.ErrorCode != "" {
+				if h.writeRemoteDecisionFailure(ctx, w, req.SessionID, tenantID, pa, result, "cancel") {
+					return
+				}
+			}
+			if msg := strings.TrimSpace(result.StatusMessage); msg != "" {
+				cancelReply = msg
+			}
+		}
 		ses.removePendingPtr(pa)
 		pa.Status = actionStatusCancelled
 		pa.Retryable = false
@@ -1050,7 +1197,7 @@ func (h *Handler) handleAction(w http.ResponseWriter, r *http.Request) {
 		h.updateActionTask(ctx, req.SessionID, tenantID, ses, pa, actionStatusCancelled, "", "", false)
 		h.recordActionEvent(ctx, req.SessionID, tenantID, pa, "card.cancelled", actionStatusCancelled, nil)
 		h.audit(ctx, req.SessionID, tenantID, "cancel_confirmation", pa.Args, false, pa.Preview, "cancelled", "cancelled")
-		fields["reply"] = "好的，已取消本次操作，没有做任何改动。"
+		fields["reply"] = cancelReply
 		if snap := h.findTaskSnapshot(ses, pa.TaskID); snap != nil {
 			fields["task"] = snap
 		}
@@ -1059,24 +1206,54 @@ func (h *Handler) handleAction(w http.ResponseWriter, r *http.Request) {
 			writeJSONForRequest(ctx, w, http.StatusConflict, map[string]any{"error": "当前状态不能暂停该操作"})
 			return
 		}
+		pauseReply := "已暂停该操作，恢复前不会执行。"
+		if pa.RemoteAgent != "" {
+			result, err := h.decideSubagentAction(ctx, req.SessionID, tenantID, pa.RemoteAgent, pa.ActionID, "pause", req.AcknowledgedIrreversible, req.ConfirmationLevel)
+			if err != nil {
+				result = nil
+			}
+			if result == nil || result.State != actionStatusPaused || result.ErrorCode != "" {
+				if h.writeRemoteDecisionFailure(ctx, w, req.SessionID, tenantID, pa, result, "pause") {
+					return
+				}
+			}
+			if msg := strings.TrimSpace(result.StatusMessage); msg != "" {
+				pauseReply = msg
+			}
+		}
 		pa.Status = actionStatusPaused
 		pa.UpdatedAt = actionNowPtr()
 		h.updateActionTask(ctx, req.SessionID, tenantID, ses, pa, actionStatusPaused, "", "", false)
 		h.recordActionEvent(ctx, req.SessionID, tenantID, pa, "card.paused", actionStatusPaused, nil)
 		h.audit(ctx, req.SessionID, tenantID, "pause_action", pa.Args, false, pa.Preview, "paused", "paused")
-		fields["reply"] = "已暂停该操作，恢复前不会执行。"
+		fields["reply"] = pauseReply
 		if snap := h.findTaskSnapshot(ses, pa.TaskID); snap != nil {
 			fields["task"] = snap
 		}
 	case "resume":
 		switch {
 		case pa.Status == actionStatusPaused:
+			resumeReply := "已恢复该操作，请确认后执行。"
+			if pa.RemoteAgent != "" {
+				result, err := h.decideSubagentAction(ctx, req.SessionID, tenantID, pa.RemoteAgent, pa.ActionID, "resume", req.AcknowledgedIrreversible, req.ConfirmationLevel)
+				if err != nil {
+					result = nil
+				}
+				if result == nil || result.State != actionStatusPendingConfirmation || result.ErrorCode != "" {
+					if h.writeRemoteDecisionFailure(ctx, w, req.SessionID, tenantID, pa, result, "resume") {
+						return
+					}
+				}
+				if msg := strings.TrimSpace(result.StatusMessage); msg != "" {
+					resumeReply = msg
+				}
+			}
 			pa.Status = actionStatusPendingConfirmation
 			pa.UpdatedAt = actionNowPtr()
 			h.updateActionTask(ctx, req.SessionID, tenantID, ses, pa, actionStatusPendingConfirmation, "", "", false)
 			h.recordActionEvent(ctx, req.SessionID, tenantID, pa, "card.resumed", actionStatusPendingConfirmation, nil)
 			h.audit(ctx, req.SessionID, tenantID, "resume_action", pa.Args, false, pa.Preview, "pending_confirmation", "pending")
-			fields["reply"] = "已恢复该操作，请确认后执行。"
+			fields["reply"] = resumeReply
 		case pa.Status == actionStatusFailed && pa.Retryable:
 			if requiresSecondaryConfirmation(pa) {
 				level := secondaryConfirmationLevel(pa)
@@ -1093,7 +1270,7 @@ func (h *Handler) handleAction(w http.ResponseWriter, r *http.Request) {
 			}
 			h.recordActionEvent(ctx, req.SessionID, tenantID, pa, "action.retry_requested", pa.Status, nil)
 			h.recordActionEvent(ctx, req.SessionID, tenantID, pa, "card.resumed", pa.Status, nil)
-			reply, trace := h.executePendingAction(ctx, req.SessionID, tenantID, ses, pa)
+			reply, trace := h.executePendingAction(ctx, req.SessionID, tenantID, ses, pa, "confirm", req.AcknowledgedIrreversible, req.ConfirmationLevel)
 			fields["reply"] = reply
 			fields["trace"] = []traceItem{trace}
 		default:

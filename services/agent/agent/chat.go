@@ -45,7 +45,9 @@ type pendingAction struct {
 	Preview           string         `json:"preview"`
 	IdemKey           string         `json:"idem_key"` // 幂等锚点：重试同一次确认不重复入账
 	TenantID          uint64         `json:"tenant_id"`
-	CommerceToken     string         `json:"commerce_token,omitempty"` // 商城写操作的一次性确认令牌
+	CommerceToken     string         `json:"commerce_token,omitempty"` // 本地商城写操作的一次性确认令牌；子 Agent 托管时为空
+	RemoteAgent       string         `json:"remote_agent,omitempty"`   // 子 Agent 托管的动作所属 Agent
+	RemoteSkill       string         `json:"remote_skill,omitempty"`   // 子 Agent 托管的写 skill
 	ExpiresAt         *time.Time     `json:"expires_at,omitempty"`     // 预览过期时间；计费写操作为空
 }
 
@@ -619,6 +621,21 @@ func (h *Handler) process(ctx context.Context, sessionID string, tenantID uint64
 			}
 			pa := pendingList[0]
 			ensureActionMetadata(pa)
+			cancelReply := "好的，已取消本次操作，没有做任何改动。"
+			if pa.RemoteAgent != "" {
+				result, err := h.decideSubagentAction(ctx, sessionID, tenantID, pa.RemoteAgent, pa.ActionID, "cancel", false, 0)
+				if err != nil || result == nil || result.State != actionStatusCancelled || result.ErrorCode != "" {
+					reply := "取消没有完成，请稍后在操作卡片中重试。"
+					if result != nil && strings.TrimSpace(result.StatusMessage) != "" {
+						reply = result.StatusMessage
+					}
+					ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
+					return reply, nil, nil
+				}
+				if msg := strings.TrimSpace(result.StatusMessage); msg != "" {
+					cancelReply = msg
+				}
+			}
 			ses.removePendingPtr(pa)
 			pa.Status = actionStatusCancelled
 			pa.Retryable = false
@@ -626,9 +643,8 @@ func (h *Handler) process(ctx context.Context, sessionID string, tenantID uint64
 			h.updateActionTask(ctx, sessionID, tenantID, ses, pa, actionStatusCancelled, "", "", false)
 			h.recordActionEvent(ctx, sessionID, tenantID, pa, "card.cancelled", actionStatusCancelled, nil)
 			h.audit(ctx, sessionID, tenantID, "cancel_confirmation", pa.Args, false, pa.Preview, "cancelled", "cancelled")
-			reply := "好的，已取消本次操作，没有做任何改动。"
-			ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
-			return reply, nil, nil
+			ses.History = append(ses.History, Message{Role: "assistant", Content: cancelReply})
+			return cancelReply, nil, nil
 		case 1: // 确认 → 执行
 			if len(pendingList) > 1 {
 				reply := "当前有多个待确认操作，请在操作卡片中逐项确认或取消。"
@@ -651,7 +667,7 @@ func (h *Handler) process(ctx context.Context, sessionID string, tenantID uint64
 			if pa.Status == actionStatusFailed {
 				h.recordActionEvent(ctx, sessionID, tenantID, pa, "action.retry_requested", pa.Status, map[string]any{"decision_source": "chat"})
 			}
-			reply, trace := h.executePendingAction(ctx, sessionID, tenantID, ses, pa)
+			reply, trace := h.executePendingAction(ctx, sessionID, tenantID, ses, pa, "confirm", false, 0)
 			ses.History = append(ses.History, Message{Role: "assistant", Content: reply})
 			return reply, []traceItem{trace}, nil
 		}
@@ -867,7 +883,13 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 
 			if h.subagentsEnabled && h.subagents != nil {
 				if agentID, skillID, ok := h.subagents.ToolTarget(name); ok {
-					outcome := h.runSubagentTool(ctx, sessionID, tenantID, tc, args, name, agentID, skillID, &trace)
+					skill, _ := h.subagents.skillDefinition(agentID, skillID)
+					var outcome subagentToolOutcome
+					if isSubagentWriteSkill(skill) {
+						outcome = h.runSubagentWritePreview(ctx, sessionID, tenantID, ses, tc, args, name, agentID, skillID, msg.Content, &trace)
+					} else {
+						outcome = h.runSubagentTool(ctx, sessionID, tenantID, tc, args, name, agentID, skillID, &trace)
+					}
 					if outcome.reply != "" {
 						ses.History = append(ses.History, Message{Role: "assistant", Content: outcome.reply})
 						return outcome.reply, trace, nil
@@ -1013,16 +1035,7 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 			trace = append(trace, traceItem{Tool: name, Args: tc.Function.Arguments, ResolvedArgs: jsonString(args), Confirmed: false, Preview: preview, Result: "等待确认", Phase: "preview", Outcome: "pending", DurationMS: float64(time.Since(started)) / float64(time.Millisecond)})
 			// 写操作挂起：不把含 tool_calls 的 assistant 消息写入历史（否则该消息的
 			// tool_call_id 没有完整配对，下一轮 LLM 校验会 400）。等确认时单独处理。
-			switch {
-			case hadPending && oldActive != nil && requiresSecondaryConfirmation(pa):
-				pendingReply = preview + "\n\n已生成新的待确认卡片，该操作不可逆，请在确认卡片中完成二次确认后执行；当前还有待确认操作：" + oldActive.Preview + "。"
-			case hadPending && oldActive != nil:
-				pendingReply = preview + "\n\n已生成新的待确认卡片；当前还有待确认操作：" + oldActive.Preview + "。请在操作卡片中确认或取消。"
-			case requiresSecondaryConfirmation(pa):
-				pendingReply = preview + "\n\n该操作不可逆，请在确认卡片中完成二次确认后执行，或取消放弃。"
-			default:
-				pendingReply = preview + "\n\n请回复「确认」执行，或「取消」放弃。"
-			}
+			pendingReply = pendingConfirmationReply(pa, oldActive, hadPending)
 			explanation := sanitizeReply(msg.Content)
 			if name == "recharge" && rechargeCompletion.MatchString(explanation) {
 				explanation = "本次仅生成充值预览，尚未执行。"
@@ -1060,6 +1073,23 @@ func (h *Handler) llmLoop(ctx context.Context, sessionID string, tenantID uint64
 		ses.History = append(ses.History, toolResults...)
 	}
 	return "（工具循环次数过多，请换一种说法）", trace, nil
+}
+
+func pendingConfirmationReply(pa *pendingAction, oldActive *pendingAction, hadPending bool) string {
+	if pa == nil {
+		return ""
+	}
+	preview := pa.Preview
+	switch {
+	case hadPending && oldActive != nil && requiresSecondaryConfirmation(pa):
+		return preview + "\n\n已生成新的待确认卡片，该操作不可逆，请在确认卡片中完成二次确认后执行；当前还有待确认操作：" + oldActive.Preview + "。"
+	case hadPending && oldActive != nil:
+		return preview + "\n\n已生成新的待确认卡片；当前还有待确认操作：" + oldActive.Preview + "。请在操作卡片中确认或取消。"
+	case requiresSecondaryConfirmation(pa):
+		return preview + "\n\n该操作不可逆，请在确认卡片中完成二次确认后执行，或取消放弃。"
+	default:
+		return preview + "\n\n请回复「确认」执行，或「取消」放弃。"
+	}
 }
 
 // buildMessages 组装 LLM 消息：系统提示（含 JEV 判定行 + 挂起确认提醒）+ 会话历史。

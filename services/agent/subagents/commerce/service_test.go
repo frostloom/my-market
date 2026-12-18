@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -29,8 +30,10 @@ type tradeRequest struct {
 }
 
 type fakeTrade struct {
-	mu       sync.Mutex
-	requests []tradeRequest
+	mu              sync.Mutex
+	requests        []tradeRequest
+	cartBodies      []map[string]any
+	afterSaleBodies []map[string]any
 }
 
 func (f *fakeTrade) handler(t *testing.T) http.Handler {
@@ -49,8 +52,10 @@ func (f *fakeTrade) handler(t *testing.T) http.Handler {
 			auth:   r.Header.Get("Authorization"),
 		})
 		f.mu.Unlock()
-		if r.Method != http.MethodGet {
-			t.Errorf("commerce subagent issued non-GET %s %s", r.Method, r.URL.Path)
+		allowedWrite := r.Method == http.MethodPost &&
+			(r.URL.Path == "/api/cart/lines" || strings.HasPrefix(r.URL.Path, "/api/orders/lines/"))
+		if r.Method != http.MethodGet && !allowedWrite {
+			t.Errorf("commerce subagent issued unexpected %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
@@ -87,6 +92,40 @@ func (f *fakeTrade) handler(t *testing.T) http.Handler {
 		record(w, r)
 		_, _ = io.WriteString(w, `[{"requestId":9,"lineId":99,"status":"REJECTED"},{"requestId":8,"lineId":55,"status":"REFUNDING"}]`)
 	})
+	mux.HandleFunc("/api/catalog/products/", func(w http.ResponseWriter, r *http.Request) {
+		record(w, r)
+		id := strings.TrimPrefix(r.URL.Path, "/api/catalog/products/")
+		for _, product := range products {
+			if strconv.Itoa(int(product["productId"].(int))) == id {
+				_ = json.NewEncoder(w).Encode(product)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"error":{"code":"NOT_FOUND","message":"product is not available"}}`)
+	})
+	mux.HandleFunc("/api/cart", func(w http.ResponseWriter, r *http.Request) {
+		record(w, r)
+		_, _ = io.WriteString(w, `{"cartVersion":4,"lines":[]}`)
+	})
+	mux.HandleFunc("/api/cart/lines", func(w http.ResponseWriter, r *http.Request) {
+		record(w, r)
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		f.cartBodies = append(f.cartBodies, body)
+		f.mu.Unlock()
+		_, _ = io.WriteString(w, `{"cartVersion":5,"lines":[]}`)
+	})
+	mux.HandleFunc("/api/orders/lines/77/after-sales", func(w http.ResponseWriter, r *http.Request) {
+		record(w, r)
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		f.afterSaleBodies = append(f.afterSaleBodies, body)
+		f.mu.Unlock()
+		_, _ = io.WriteString(w, `{"requestId":501}`)
+	})
 	mux.HandleFunc("/api/me/coupons", func(w http.ResponseWriter, r *http.Request) {
 		record(w, r)
 		_, _ = io.WriteString(w, `{"coupons":[{"couponId":11,"status":"AVAILABLE","title":"满100减10"}],"offers":[]}`)
@@ -104,7 +143,12 @@ func (f *fakeTrade) snapshot() []tradeRequest {
 
 func newTestCommerceServer(t *testing.T, tradeURL string) *httptest.Server {
 	t.Helper()
-	svc, err := NewService(tradeURL)
+	return newTestCommerceServerWithOptions(t, tradeURL)
+}
+
+func newTestCommerceServerWithOptions(t *testing.T, tradeURL string, opts ...Option) *httptest.Server {
+	t.Helper()
+	svc, err := NewServiceWithOptions(tradeURL, opts...)
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
@@ -119,6 +163,7 @@ func newTestCommerceServer(t *testing.T, tradeURL string) *httptest.Server {
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
+	server.SetActionHandler(svc.HandleActionDecision)
 	mux := http.NewServeMux()
 	mux.Handle("/a2a/commerce", server.Handler())
 	mux.Handle("/a2a/commerce/", server.Handler())
@@ -129,11 +174,13 @@ func newTestCommerceServer(t *testing.T, tradeURL string) *httptest.Server {
 
 func skillHandlers(svc *Service) map[string]a2a.SkillHandler {
 	return map[string]a2a.SkillHandler{
-		SkillSearchProducts:  svc.HandleSearch,
-		SkillCompareProducts: svc.HandleCompare,
-		SkillGetOrder:        svc.HandleOrder,
-		SkillGetAfterSale:    svc.HandleAfterSale,
-		SkillGetCoupons:      svc.HandleCoupons,
+		SkillSearchProducts:   svc.HandleSearch,
+		SkillCompareProducts:  svc.HandleCompare,
+		SkillGetOrder:         svc.HandleOrder,
+		SkillGetAfterSale:     svc.HandleAfterSale,
+		SkillGetCoupons:       svc.HandleCoupons,
+		SkillAddToCart:        svc.HandleAddToCart,
+		SkillRequestAfterSale: svc.HandleRequestAfterSale,
 	}
 }
 
@@ -162,22 +209,31 @@ func TestCommerceCardSkillMetadataAndSchemas(t *testing.T) {
 		card.URL != "http://127.0.0.1:9106/a2a/commerce" {
 		t.Fatalf("card metadata = %+v", card)
 	}
-	want := map[string]string{
-		SkillSearchProducts:  "search_products",
-		SkillCompareProducts: "compare_products",
-		SkillGetOrder:        "get_order",
-		SkillGetAfterSale:    "get_after_sale",
-		SkillGetCoupons:      "get_coupons",
+	want := map[string]struct {
+		local        string
+		cancelPolicy string
+	}{
+		SkillSearchProducts:   {"search_products", "cancellable"},
+		SkillCompareProducts:  {"compare_products", "cancellable"},
+		SkillGetOrder:         {"get_order", "cancellable"},
+		SkillGetAfterSale:     {"get_after_sale", "cancellable"},
+		SkillGetCoupons:       {"get_coupons", "cancellable"},
+		SkillAddToCart:        {ToolAddToCart, cancelPolicyBeforeExecute},
+		SkillRequestAfterSale: {ToolRequestAfterSale, cancelPolicyBeforeExecute},
 	}
 	if len(card.Skills) != len(want) {
 		t.Fatalf("skills = %d, want %d", len(card.Skills), len(want))
 	}
 	for _, skill := range card.Skills {
-		if want[skill.ID] != skill.ReplacesLocalTool {
-			t.Fatalf("skill %q replaces %q, want %q", skill.ID, skill.ReplacesLocalTool, want[skill.ID])
+		expected, ok := want[skill.ID]
+		if !ok {
+			t.Fatalf("unexpected skill %q", skill.ID)
+		}
+		if expected.local != skill.ReplacesLocalTool {
+			t.Fatalf("skill %q replaces %q, want %q", skill.ID, skill.ReplacesLocalTool, expected.local)
 		}
 		if skill.DisplayName == "" || skill.RunningLabel == "" || skill.Description == "" ||
-			skill.CancelPolicy != "cancellable" || skill.ConfirmationLevel != 1 || skill.NeedsReasoning {
+			skill.CancelPolicy != expected.cancelPolicy || skill.ConfirmationLevel != 1 || skill.NeedsReasoning {
 			t.Fatalf("skill metadata = %+v", skill)
 		}
 	}

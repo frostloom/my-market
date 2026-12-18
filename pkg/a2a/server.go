@@ -27,6 +27,7 @@ type Server struct {
 	secret        []byte
 	handlers      map[string]SkillHandler
 	skills        map[string]Skill
+	actionHandler ActionHandler
 }
 
 func NewServer(agentID string, card AgentCard, store TaskStore, internalToken string, secret []byte, handlers map[string]SkillHandler) (*Server, error) {
@@ -62,6 +63,12 @@ func NewServer(agentID string, card AgentCard, store TaskStore, internalToken st
 		handlers:      copiedHandlers,
 		skills:        skills,
 	}, nil
+}
+
+// SetActionHandler registers actions/decide for a subagent that owns pending
+// actions. Call it before serving requests.
+func (s *Server) SetActionHandler(handler ActionHandler) {
+	s.actionHandler = handler
 }
 
 func (s *Server) Handler() http.Handler {
@@ -150,6 +157,8 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		result, rpcErr = s.handleGetTask(ctx, caller, request.Params)
 	case "tasks/cancel":
 		result, rpcErr = s.handleCancelTask(ctx, caller, request.Params)
+	case "actions/decide":
+		result, rpcErr = s.handleActionDecision(ctx, caller, request.Params)
 	default:
 		rpcErr = &RPCError{Code: RPCMethodNotFound, Message: fmt.Sprintf("method %q not found", request.Method)}
 	}
@@ -162,6 +171,31 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		id = json.RawMessage("null")
 	}
 	writeJSON(w, http.StatusOK, rpcResponse{JSONRPC: "2.0", ID: id, Result: result})
+}
+
+func (s *Server) handleActionDecision(ctx context.Context, caller CallerContext, rawParams json.RawMessage) (any, *RPCError) {
+	if s.actionHandler == nil {
+		return nil, &RPCError{Code: RPCMethodNotFound, Message: "method \"actions/decide\" not found"}
+	}
+	var params ActionDecisionRequest
+	if err := decodeParams(rawParams, &params); err != nil {
+		return nil, &RPCError{Code: RPCInvalidParams, Message: "invalid params: " + err.Error()}
+	}
+	params.ActionID = strings.TrimSpace(params.ActionID)
+	params.Decision = strings.ToLower(strings.TrimSpace(params.Decision))
+	if params.ActionID == "" || len(params.ActionID) > 64 {
+		return nil, &RPCError{Code: RPCInvalidParams, Message: "action_id is required"}
+	}
+	switch params.Decision {
+	case "confirm", "cancel", "pause", "resume":
+	default:
+		return nil, &RPCError{Code: RPCInvalidParams, Message: "decision must be confirm, cancel, pause or resume"}
+	}
+	result, err := s.actionHandler(ctx, caller, params)
+	if err != nil {
+		return nil, &RPCError{Code: RPCInternalError, Message: "action decision failed"}
+	}
+	return result, nil
 }
 
 func (s *Server) handleSendMessage(ctx context.Context, caller CallerContext, rawParams json.RawMessage) (any, *RPCError) {

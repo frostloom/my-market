@@ -6,7 +6,7 @@ agent：AI 域客服（代码位于根模块 `github.com/frostloom/my-market`）
 
 `:9105` HTTP。`/chat` 对话与 SSE、`POST /actions` 结构化卡片决策（`confirm`/`cancel`/`pause`/`resume`）、`GET /tasks?session_id=...` 会话任务快照、`/healthz` 供 compose 探活。
 
-子 Agent 进程（`cmd/subagents`）监听 `:9106` HTTP：`/healthz`、`/a2a/knowledge`（知识子 Agent）与 `/a2a/commerce`（商城只读子 Agent，挂载前提是配置 `COMMERCE_TRADE_URL`），镜像 `my-market/agent-subagents:local`。
+子 Agent 进程（`cmd/subagents`）监听 `:9106` HTTP：`/healthz`、`/a2a/knowledge`（知识子 Agent）与 `/a2a/commerce`（商城子 Agent，提供商品/订单/售后/优惠券读取与购物车/售后写 skill，挂载前提是配置 `COMMERCE_TRADE_URL`），镜像 `my-market/agent-subagents:local`。
 
 ## 安全模型
 
@@ -27,7 +27,7 @@ agent：AI 域客服（代码位于根模块 `github.com/frostloom/my-market`）
 | 确认与动作生命周期 | 待确认操作保存在会话 `pending_actions`，保留旧版 `pending_action` 镜像；写操作通过卡片 `action_id` 决策，不可逆动作执行二次确认，状态迁移写入 `agent_tasks`/`agent_action_events` 并在 SSE 推送 `task` 事件 |
 | LLM 路由 | function calling 选择工具，带上下文预过滤（context_prefilter） |
 | 澄清（clarification） | 意图不明确时反问，而不是猜 |
-| A2A 子 Agent（`AGENT_A2A_ENABLED=1`） | 启动时拉取 `AGENT_SUBAGENTS` 的 Agent Card，把远程 skill 以 `subagent__<agent>__<skill>` 工具暴露给 LLM；主 Agent 构造签名 `CallerContext` 调用子 Agent，知识子 Agent 替换 `search_platform_knowledge`，商城只读子 Agent 替换五个商城读工具并按需经内部请求头透传买家 bearer；浏览器端继续剥离引用、`trace` 与 `telemetry` |
+| A2A 子 Agent（`AGENT_A2A_ENABLED=1`） | 启动时拉取 `AGENT_SUBAGENTS` 的 Agent Card，把远程 skill 以 `subagent__<agent>__<skill>` 工具暴露给 LLM；主 Agent 构造签名 `CallerContext` 调用子 Agent，知识子 Agent 替换 `search_platform_knowledge`，商城子 Agent 替换五个商城读工具以及 `add_to_cart`、`request_after_sale` 写工具，写 skill 的 `action_id` 原样进入主 Agent 卡片并经 `actions/decide` 路由回子 Agent；买家 bearer 仅经内部请求头透传；浏览器端继续剥离引用、`trace` 与 `telemetry` |
 
 ### A2A 与子 Agent 配置
 
@@ -39,10 +39,11 @@ agent：AI 域客服（代码位于根模块 `github.com/frostloom/my-market`）
 | `AGENT_A2A_SECRET` | 空 | `CallerContext` HMAC 密钥；留空时由 `CONTROL_PLANE_TOKEN` 派生，主 Agent 与 subagents 必须同值 |
 | `SUBAGENTS_PORT` | `9106` | subagents 监听端口 |
 | `SUBAGENTS_PUBLIC_URL` | `http://127.0.0.1:9106/a2a/knowledge` | 知识子 Agent Card 公开地址；compose 置 `http://subagents:9106/a2a/knowledge` |
-| `SUBAGENTS_COMMERCE_PUBLIC_URL` | `http://127.0.0.1:9106/a2a/commerce` | 商城只读子 Agent Card 公开地址；compose 置 `http://subagents:9106/a2a/commerce` |
-| `COMMERCE_TRADE_URL`（subagents） | 空（本地）/ `http://trade-service:8080`（compose） | 商城只读子 Agent 调用的 Trade 地址；为空时不挂载 `/a2a/commerce`，同时从 `AGENT_SUBAGENTS` 移除商城 URL |
+| `SUBAGENTS_COMMERCE_PUBLIC_URL` | `http://127.0.0.1:9106/a2a/commerce` | 商城子 Agent Card 公开地址；compose 置 `http://subagents:9106/a2a/commerce` |
+| `COMMERCE_TRADE_URL`（subagents） | 空（本地）/ `http://trade-service:8080`（compose） | 商城子 Agent 调用的 Trade 地址；为空时不挂载 `/a2a/commerce`，同时从 `AGENT_SUBAGENTS` 移除商城 URL |
+| `AGENT_CONFIRMATION_SECRET`（subagents） | 空 | 商城写操作确认令牌 HMAC 密钥；留空时由 `CONTROL_PLANE_TOKEN` 派生，与主 Agent 本地确认路径同口径；多副本必须同值 |
 
-subagents 进程读取 `CONTROL_PLANE_TOKEN`、`MYSQL_DSN`、`REDIS_ADDR`/`REDIS_PASSWORD`、`AGENT_LLM_*`、`AGENT_KNOWLEDGE_ENABLED`/`AGENT_KNOWLEDGE_DIR`、`AGENT_A2A_SECRET`、`SUBAGENTS_COMMERCE_PUBLIC_URL` 与 `COMMERCE_TRADE_URL`。知识子进程要求 `AGENT_KNOWLEDGE_ENABLED=1` 且语料可加载，否则启动失败；配置 `COMMERCE_TRADE_URL` 时同时挂载 `/a2a/commerce`，仅提供商品检索/比较、订单、售后与优惠券读取，写操作仍由主 Agent 处理。启动时自动迁移 `agent_tasks` 与 `agent_action_events` 表。
+subagents 进程读取 `CONTROL_PLANE_TOKEN`、`MYSQL_DSN`、`REDIS_ADDR`/`REDIS_PASSWORD`、`AGENT_LLM_*`、`AGENT_KNOWLEDGE_ENABLED`/`AGENT_KNOWLEDGE_DIR`、`AGENT_A2A_SECRET`、`AGENT_CONFIRMATION_SECRET`、`SUBAGENTS_COMMERCE_PUBLIC_URL` 与 `COMMERCE_TRADE_URL`。知识子进程要求 `AGENT_KNOWLEDGE_ENABLED=1` 且语料可加载，否则启动失败；配置 `COMMERCE_TRADE_URL` 时同时挂载 `/a2a/commerce`，提供商品检索/比较、订单、售后、优惠券读取与 `commerce.add_to_cart`、`commerce.request_after_sale` 写 skill。写 skill 的确认令牌、一次性消费、过期、主体/会话绑定、动作状态与 `actions/decide` 路由由商城子 Agent 负责，动作记录与消费 nonce 存放在共享 Redis，动作事件经任务存储写入 `agent_action_events`。启动时自动迁移 `agent_tasks` 与 `agent_action_events` 表。
 
 子 Agent 任务与审计写入 Billing 管理的 `agent_tasks` 与 `agent_action_events` 表，管理端通过 Gateway `GET /admin/agent-events`（`X-Admin-Token`，支持 `session_id`、`agent_id`、`event_type` 等过滤）读取时间线。
 

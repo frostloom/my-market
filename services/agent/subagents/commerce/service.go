@@ -1,10 +1,12 @@
-// Package commerce implements the read-only commerce A2A subagent.
+// Package commerce implements the commerce A2A subagent.
 //
-// It owns product search/compare, order, after-sale and coupon reads. Every
-// call acts for the buyer whose bearer the main agent forwards on the internal
-// request header; the bearer is never placed in task inputs, artifacts, task
-// metadata or audit events. Writes stay in the main agent until the shared
-// confirmation/action lifecycle is migrated.
+// It owns product search/compare, order, after-sale and coupon reads, plus the
+// two buyer write skills (add_to_cart, request_after_sale). Every call acts for
+// the buyer whose bearer the main agent forwards on the internal request
+// header; the bearer is never placed in task inputs, artifacts, task metadata
+// or audit events. Write skills preview against live trade state and return a
+// confirmation artifact; confirmation tokens and action state stay inside the
+// subagent and are advanced through actions/decide.
 package commerce
 
 import (
@@ -15,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/frostloom/my-market/libs/go/authcontext"
@@ -146,15 +149,70 @@ var couponsInputSchema = map[string]any{
 	"properties":           map[string]any{},
 }
 
-// Service executes the read-only commerce skills against trade-service.
+// Service executes the commerce skills against trade-service.
 type Service struct {
-	tools *agent.CommerceTools
+	tools   *agent.CommerceTools
+	actions ActionStore
+	events  EventRecorder
+	now     func() time.Time
 }
 
-// NewService builds the commerce subagent backed by tradeURL. The buyer bearer
-// is read from each request's A2A context at call time.
+// Config wires the commerce subagent. Zero values use in-memory stores suitable
+// for tests; production passes a shared secret, Redis token/action stores and
+// an audit event recorder.
+type Config struct {
+	TradeURL string
+	Secret   []byte
+	Usage    agent.TokenUsage
+	Actions  ActionStore
+	Events   EventRecorder
+	Now      func() time.Time
+}
+
+type Option func(*Config)
+
+func WithConfirmationSecret(secret []byte) Option {
+	return func(cfg *Config) { cfg.Secret = append([]byte(nil), secret...) }
+}
+
+func WithTokenUsage(usage agent.TokenUsage) Option {
+	return func(cfg *Config) { cfg.Usage = usage }
+}
+
+func WithActionStore(store ActionStore) Option {
+	return func(cfg *Config) { cfg.Actions = store }
+}
+
+func WithEventRecorder(recorder EventRecorder) Option {
+	return func(cfg *Config) { cfg.Events = recorder }
+}
+
+func WithNow(now func() time.Time) Option {
+	return func(cfg *Config) { cfg.Now = now }
+}
+
+// NewService builds the commerce subagent backed by tradeURL with in-memory
+// action/token stores.
 func NewService(tradeURL string) (*Service, error) {
-	base := strings.TrimSpace(tradeURL)
+	return NewServiceWithOptions(tradeURL)
+}
+
+// NewServiceWithOptions builds the commerce subagent and applies wiring
+// options.
+func NewServiceWithOptions(tradeURL string, opts ...Option) (*Service, error) {
+	cfg := Config{TradeURL: tradeURL}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	return NewServiceWithConfig(cfg)
+}
+
+// NewServiceWithConfig builds the commerce subagent with explicit shared
+// state and audit dependencies.
+func NewServiceWithConfig(cfg Config) (*Service, error) {
+	base := strings.TrimSpace(cfg.TradeURL)
 	if base == "" {
 		return nil, errors.New("commerce subagent: COMMERCE_TRADE_URL is required")
 	}
@@ -165,20 +223,33 @@ func NewService(tradeURL string) (*Service, error) {
 		}
 		return token, nil
 	})
-	tools, err := agent.NewCommerceTools(agent.CommerceConfig{Reader: reader})
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
+	tools, err := agent.NewCommerceTools(agent.CommerceConfig{
+		Reader: reader,
+		Secret: cfg.Secret,
+		Usage:  cfg.Usage,
+		Now:    now,
+	})
 	if err != nil {
 		return nil, err
 	}
-	return &Service{tools: tools}, nil
+	actions := cfg.Actions
+	if actions == nil {
+		actions = NewMemoryActionStore()
+	}
+	return &Service{tools: tools, actions: actions, events: cfg.Events, now: now}, nil
 }
 
-// Card returns the Agent Card for the read-only commerce subagent.
+// Card returns the Agent Card for the commerce subagent.
 func (s *Service) Card(baseURL string) a2a.AgentCard {
 	return a2a.AgentCard{
 		ProtocolVersion: a2a.ProtocolVersion,
 		ID:              AgentID,
 		Name:            AgentID,
-		Description:     "查询当前买家的商城商品、订单、售后与优惠券只读信息",
+		Description:     "查询当前买家的商城信息，并预览、确认购物车与售后申请操作",
 		Version:         "1.0.0",
 		URL:             baseURL,
 		Skills: []a2a.Skill{
@@ -246,6 +317,32 @@ func (s *Service) Card(baseURL string) a2a.AgentCard {
 				CancelPolicy:      "cancellable",
 				ConfirmationLevel: 1,
 				ReplacesLocalTool: "get_coupons",
+			},
+			{
+				ID:                SkillAddToCart,
+				Name:              ToolAddToCart,
+				Description:       "把指定商品加入当前买家购物车；先返回待确认预览，用户确认后执行",
+				DisplayName:       "加入购物车",
+				RunningLabel:      "正在准备加入购物车",
+				InputSchema:       addToCartInputSchema,
+				OutputSchema:      confirmationOutputSchema,
+				NeedsReasoning:    false,
+				CancelPolicy:      cancelPolicyBeforeExecute,
+				ConfirmationLevel: 1,
+				ReplacesLocalTool: ToolAddToCart,
+			},
+			{
+				ID:                SkillRequestAfterSale,
+				Name:              ToolRequestAfterSale,
+				Description:       "为当前买家一条已支付订单行提交售后申请；先返回待确认预览，用户确认后仅创建申请",
+				DisplayName:       "提交售后申请",
+				RunningLabel:      "正在准备提交售后申请",
+				InputSchema:       requestAfterSaleInputSchema,
+				OutputSchema:      confirmationOutputSchema,
+				NeedsReasoning:    false,
+				CancelPolicy:      cancelPolicyBeforeExecute,
+				ConfirmationLevel: 1,
+				ReplacesLocalTool: ToolRequestAfterSale,
 			},
 		},
 	}

@@ -56,6 +56,15 @@ func (c *Client) SendMessage(ctx context.Context, caller CallerContext, skill st
 	return &task, nil
 }
 
+// DecideAction forwards a card decision to a subagent that owns the action.
+func (c *Client) DecideAction(ctx context.Context, caller CallerContext, req ActionDecisionRequest) (*ActionDecisionResult, error) {
+	var result ActionDecisionResult
+	if err := c.call(ctx, caller, "actions/decide", req, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 func (c *Client) GetTask(ctx context.Context, caller CallerContext, taskID string) (*Task, error) {
 	var task Task
 	if err := c.call(ctx, caller, "tasks/get", GetTaskParams{TaskID: taskID}, &task); err != nil {

@@ -312,7 +312,7 @@ services:
       timeout: 3s
       retries: 12
 
-  # 子 Agent 进程：/a2a/knowledge（平台知识）与 /a2a/commerce（商城只读）。
+  # 子 Agent 进程：/a2a/knowledge（平台知识）与 /a2a/commerce（商城读写）。
   # 仅由主 Agent 经内部 A2A 调用，入口要求 X-Control-Token 与签名 CallerContext。
   # 镜像复用 go-service.Dockerfile，内置 /knowledge/platform 语料。
   subagents:
@@ -330,7 +330,7 @@ services:
       SUBAGENTS_PORT: "9106"
       SUBAGENTS_PUBLIC_URL: http://subagents:9106/a2a/knowledge
       SUBAGENTS_COMMERCE_PUBLIC_URL: http://subagents:9106/a2a/commerce
-      # 商城只读子 Agent 调用的 trade-service 地址；同栈默认启用，显式置空可关闭挂载
+      # 商城子 Agent 调用的 trade-service 地址；同栈默认启用，显式置空可关闭挂载
       COMMERCE_TRADE_URL: ${COMMERCE_TRADE_URL-http://trade-service:8080}
       MYSQL_DSN: root:${MYSQL_ROOT_PASSWORD:-root}@tcp(mysql:3306)/ai_gateway?charset=utf8mb4&parseTime=True&loc=Local
       REDIS_ADDR: redis:6379
@@ -346,6 +346,8 @@ services:
       AGENT_LLM_MAX_TOKENS: ${AGENT_LLM_MAX_TOKENS:-}
       # 与主 Agent 共享同一签名密钥；留空由 CONTROL_PLANE_TOKEN 派生
       AGENT_A2A_SECRET: ${AGENT_A2A_SECRET:-}
+      # 商城写操作确认令牌 HMAC 密钥；留空由 CONTROL_PLANE_TOKEN 派生，多副本共享
+      AGENT_CONFIRMATION_SECRET: ${AGENT_CONFIRMATION_SECRET:-}
     ports:
       - "127.0.0.1:9106:9106"
     depends_on:

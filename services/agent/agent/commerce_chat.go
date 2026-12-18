@@ -182,7 +182,7 @@ func (h *Handler) billingToolAllowed(ctx context.Context, name string) bool {
 	return true
 }
 
-const commerceEnabledPrompt = `【商城工具】本轮已携带买家身份，可使用商城只读工具（search_products、compare_products、get_order、get_after_sale、get_coupons，或已注册并替代它们的商城子 Agent 工具），以及 add_to_cart、request_after_sale 写工具。
+const commerceEnabledPrompt = `【商城工具】本轮已携带买家身份，可使用商城只读工具（search_products、compare_products、get_order、get_after_sale、get_coupons，或已注册并替代它们的商城子 Agent 工具），以及 add_to_cart、request_after_sale 写工具（或已注册并替代它们的商城子 Agent 写工具；确认令牌与动作状态由子 Agent 保管）。
 - 推荐：用商品搜索工具（search_products 或对应子 Agent 工具）按用户预算/用途筛选（query、shop_id、kind、sort、limit、offset）；只推荐本轮工具返回的商品，不编造目录条目；有 2 个及以上候选时先比较商品；摘要价格、店铺、规格/权益、库存；用户条件不足时先问一个简短澄清问题；结果给出总数时可按 offset/limit 继续翻页。
 - 规则问答：平台、购物、支付、优惠券、售后规则使用当前可用的平台规则知识工具（本地 search_platform_knowledge 或已注册规则子 Agent），并按当前端的输出规则决定是否标注资料编号；余额、订单、库存、价格和资格只用本轮实时工具返回。
 - 写操作：add_to_cart 只在用户选定商品或明确要求时调用；预览不是执行，用户在操作卡片中确认后才执行、可暂停/恢复/取消（灰度兼容期也可回复「确认」或「取消」）；可同时存在多个待确认卡片；预览 5 分钟内有效，购物车版本变化即失效，失效后需重新预览；不声称订单、支付或退款已完成；request_after_sale 只创建售后申请。
@@ -391,55 +391,63 @@ func formatProductPage(page CatalogPage, query CatalogQuery, empty string) strin
 	return text
 }
 
-// previewCommerceWrite resolves the model's request against live trade state
-// and returns the resolved args, preview text, confirmation token and expiry.
-func previewCommerceWrite(ctx context.Context, runtime *CommerceRuntime, name string, args map[string]any) (map[string]any, string, string, time.Time, error) {
-	principal, err := commercePrincipal(runtime)
-	if err != nil {
-		return nil, "", "", time.Time{}, err
+// CommerceWritePreview is the result of validating a proposed commerce write
+// against live trade state. Token is the opaque single-use confirmation token.
+type CommerceWritePreview struct {
+	Args      map[string]any
+	Preview   string
+	Token     string
+	ExpiresAt time.Time
+}
+
+// PreviewCommerceWrite resolves a proposed commerce write against live trade
+// state. It is shared by the main agent's local path and the commerce subagent
+// so both produce identical validation, previews and confirmation bindings.
+func PreviewCommerceWrite(ctx context.Context, tools *CommerceTools, principal authcontext.Principal, name string, args map[string]any) (CommerceWritePreview, error) {
+	if tools == nil {
+		return CommerceWritePreview{}, errCommerceUnavailable
 	}
-	tools := runtime.Tools()
 	switch name {
 	case commerceAddToCart:
 		productID, okProduct := int64Arg(args, "product_id")
 		quantity, okQuantity := int64Arg(args, "quantity")
 		if !okProduct || !okQuantity || productID <= 0 || quantity <= 0 {
-			return nil, "", "", time.Time{}, commerceUserErrorf("商品 ID 和数量必须是正整数")
+			return CommerceWritePreview{}, commerceUserErrorf("商品 ID 和数量必须是正整数")
 		}
 		product, err := catalogProductForPreview(ctx, tools, productID)
 		if err != nil {
-			return nil, "", "", time.Time{}, err
+			return CommerceWritePreview{}, err
 		}
 		if product.AvailableStock <= 0 {
-			return nil, "", "", time.Time{}, commerceUserErrorf("商品 %d 当前无库存", productID)
+			return CommerceWritePreview{}, commerceUserErrorf("商品 %d 当前无库存", productID)
 		}
 		if quantity > product.AvailableStock {
-			return nil, "", "", time.Time{}, commerceUserErrorf("商品 %d 库存不足，当前可售 %d 件", productID, product.AvailableStock)
+			return CommerceWritePreview{}, commerceUserErrorf("商品 %d 库存不足，当前可售 %d 件", productID, product.AvailableStock)
 		}
 		version, err := tools.Reader().CartVersion(ctx, principal.SubjectID)
 		if err != nil {
-			return nil, "", "", time.Time{}, err
+			return CommerceWritePreview{}, err
 		}
 		cmd := CartChangeCommand{ProductID: productID, Quantity: quantity, CartVersion: version}
 		preview, err := tools.PreviewCartChange(ctx, principal, cmd)
 		if err != nil {
-			return nil, "", "", time.Time{}, err
+			return CommerceWritePreview{}, err
 		}
 		previewText := preview.Preview
 		if strings.TrimSpace(product.Name) != "" {
 			previewText = fmt.Sprintf("%s商品：%s，当前库存 %d 件。", previewText, product.Name, product.AvailableStock)
 		}
 		resolved := map[string]any{"product_id": productID, "quantity": quantity, "cart_version": version}
-		return resolved, previewText, preview.Token, preview.ExpiresAt, nil
+		return CommerceWritePreview{Args: resolved, Preview: previewText, Token: preview.Token, ExpiresAt: preview.ExpiresAt}, nil
 	case commerceRequestAfterSale:
 		lineID, okLine := int64Arg(args, "line_id")
 		quantity, okQuantity := int64Arg(args, "quantity")
 		reason := strings.TrimSpace(stringArg(args, "reason"))
 		if !okLine || !okQuantity || lineID <= 0 || quantity <= 0 {
-			return nil, "", "", time.Time{}, commerceUserErrorf("订单行 ID 和数量必须是正整数")
+			return CommerceWritePreview{}, commerceUserErrorf("订单行 ID 和数量必须是正整数")
 		}
 		if reason == "" {
-			return nil, "", "", time.Time{}, commerceUserErrorf("请填写售后原因")
+			return CommerceWritePreview{}, commerceUserErrorf("请填写售后原因")
 		}
 		cmd := AfterSaleCommand{
 			LineID: lineID, Quantity: quantity, Reason: reason,
@@ -447,14 +455,14 @@ func previewCommerceWrite(ctx context.Context, runtime *CommerceRuntime, name st
 		}
 		preview, err := tools.PreviewAfterSaleRequest(ctx, principal, cmd)
 		if err != nil {
-			return nil, "", "", time.Time{}, err
+			return CommerceWritePreview{}, err
 		}
 		resolved := map[string]any{
 			"line_id": lineID, "quantity": quantity, "reason": reason, "operation_id": cmd.OperationID,
 		}
-		return resolved, preview.Preview, preview.Token, preview.ExpiresAt, nil
+		return CommerceWritePreview{Args: resolved, Preview: preview.Preview, Token: preview.Token, ExpiresAt: preview.ExpiresAt}, nil
 	default:
-		return nil, "", "", time.Time{}, fmt.Errorf("未知商城写工具 %s", name)
+		return CommerceWritePreview{}, fmt.Errorf("未知商城写工具 %s", name)
 	}
 }
 
@@ -481,6 +489,55 @@ func catalogProductForPreview(ctx context.Context, tools *CommerceTools, product
 	return CommerceProduct{}, commerceUserErrorf("商品 %d 不存在或暂不可售", productID)
 }
 
+// previewCommerceWrite resolves the model's request against live trade state
+// and returns the resolved args, preview text, confirmation token and expiry.
+func previewCommerceWrite(ctx context.Context, runtime *CommerceRuntime, name string, args map[string]any) (map[string]any, string, string, time.Time, error) {
+	principal, err := commercePrincipal(runtime)
+	if err != nil {
+		return nil, "", "", time.Time{}, err
+	}
+	preview, err := PreviewCommerceWrite(ctx, runtime.Tools(), principal, name, args)
+	if err != nil {
+		return nil, "", "", time.Time{}, err
+	}
+	return preview.Args, preview.Preview, preview.Token, preview.ExpiresAt, nil
+}
+
+// ConfirmCommerceWrite consumes the confirmation token and executes the
+// previewed command. The token and resolved args are owned by the caller; the
+// subagent calls this directly with its own tools and buyer principal.
+func ConfirmCommerceWrite(ctx context.Context, tools *CommerceTools, principal authcontext.Principal, tool, token string, args map[string]any) (string, error) {
+	if tools == nil {
+		return "", errCommerceUnavailable
+	}
+	switch tool {
+	case commerceAddToCart:
+		productID, _ := int64Arg(args, "product_id")
+		quantity, _ := int64Arg(args, "quantity")
+		version, _ := int64Arg(args, "cart_version")
+		cmd := CartChangeCommand{ProductID: productID, Quantity: quantity, CartVersion: version}
+		updated, err := tools.ConfirmCartChange(ctx, principal, token, cmd)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("已加入购物车：商品 %d 数量 %d（购物车版本 %s）。", productID, quantity, updated), nil
+	case commerceRequestAfterSale:
+		lineID, _ := int64Arg(args, "line_id")
+		quantity, _ := int64Arg(args, "quantity")
+		cmd := AfterSaleCommand{
+			LineID: lineID, Quantity: quantity,
+			Reason: stringArg(args, "reason"), OperationID: stringArg(args, "operation_id"),
+		}
+		requestID, err := tools.ConfirmAfterSaleRequest(ctx, principal, token, cmd)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("已提交售后申请，申请编号 %s（状态 REQUESTED）；这只创建申请，不会直接退款。", requestID), nil
+	default:
+		return "", fmt.Errorf("未知商城写工具 %s", tool)
+	}
+}
+
 // confirmCommerceWrite consumes the stored confirmation token and executes the
 // previewed command with the confirming request's verified buyer.
 func confirmCommerceWrite(ctx context.Context, runtime *CommerceRuntime, pa *pendingAction) (string, error) {
@@ -488,33 +545,7 @@ func confirmCommerceWrite(ctx context.Context, runtime *CommerceRuntime, pa *pen
 	if err != nil {
 		return "", err
 	}
-	tools := runtime.Tools()
-	switch pa.Tool {
-	case commerceAddToCart:
-		productID, _ := int64Arg(pa.Args, "product_id")
-		quantity, _ := int64Arg(pa.Args, "quantity")
-		version, _ := int64Arg(pa.Args, "cart_version")
-		cmd := CartChangeCommand{ProductID: productID, Quantity: quantity, CartVersion: version}
-		updated, err := tools.ConfirmCartChange(ctx, principal, pa.CommerceToken, cmd)
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("已加入购物车：商品 %d 数量 %d（购物车版本 %s）。", productID, quantity, updated), nil
-	case commerceRequestAfterSale:
-		lineID, _ := int64Arg(pa.Args, "line_id")
-		quantity, _ := int64Arg(pa.Args, "quantity")
-		cmd := AfterSaleCommand{
-			LineID: lineID, Quantity: quantity,
-			Reason: stringArg(pa.Args, "reason"), OperationID: stringArg(pa.Args, "operation_id"),
-		}
-		requestID, err := tools.ConfirmAfterSaleRequest(ctx, principal, pa.CommerceToken, cmd)
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("已提交售后申请，申请编号 %s（状态 REQUESTED）；这只创建申请，不会直接退款。", requestID), nil
-	default:
-		return "", fmt.Errorf("未知商城写工具 %s", pa.Tool)
-	}
+	return ConfirmCommerceWrite(ctx, runtime.Tools(), principal, pa.Tool, pa.CommerceToken, pa.Args)
 }
 
 func stringArg(args map[string]any, key string) string {

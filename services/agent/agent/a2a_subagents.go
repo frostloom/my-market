@@ -336,6 +336,27 @@ func (r *SubagentRegistry) Invoke(ctx context.Context, caller a2a.CallerContext,
 	return client.SendMessage(ctx, caller, skillID, input)
 }
 
+// isSubagentWriteSkill reports whether a remote skill replaces a commerce
+// write tool that goes through preview + card confirmation.
+func isSubagentWriteSkill(skill a2a.Skill) bool {
+	return isCommerceWriteTool(skill.ReplacesLocalTool)
+}
+
+// DecideAction routes a card decision to the subagent that owns the action.
+func (r *SubagentRegistry) DecideAction(ctx context.Context, caller a2a.CallerContext, agentID string, req a2a.ActionDecisionRequest) (*a2a.ActionDecisionResult, error) {
+	r.mu.RLock()
+	entry := r.entries[agentID]
+	var client *a2a.Client
+	if entry != nil {
+		client = entry.client
+	}
+	r.mu.RUnlock()
+	if client == nil {
+		return nil, fmt.Errorf("a2a: unknown subagent %s", agentID)
+	}
+	return client.DecideAction(ctx, caller, req)
+}
+
 // skillRequiresCommerceBuyer reports whether a subagent skill acts for the
 // buyer and therefore needs the buyer's bearer forwarded on the internal call.
 func skillRequiresCommerceBuyer(skill a2a.Skill) bool {
@@ -450,10 +471,11 @@ func (h *Handler) runSubagentTool(ctx context.Context, sessionID string, tenantI
 }
 
 // normalizeCommerceRemoteInput accepts the numeric strings the local commerce
-// tools accept (for example {"limit":"10"}) before applying the strict remote
-// card schema, so replacing a local tool does not narrow model-call acceptance.
+// tools accept (for example {"limit":"10"} or {"product_id":"101"}) before
+// applying the strict remote card schema, so replacing a local tool does not
+// narrow model-call acceptance.
 func normalizeCommerceRemoteInput(skill a2a.Skill, raw json.RawMessage) json.RawMessage {
-	if !isCommerceReadTool(skill.ReplacesLocalTool) {
+	if !isCommerceTool(skill.ReplacesLocalTool) {
 		return raw
 	}
 	var obj map[string]json.RawMessage
@@ -500,6 +522,28 @@ func normalizeCommerceRemoteInput(skill a2a.Skill, raw json.RawMessage) json.Raw
 					return raw
 				}
 				obj["product_ids"] = encoded
+				changed = true
+			}
+		}
+	case commerceAddToCart:
+		for _, key := range []string{"product_id", "quantity"} {
+			value, ok := obj[key]
+			if !ok {
+				continue
+			}
+			if normalized, ok := coerceInt(value); ok {
+				obj[key] = normalized
+				changed = true
+			}
+		}
+	case commerceRequestAfterSale:
+		for _, key := range []string{"line_id", "quantity"} {
+			value, ok := obj[key]
+			if !ok {
+				continue
+			}
+			if normalized, ok := coerceInt(value); ok {
+				obj[key] = normalized
 				changed = true
 			}
 		}

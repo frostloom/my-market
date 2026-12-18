@@ -302,7 +302,7 @@ SSE 事件按顺序为 `meta`、可选 `task`、零或多个 `delta`、`done`：
 
 转换规则：
 
-- **预览卡片**：旧版页面可继续读取 `pending_action` 展示单卡；新版页面使用 `pending_actions` 逐卡展示，并通过 `POST /actions` 发送 `{session_id, action_id, decision}`。存在多个卡片时先选择卡片再提交决策；不可逆卡片（`irreversible=true` / `confirmation_level=2`）点击确认先展示二次确认弹窗，最终确认携带 `acknowledged_irreversible:true` 与 `confirmation_level:2`。刷新或重连调用 `/tasks` 恢复 `tasks` 与 `pending_actions`。
+- **预览卡片**：旧版页面可继续读取 `pending_action` 展示单卡；新版页面使用 `pending_actions` 逐卡展示，并通过 `POST /actions` 发送 `{session_id, action_id, decision}`。`action_id` 是不透明标识，前端按卡片原值回传，不解析也不推断其格式。存在多个卡片时先选择卡片再提交决策；不可逆卡片（`irreversible=true` / `confirmation_level=2`）点击确认先展示二次确认弹窗，最终确认携带 `acknowledged_irreversible:true` 与 `confirmation_level:2`。刷新或重连调用 `/tasks` 恢复 `tasks` 与 `pending_actions`。
 - **状态栏**：根据 `tasks[].display_name`、`running_label` 与 `visible_state` 展示当前任务（`awaiting_confirmation`/`running`/`paused`/`succeeded`/`failed`/`cancelled`）；流式 `/chat` 期间监听 SSE `task` 事件增量更新并在 `done` 后以 `done.tasks` 校对；`POST /actions` 决策后用响应中的 `task`/`tasks` 更新，刷新/重连调用 `/tasks` 恢复。
 - **确认/取消后状态**：以响应为准更新 `pending_confirm`/`pending_action`/`pending_actions`/`tasks`。无待确认项时清除卡片、计时器与本地挂起；`reply` 展示执行结果或失败指引。
 - **确认失败保留挂起**：执行失败且响应仍返回 `pending_confirm=true` 时保留/更新确认卡片并展示 `reply`；若返回 `pending_confirm=false`，清除挂起。
