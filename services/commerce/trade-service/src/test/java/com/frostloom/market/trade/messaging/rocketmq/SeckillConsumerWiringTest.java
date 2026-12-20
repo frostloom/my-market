@@ -63,6 +63,18 @@ class SeckillConsumerWiringTest {
                 "a TAG filter would match nothing because Go sets no tag");
     }
 
+    @Test
+    void receiveAndReleaseUseTheConfiguredInvisibleWindow() {
+        String source = readSource(
+                "src/main/java/com/frostloom/market/trade/messaging/rocketmq/SimpleConsumerMessageSource.java");
+        assertTrue(source.contains("receive(1, invisibleDuration)"),
+                "SimpleConsumer.receive's duration argument is the invisibility window");
+        assertTrue(source.contains("changeInvisibleDuration(message, invisibleDuration)"),
+                "release must reset the configured window; the proxy rejects Duration.ZERO");
+        assertFalse(source.contains("Duration.ZERO"),
+                "a zero invisible duration is rejected by the RocketMQ proxy (40011)");
+    }
+
     private static String readSource(String relative) {
         try {
             return java.nio.file.Files.readString(java.nio.file.Path.of(relative));

@@ -25,7 +25,7 @@ func TestEveryOverlayIncludesTheMTLSIssuerAndServiceCertificates(t *testing.T) {
 			t.Errorf("%s does not deploy the internal CA Issuer", overlay)
 		}
 		for _, certificate := range []string{
-			"trade-service", "commerce-edge", "commerce-core", "mall-goods", "mall-bff",
+			"trade-service", "commerce-edge", "commerce-core", "mall-goods", "mall-bff", "mall-seckill",
 		} {
 			document := ""
 			for _, candidate := range documents(t, rendered) {
@@ -53,8 +53,9 @@ func TestMallGoodsAndBFFMountTheirOwnTLSCertificates(t *testing.T) {
 			t.Fatalf("render %s: %v", overlay, err)
 		}
 		for workload, secretName := range map[string]string{
-			"mall-goods": "mall-goods-tls",
-			"mall-bff":   "mall-bff-tls",
+			"mall-goods":   "mall-goods-tls",
+			"mall-bff":     "mall-bff-tls",
+			"mall-seckill": "mall-seckill-tls",
 		} {
 			var document string
 			for _, candidate := range documents(t, rendered) {
@@ -79,4 +80,20 @@ func TestMallGoodsAndBFFMountTheirOwnTLSCertificates(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestMallGoodsAdmitsSeckillClientIdentity(t *testing.T) {
+	all := manifests(t, ".")
+	for _, body := range all {
+		for _, document := range deploymentDocuments(body) {
+			if field(document, "name") != "mall-goods" {
+				continue
+			}
+			if !strings.Contains(document, "name: GOODS_TLS_ALLOWED_CLIENTS\n              value: mall-bff,mall-seckill") {
+				t.Error("mall-goods does not admit the mall-seckill mTLS client identity")
+			}
+			return
+		}
+	}
+	t.Fatal("mall-goods Deployment not found")
 }

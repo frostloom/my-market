@@ -18,6 +18,8 @@ func TestComponentEnablesTradeSeckillConsumerAndBffRouting(t *testing.T) {
 		`value: "true"`,
 		"path: /data/SECKILL_ORDER_ADDR",
 		`value: "trade-service:9091"`,
+		"name: mall-seckill-consumer",
+		"$patch: delete",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("component missing %q", want)

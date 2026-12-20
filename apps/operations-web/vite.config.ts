@@ -2,9 +2,9 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { resolve } from 'node:path'
 
-const edge = 'http://127.0.0.1:18091'
-const trade = 'http://127.0.0.1:18092'
-const gateway = 'http://127.0.0.1:18080'
+const edge = process.env.VITE_EDGE_URL || 'http://127.0.0.1:18091'
+const trade = process.env.VITE_TRADE_URL || 'http://127.0.0.1:18092'
+const gateway = process.env.VITE_GATEWAY_URL || 'http://127.0.0.1:18080'
 
 export default defineConfig({
   plugins: [vue()],

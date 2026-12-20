@@ -2,8 +2,10 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { resolve } from 'node:path'
 
-const edge = 'http://127.0.0.1:18091'
-const trade = 'http://127.0.0.1:18092'
+const edge = process.env.VITE_EDGE_URL || 'http://127.0.0.1:18091'
+const trade = process.env.VITE_TRADE_URL || 'http://127.0.0.1:18092'
+const gateway = process.env.VITE_GATEWAY_URL || 'http://127.0.0.1:18080'
+const bff = process.env.VITE_BFF_URL || 'http://127.0.0.1:18090'
 
 export default defineConfig({
   plugins: [vue()],
@@ -25,9 +27,9 @@ export default defineConfig({
       '/api/me': { target: trade, changeOrigin: true },
       '/api/after-sales': { target: trade, changeOrigin: true },
       '/api/reviews': { target: trade, changeOrigin: true },
-      '/api/ai': { target: 'http://127.0.0.1:18080', changeOrigin: true },
-      '/api/events': { target: 'http://127.0.0.1:18080', changeOrigin: true },
-      '/api/seckill': { target: 'http://127.0.0.1:18090', changeOrigin: true },
+      '/api/ai': { target: gateway, changeOrigin: true },
+      '/api/events': { target: gateway, changeOrigin: true },
+      '/api/seckill': { target: bff, changeOrigin: true },
     },
   },
   test: {

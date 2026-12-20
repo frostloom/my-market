@@ -19,7 +19,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/name
                 operator: In
-                values: [gateway, router, agent, commerce-edge, trade-service, mall-bff, mall-order]
+                values: [gateway, router, agent, reconciler, commerce-edge, trade-service, mall-bff, mall-order, subagents]
       ports:
         - port: 9101
           protocol: TCP
@@ -146,6 +146,9 @@ spec:
         # AI 客服商城工具调用 trade-service 的买家 HTTP 接口。
         - port: 8080
           protocol: TCP
+        # A2A 子 Agent（知识、商城、计费）。
+        - port: 9106
+          protocol: TCP
     # 外部 LLM 供应商（默认 https://api.deepseek.com）。
     - to:
         - namespaceSelector: {}
@@ -218,6 +221,12 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: mall-order
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mall-seckill
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mall-seckill-consumer
       ports:
         - port: 9111
           protocol: TCP
@@ -260,6 +269,9 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: mall-bff
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mall-seckill-consumer
       ports:
         - port: 9112
           protocol: TCP
@@ -334,9 +346,211 @@ spec:
           protocol: TCP
         - port: 9112
           protocol: TCP
+        - port: 9113
+          protocol: TCP
         - port: 18080
           protocol: TCP
         - port: 9101
           protocol: TCP
         - port: 9103
+          protocol: TCP
+---
+# subagents：A2A 子 Agent，只接受主 Agent 与网关知识管理代理的 9106。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: subagents
+  labels:
+    app.kubernetes.io/name: subagents
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: subagents
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: agent
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gateway
+      ports:
+        - port: 9106
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - podSelector: {}
+      ports:
+        # MySQL、Redis、trade-service、Keycloak 发现与 Billing admin。
+        - port: 3306
+          protocol: TCP
+        - port: 6379
+          protocol: TCP
+        - port: 8080
+          protocol: TCP
+        - port: 9103
+          protocol: TCP
+    # 外部 LLM 供应商（默认 https://api.deepseek.com）。
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - port: 443
+          protocol: TCP
+---
+# mall-seckill：BFF 通过 gRPC 9113 访问，健康口 9114 只供集群内探针与运维。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mall-seckill
+  labels:
+    app.kubernetes.io/name: mall-seckill
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mall-seckill
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mall-bff
+      ports:
+        - port: 9113
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - podSelector: {}
+      ports:
+        - port: 3306
+          protocol: TCP
+        - port: 6379
+          protocol: TCP
+        - port: 8080
+          protocol: TCP
+        - port: 9092
+          protocol: TCP
+        - port: 9111
+          protocol: TCP
+---
+# mall-seckill-consumer：Kafka 订单消费者，调用 mall-goods/mall-order 或 Trade gRPC。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mall-seckill-consumer
+  labels:
+    app.kubernetes.io/name: mall-seckill-consumer
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mall-seckill-consumer
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - port: 9115
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - podSelector: {}
+      ports:
+        - port: 3306
+          protocol: TCP
+        - port: 6379
+          protocol: TCP
+        - port: 8080
+          protocol: TCP
+        - port: 9091
+          protocol: TCP
+        - port: 9092
+          protocol: TCP
+        - port: 9111
+          protocol: TCP
+        - port: 9112
+          protocol: TCP
+---
+# reconciler：仅接受 Gateway 观测探活；出站访问 MySQL 只读扫描与 billing gRPC。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: reconciler
+  labels:
+    app.kubernetes.io/name: reconciler
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: reconciler
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gateway
+      ports:
+        - port: 9106
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - podSelector: {}
+      ports:
+        - port: 3306
+          protocol: TCP
+        - port: 9101
           protocol: TCP

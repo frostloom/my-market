@@ -65,7 +65,7 @@ class RocketMqSeckillRealBridgeTest {
                     throw new AssertionError("real bridge poisoned " + messageId + ": " + reason);
                 }, TOPIC);
         SimpleConsumerMessageSource source = new SimpleConsumerMessageSource(
-                endpoint, TOPIC, VERIFY_GROUP, Duration.ofSeconds(10));
+                endpoint, TOPIC, VERIFY_GROUP, Duration.ofSeconds(10), Duration.ofSeconds(30));
         LazyRocketMqClient producer = new LazyRocketMqClient(endpoint, TOPIC);
 
         long sku = 6911L;

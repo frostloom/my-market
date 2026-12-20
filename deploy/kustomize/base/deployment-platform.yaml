@@ -274,6 +274,189 @@ spec:
         - name: tmp
           emptyDir: {}
 ---
+# reconciler：扫描滞留 pending 账单并调用 billing 幂等 RPC 收敛；只读扫描、
+# 不直接写账。HTTP 9106 供网关 /admin/health 聚合与运维观测。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reconciler
+  labels:
+    app.kubernetes.io/name: reconciler
+    app.kubernetes.io/component: ai
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: reconciler
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: reconciler
+        app.kubernetes.io/component: ai
+    spec:
+      serviceAccountName: reconciler
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: app
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: my-market/reconciler:0.1.0
+          ports:
+            - name: http
+              containerPort: 9106
+          envFrom:
+            - configMapRef:
+                name: commerce-config
+          env:
+            - name: LISTEN_HOST
+              value: 0.0.0.0
+            - name: RECONCILER_PORT
+              value: "9106"
+            - name: MYSQL_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: go-service-db
+                  key: billing-dsn
+            - name: CONTROL_PLANE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: control-plane-token
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+# subagents：A2A 子 Agent 进程，提供知识、商城只读与计费子 Agent。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: subagents
+  labels:
+    app.kubernetes.io/name: subagents
+    app.kubernetes.io/component: ai
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: subagents
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: subagents
+        app.kubernetes.io/component: ai
+    spec:
+      serviceAccountName: subagents
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: app
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: my-market/agent-subagents:0.1.0
+          ports:
+            - name: http
+              containerPort: 9106
+          envFrom:
+            - configMapRef:
+                name: commerce-config
+          env:
+            - name: LISTEN_HOST
+              value: 0.0.0.0
+            - name: SUBAGENTS_PORT
+              value: "9106"
+            - name: SUBAGENTS_PUBLIC_URL
+              value: http://subagents:9106/a2a/knowledge
+            - name: SUBAGENTS_COMMERCE_PUBLIC_URL
+              value: http://subagents:9106/a2a/commerce
+            - name: SUBAGENTS_BILLING_PUBLIC_URL
+              value: http://subagents:9106/a2a/billing
+            - name: MYSQL_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: go-service-db
+                  key: billing-dsn
+            - name: CONTROL_PLANE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: control-plane-token
+            - name: AGENT_LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: agent-llm-api-key
+                  optional: true
+            - name: AGENT_KNOWLEDGE_ENABLED
+              value: "1"
+            - name: AGENT_KNOWLEDGE_DIR
+              value: /knowledge/platform
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 768Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
 # behavior-collector：浏览器行为批次进入 Kafka 的唯一入口。
 apiVersion: apps/v1
 kind: Deployment
@@ -402,7 +585,7 @@ spec:
             - name: GOODS_TLS_CLIENT_CA_FILE
               value: /etc/my-market/tls/ca.crt
             - name: GOODS_TLS_ALLOWED_CLIENTS
-              value: mall-bff
+              value: mall-bff,mall-seckill
           startupProbe:
             httpGet:
               path: /healthz
@@ -627,3 +810,210 @@ spec:
         - name: tls
           secret:
             secretName: mall-bff-tls
+---
+# mall-seckill：活动、库存与 S 凭证 gRPC API，Kafka 订单事件生产者。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mall-seckill
+  labels:
+    app.kubernetes.io/name: mall-seckill
+    app.kubernetes.io/component: commerce-go
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mall-seckill
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mall-seckill
+        app.kubernetes.io/component: commerce-go
+    spec:
+      serviceAccountName: mall-seckill
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: app
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: my-market/mall-seckill:0.1.0
+          ports:
+            - name: grpc
+              containerPort: 9113
+            - name: http
+              containerPort: 9114
+          envFrom:
+            - configMapRef:
+                name: commerce-config
+          env:
+            - name: MARKET_MYSQL_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: go-service-db
+                  key: market-dsn
+            - name: MARKET_SERVICE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: market-service-client-secret
+            - name: CONTROL_PLANE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: control-plane-token
+            - name: SECKILL_TOPIC
+              value: seckill.orders
+            - name: SECKILL_TRANSPORT
+              value: kafka
+            - name: SECKILL_GRPC_ADDR
+              value: ":9113"
+            - name: SECKILL_HTTP_ADDR
+              value: ":9114"
+            - name: SECKILL_MANAGED_INGRESS
+              value: "off"
+            - name: GOODS_TLS_CERT_FILE
+              value: /etc/my-market/tls/tls.crt
+            - name: GOODS_TLS_KEY_FILE
+              value: /etc/my-market/tls/tls.key
+            - name: GOODS_TLS_CA_FILE
+              value: /etc/my-market/tls/ca.crt
+            - name: GOODS_TLS_SERVER_NAME
+              value: mall-goods
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/my-market/tls
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 150m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+      volumes:
+        - name: tls
+          secret:
+            secretName: mall-seckill-tls
+        - name: tmp
+          emptyDir: {}
+---
+# mall-seckill-consumer：legacy Kafka 秒杀订单消费者；Java 切流组件会移除本工作负载。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mall-seckill-consumer
+  labels:
+    app.kubernetes.io/name: mall-seckill-consumer
+    app.kubernetes.io/component: commerce-go
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mall-seckill-consumer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mall-seckill-consumer
+        app.kubernetes.io/component: commerce-go
+    spec:
+      serviceAccountName: mall-seckill-consumer
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: app
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: my-market/mall-seckill-consumer:0.1.0
+          ports:
+            - name: http
+              containerPort: 9115
+          envFrom:
+            - configMapRef:
+                name: commerce-config
+          env:
+            - name: MARKET_MYSQL_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: go-service-db
+                  key: market-dsn
+            - name: MARKET_SERVICE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: market-service-client-secret
+            - name: CONTROL_PLANE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: control-plane-token
+            - name: SECKILL_TOPIC
+              value: seckill.orders
+            - name: SECKILL_TRANSPORT
+              value: kafka
+            - name: SECKILL_CONSUMER_HTTP_ADDR
+              value: ":9115"
+            - name: ORDER_ADDR
+              valueFrom:
+                configMapKeyRef:
+                  name: commerce-config
+                  key: SECKILL_ORDER_ADDR
+            - name: SECKILL_MANAGED_TASKS
+              value: "off"
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}

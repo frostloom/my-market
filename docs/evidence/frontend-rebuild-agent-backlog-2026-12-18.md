@@ -34,3 +34,8 @@ git diff --check
 - `compensate` 当前只覆盖“无补偿步骤”的拒绝路径；多步写操作与真实补偿钩子尚未出现。
 - 子 Agent 仍默认挂载在同一 `subagents` 进程，尚未拆分独立部署单元。
 - 灰度对比验收、真实模型 E2E、真实支付/履约/退款渠道与全平台 K8s 生产化仍需在后续阶段完成。
+
+## 2026-12-20 后续验收
+
+- Compose/隔离全栈与 Playwright 浏览器 E2E（含真实 Keycloak OIDC 登录）、Kafka→ClickHouse 链路、RocketMQ 秒杀切流/回滚与本地三节点 Kind 实跑已在后续验收补齐，见 [项目收尾验收证据](project-closeout-2026-12-20.md)。
+- 仍需部署环境验收：真实模型 API Key E2E、真实支付/履约/退款服务商、正式运营账号登录、生产集群备份与 SLO；Kind 已用临时人类账号完成 `platform-operator` TOTP 注册与 PKCE 登录并访问分析接口 `200`。Agent 多步补偿随首个真正多步写工具接入，`subagents` 默认仍以单进程运行。

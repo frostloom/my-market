@@ -1,0 +1,47 @@
+# 浏览器前端工作负载：customer-web 与 operations-web 由同源 nginx 托管静态资源，
+# 并按领域把 /api 转发到同命名空间的 edge、trade、gateway 与 mall-bff。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: customer-web
+  labels:
+    app.kubernetes.io/name: customer-web
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: operations-web
+  labels:
+    app.kubernetes.io/name: operations-web
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: customer-web
+  labels:
+    app.kubernetes.io/name: customer-web
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: customer-web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: operations-web
+  labels:
+    app.kubernetes.io/name: operations-web
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: operations-web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

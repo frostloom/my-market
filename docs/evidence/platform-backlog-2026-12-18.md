@@ -1,6 +1,6 @@
 # 平台缺口补齐证据（2026-12-18）
 
-基线：`feat/platform-backlog-execution`（起点 `950c7c31`）；本次改动保留在工作区，未提交、未推送。
+基线：`feat/platform-backlog-execution`（起点 `950c7c31`）；改动已随 PR #8 合并到 `main`（`2e431e14`），后续验收见文末。
 
 ## 交付范围
 
@@ -62,8 +62,12 @@ R4 冻结约束：`services/billing/scripts/schema.sql` 保持 R4 冻结字节�
 
 ## 尚未验证／仍需后续环境的边界
 
-- 未启动 Compose／Keycloak／ClickHouse／RocketMQ 真实栈，未执行真实浏览器或 Playwright E2E；前端验证范围为单测、类型检查、Vite 构建与 jsdom 页面测试。真实登录、支付确认、售后与商家运营浏览器链路仍需部署环境验收。
+- （2026-12-20 已补齐）Compose/隔离全栈、真实浏览器 OIDC 与确定性 Playwright E2E 已执行；Kind 已用临时人类账号完成平台角色 + TOTP 注册/登录并访问分析接口 `200`，正式运营账号在部署环境验收。
 - Agent 写操作仍是单步同步执行；`compensate` 当前只覆盖“无补偿步骤”的拒绝路径，多步补偿钩子与断点续跑仍需随首个真正多步写工具接入。管理端动作干预页复用了现有动作接口，需在运行栈中验证。
 - 真实支付／物流／退款渠道仍通过 `none`／`mock`／`http` 配置选择；秒杀切流覆盖默认使用 mock 渠道，真实服务商映射、凭据、旧通道 drain 与回滚演练需在部署环境执行。
-- 经营分析 live E2E、ClickHouse 看板联调、ClickHouse 语义与生产者对账仍需真实栈。
-- 全平台 K8s 生产化（HA、HPA／PDB、备份恢复、SLO、完整 mTLS 验证）仍需集群环境验收；`SUBAGENTS_ROLES` 已支持进程拆分，但仓库默认仍以单 `subagents` 进程运行。
+- （2026-12-20 已补齐）经营分析隔离全栈 live E2E、ClickHouse 落表与 Query API 查询已执行；生产语义对账仍需在目标数据规模下复核。
+- 本地三节点 Kind 已完成 18 个工作负载、HPA／PDB、mTLS、reconciler 与 Connect→ClickHouse 实跑；生产集群的多副本数据组件、持久卷、定时备份、SLO 告警与不可变镜像仍需目标环境验收。`SUBAGENTS_ROLES` 已支持进程拆分，但仓库默认仍以单 `subagents` 进程运行。
+
+## 2026-12-20 后续验收
+
+上述浏览器 E2E、经营分析 ClickHouse 链路（含 `context` 主体列展开）、秒杀切换消费/回滚与本地三节点 K8s 18 个工作负载、前端托管、Subagents A2A、秒杀 mTLS 依赖与 reconciler 状态已在后续验收中补齐并完成 Kind 实跑，见 [项目收尾验收证据](project-closeout-2026-12-20.md)。真实服务商凭据、生产集群与正式运营账号按该文档第 7 节在部署环境执行。

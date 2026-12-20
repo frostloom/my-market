@@ -104,3 +104,21 @@ spec:
   usages:
     - server auth
     - client auth
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: mall-seckill
+spec:
+  secretName: mall-seckill-tls
+  duration: 720h
+  renewBefore: 168h
+  issuerRef:
+    name: my-market-internal
+    kind: Issuer
+  commonName: mall-seckill
+  dnsNames:
+    - mall-seckill
+  usages:
+    - server auth
+    - client auth

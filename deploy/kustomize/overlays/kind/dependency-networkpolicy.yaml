@@ -51,6 +51,9 @@ spec:
               app.kubernetes.io/name: agent
         - podSelector:
             matchLabels:
+              app.kubernetes.io/name: reconciler
+        - podSelector:
+            matchLabels:
               app.kubernetes.io/name: mall-goods
         - podSelector:
             matchLabels:
@@ -61,6 +64,15 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: market-schema
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: subagents
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mall-seckill
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mall-seckill-consumer
       ports:
         - port: 3306
           protocol: TCP
@@ -94,6 +106,12 @@ spec:
               app.kubernetes.io/name: gateway
         - podSelector:
             matchLabels:
+              app.kubernetes.io/name: agent
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: subagents
+        - podSelector:
+            matchLabels:
               app.kubernetes.io/name: mall-bff
         - podSelector:
             matchLabels:
@@ -104,6 +122,12 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: behavior-collector
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mall-seckill
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mall-seckill-consumer
       ports:
         - port: 8080
           protocol: TCP
@@ -230,7 +254,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/name
                 operator: In
-                values: [billing, router, agent, gateway, mall-bff, mall-order]
+                values: [billing, router, agent, gateway, mall-bff, mall-order, subagents, mall-seckill, mall-seckill-consumer]
       ports:
         - port: 6379
           protocol: TCP
@@ -255,7 +279,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/name
                 operator: In
-                values: [billing, behavior-collector, trade-service, kafka]
+                values: [billing, behavior-collector, trade-service, kafka, mall-seckill, mall-seckill-consumer, kafka-connect, kafka-init]
       ports:
         - port: 9092
           protocol: TCP
@@ -281,6 +305,53 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: query-api
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kafka-connect
       ports:
+        - port: 8123
+          protocol: TCP
+---
+# Kafka Connect：只接受初始化 Job 的 REST 调用，出站为 Kafka 与 ClickHouse。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kafka-connect
+  labels:
+    app.kubernetes.io/name: kafka-connect
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kafka-connect
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: analytics-connect-init
+      ports:
+        - port: 8083
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - podSelector: {}
+      ports:
+        - port: 9092
+          protocol: TCP
         - port: 8123
           protocol: TCP

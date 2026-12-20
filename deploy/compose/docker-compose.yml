@@ -223,6 +223,35 @@ services:
       timeout: 3s
       retries: 12
 
+  reconciler:
+    profiles: [ai]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/go-service.Dockerfile
+      args: { SVC: services/billing/cmd/reconciler }
+    image: my-market/reconciler:local
+    restart: unless-stopped
+    environment:
+      LISTEN_HOST: 0.0.0.0
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?CONTROL_PLANE_TOKEN is required - see deploy/compose/.env.example}
+      RECONCILER_PORT: "9106"
+      BILLING_ADDR: billing:9101
+      MYSQL_DSN: root:${MYSQL_ROOT_PASSWORD:-root}@tcp(mysql:3306)/ai_gateway?charset=utf8mb4&parseTime=True&loc=Local
+    ports:
+      - "127.0.0.1:19106:9106"
+    depends_on:
+      billing:
+        condition: service_started
+      mysql:
+        condition: service_healthy
+        required: false
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:9106/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
   router:
     profiles: [ai]
     build:
@@ -391,7 +420,7 @@ services:
       MARKET_OIDC_JWKS_URI: ${MARKET_OIDC_JWKS_URI:-http://keycloak:8080/realms/my-market/protocol/openid-connect/certs}
       MARKET_OIDC_TOKEN_URL: ${MARKET_OIDC_TOKEN_URL:-http://keycloak:8080/realms/my-market/protocol/openid-connect/token}
       MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
-      # reconciler 暂无容器（R0 不起）；面板 /admin/health 聚合该项会显示不可达，不影响其余功能
+      # reconciler 提供 /healthz 与 /status，面板 /admin/health 聚合该项
       RECONCILER_ADDR: http://reconciler:9106
       QUERY_API_ADDR: http://query-api:18120
       COLLECTOR_ADDR: http://behavior-collector:18110
@@ -1032,6 +1061,7 @@ services:
       - ../../analytics/clickhouse/migrations/0001_raw_facts.sql:/docker-entrypoint-initdb.d/10-raw-facts.sql:ro
       - ../../analytics/clickhouse/migrations/0002_projections.sql:/docker-entrypoint-initdb.d/20-projections.sql:ro
       - ../../analytics/clickhouse/migrations/0003_raw_seckill.sql:/docker-entrypoint-initdb.d/25-raw-seckill.sql:ro
+      - ../../analytics/clickhouse/migrations/0004_context_columns.sql:/docker-entrypoint-initdb.d/28-context-columns.sql:ro
       - ../../analytics/clickhouse/models/query_api.sql:/docker-entrypoint-initdb.d/30-query-api.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O- 'http://127.0.0.1:8123/ping' >/dev/null 2>&1 || exit 1"]
@@ -1176,6 +1206,62 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:18120/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  # 浏览器前端：对外静态托管与同源 /api 代理；端口与 Keycloak redirect_uri 对齐。
+  customer-web:
+    profiles: [web]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/web.Dockerfile
+      args: { APP: customer-web }
+    image: my-market/customer-web:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18093:8080"
+    depends_on:
+      commerce-edge:
+        condition: service_started
+        required: false
+      trade-service:
+        condition: service_started
+        required: false
+      gateway:
+        condition: service_started
+        required: false
+      mall-bff:
+        condition: service_started
+        required: false
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  operations-web:
+    profiles: [web]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/web.Dockerfile
+      args: { APP: operations-web }
+    image: my-market/operations-web:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18094:8080"
+    depends_on:
+      commerce-edge:
+        condition: service_started
+        required: false
+      trade-service:
+        condition: service_started
+        required: false
+      gateway:
+        condition: service_started
+        required: false
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:8080/healthz"]
       interval: 10s
       timeout: 3s
       retries: 12
