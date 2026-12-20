@@ -7,11 +7,16 @@
 # 留在上下文里比维护一条例外规则更不容易再踩。deploy/compose/.env 仍单独拦在下面。
 .git/
 .superpowers/
-docs/
+docs/*
+!docs/design-v2
+!docs/design-v2/assets
+!docs/design-v2/assets/**
 eval/
 tools/
 *.pdf
 logs/
 node_modules/
+apps/*/dist/
+packages/*/dist/
 deploy/compose/.env
 scripts/

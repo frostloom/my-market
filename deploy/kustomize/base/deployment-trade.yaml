@@ -64,6 +64,25 @@ spec:
                 secretKeyRef:
                   name: commerce-callback
                   key: pay-callback-secret
+            # 支付、物流、退款渠道密钥；渠道为 none 时值不会被使用，缺省时不阻塞启动。
+            - name: COMMERCE_PAYMENT_HTTP_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-channels
+                  key: payment-http-secret
+                  optional: true
+            - name: COMMERCE_SHIPPING_HTTP_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-channels
+                  key: shipping-http-secret
+                  optional: true
+            - name: COMMERCE_REFUND_HTTP_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-channels
+                  key: refund-http-secret
+                  optional: true
             - name: COMMERCE_TRADE_GRPC_PORT
               value: "9091"
             - name: COMMERCE_TRADE_GRPC_CONTROL_TOKEN

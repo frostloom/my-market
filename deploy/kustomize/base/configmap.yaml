@@ -41,6 +41,7 @@ data:
   BILLING_ADMIN_ADDR: "http://billing:9103"
   BILLING_TARGET: "billing:9101"
   ROUTER_ADDR: "http://router:9102"
+  RECONCILER_ADDR: "http://reconciler:9106"
   AGENT_ADDR: "http://agent:9105"
   SUBAGENTS_ADDR: "http://subagents:9106"
   QUERY_API_ADDR: "http://query-api:18120"
@@ -48,7 +49,12 @@ data:
   GATEWAY_ADDR: "http://gateway:18080"
   GOODS_ADDR: "mall-goods:9111"
   ORDER_ADDR: "mall-order:9112"
+  SECKILL_ADDR: "mall-seckill:9113"
+  SECKILL_ORDER_ADDR: "mall-order:9112"
   COMMERCE_TRADE_URL: "http://trade-service:8080"
+  # Agent A2A 子 Agent：知识、商城与计费子 Agent 同部署在 subagents:9106。
+  AGENT_A2A_ENABLED: "1"
+  AGENT_SUBAGENTS: "http://subagents:9106/a2a/knowledge,http://subagents:9106/a2a/commerce,http://subagents:9106/a2a/billing"
   # trade：履约 worker 的租约、退避与重试上限。非敏感，所以在这里而不在
   # Secret；BILLING_CONTROL_TOKEN 是凭据，只能来自 Secret，不写进 ConfigMap。
   FULFILLMENT_LEASE_SECONDS: "30"
@@ -56,10 +62,16 @@ data:
   FULFILLMENT_MAX_ATTEMPTS: "8"
   # Payment stays callback-only unless an overlay selects an outbound channel.
   COMMERCE_PAYMENT_CHANNEL: "none"
+  COMMERCE_PAYMENT_HTTP_ENDPOINT: ""
+  COMMERCE_PAYMENT_HTTP_TIMEOUT_SECONDS: "5"
   # Physical fulfilment stays READY unless an overlay supplies a carrier.
   COMMERCE_SHIPPING_CHANNEL: "none"
+  COMMERCE_SHIPPING_HTTP_ENDPOINT: ""
+  COMMERCE_SHIPPING_HTTP_TIMEOUT_SECONDS: "5"
   # Refund execution is dark unless an overlay explicitly selects a channel.
   COMMERCE_REFUND_CHANNEL: "none"
+  COMMERCE_REFUND_HTTP_ENDPOINT: ""
+  COMMERCE_REFUND_HTTP_TIMEOUT_SECONDS: "5"
   # Analytics fact relay: trade writes shared-envelope facts to Kafka; empty
   # keeps them PENDING in analytics_outbox without blocking commerce.
   COMMERCE_ANALYTICS_KAFKA_BROKERS: "kafka:9092"

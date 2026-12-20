@@ -57,7 +57,7 @@ public class TradeSeckillConfiguration {
         properties.validate();
         SeckillMessageSource source = new SimpleConsumerMessageSource(properties.getEndpoints(),
                 properties.getSeckillTopic(), properties.getSeckillGroup(),
-                properties.getAwaitDuration());
+                properties.getAwaitDuration(), properties.getInvisibleDuration());
         RocketMqSeckillWorker worker = new RocketMqSeckillWorker(new RocketMqEnvelopeCodec(),
                 orders, failures, properties.getSeckillTopic());
         SeckillPollingLoop loop = new SeckillPollingLoop(source, worker,

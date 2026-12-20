@@ -9,10 +9,11 @@
 # 引用全部原样继承。冒烟要验证的正是这些性质在真集群里的行为，而不是另一套
 # 清单的性质。因此这里只加依赖，不加 patch。
 #
-# 两个 ConfigMap 不在这里生成：realm 与 RocketMQ 初始化脚本住在 overlay 目录
-# 之外，而 Kustomize 拒绝加载 overlay 目录之外的文件（这是它的安全边界，不是
-# 可以绕开的限制）。冒烟脚本用 `kubectl create configmap --from-file` 从同一份
-# 文件创建它们——冒烟验证的仍然是这些文件在集群里能用。
+# realm、RocketMQ 初始化脚本、MySQL/ClickHouse schema 与 Kafka Connect 连接器
+# 配置住在 overlay 目录之外，Kustomize 拒绝加载这些文件（这是它的安全边界）。
+# 冒烟脚本用 `kubectl create configmap --from-file` 从同一份文件创建
+# keycloak-realm、rocketmq-local-init、market-schema、clickhouse-schema 与
+# analytics-connectors——冒烟验证的仍然是这些文件在集群里能用。
 #
 # 与 dev 的差别只有一处：镜像 tag 换成 :local——这些是冒烟时本机构建并
 # `kind load` 进节点的镜像，仓库里没有 :dev 这个 tag 对应的构建产物。
@@ -43,6 +44,8 @@ images:
     newTag: local
   - name: my-market/agent
     newTag: local
+  - name: my-market/reconciler
+    newTag: local
   - name: my-market/behavior-collector
     newTag: local
   - name: my-market/mall-goods
@@ -50,4 +53,14 @@ images:
   - name: my-market/mall-order
     newTag: local
   - name: my-market/mall-bff
+    newTag: local
+  - name: my-market/agent-subagents
+    newTag: local
+  - name: my-market/mall-seckill
+    newTag: local
+  - name: my-market/mall-seckill-consumer
+    newTag: local
+  - name: my-market/customer-web
+    newTag: local
+  - name: my-market/operations-web
     newTag: local

@@ -34,22 +34,26 @@ public final class SimpleConsumerMessageSource implements SeckillMessageSource {
     private final String topic;
     private final String group;
     private final java.time.Duration awaitDuration;
+    private final java.time.Duration invisibleDuration;
 
     private SimpleConsumer consumer;
     private MessageView inFlight;
 
     public SimpleConsumerMessageSource(String endpoints, String topic, String group,
-            java.time.Duration awaitDuration) {
+            java.time.Duration awaitDuration, java.time.Duration invisibleDuration) {
         this.endpoints = endpoints;
         this.topic = topic;
         this.group = group;
         this.awaitDuration = awaitDuration;
+        this.invisibleDuration = invisibleDuration;
     }
 
     @Override
     public synchronized Delivery receive() throws ClientException {
         if (inFlight == null) {
-            List<MessageView> received = consumer().receive(1, awaitDuration);
+            // The second argument is the message's invisibility window, not the
+            // long-poll wait. AwaitDuration is configured on the consumer builder.
+            List<MessageView> received = consumer().receive(1, invisibleDuration);
             if (received.isEmpty()) {
                 return null;
             }
@@ -81,13 +85,12 @@ public final class SimpleConsumerMessageSource implements SeckillMessageSource {
     }
 
     /**
-     * Makes the in-flight message invisible again so it is redelivered later.
+     * Makes the in-flight message invisible again for the configured window so
+     * it is redelivered later.
      *
-     * <p>The 5.0.7 client has no explicit nack; a message that is neither
-     * acknowledged nor made invisible again would be handed back by the very
-     * next {@code receive} (it is still in flight), which would retry one
-     * message for the whole batch. A zero invisible duration is the client's
-     * way of saying "put it back now".
+     * <p>The 5.0.7 client has no explicit nack. The RocketMQ proxy rejects a
+     * zero or sub-minimum invisible duration (response 40011), so releasing
+     * resets the message to the configured invisible window instead.
      */
     @Override
     public synchronized void release(Delivery delivery) throws ClientException {
@@ -95,7 +98,7 @@ public final class SimpleConsumerMessageSource implements SeckillMessageSource {
         if (message == null || !message.getMessageId().toString().equals(delivery.messageId())) {
             throw new IllegalStateException("no in-flight message " + delivery.messageId());
         }
-        consumer.changeInvisibleDuration(message, java.time.Duration.ZERO);
+        consumer.changeInvisibleDuration(message, invisibleDuration);
         inFlight = null;
     }
 

@@ -29,6 +29,12 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: agent
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: customer-web
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: operations-web
       ports:
         - port: 8080
           protocol: TCP
@@ -130,6 +136,15 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: agent
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: subagents
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: customer-web
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: operations-web
       ports:
         - port: 8080
           protocol: TCP
@@ -186,4 +201,10 @@ spec:
         # OIDC issuer 的发现端点。trade 在启动时就要取 JWKS，不是运行时才用，
         # 所以缺这条不是"少一个功能"，而是 Pod 起不来。
         - port: 8080
+          protocol: TCP
+    # HTTP 支付、物流与退款渠道端点使用 HTTPS；选择 http 渠道时需放行 443。
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - port: 443
           protocol: TCP

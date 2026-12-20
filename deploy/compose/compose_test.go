@@ -276,3 +276,26 @@ func TestConnectorInitKeepsShellVariablesForTheShell(t *testing.T) {
 		}
 	}
 }
+
+// TestReconcilerRunsAsAnAIProfileService guards the gateway /admin/health
+// dependency: without a reconciler container the health aggregate reports it
+// unreachable forever, and its database/token wiring must match billing.
+func TestReconcilerRunsAsAnAIProfileService(t *testing.T) {
+	block := section(t, compose(t), "reconciler")
+	for _, want := range []string{
+		"profiles: [ai]",
+		"services/billing/cmd/reconciler",
+		"RECONCILER_PORT: \"9106\"",
+		"BILLING_ADDR: billing:9101",
+		"CONTROL_PLANE_TOKEN:",
+		"ai_gateway",
+		"http://127.0.0.1:9106/healthz",
+	} {
+		if !strings.Contains(block, want) {
+			t.Errorf("reconciler compose service missing %q", want)
+		}
+	}
+	if strings.Contains(compose(t), "reconciler 暂无容器") {
+		t.Error("gateway comment still says reconciler has no container")
+	}
+}

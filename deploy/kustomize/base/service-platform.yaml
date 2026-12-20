@@ -27,6 +27,14 @@ automountServiceAccountToken: false
 apiVersion: v1
 kind: ServiceAccount
 metadata:
+  name: reconciler
+  labels:
+    app.kubernetes.io/name: reconciler
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
   name: behavior-collector
   labels:
     app.kubernetes.io/name: behavior-collector
@@ -54,6 +62,30 @@ metadata:
   name: mall-bff
   labels:
     app.kubernetes.io/name: mall-bff
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: subagents
+  labels:
+    app.kubernetes.io/name: subagents
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mall-seckill
+  labels:
+    app.kubernetes.io/name: mall-seckill
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mall-seckill-consumer
+  labels:
+    app.kubernetes.io/name: mall-seckill-consumer
 automountServiceAccountToken: false
 ---
 apiVersion: v1
@@ -102,6 +134,21 @@ spec:
   ports:
     - name: http
       port: 9105
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: reconciler
+  labels:
+    app.kubernetes.io/name: reconciler
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: reconciler
+  ports:
+    - name: http
+      port: 9106
       targetPort: http
 ---
 apiVersion: v1
@@ -168,4 +215,52 @@ spec:
   ports:
     - name: http
       port: 18090
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: subagents
+  labels:
+    app.kubernetes.io/name: subagents
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: subagents
+  ports:
+    - name: http
+      port: 9106
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mall-seckill
+  labels:
+    app.kubernetes.io/name: mall-seckill
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: mall-seckill
+  ports:
+    - name: grpc
+      port: 9113
+      targetPort: grpc
+    - name: http
+      port: 9114
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mall-seckill-consumer
+  labels:
+    app.kubernetes.io/name: mall-seckill-consumer
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: mall-seckill-consumer
+  ports:
+    - name: http
+      port: 9115
       targetPort: http

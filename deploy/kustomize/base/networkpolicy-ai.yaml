@@ -5,7 +5,7 @@
 # 会绕开前端那层同源边界，等于多开一个入口。
 #
 # 出站按各自真实的依赖：
-#   gateway   → billing / router / agent / reconciler / query-api / behavior-collector / Redis
+#   gateway   → billing / router / agent / reconciler / query-api / behavior-collector / Redis / Keycloak JWKS
 #   query-api → ClickHouse
 # 端口与 compose 里的 *_ADDR 一致；改了一边忘了另一边，症状是超时而不是
 # 一个可读的配置错误。
@@ -61,6 +61,9 @@ spec:
         - port: 18110
           protocol: TCP
         - port: 6379
+          protocol: TCP
+        # OIDC discovery / JWKS from Keycloak for /api/ai and /api/analytics JWT verification.
+        - port: 8080
           protocol: TCP
 ---
 apiVersion: networking.k8s.io/v1

@@ -6,8 +6,8 @@
 // （Go mall-seckill）写的是冻结的 `ReservationEventV2`——没有 `occurred_at`、
 // 没有 `event_id`。把一条这样的记录投进去，连接器任务永久 FAILED：
 //
-//   Code: 41 ... Cannot read DateTime: neither Date nor Time was parsed
-//   successfully: while executing 'FUNCTION parseDateTimeBestEffort(occurred_at)'
+//	Code: 41 ... Cannot read DateTime: neither Date nor Time was parsed
+//	successfully: while executing 'FUNCTION parseDateTimeBestEffort(occurred_at)'
 //
 // 一个坏记录让整条事实流停摆。配置层面的修复是：只有共享信封形状的 topic 才
 // 能进 `raw_fact`；冻结的 legacy topic 进它自己的表（`raw_seckill`），该表的列
@@ -178,6 +178,37 @@ func TestTheQuarantineTopicIsProvisioned(t *testing.T) {
 		}
 		if !strings.Contains(compose, topic) {
 			t.Fatalf("%s quarantines to %q, but the compose kafka-init does not create it", name, topic)
+		}
+	}
+}
+
+// TestTheSinksProjectNestedContextIntoTopLevelColumns fails if either sink
+// stops enabling JSON object strings or the ClickHouse schema stops deriving
+// subject_id and related columns from context. The shared envelope carries
+// those fields nested under context; without both halves the sink writes NULL
+// into every subject/workspace/session column and cross-event joins go empty.
+func TestTheSinksProjectNestedContextIntoTopLevelColumns(t *testing.T) {
+	for _, name := range []string{"clickhouse-sink.json", "clickhouse-behavior-sink.json"} {
+		file := loadConnector(t, name)
+		if !strings.Contains(file.Config["clickhouseSettings"], "input_format_json_read_objects_as_strings=1") {
+			t.Fatalf("%s does not set input_format_json_read_objects_as_strings=1; nested context would be rejected or dropped", name)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join("..", "clickhouse", "migrations", "0004_context_columns.sql"))
+	if err != nil {
+		t.Fatalf("read context columns migration: %v", err)
+	}
+	migration := string(raw)
+	for _, table := range []string{"raw_behavior", "raw_fact"} {
+		if !strings.Contains(migration, "ALTER TABLE analytics."+table) ||
+			!strings.Contains(migration, "ADD COLUMN IF NOT EXISTS context String") {
+			t.Fatalf("%s lacks the context column migration", table)
+		}
+	}
+	for _, column := range []string{"subject_id", "workspace_id", "session_id", "traceparent", "request_id"} {
+		if !strings.Contains(migration, "MODIFY COLUMN "+column) ||
+			!strings.Contains(migration, "JSONExtractString(context, '"+column+"')") {
+			t.Fatalf("context migration does not derive %s from context", column)
 		}
 	}
 }

@@ -47,6 +47,11 @@ func TestTheSmokeOverlayAddsDependenciesWithoutPatchingWorkloads(t *testing.T) {
 			t.Errorf("the kind overlay renders no %q; the smoke would not observe it", property)
 		}
 	}
+	for _, job := range []string{"name: kafka-init", "name: analytics-connect-init"} {
+		if !strings.Contains(rendered, job) {
+			t.Errorf("the kind overlay renders no %q; the analytics/seckill smoke cannot start", job)
+		}
+	}
 }
 
 // Fails if a smoke dependency accepts connections from any pod in the cluster.
@@ -68,7 +73,7 @@ func TestEverySmokeDependencyIsSelectedByADenyByDefaultPolicy(t *testing.T) {
 	// The dependency workloads the smoke runs, by pod label.
 	dependencies := []string{
 		"mysql", "keycloak", "mailpit", "rocketmq-namesrv", "rocketmq-broker", "rocketmq-proxy",
-		"redis", "kafka", "clickhouse",
+		"redis", "kafka", "clickhouse", "kafka-connect",
 	}
 	var policies []string
 	for _, document := range documents(t, rendered) {

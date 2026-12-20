@@ -1,6 +1,6 @@
 # 浏览器 E2E 与隔离真实栈验收（2026-12-18）
 
-基线：`feat/e2e-acceptance`（基于 `main` 合并提交 `2e431e14`）；改动保留在工作区，未提交、未推送。
+基线：`feat/e2e-acceptance`（基于 `main` 合并提交 `2e431e14`，浏览器 E2E 提交 `95d71bed`）；2026-12-20 的真实 OIDC 与隔离全栈补充见文末。
 
 ## 交付内容
 
@@ -50,6 +50,11 @@ pnpm --filter @my-market/browser-e2e test:live
 
 ## 仍需环境验收的边界
 
-- 本轮未重建完整多服务 Compose 栈；Kafka → Connect → ClickHouse 生产对账、RocketMQ 秒杀切流、Gateway 到行为采集与 Agent 上游 LLM 的真实回环仍需完整栈运行环境。
-- 实栈浏览器测试使用本地临时 Keycloak 买家 JWT 与种子商品／店铺成员；真实浏览器 OIDC 授权码 + PKCE 回调、验证码后的平台运营登录仍需在具备完整 Keycloak 表单流程的环境中验收。
-- K8s HA、HPA／PDB、备份恢复、SLO 与完整 mTLS 验证仍属于集群环境验收项。
+- 截至 2026-12-18 未重建完整多服务 Compose 栈；Kafka → Connect → ClickHouse 对账、RocketMQ 秒杀切流与 Gateway→行为采集链路已在 2026-12-20 隔离全栈补齐（见文末与项目收尾证据）；Agent 上游真实 LLM 回环仍需配置真实 API Key 验收。
+- 消费者端真实浏览器 OIDC 授权码 + PKCE 登录、账户上下文与地址簿管理已在 2026-12-20 通过实跑；Kind 已用临时人类账号完成 `platform-operator` 授权、首次 TOTP 注册、PKCE 登录及 `/api/analytics/*` 访问 `200`，正式运营账号首次改密与 TOTP 在部署环境验收。
+- 本地三节点 Kind 的 18 个工作负载、HPA／PDB、完整 mTLS 与 Connect→ClickHouse 已在 2026-12-20 实跑；生产集群的备份恢复、SLO 与多副本数据组件仍需目标环境验收。
+
+## 2026-12-20 后续验收
+
+- 真实 Keycloak 授权码 + PKCE 浏览器登录、账户上下文读取与地址簿增删已加入 `apps/browser-e2e/live/oidc-login.spec.ts` 并通过实跑。
+- 经营分析隔离全栈、秒杀 RocketMQ 消费/回滚、Kind 18 个工作负载与两条浏览器活链路实跑（含 reconciler 上线后 Gateway `/admin/health` 全绿、OIDC JWKS 出站放行、ClickHouse 嵌套 `context` 展开到主体列）见 [项目收尾验收证据](project-closeout-2026-12-20.md)。

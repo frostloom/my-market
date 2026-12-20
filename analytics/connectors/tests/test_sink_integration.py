@@ -168,7 +168,7 @@ def sink_config(topic, table):
         "value.converter": "org.apache.kafka.connect.json.JsonConverter",
         "value.converter.schemas.enable": "false",
         "topic2TableMap": f"{topic}={table}",
-        "clickhouseSettings": "async_insert=1,wait_for_async_insert=1",
+        "clickhouseSettings": "async_insert=1,wait_for_async_insert=1,input_format_json_read_objects_as_strings=1",
     }
 
 
@@ -207,6 +207,11 @@ def main():
                        f"WHERE event_id LIKE '{run}-%'")
         wait_count(count_query, 3)
         check("normal batch lands exactly once", True)
+        check("nested context subject lands in subject_id",
+              clickhouse(f"SELECT subject_id FROM analytics.raw_behavior FINAL "
+                         f"WHERE event_id = '{run}-1'") == "subject-sink-test",
+              clickhouse(f"SELECT subject_id FROM analytics.raw_behavior FINAL "
+                         f"WHERE event_id = '{run}-1'"))
 
         # 2. Duplicate event_id: re-produce one of them. FINAL must stay 3.
         produce(topic, [behavior_event(f"{run}-1")])
