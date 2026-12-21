@@ -136,6 +136,25 @@ func TestAdminAuthMiddlewareKeycloakOperatorRole(t *testing.T) {
 		t.Fatalf("body=%s err=%v", rec.Body.String(), err)
 	}
 
+	// A browser mutation from the operations web origin matches its Host; a
+	// foreign Origin is rejected even with a valid operator JWT.
+	req = httptest.NewRequest(http.MethodGet, "http://operations.example/admin/check", nil)
+	req.Header.Set("Authorization", "Bearer "+testJWT)
+	req.Header.Set("Origin", "http://operations.example")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("same-host origin status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	req = httptest.NewRequest(http.MethodGet, "http://operations.example/admin/check", nil)
+	req.Header.Set("Authorization", "Bearer "+testJWT)
+	req.Header.Set("Origin", "http://evil.example")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || !jsonHasCode(rec.Body.Bytes(), string(mallerr.CodeAdminForbidden)) {
+		t.Fatalf("foreign origin status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
 	// A plain customer token is authenticated but not allowed to manage.
 	r = newRouter(fakeJWTVerifier{principal: authcontext.Principal{
 		SubjectID:     "customer-1",

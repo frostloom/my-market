@@ -5,7 +5,8 @@
   "scripts": {
     "test": "playwright test",
     "test:live": "playwright test --config playwright.live.config.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:kind": "playwright test --config playwright.kind.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",

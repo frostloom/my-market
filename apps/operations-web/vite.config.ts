@@ -30,13 +30,13 @@ export default defineConfig({
       '/api/coupons': { target: trade, changeOrigin: true },
       '/api/after-sales': { target: trade, changeOrigin: true },
       '/api/fulfillment': { target: trade, changeOrigin: true },
-      // Admin seckill operations live on mall-bff under /api/v1/admin; the
+      // Admin seckill operations live on mall-bff under /api/v1/admin/seckill; the
       // browser path keeps the /api/seckill/admin prefix so nginx can route it
       // the same way as the Trade seckill endpoints.
       '/api/seckill/admin': {
         target: mallBff,
         changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api\/seckill\/admin/, '/api/v1/admin'),
+        rewrite: (path) => path.replace(/^\/api\/seckill\/admin/, '/api/v1/admin/seckill'),
       },
       '/api/seckill': { target: trade, changeOrigin: true },
       '/api/orders': { target: trade, changeOrigin: true },

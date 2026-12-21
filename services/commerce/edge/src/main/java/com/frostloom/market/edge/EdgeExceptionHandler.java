@@ -1,6 +1,7 @@
 package com.frostloom.market.edge;
 
 import com.frostloom.market.account.WorkspaceAuthorityUnavailableException;
+import com.frostloom.market.edge.media.MediaTooLargeException;
 import com.frostloom.market.merchant.ForbiddenException;
 import com.frostloom.market.merchant.OptimisticLockException;
 import java.util.NoSuchElementException;
@@ -105,6 +106,12 @@ public class EdgeExceptionHandler {
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ErrorBody> uploadTooLarge(MaxUploadSizeExceededException refused) {
         return error(HttpStatus.PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE", "uploaded file is too large");
+    }
+
+    /** A media upload above the 2 MiB product limit answers 413 in the Java envelope. */
+    @ExceptionHandler(MediaTooLargeException.class)
+    public ResponseEntity<ErrorBody> mediaTooLarge(MediaTooLargeException refused) {
+        return error(HttpStatus.PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE", refused.getMessage());
     }
 
     /** An unknown path answers the Java 404 envelope rather than Spring's default body. */

@@ -43,7 +43,11 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 public class MessagingConfiguration implements WebSocketConfigurer {
 
     private final MessagingSocketHandler socketHandler = new MessagingSocketHandler();
-    private final MessagingTicketService handshakeTickets = new MessagingTicketService();
+    private final MessagingTicketService handshakeTickets;
+
+    public MessagingConfiguration(DataSource dataSource) {
+        this.handshakeTickets = new MessagingTicketService(new JdbcMessagingTicketStore(dataSource));
+    }
 
     @Bean
     public MessagingTicketService messagingTicketService() {

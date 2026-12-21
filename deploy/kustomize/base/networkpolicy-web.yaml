@@ -86,3 +86,5 @@ spec:
           protocol: TCP
         - port: 18080
           protocol: TCP
+        - port: 18090
+          protocol: TCP

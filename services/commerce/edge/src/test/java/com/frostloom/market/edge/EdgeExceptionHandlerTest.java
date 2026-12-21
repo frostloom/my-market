@@ -88,4 +88,12 @@ class EdgeExceptionHandlerTest {
         assertEquals("malformed request body", bodyResponse.getBody().error().message());
     }
 
+    @Test
+    void anOversizedMediaUploadIsPayloadTooLarge() {
+        var response = handler.mediaTooLarge(
+                new com.frostloom.market.edge.media.MediaTooLargeException("image must be at most 2 MiB"));
+        assertEquals(HttpStatus.PAYLOAD_TOO_LARGE, response.getStatusCode());
+        assertEquals("PAYLOAD_TOO_LARGE", response.getBody().error().code());
+    }
+
 }

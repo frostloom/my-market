@@ -72,7 +72,7 @@ class MediaControllerTest {
         System.arraycopy(PNG, 0, tooLarge, 0, PNG.length);
         MockMultipartFile file = new MockMultipartFile("file", "big.png", "image/png", tooLarge);
 
-        assertThrows(IllegalArgumentException.class, () -> controller.upload(principal, file));
+        assertThrows(MediaTooLargeException.class, () -> controller.upload(principal, file));
     }
 
     @Test
