@@ -31,5 +31,6 @@ FROM ${NGINX_IMAGE}
 ARG APP=customer-web
 COPY --from=build /src/apps/${APP}/dist/ /usr/share/nginx/html/
 COPY deploy/docker/nginx/api-proxy.conf /etc/nginx/snippets/api-proxy.conf
+COPY deploy/docker/nginx/ws-proxy.conf /etc/nginx/snippets/ws-proxy.conf
 COPY deploy/docker/nginx/${APP}.conf /etc/nginx/conf.d/default.conf
 EXPOSE 8080

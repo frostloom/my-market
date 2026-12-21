@@ -39,5 +39,6 @@ pnpm -r build
 
 ## 5. 剩余边界
 
+- 后续补齐 WebSocket 私聊、媒体上传、物流轨迹、秒杀活动创建、商家商品编辑与工作空间账单闭环见 [前端剩余缺口补齐证据](frontend-remaining-gaps-2026-12-21.md)。
 - Kind 活测试与浏览器 live 套件按 [本地验收缺口补齐证据](local-acceptance-gaps-2026-12-21.md) 与 [剩余生产就绪项补齐证据](remaining-production-readiness-2026-12-21.md) 的命令在具备端口转发、临时令牌与 Kind 集群时执行；本次本地回归通过编译、确定性浏览器与单元/持久化测试验证。
 - 目标生产集群的不可变镜像 digest、托管数据组件、备份恢复演练、真实供应商凭据、正式运营账号与真实秒杀 cohort 在部署环境按 `deploy/kustomize/PRODUCTION.md` 与相关 Runbook 验收。

@@ -1,5 +1,7 @@
 package com.frostloom.market.review;
 
+import java.util.List;
+
 /**
  * A review of one delivered order line.
  *
@@ -22,7 +24,8 @@ public record Review(
         String merchantReply,
         long version,
         String commandKey,
-        String createdAt) {
+        String createdAt,
+        List<String> images) {
 
     public static final String PENDING_MODERATION = "PENDING_MODERATION";
     public static final String PUBLISHED = "PUBLISHED";
@@ -30,23 +33,36 @@ public record Review(
     public static final String REJECTED = "REJECTED";
     public static final String REMOVED = "REMOVED";
 
+    public Review {
+        images = images == null ? List.of() : List.copyOf(images);
+    }
+
+    /** A review without photos, kept for callers that predate media support. */
+    public Review(long id, String subjectId, long orderId, long lineId, long shopId, int rating,
+            String text, boolean verifiedPurchase, String status, String merchantReply,
+            long version, String commandKey, String createdAt) {
+        this(id, subjectId, orderId, lineId, shopId, rating, text, verifiedPurchase, status,
+                merchantReply, version, commandKey, createdAt, List.of());
+    }
+
     public Review withId(long newId) {
         return new Review(newId, subjectId, orderId, lineId, shopId, rating, text,
-                verifiedPurchase, status, merchantReply, version, commandKey, createdAt);
+                verifiedPurchase, status, merchantReply, version, commandKey, createdAt, images);
     }
 
     public Review withStatus(String newStatus, long newVersion) {
         return new Review(id, subjectId, orderId, lineId, shopId, rating, text,
-                verifiedPurchase, newStatus, merchantReply, newVersion, commandKey, createdAt);
+                verifiedPurchase, newStatus, merchantReply, newVersion, commandKey, createdAt,
+                images);
     }
 
     public Review withVerified(boolean verified) {
         return new Review(id, subjectId, orderId, lineId, shopId, rating, text,
-                verified, status, merchantReply, version, commandKey, createdAt);
+                verified, status, merchantReply, version, commandKey, createdAt, images);
     }
 
     public Review withReply(String reply, long newVersion) {
         return new Review(id, subjectId, orderId, lineId, shopId, rating, text,
-                verifiedPurchase, status, reply, newVersion, commandKey, createdAt);
+                verifiedPurchase, status, reply, newVersion, commandKey, createdAt, images);
     }
 }

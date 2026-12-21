@@ -12,8 +12,8 @@ const busy = ref(false)
 const error = ref<unknown>(null)
 const message = ref('')
 const payUrl = ref('')
-const afterSale = ref<{ lineId: number; quantity: number; reason: string } | null>(null)
-const review = ref<{ lineId: number; rating: number; text: string } | null>(null)
+const afterSale = ref<{ lineId: number; quantity: number; reason: string; evidenceRefs: string[] } | null>(null)
+const review = ref<{ lineId: number; rating: number; text: string; images: string[] } | null>(null)
 const lastAfterSaleId = ref<number | null>(null)
 const orderId = computed(() => Number(route.params.orderId))
 
@@ -89,6 +89,38 @@ function deliver(lineId: number) {
     await load()
   })
 }
+async function uploadEvidence(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file || !afterSale.value) return
+  busy.value = true
+  error.value = null
+  try {
+    const uploaded = await api.uploadMedia(file)
+    afterSale.value.evidenceRefs.push(uploaded.url)
+  } catch (caught) {
+    error.value = caught
+  } finally {
+    busy.value = false
+    input.value = ''
+  }
+}
+async function uploadReviewImage(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file || !review.value) return
+  busy.value = true
+  error.value = null
+  try {
+    const uploaded = await api.uploadMedia(file)
+    review.value.images.push(uploaded.url)
+  } catch (caught) {
+    error.value = caught
+  } finally {
+    busy.value = false
+    input.value = ''
+  }
+}
 function submitAfterSale() {
   if (!afterSale.value) return
   return run(async () => {
@@ -96,6 +128,7 @@ function submitAfterSale() {
       quantity: afterSale.value!.quantity,
       reason: afterSale.value!.reason,
       operationId: operationId('aftersale'),
+      evidenceRefs: afterSale.value!.evidenceRefs,
     })) as Record<string, any>
     lastAfterSaleId.value = created.requestId ? Number(created.requestId) : null
     message.value = lastAfterSaleId.value ? `售后申请已提交（#${lastAfterSaleId.value}）` : '售后申请已提交'
@@ -110,6 +143,7 @@ function submitReview() {
       rating: review.value!.rating,
       text: review.value!.text,
       operationId: operationId('review'),
+      images: review.value!.images,
     })
     message.value = '评价已提交'
     review.value = null
@@ -122,7 +156,10 @@ onMounted(load)
 <template>
   <div class="heading">
     <div><div class="cap">订单详情</div><h1>订单 #{{ orderId }}</h1></div>
-    <router-link class="btn ghost" to="/orders">返回订单列表</router-link>
+    <div class="row">
+      <router-link class="btn ghost" :to="`/orders/${orderId}/track`">查看物流轨迹</router-link>
+      <router-link class="btn ghost" to="/orders">返回订单列表</router-link>
+    </div>
   </div>
   <ErrorNotice :error="error" />
   <p v-if="message" class="note">{{ message }} <router-link v-if="lastAfterSaleId" :to="`/after-sales/${lastAfterSaleId}`">查看售后进度</router-link></p>
@@ -165,9 +202,10 @@ onMounted(load)
                 <div class="stack">
                   <small v-if="line.trackingRef || order.trackingRef">物流单号：{{ line.trackingRef || order.trackingRef }}</small>
                   <div class="row">
+                    <router-link class="btn ghost" :to="`/orders/${orderId}/track`">查看物流</router-link>
                     <button v-if="line.fulfilmentState === 'SHIPPED'" class="btn ghost" :disabled="busy" @click="deliver(Number(line.lineId))">确认收货</button>
-                    <button v-if="['PAID', 'PENDING_PAYMENT'].includes(String(order.status))" class="btn ghost" :disabled="busy" @click="afterSale = { lineId: Number(line.lineId), quantity: 1, reason: '' }">申请售后</button>
-                    <button v-if="line.fulfilmentState === 'DELIVERED'" class="btn ghost" :disabled="busy" @click="review = { lineId: Number(line.lineId), rating: 5, text: '' }">写评价</button>
+                    <button v-if="['PAID', 'PENDING_PAYMENT'].includes(String(order.status))" class="btn ghost" :disabled="busy" @click="afterSale = { lineId: Number(line.lineId), quantity: 1, reason: '', evidenceRefs: [] }">申请售后</button>
+                    <button v-if="line.fulfilmentState === 'DELIVERED'" class="btn ghost" :disabled="busy" @click="review = { lineId: Number(line.lineId), rating: 5, text: '', images: [] }">写评价</button>
                   </div>
                 </div>
               </td>
@@ -181,7 +219,14 @@ onMounted(load)
       <div class="field-row mt">
         <label class="field"><span>数量</span><input v-model.number="afterSale.quantity" type="number" min="1" /></label>
         <label class="field"><span>原因</span><input v-model="afterSale.reason" /></label>
+        <label class="field"><span>凭证图片</span><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" :disabled="busy" @change="uploadEvidence" /></label>
         <button class="btn" :disabled="busy || !afterSale.reason" @click="submitAfterSale">提交申请</button>
+      </div>
+      <div v-if="afterSale.evidenceRefs.length" class="media-strip mt">
+        <figure v-for="(url, index) in afterSale.evidenceRefs" :key="url">
+          <img :src="url" alt="售后凭证" />
+          <button class="btn ghost" type="button" @click="afterSale.evidenceRefs.splice(index, 1)">移除</button>
+        </figure>
       </div>
     </section>
     <section v-if="review" class="panel">
@@ -189,8 +234,35 @@ onMounted(load)
       <div class="field-row mt">
         <label class="field"><span>评分</span><input v-model.number="review.rating" type="number" min="1" max="5" /></label>
         <label class="field"><span>评价内容</span><input v-model="review.text" /></label>
+        <label class="field"><span>评价图片</span><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" :disabled="busy" @change="uploadReviewImage" /></label>
         <button class="btn" :disabled="busy" @click="submitReview">提交评价</button>
+      </div>
+      <div v-if="review.images.length" class="media-strip mt">
+        <figure v-for="(url, index) in review.images" :key="url">
+          <img :src="url" alt="评价图片" />
+          <button class="btn ghost" type="button" @click="review.images.splice(index, 1)">移除</button>
+        </figure>
       </div>
     </section>
   </template>
 </template>
+
+<style scoped>
+.media-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.media-strip figure {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+.media-strip img {
+  width: 88px;
+  height: 88px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border, #e5e7eb);
+}
+</style>

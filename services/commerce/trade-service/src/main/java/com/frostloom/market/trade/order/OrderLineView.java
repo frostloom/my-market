@@ -31,12 +31,23 @@ public record OrderLineView(
         long unitPriceCents,
         long allocatedCents,
         String fulfilmentState,
-        String productName) {
+        String productName,
+        String trackingRef) {
+
+    public OrderLineView {
+        trackingRef = trackingRef == null ? "" : trackingRef;
+    }
 
     /** A line whose product row is gone: the id still identifies what was sold. */
     public OrderLineView(long lineId, long skuId, long productId, long shopId, long quantity,
             long unitPriceCents, long allocatedCents, String fulfilmentState) {
         this(lineId, skuId, productId, shopId, quantity, unitPriceCents, allocatedCents,
-                fulfilmentState, "");
+                fulfilmentState, "", "");
+    }
+
+    public OrderLineView(long lineId, long skuId, long productId, long shopId, long quantity,
+            long unitPriceCents, long allocatedCents, String fulfilmentState, String productName) {
+        this(lineId, skuId, productId, shopId, quantity, unitPriceCents, allocatedCents,
+                fulfilmentState, productName, "");
     }
 }

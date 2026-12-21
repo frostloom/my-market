@@ -56,6 +56,7 @@ type WorkspaceAccess struct {
 	CanManageKeys    bool   `json:"can_manage_keys"`
 	CanUseAI         bool   `json:"can_use_ai"`
 	CanViewBilling   bool   `json:"can_view_billing"`
+	CanManageBilling bool   `json:"can_manage_billing"`
 	CanViewUsage     bool   `json:"can_view_usage"`
 }
 
@@ -103,6 +104,7 @@ func workspaceAccess(workspaceID uint64, kind, role string) *WorkspaceAccess {
 		access.CanManageKeys = true
 		access.CanUseAI = true
 		access.CanViewBilling = true
+		access.CanManageBilling = true
 		access.CanViewUsage = true
 	case WorkspaceRoleDeveloper:
 		access.CanManageKeys = true
@@ -248,6 +250,33 @@ func (s *Store) WorkspaceAccessFor(ctx context.Context, workspaceID uint64, subj
 		return nil, err
 	}
 	return workspaceAccess(workspaceID, tenant.Kind, member.Role), nil
+}
+
+// RedeemWorkspaceVoucher credits a workspace balance after confirming the actor
+// may manage that workspace's billing. Only an OWNER holds that right; a
+// billing viewer can read the balance without spending vouchers.
+func (s *Store) RedeemWorkspaceVoucher(ctx context.Context, workspaceID uint64, actor, code string) (*VoucherRedemption, error) {
+	access, err := s.WorkspaceAccessFor(ctx, workspaceID, actor)
+	if err != nil {
+		return nil, err
+	}
+	if !access.CanManageBilling {
+		return nil, ErrWorkspaceForbidden
+	}
+	return s.RedeemBalanceVoucher(ctx, workspaceID, code)
+}
+
+// CancelWorkspaceSubscription stops renewal for the workspace's active
+// recurring subscription, keeping the current cycle's entitlement.
+func (s *Store) CancelWorkspaceSubscription(ctx context.Context, workspaceID uint64, actor string) (*CancelResult, error) {
+	access, err := s.WorkspaceAccessFor(ctx, workspaceID, actor)
+	if err != nil {
+		return nil, err
+	}
+	if !access.CanManageBilling {
+		return nil, ErrWorkspaceForbidden
+	}
+	return s.CancelSubscription(ctx, workspaceID)
 }
 
 func (s *Store) authorizeWorkspace(ctx context.Context, tx *gorm.DB, workspaceID uint64, actor string, check func(*WorkspaceAccess) bool) (*WorkspaceAccess, error) {

@@ -146,10 +146,134 @@ class MessagingSocketTest {
         assertEquals("a\u0001b\u0000c", parsed.get("body").asText());
     }
 
+    /**
+     * Fails if a socket ticket can be replayed or does not name the subject it
+     * was issued to. The browser handshake carries the ticket once.
+     */
+    @Test
+    void aSocketTicketIsSingleUseAndAttributesItsSubject() {
+        MessagingTicketService tickets = new MessagingTicketService();
+        String raw = tickets.issue("buyer-1").ticket();
+        TestHandshakeRequest request = new TestHandshakeRequest("ticket=" + raw);
+        SubjectHandshakeInterceptor interceptor = new SubjectHandshakeInterceptor(tickets);
+        Map<String, Object> attributes = new HashMap<>();
+
+        assertTrue(interceptor.beforeHandshake(request, null, null, attributes));
+        assertEquals("buyer-1", attributes.get("subjectId"));
+
+        Map<String, Object> replayAttributes = new HashMap<>();
+        assertFalse(interceptor.beforeHandshake(request, null, null, replayAttributes),
+                "a consumed ticket cannot open a second socket");
+        assertTrue(replayAttributes.isEmpty());
+    }
+
+    /**
+     * Fails if a raw query parameter can claim an identity without a verified
+     * principal or a ticket minted for one.
+     */
+    @Test
+    void aRawSubjectQueryParameterIsRefused() {
+        MessagingTicketService tickets = new MessagingTicketService();
+        TestHandshakeRequest request = new TestHandshakeRequest("subjectId=buyer-1");
+        SubjectHandshakeInterceptor interceptor = new SubjectHandshakeInterceptor(tickets);
+        Map<String, Object> attributes = new HashMap<>();
+
+        assertFalse(interceptor.beforeHandshake(request, null, null, attributes));
+        assertTrue(attributes.isEmpty());
+    }
+
+    /**
+     * Fails if an expired ticket remains usable. Tickets are short-lived so a
+     * value captured from a proxy log cannot open a socket later.
+     */
+    @Test
+    void anExpiredTicketIsRefused() {
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(
+                Instant.parse("2026-12-21T00:00:00Z").toEpochMilli());
+        java.time.Clock clock = new java.time.Clock() {
+            @Override
+            public java.time.ZoneId getZone() {
+                return java.time.ZoneOffset.UTC;
+            }
+
+            @Override
+            public java.time.Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return Instant.ofEpochMilli(now.get());
+            }
+        };
+        MessagingTicketService tickets = new MessagingTicketService(clock);
+        String raw = tickets.issue("buyer-1").ticket();
+        now.addAndGet(61_000);
+        SubjectHandshakeInterceptor interceptor = new SubjectHandshakeInterceptor(tickets);
+
+        assertFalse(interceptor.beforeHandshake(
+                new TestHandshakeRequest("ticket=" + raw), null, null, new HashMap<>()));
+    }
+
     private static RecordingSession session(String subjectId) {
         Map<String, Object> attributes = new HashMap<>();
         attributes.put("subjectId", subjectId);
         return new RecordingSession(attributes);
+    }
+
+    private static final class TestHandshakeRequest implements org.springframework.http.server.ServerHttpRequest {
+        private final java.net.URI uri;
+
+        TestHandshakeRequest(String query) {
+            this.uri = java.net.URI.create("ws://localhost/api/messaging/socket?" + query);
+        }
+
+        @Override
+        public java.net.URI getURI() {
+            return uri;
+        }
+
+        @Override
+        public org.springframework.http.HttpHeaders getHeaders() {
+            return new org.springframework.http.HttpHeaders();
+        }
+
+        @Override
+        public org.springframework.http.HttpMethod getMethod() {
+            return org.springframework.http.HttpMethod.GET;
+        }
+
+
+        @Override
+        public java.io.InputStream getBody() {
+            return java.io.InputStream.nullInputStream();
+        }
+
+        @Override
+        public Map<String, Object> getAttributes() {
+            return new HashMap<>();
+        }
+
+        @Override
+        public java.security.Principal getPrincipal() {
+            return null;
+        }
+
+        @Override
+        public org.springframework.http.server.ServerHttpAsyncRequestControl getAsyncRequestControl(
+                org.springframework.http.server.ServerHttpResponse response) {
+            return null;
+        }
+
+        @Override
+        public java.net.InetSocketAddress getRemoteAddress() {
+            return null;
+        }
+
+        @Override
+        public java.net.InetSocketAddress getLocalAddress() {
+            return null;
+        }
     }
 
     /** A minimal session that records what was written and whether it was closed. */

@@ -148,6 +148,9 @@ onMounted(load)
           <StatusBadge :status="review.status" />
         </div>
         <p>{{ review.text || review.content }}</p>
+        <div v-if="review.images?.length" class="media-strip mt">
+          <img v-for="url in review.images" :key="url" :src="url" alt="评价图片" />
+        </div>
         <div class="row between">
           <small>{{ formatDate(review.createdAt) }}</small>
           <router-link class="more" :to="`/reports?targetType=REVIEW&targetId=${Number(review.reviewId)}&shopId=${Number(review.shopId ?? product?.shopId ?? 0)}&contentVersion=${Number(review.version ?? 1)}`">举报</router-link>
@@ -201,5 +204,17 @@ onMounted(load)
 }
 .attribute dd {
   margin: 0;
+}
+
+.media-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.media-strip img {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 8px;
 }
 </style>

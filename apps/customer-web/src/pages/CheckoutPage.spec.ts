@@ -39,6 +39,25 @@ describe('checkout page', () => {
     vi.mocked(api.checkoutConfirm).mockResolvedValue({ orderId: 9 } as never)
   })
 
+  it('preselects the workspace named in the checkout query', async () => {
+    vi.mocked(api.workspaces).mockResolvedValue([{ workspace_id: 5, name: '团队空间' }] as never)
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/checkout', component: CheckoutPage },
+        { path: '/orders/:id', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/checkout?workspaceId=5')
+    await router.isReady()
+    const wrapper = mount(CheckoutPage, { global: { plugins: [router] } })
+    await flushPromises()
+    await wrapper.findAll('button').find((button) => button.text() === '生成预览')!.trigger('click')
+    await flushPromises()
+    expect(api.checkoutPreview).toHaveBeenCalledWith(expect.objectContaining({ beneficiaryWorkspaceId: 5 }))
+    wrapper.unmount()
+  })
+
   it('previews with the default address and confirms to the order page', async () => {
     const router = createRouter({
       history: createMemoryHistory(),

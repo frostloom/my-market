@@ -57,6 +57,11 @@ watch(requestId, load, { immediate: true })
       <h3>申请信息</h3>
       <p class="mt"><b>{{ item.productName || `订单行 #${item.lineId}` }}</b></p>
       <p>原因：{{ item.reason }}</p>
+      <div v-if="item.evidenceRefs?.length" class="media-strip mt">
+        <a v-for="url in item.evidenceRefs" :key="url" :href="url" target="_blank" rel="noopener">
+          <img :src="url" alt="售后凭证" />
+        </a>
+      </div>
       <p class="muted">店铺 #{{ item.shopId }} · 订单行 #{{ item.lineId }} · 版本 {{ item.version }}</p>
     </section>
     <section class="panel">
@@ -74,3 +79,17 @@ watch(requestId, load, { immediate: true })
     </section>
   </template>
 </template>
+
+<style scoped>
+.media-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.media-strip img {
+  width: 88px;
+  height: 88px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+</style>

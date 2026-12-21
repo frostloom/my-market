@@ -51,14 +51,47 @@ public final class ProductApplicationService {
     }
 
     private long saveDraft(long shopId, ProductDraftCommand command) {
-        if (command.aiProduct()
-                && (command.entitlementPlanRef() == null || command.entitlementPlanRef().isBlank())) {
-            throw new IllegalArgumentException("an AI product must name the entitlement plan it grants");
-        }
+        requireEntitlementPlan(command);
         return catalog.save(new Product(
                 0L, shopId, command.name(), command.spec(), command.aiProduct(),
                 command.entitlementPlanRef(), command.entitlementKind(), ProductStatus.DRAFT, 1L,
                 command.images(), command.attributes())).id();
+    }
+
+    private static void requireEntitlementPlan(ProductDraftCommand command) {
+        if (command.aiProduct()
+                && (command.entitlementPlanRef() == null || command.entitlementPlanRef().isBlank())) {
+            throw new IllegalArgumentException("an AI product must name the entitlement plan it grants");
+        }
+    }
+
+    /**
+     * Edits a merchant's own draft while it is still a draft.
+     *
+     * <p>The version guard rejects a stale edit screen, and the status guard
+     * keeps a submitted or published product immutable through this path:
+     * changing an offer under review would review text nobody submitted.
+     */
+    public void updateDraft(String subjectId, long productId, long expectedVersion,
+            ProductDraftCommand command) {
+        Product product = catalog.findById(productId)
+                .orElseThrow(() -> new NoSuchElementException("unknown product " + productId));
+        if (!catalog.isMember(subjectId, product.shopId())) {
+            throw new ForbiddenException(subjectId + " is not a member of shop " + product.shopId());
+        }
+        if (product.version() != expectedVersion) {
+            throw new OptimisticLockException("product " + productId + " is at version "
+                    + product.version() + ", editor saw " + expectedVersion);
+        }
+        if (product.status() != ProductStatus.DRAFT) {
+            throw new IllegalStateException("product " + productId + " is " + product.status()
+                    + "; only a DRAFT can be edited");
+        }
+        requireEntitlementPlan(command);
+        catalog.save(new Product(product.id(), product.shopId(), command.name(), command.spec(),
+                command.aiProduct(), command.entitlementPlanRef(), command.entitlementKind(),
+                ProductStatus.DRAFT, product.version() + 1, command.images(),
+                command.attributes()));
     }
 
     /**

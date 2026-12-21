@@ -25,6 +25,18 @@ public interface AfterSaleRepository {
     long reserveAndCreate(long lineId, String subjectId, long shopId, int quantity, String reason,
             String commandKey, int unitOffset, long refundCents);
 
+    /**
+     * Creates a request carrying buyer-uploaded evidence references. The default
+     * keeps in-memory test doubles that predate media support source-compatible;
+     * the JDBC store persists the references.
+     */
+    default long reserveAndCreate(long lineId, String subjectId, long shopId, int quantity,
+            String reason, String commandKey, int unitOffset, long refundCents,
+            List<String> evidenceRefs) {
+        return reserveAndCreate(lineId, subjectId, shopId, quantity, reason, commandKey,
+                unitOffset, refundCents);
+    }
+
     Optional<Request> find(long requestId);
 
     void save(Request request);
@@ -99,16 +111,27 @@ public interface AfterSaleRepository {
     /** One after-sale request. */
     record Request(long requestId, long lineId, String subjectId, long shopId, int quantity,
             String reason, long refundCents, String status, long version, long reversedCents,
-            long generation) {
+            long generation, List<String> evidenceRefs) {
+
+        public Request {
+            evidenceRefs = evidenceRefs == null ? List.of() : List.copyOf(evidenceRefs);
+        }
+
+        public Request(long requestId, long lineId, String subjectId, long shopId, int quantity,
+                String reason, long refundCents, String status, long version, long reversedCents,
+                long generation) {
+            this(requestId, lineId, subjectId, shopId, quantity, reason, refundCents, status,
+                    version, reversedCents, generation, List.of());
+        }
 
         public Request withStatus(String newStatus, long newGeneration) {
             return new Request(requestId, lineId, subjectId, shopId, quantity, reason, refundCents,
-                    newStatus, version, reversedCents, newGeneration);
+                    newStatus, version, reversedCents, newGeneration, evidenceRefs);
         }
 
         public Request withReversed(long newReversedCents) {
             return new Request(requestId, lineId, subjectId, shopId, quantity, reason, refundCents,
-                    status, version, newReversedCents, generation);
+                    status, version, newReversedCents, generation, evidenceRefs);
         }
 
         /**

@@ -128,7 +128,8 @@ class ReviewHttpTest {
         executeRoot("CREATE DATABASE commerce");
         for (String migration : new String[] {
             "db/migration/V1__account_merchant.sql",
-            "db/migration/V4__review_messaging_governance.sql"}) {
+            "db/migration/V4__review_messaging_governance.sql",
+            "db/migration/V12__review_images.sql"}) {
             for (String sql : MigrationSql.statements(migration)) {
                 executeRoot("USE commerce", sql);
             }

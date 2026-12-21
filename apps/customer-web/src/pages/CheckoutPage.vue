@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import type { CartView, Json } from '@my-market/web-api-client'
 import { ErrorNotice, LoadingState, formatMoney } from '@my-market/web-ui'
 import { api } from '../api'
 import { operationId } from '../ids'
 
+const route = useRoute()
 const router = useRouter()
 const cart = ref<CartView | null>(null)
 const preview = ref<Record<string, any> | null>(null)
@@ -54,6 +55,11 @@ async function load() {
       workspaces.value = (await api.workspaces()) as unknown as Array<Record<string, any>>
     } catch {
       workspaces.value = []
+    }
+    const requestedWorkspace = Number(route.query.workspaceId ?? route.query.beneficiaryWorkspaceId ?? 0)
+    if (requestedWorkspace > 0 && workspaces.value.some((workspace) =>
+      Number(workspace.workspace_id ?? workspace.workspaceId ?? workspace.id) === requestedWorkspace)) {
+      beneficiaryWorkspaceId.value = requestedWorkspace
     }
   } catch (caught) {
     error.value = caught

@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 const edge = process.env.VITE_EDGE_URL || 'http://127.0.0.1:18091'
 const trade = process.env.VITE_TRADE_URL || 'http://127.0.0.1:18092'
 const gateway = process.env.VITE_GATEWAY_URL || 'http://127.0.0.1:18080'
+const mallBff = process.env.VITE_MALL_BFF_URL || 'http://127.0.0.1:18090'
 
 export default defineConfig({
   plugins: [vue()],
@@ -14,6 +15,8 @@ export default defineConfig({
     fs: { allow: [resolve(__dirname, '../..')] },
     proxy: {
       '/api/conversations': { target: edge, changeOrigin: true },
+      '/api/messaging': { target: edge, changeOrigin: true, ws: true },
+      '/api/media': { target: edge, changeOrigin: true },
       '/api/reports': { target: edge, changeOrigin: true },
       '/api/content': { target: edge, changeOrigin: true },
       '/api/merchants': { target: edge, changeOrigin: true },
@@ -27,6 +30,14 @@ export default defineConfig({
       '/api/coupons': { target: trade, changeOrigin: true },
       '/api/after-sales': { target: trade, changeOrigin: true },
       '/api/fulfillment': { target: trade, changeOrigin: true },
+      // Admin seckill operations live on mall-bff under /api/v1/admin; the
+      // browser path keeps the /api/seckill/admin prefix so nginx can route it
+      // the same way as the Trade seckill endpoints.
+      '/api/seckill/admin': {
+        target: mallBff,
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/seckill\/admin/, '/api/v1/admin'),
+      },
       '/api/seckill': { target: trade, changeOrigin: true },
       '/api/orders': { target: trade, changeOrigin: true },
       '/api/ai': { target: gateway, changeOrigin: true },

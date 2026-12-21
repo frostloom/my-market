@@ -15,6 +15,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 /**
  * Turns the domain's typed refusals into HTTP for the merchant endpoints.
@@ -98,6 +99,12 @@ public class EdgeExceptionHandler {
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
     public ResponseEntity<ErrorBody> mediaTypeNotSupported(HttpMediaTypeNotSupportedException refused) {
         return error(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", refused.getMessage());
+    }
+
+    /** An upload larger than the transport or media limit answers 413. */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ErrorBody> uploadTooLarge(MaxUploadSizeExceededException refused) {
+        return error(HttpStatus.PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE", "uploaded file is too large");
     }
 
     /** An unknown path answers the Java 404 envelope rather than Spring's default body. */

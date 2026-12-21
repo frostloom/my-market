@@ -53,13 +53,20 @@ public class AfterSaleQueueController {
     /** A request as an operator sees it. */
     public record EntryView(long requestId, long lineId, long shopId, String subjectId,
             String productName, int quantity, long refundCents, String reason, String status,
-            long version, long generation, String createdAt) {
+            long version, long generation, String createdAt, List<String> evidenceRefs) {
+
+        public EntryView(long requestId, long lineId, long shopId, String subjectId,
+                String productName, int quantity, long refundCents, String reason, String status,
+                long version, long generation, String createdAt) {
+            this(requestId, lineId, shopId, subjectId, productName, quantity, refundCents, reason,
+                    status, version, generation, createdAt, List.of());
+        }
 
         static EntryView of(AfterSaleQueue.Entry entry) {
             return new EntryView(entry.requestId(), entry.lineId(), entry.shopId(),
                     entry.subjectId(), entry.productName(), entry.quantity(),
                     entry.refundCents(), entry.reason(), entry.status(), entry.version(),
-                    entry.generation(), entry.createdAt());
+                    entry.generation(), entry.createdAt(), entry.evidenceRefs());
         }
     }
 

@@ -3,6 +3,7 @@ package com.frostloom.market.review;
 import com.frostloom.market.analytics.AnalyticsFactOutbox;
 import com.frostloom.market.analytics.CommerceFacts;
 import com.frostloom.market.analytics.ConditionalUpdate;
+import com.frostloom.market.media.MediaReferences;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.time.Clock;
@@ -99,8 +100,9 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
                 jdbc.update(connection -> {
                     PreparedStatement statement = connection.prepareStatement(
                             "INSERT INTO review (subject_id, order_id, line_id, shop_id, rating, text,"
-                                    + " verified_purchase, status, merchant_reply, command_key, version)"
-                                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                    + " verified_purchase, status, merchant_reply, command_key,"
+                                    + " images_json, version)"
+                                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             Statement.RETURN_GENERATED_KEYS);
                     statement.setString(1, review.subjectId());
                     statement.setLong(2, review.orderId());
@@ -112,7 +114,8 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
                     statement.setString(8, review.status());
                     statement.setString(9, review.merchantReply());
                     statement.setString(10, review.commandKey());
-                    statement.setLong(11, review.version());
+                    statement.setString(11, MediaReferences.encode(review.images()));
+                    statement.setLong(12, review.version());
                     return statement;
                 }, keys);
                 long id = keys.getKey().longValue();
@@ -144,7 +147,8 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
     public Optional<Review> find(long reviewId) {
         List<Review> rows = jdbc.query(
                 "SELECT id, subject_id, order_id, line_id, shop_id, rating, text,"
-                        + " verified_purchase, status, merchant_reply, version, command_key, created_at"
+                        + " verified_purchase, status, merchant_reply, version, command_key,"
+                        + " images_json, created_at"
                         + " FROM review WHERE id = ?",
                 (rs, rowNum) -> map(rs), reviewId);
         return rows.stream().findFirst();
@@ -154,7 +158,8 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
     public Optional<Review> findByLine(long orderId, long lineId) {
         List<Review> rows = jdbc.query(
                 "SELECT id, subject_id, order_id, line_id, shop_id, rating, text,"
-                        + " verified_purchase, status, merchant_reply, version, command_key, created_at"
+                        + " verified_purchase, status, merchant_reply, version, command_key,"
+                        + " images_json, created_at"
                         + " FROM review WHERE order_id = ? AND line_id = ?",
                 (rs, rowNum) -> map(rs), orderId, lineId);
         return rows.stream().findFirst();
@@ -164,7 +169,8 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
     public List<Review> findBySubject(String subjectId) {
         return jdbc.query(
                 "SELECT id, subject_id, order_id, line_id, shop_id, rating, text,"
-                        + " verified_purchase, status, merchant_reply, version, command_key, created_at"
+                        + " verified_purchase, status, merchant_reply, version, command_key,"
+                        + " images_json, created_at"
                         + " FROM review WHERE subject_id = ? ORDER BY id DESC",
                 (rs, rowNum) -> map(rs), subjectId);
     }
@@ -173,7 +179,8 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
     public List<Review> findPublishedForShop(long shopId) {
         return jdbc.query(
                 "SELECT id, subject_id, order_id, line_id, shop_id, rating, text,"
-                        + " verified_purchase, status, merchant_reply, version, command_key, created_at"
+                        + " verified_purchase, status, merchant_reply, version, command_key,"
+                        + " images_json, created_at"
                         + " FROM review WHERE shop_id = ? AND status = 'PUBLISHED' ORDER BY id DESC",
                 (rs, rowNum) -> map(rs), shopId);
     }
@@ -182,7 +189,8 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
     public List<Review> findAllForShop(long shopId) {
         return jdbc.query(
                 "SELECT id, subject_id, order_id, line_id, shop_id, rating, text,"
-                        + " verified_purchase, status, merchant_reply, version, command_key, created_at"
+                        + " verified_purchase, status, merchant_reply, version, command_key,"
+                        + " images_json, created_at"
                         + " FROM review WHERE shop_id = ? ORDER BY id DESC",
                 (rs, rowNum) -> map(rs), shopId);
     }
@@ -191,7 +199,8 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
     public List<Review> findPendingModeration() {
         return jdbc.query(
                 "SELECT id, subject_id, order_id, line_id, shop_id, rating, text,"
-                        + " verified_purchase, status, merchant_reply, version, command_key, created_at"
+                        + " verified_purchase, status, merchant_reply, version, command_key,"
+                        + " images_json, created_at"
                         + " FROM review WHERE status = 'PENDING_MODERATION' ORDER BY id DESC",
                 (rs, rowNum) -> map(rs));
     }
@@ -233,7 +242,8 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
                 rs.getString("text"), rs.getBoolean("verified_purchase"), rs.getString("status"),
                 rs.getString("merchant_reply"), rs.getLong("version"),
                 rs.getString("command_key"),
-                created == null ? null : created.toInstant().toString());
+                created == null ? null : created.toInstant().toString(),
+                MediaReferences.decode(rs.getString("images_json")));
     }
 
     private static DataSource dataSource(String url, String username, String password) {

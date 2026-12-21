@@ -43,6 +43,12 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 public class MessagingConfiguration implements WebSocketConfigurer {
 
     private final MessagingSocketHandler socketHandler = new MessagingSocketHandler();
+    private final MessagingTicketService handshakeTickets = new MessagingTicketService();
+
+    @Bean
+    public MessagingTicketService messagingTicketService() {
+        return handshakeTickets;
+    }
 
     @Bean
     @ConditionalOnBean(DataSource.class)
@@ -122,7 +128,7 @@ public class MessagingConfiguration implements WebSocketConfigurer {
         // The handshake interceptor resolves the verified principal before the
         // handler is created; a socket with no subject is refused there.
         registry.addHandler(socketHandler, "/api/messaging/socket")
-                .addInterceptors(new SubjectHandshakeInterceptor())
+                .addInterceptors(new SubjectHandshakeInterceptor(handshakeTickets))
                 .setAllowedOriginPatterns("*");
     }
 }

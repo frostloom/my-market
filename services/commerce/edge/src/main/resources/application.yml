@@ -1,6 +1,13 @@
 spring:
   application:
     name: commerce-edge
+  servlet:
+    multipart:
+      # MediaController enforces the 2 MiB image limit itself; the transport
+      # limit sits above it so larger uploads reach the controller's 400/413
+      # instead of Spring's default 1 MiB rejection.
+      max-file-size: 3MB
+      max-request-size: 4MB
   security:
     oauth2:
       resourceserver:
