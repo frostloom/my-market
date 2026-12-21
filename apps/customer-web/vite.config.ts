@@ -15,6 +15,8 @@ export default defineConfig({
     fs: { allow: [resolve(__dirname, '../..')] },
     proxy: {
       '/api/conversations': { target: edge, changeOrigin: true },
+      '/api/messaging': { target: edge, changeOrigin: true, ws: true },
+      '/api/media': { target: edge, changeOrigin: true },
       '/api/reports': { target: edge, changeOrigin: true },
       '/api/content': { target: edge, changeOrigin: true },
       '/api/shops': { target: trade, changeOrigin: true },

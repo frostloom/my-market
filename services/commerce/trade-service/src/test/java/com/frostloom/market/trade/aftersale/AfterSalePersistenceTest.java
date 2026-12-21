@@ -53,7 +53,8 @@ class AfterSalePersistenceTest {
                 "db/migration/V3__payment_tasks.sql",
                 "db/migration/V4__fulfillment.sql",
                 "db/migration/V5__aftersale_refund.sql",
-                "db/migration/V7__aftersale_command_key.sql"}) {
+                "db/migration/V7__aftersale_command_key.sql",
+                "db/migration/V22__after_sale_evidence.sql"}) {
             apply(migration);
         }
         store = new JdbcAfterSaleStore(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());

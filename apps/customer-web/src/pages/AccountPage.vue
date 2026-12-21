@@ -47,6 +47,24 @@ async function load() {
     loading.value = false
   }
 }
+async function uploadAvatar(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  busy.value = true
+  error.value = null
+  message.value = ''
+  try {
+    const uploaded = await api.uploadMedia(file)
+    profile.value.avatarUrl = uploaded.url
+    message.value = '头像已上传，点击“保存资料”生效'
+  } catch (caught) {
+    error.value = caught
+  } finally {
+    busy.value = false
+    input.value = ''
+  }
+}
 async function saveProfile() {
   busy.value = true
   error.value = null
@@ -164,8 +182,10 @@ onMounted(load)
         <label class="field"><span>邮箱</span><input v-model="profile.email" class="input" type="email" /></label>
         <label class="field"><span>手机号</span><input v-model="profile.phone" class="input" /></label>
         <label class="field"><span>头像地址</span><input v-model="profile.avatarUrl" class="input" /></label>
+        <label class="field"><span>上传头像</span><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" :disabled="busy" @change="uploadAvatar" /></label>
         <button class="btn" type="button" :disabled="busy" @click="saveProfile">保存资料</button>
       </div>
+      <img v-if="profile.avatarUrl" :src="profile.avatarUrl" alt="当前头像" class="avatar-preview mt" />
     </section>
 
     <section class="panel">
@@ -223,3 +243,13 @@ onMounted(load)
     </section>
   </template>
 </template>
+
+<style scoped>
+.avatar-preview {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--border, #e5e7eb);
+}
+</style>

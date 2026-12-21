@@ -253,6 +253,12 @@ public class TradeWebConfiguration {
         return new JdbcOrderReader(dataSource, productNames);
     }
 
+    @Bean
+    public com.frostloom.market.trade.order.OrderTrackingReader orderTrackingReader(
+            DataSource dataSource, ProductNameReader productNames) {
+        return new com.frostloom.market.trade.order.JdbcOrderTrackingReader(dataSource, productNames);
+    }
+
     /**
      * The callback signature checker.
      *

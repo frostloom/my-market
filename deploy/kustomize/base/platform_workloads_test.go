@@ -281,12 +281,15 @@ func TestWebImagesProxySameOriginsAsDevelopmentConfig(t *testing.T) {
 			"proxy_pass http://gateway:18080;",
 			"proxy_pass http://mall-bff:18090/api/v1/seckill/;",
 			"/api/(ai|events)", "/api/seckill", "/api/me/(context|profile|addresses|favorites)",
+			"/api/messaging/socket", "/api/media/", "ws-proxy.conf",
 		},
 		"operations-web.conf": {
 			"proxy_pass http://commerce-edge:8080;",
 			"proxy_pass http://trade-service:8080;",
 			"proxy_pass http://gateway:18080;",
 			"/api/(ai|analytics)", "/api/shops/[^/]+/(orders|after-sales|reviews|inventory|overview)",
+			"/api/messaging/socket", "/api/media/", "ws-proxy.conf",
+			"proxy_pass http://mall-bff:18090;", "/api/seckill/admin", "/api/v1/admin",
 		},
 	}
 	for file, wants := range cases {

@@ -17,6 +17,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -72,6 +73,19 @@ public class ProductController {
                 : products.createDraft(principal.subjectId(), request.shopId(), command);
         prices.publish(productId, new Money(request.priceCents()), 0L);
         return ResponseEntity.status(HttpStatus.CREATED).body(view(productId));
+    }
+
+    /** Edits a draft the caller's shop owns, at the version the editor read. */
+    @PutMapping("/{productId}")
+    public ResponseEntity<ProductView> update(PrincipalContext principal,
+            @PathVariable long productId, @RequestBody UpdateProductRequest request) {
+        EntitlementKind kind = request.entitlementKind() == null
+                ? EntitlementKind.NONE : EntitlementKind.valueOf(request.entitlementKind());
+        ProductDraftCommand command = new ProductDraftCommand(request.name(),
+                request.spec() == null ? "" : request.spec(), request.aiProduct(),
+                request.entitlementPlanRef(), kind, request.images(), request.attributes());
+        products.updateDraft(principal.subjectId(), productId, request.expectedVersion(), command);
+        return ResponseEntity.ok(view(productId));
     }
 
     /** Moves a draft into the review queue. */
@@ -206,6 +220,12 @@ public class ProductController {
             this(shopId, name, spec, priceCents, aiProduct, entitlementPlanRef, entitlementKind,
                     subjectId, List.of(), Map.of());
         }
+    }
+
+    /** A draft edit at the version the editor read. */
+    public record UpdateProductRequest(long expectedVersion, String name, String spec,
+            boolean aiProduct, String entitlementPlanRef, String entitlementKind,
+            List<String> images, Map<String, String> attributes) {
     }
 
     /** The version the caller read. */

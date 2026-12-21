@@ -11,6 +11,52 @@ const loading = ref(true)
 const busy = ref(false)
 const error = ref<unknown>(null)
 const message = ref('')
+const activityForm = ref({
+  goodsId: 0,
+  expectedSaleModeVersion: 0,
+  seckillPriceCent: 100,
+  quantity: 10,
+  startAt: '',
+  endAt: '',
+})
+
+function toLocalInput(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function resetActivityWindow() {
+  const start = new Date(Date.now() + 60 * 60 * 1000)
+  const end = new Date(start.getTime() + 60 * 60 * 1000)
+  activityForm.value.startAt = toLocalInput(start)
+  activityForm.value.endAt = toLocalInput(end)
+}
+
+async function createActivity() {
+  const form = activityForm.value
+  const startMs = new Date(form.startAt).getTime()
+  const endMs = new Date(form.endAt).getTime()
+  if (!form.goodsId || form.seckillPriceCent < 1 || form.quantity < 1 || !Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return
+  busy.value = true
+  error.value = null
+  message.value = ''
+  try {
+    const created = (await api.createSeckillActivity({
+      goods_id: Number(form.goodsId),
+      expected_sale_mode_version: Number(form.expectedSaleModeVersion),
+      seckill_price_cent: Number(form.seckillPriceCent),
+      quantity: Number(form.quantity),
+      start_at_ms: startMs,
+      end_at_ms: endMs,
+    })) as Record<string, any>
+    message.value = `秒杀活动 #${created.activity_id ?? ''} 已创建（状态 ${created.promotion_state ?? 'preparing'}）`
+    await load()
+  } catch (caught) {
+    error.value = caught
+  } finally {
+    busy.value = false
+  }
+}
 
 async function load() {
   loading.value = true
@@ -52,7 +98,10 @@ async function close(campaign: Record<string, any>) {
     busy.value = false
   }
 }
-onMounted(load)
+onMounted(() => {
+  resetActivityWindow()
+  return load()
+})
 </script>
 
 <template>
@@ -64,6 +113,19 @@ onMounted(load)
   <p v-if="message" class="note">{{ message }}</p>
   <LoadingState v-if="loading" />
   <template v-else>
+    <section class="panel">
+      <h3>创建秒杀活动</h3>
+      <p class="muted">向 mall-bff 管理端提交活动配置；销售版本取商品当前的 sale_mode_version。</p>
+      <div class="field-row mt">
+        <label class="field"><span>商品 ID</span><input v-model.number="activityForm.goodsId" type="number" min="1" /></label>
+        <label class="field"><span>商品销售版本</span><input v-model.number="activityForm.expectedSaleModeVersion" type="number" min="0" /></label>
+        <label class="field"><span>秒杀价（分）</span><input v-model.number="activityForm.seckillPriceCent" type="number" min="1" /></label>
+        <label class="field"><span>分配库存</span><input v-model.number="activityForm.quantity" type="number" min="1" /></label>
+        <label class="field"><span>开始时间</span><input v-model="activityForm.startAt" type="datetime-local" /></label>
+        <label class="field"><span>结束时间</span><input v-model="activityForm.endAt" type="datetime-local" /></label>
+        <button class="btn" type="button" :disabled="busy || !activityForm.goodsId" @click="createActivity">创建活动</button>
+      </div>
+    </section>
     <section class="panel">
       <h3>活动分配</h3>
       <EmptyState v-if="!campaigns.length" title="暂无秒杀分配" />

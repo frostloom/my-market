@@ -30,6 +30,17 @@ public interface AfterSaleQueue {
      */
     record Entry(long requestId, long lineId, long shopId, String subjectId, String productName,
             int quantity, long refundCents, String reason, String status, long version,
-            long generation, String createdAt) {
+            long generation, String createdAt, List<String> evidenceRefs) {
+
+        public Entry {
+            evidenceRefs = evidenceRefs == null ? List.of() : List.copyOf(evidenceRefs);
+        }
+
+        public Entry(long requestId, long lineId, long shopId, String subjectId, String productName,
+                int quantity, long refundCents, String reason, String status, long version,
+                long generation, String createdAt) {
+            this(requestId, lineId, shopId, subjectId, productName, quantity, refundCents, reason,
+                    status, version, generation, createdAt, List.of());
+        }
     }
 }

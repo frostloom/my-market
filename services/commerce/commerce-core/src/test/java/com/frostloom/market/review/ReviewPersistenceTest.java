@@ -71,6 +71,7 @@ class ReviewPersistenceTest {
         apply("db/migration/V2__catalog_pricing.sql");
         apply("db/migration/V3__coupons_welfare.sql");
         apply("db/migration/V4__review_messaging_governance.sql");
+        apply("db/migration/V12__review_images.sql");
         reviews = new JdbcReviewStore(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         messaging = new JdbcMessagingStore(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
                 MYSQL.getPassword());

@@ -62,6 +62,8 @@ func RegisterAI(g *gin.RouterGroup, billingAdminBase, agentBase string, log *slo
 	g.Any("/workspaces/:id/keys/:keyID", workspaceProxy)
 	g.Any("/workspaces/:id/keys/:keyID/status", workspaceProxy)
 	g.Any("/workspaces/:id/usage", workspaceProxy)
+	g.POST("/workspaces/:id/redeem", workspaceProxy)
+	g.POST("/workspaces/:id/subscription/cancel", workspaceProxy)
 
 	g.GET("/models", func(c *gin.Context) {
 		proxyBillingAI(c, http.MethodGet, billingAdminBase+"/portal/models"+querySuffix(c), nil, log, false)

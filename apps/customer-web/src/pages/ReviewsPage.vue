@@ -45,12 +45,18 @@ onMounted(load)
   <section v-else class="panel">
     <div class="scroll">
       <table>
-        <thead><tr><th>评价号</th><th>评分</th><th>内容</th><th>状态</th><th>商家回复</th><th></th></tr></thead>
+        <thead><tr><th>评价号</th><th>评分</th><th>内容</th><th>图片</th><th>状态</th><th>商家回复</th><th></th></tr></thead>
         <tbody>
           <tr v-for="review in reviews" :key="review.reviewId">
             <td>#{{ review.reviewId }}</td>
             <td>{{ review.rating }}</td>
             <td>{{ review.text }}</td>
+            <td>
+              <div v-if="review.images?.length" class="media-strip">
+                <img v-for="url in review.images" :key="url" :src="url" alt="评价图片" />
+              </div>
+              <span v-else>-</span>
+            </td>
             <td><StatusBadge :status="review.status" /></td>
             <td>{{ review.merchantReply || '-' }}</td>
             <td><button class="btn ghost" :disabled="busy === Number(review.reviewId)" @click="remove(review)">删除</button></td>
@@ -60,3 +66,16 @@ onMounted(load)
     </div>
   </section>
 </template>
+
+<style scoped>
+.media-strip {
+  display: flex;
+  gap: 6px;
+}
+.media-strip img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+</style>

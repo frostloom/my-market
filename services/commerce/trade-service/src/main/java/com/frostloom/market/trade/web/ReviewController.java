@@ -77,7 +77,7 @@ public class ReviewController {
             throw new IllegalArgumentException("a review needs the client's operation id");
         }
         long reviewId = reviews.submit(principal.subjectId(), orderId, lineId, operationId,
-                new ReviewContent(request.rating(), request.text()));
+                new ReviewContent(request.rating(), request.text(), request.images()));
         return ResponseEntity.status(HttpStatus.CREATED).body(ReviewView.of(require(reviewId)));
     }
 
@@ -176,7 +176,11 @@ public class ReviewController {
     }
 
     /** A submit. There is no subject field: the buyer is the token. */
-    public record SubmitRequest(int rating, String text, String operationId, String subjectId) {
+    public record SubmitRequest(int rating, String text, String operationId, String subjectId,
+            List<String> images) {
+        public SubmitRequest(int rating, String text, String operationId, String subjectId) {
+            this(rating, text, operationId, subjectId, List.of());
+        }
     }
 
     /** A moderation command at the version the moderator read. */
@@ -200,12 +204,12 @@ public class ReviewController {
      */
     public record ReviewView(long reviewId, long orderId, long lineId, long shopId, int rating,
             String text, boolean verifiedPurchase, String status, String merchantReply,
-            long version, String createdAt) {
+            long version, String createdAt, List<String> images) {
 
         static ReviewView of(Review review) {
             return new ReviewView(review.id(), review.orderId(), review.lineId(), review.shopId(),
                     review.rating(), review.text(), review.verifiedPurchase(), review.status(),
-                    review.merchantReply(), review.version(), review.createdAt());
+                    review.merchantReply(), review.version(), review.createdAt(), review.images());
         }
     }
 }

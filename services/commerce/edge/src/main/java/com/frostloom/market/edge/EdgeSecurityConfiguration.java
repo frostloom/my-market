@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
 
@@ -35,6 +36,13 @@ class EdgeSecurityConfiguration {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> {
                     requests.requestMatchers("/health/**", "/metrics").permitAll();
+                    // Product media URLs are opaque capability URLs embedded in
+                    // <img> tags, which cannot attach a bearer header.
+                    requests.requestMatchers(HttpMethod.GET, "/api/media/**").permitAll();
+                    // The WebSocket handshake authenticates with a one-time
+                    // ticket in SubjectHandshakeInterceptor; the HTTP fence
+                    // cannot see a browser WebSocket Authorization header.
+                    requests.requestMatchers("/api/messaging/socket").permitAll();
                     if (canVerifyTokens) {
                         requests.anyRequest().authenticated();
                     } else {

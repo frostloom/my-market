@@ -1,5 +1,7 @@
 package com.frostloom.market.trade.aftersale;
 
+import com.frostloom.market.media.MediaReferences;
+
 import java.util.List;
 import java.util.Optional;
 import javax.sql.DataSource;
@@ -95,6 +97,14 @@ public final class JdbcAfterSaleStore implements AfterSaleRepository, PaidLinePo
     @Override
     public long reserveAndCreate(long lineId, String subjectId, long shopId, int quantity,
             String reason, String commandKey, int unitOffset, long refundCents) {
+        return reserveAndCreate(lineId, subjectId, shopId, quantity, reason, commandKey,
+                unitOffset, refundCents, List.of());
+    }
+
+    @Override
+    public long reserveAndCreate(long lineId, String subjectId, long shopId, int quantity,
+            String reason, String commandKey, int unitOffset, long refundCents,
+            List<String> evidenceRefs) {
         return transaction.execute(status -> {
             // A retried buyer command is checked first: reserving before the
             // duplicate-key check would take the units and then roll back,
@@ -114,10 +124,12 @@ public final class JdbcAfterSaleStore implements AfterSaleRepository, PaidLinePo
             }
             try {
                 jdbc.update("INSERT INTO after_sale_request"
-                                + " (line_id, subject_id, shop_id, quantity, reason, command_key,"
-                                + " refund_cents, status, version, generation, reversed_cents)"
-                                + " VALUES (?, ?, ?, ?, ?, ?, ?, 'REQUESTED', 0, 1, 0)",
-                        lineId, subjectId, shopId, quantity, reason, commandKey, refundCents);
+                                + " (line_id, subject_id, shop_id, quantity, reason,"
+                                + " evidence_refs_json, command_key, refund_cents, status, version,"
+                                + " generation, reversed_cents)"
+                                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED', 0, 1, 0)",
+                        lineId, subjectId, shopId, quantity, reason,
+                        MediaReferences.encode(evidenceRefs), commandKey, refundCents);
             } catch (DuplicateKeyException concurrentReplay) {
                 // Another thread inserted the same command between the lookup
                 // and this insert. Its row is the request; roll ours back and
@@ -146,12 +158,14 @@ public final class JdbcAfterSaleStore implements AfterSaleRepository, PaidLinePo
     @Override
     public Optional<Request> find(long requestId) {
         List<Request> rows = jdbc.query(
-                "SELECT id, line_id, subject_id, shop_id, quantity, reason, refund_cents, status,"
-                        + " version, reversed_cents, generation FROM after_sale_request WHERE id = ?",
+                "SELECT id, line_id, subject_id, shop_id, quantity, reason, evidence_refs_json,"
+                        + " refund_cents, status, version, reversed_cents, generation"
+                        + " FROM after_sale_request WHERE id = ?",
                 (rs, rowNum) -> new Request(rs.getLong("id"), rs.getLong("line_id"),
                         rs.getString("subject_id"), rs.getLong("shop_id"), rs.getInt("quantity"),
                         rs.getString("reason"), rs.getLong("refund_cents"), rs.getString("status"),
-                        rs.getLong("version"), rs.getLong("reversed_cents"), rs.getLong("generation")),
+                        rs.getLong("version"), rs.getLong("reversed_cents"), rs.getLong("generation"),
+                        MediaReferences.decode(rs.getString("evidence_refs_json"))),
                 requestId);
         return rows.stream().findFirst();
     }

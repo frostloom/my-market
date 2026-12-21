@@ -159,6 +159,62 @@ func TestReserveAttributionFlowsToSettleAndUsageViews(t *testing.T) {
 	}
 }
 
+func TestWorkspaceBillingRequiresOwnerAndRedeemsVoucher(t *testing.T) {
+	s, done := newTestStore(t)
+	defer done()
+	ctx := context.Background()
+	owner := fmt.Sprintf("owner-%d", time.Now().UnixNano())
+	dev := fmt.Sprintf("dev-%d", time.Now().UnixNano())
+	viewer := fmt.Sprintf("viewer-%d", time.Now().UnixNano())
+	org, err := s.CreateOrganizationWorkspace(ctx, owner, "org-billing-"+owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddWorkspaceMember(ctx, org.WorkspaceID, owner, dev, WorkspaceRoleDeveloper); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddWorkspaceMember(ctx, org.WorkspaceID, owner, viewer, WorkspaceRoleBillingViewer); err != nil {
+		t.Fatal(err)
+	}
+	ownerAccess, err := s.WorkspaceAccessFor(ctx, org.WorkspaceID, owner)
+	if err != nil || !ownerAccess.CanManageBilling {
+		t.Fatalf("owner access = %+v err=%v", ownerAccess, err)
+	}
+	devAccess, err := s.WorkspaceAccessFor(ctx, org.WorkspaceID, dev)
+	if err != nil || devAccess.CanManageBilling {
+		t.Fatalf("developer access = %+v err=%v", devAccess, err)
+	}
+	viewerAccess, err := s.WorkspaceAccessFor(ctx, org.WorkspaceID, viewer)
+	if err != nil || viewerAccess.CanManageBilling || !viewerAccess.CanViewBilling {
+		t.Fatalf("viewer access = %+v err=%v", viewerAccess, err)
+	}
+
+	issued, err := s.CreateBalanceVouchers(ctx, 10, 1, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RedeemWorkspaceVoucher(ctx, org.WorkspaceID, dev, issued[0].Code); !errors.Is(err, ErrWorkspaceForbidden) {
+		t.Fatalf("developer redeemed voucher: %v", err)
+	}
+	if _, err := s.RedeemWorkspaceVoucher(ctx, org.WorkspaceID, viewer, issued[0].Code); !errors.Is(err, ErrWorkspaceForbidden) {
+		t.Fatalf("billing viewer redeemed voucher: %v", err)
+	}
+	if _, err := s.CancelWorkspaceSubscription(ctx, org.WorkspaceID, viewer); !errors.Is(err, ErrWorkspaceForbidden) {
+		t.Fatalf("billing viewer cancelled subscription: %v", err)
+	}
+	redeemed, err := s.RedeemWorkspaceVoucher(ctx, org.WorkspaceID, owner, issued[0].Code)
+	if err != nil || redeemed.AmountCent != 1000 || redeemed.BalanceCent != 1000 || redeemed.AlreadyRedeemed {
+		t.Fatalf("owner redeem = %+v err=%v", redeemed, err)
+	}
+	again, err := s.RedeemWorkspaceVoucher(ctx, org.WorkspaceID, owner, issued[0].Code)
+	if err != nil || !again.AlreadyRedeemed || again.BalanceCent != 1000 {
+		t.Fatalf("owner retry = %+v err=%v", again, err)
+	}
+	if _, err := s.CancelWorkspaceSubscription(ctx, org.WorkspaceID, owner); err == nil {
+		t.Fatal("cancel without an active recurring subscription succeeded")
+	}
+}
+
 func TestWorkspaceReservedPersonalNameAndLongSubject(t *testing.T) {
 	s, done := newTestStore(t)
 	defer done()

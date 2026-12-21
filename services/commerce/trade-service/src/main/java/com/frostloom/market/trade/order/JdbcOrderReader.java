@@ -93,15 +93,17 @@ public final class JdbcOrderReader implements OrderReader, AutoCloseable {
         String placeholders = String.join(",", checkoutIds.stream().map(id -> "?").toList());
         List<LineRow> rows = jdbc.query(
                 "SELECT l.checkout_id, l.id, l.sku_id, l.product_id, l.shop_id, l.quantity,"
-                        + " l.unit_price_cents, l.allocated_cents, t.state"
+                        + " l.unit_price_cents, l.allocated_cents, t.state, e.shipment_ref"
                         + " FROM order_line l"
                         + " LEFT JOIN fulfillment_task t"
                         + "   ON t.order_id = l.checkout_id AND t.line_id = l.id"
+                        + " LEFT JOIN fulfillment_effect e ON e.task_id = t.id"
                         + " WHERE l.checkout_id IN (" + placeholders + ") ORDER BY l.id",
                 (rs, rowNum) -> new LineRow(rs.getLong("checkout_id"), rs.getLong("id"),
                         rs.getLong("sku_id"), rs.getLong("product_id"), rs.getLong("shop_id"),
                         rs.getLong("quantity"), rs.getLong("unit_price_cents"),
-                        rs.getLong("allocated_cents"), rs.getString("state")),
+                        rs.getLong("allocated_cents"), rs.getString("state"),
+                        rs.getString("shipment_ref")),
                 checkoutIds.toArray());
         Map<Long, String> names = productNames.namesOf(
                 rows.stream().map(LineRow::productId).toList());
@@ -110,7 +112,7 @@ public final class JdbcOrderReader implements OrderReader, AutoCloseable {
             byCheckout.computeIfAbsent(row.checkoutId(), k -> new ArrayList<>())
                     .add(new OrderLineView(row.id(), row.skuId(), row.productId(), row.shopId(),
                             row.quantity(), row.unitPriceCents(), row.allocatedCents(),
-                            row.state(), name));
+                            row.state(), name, row.trackingRef()));
         }
         return byCheckout;
     }
@@ -125,6 +127,7 @@ public final class JdbcOrderReader implements OrderReader, AutoCloseable {
     }
 
     private record LineRow(long checkoutId, long id, long skuId, long productId, long shopId,
-            long quantity, long unitPriceCents, long allocatedCents, String state) {
+            long quantity, long unitPriceCents, long allocatedCents, String state,
+            String trackingRef) {
     }
 }

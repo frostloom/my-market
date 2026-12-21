@@ -42,7 +42,8 @@ class AfterSaleCouponCompensationPersistenceTest {
                 "db/migration/V5__aftersale_refund.sql",
                 "db/migration/V7__aftersale_command_key.sql",
                 "db/migration/V12__checkout_coupon.sql",
-                "db/migration/V21__after_sale_coupon_compensation.sql"}) {
+                "db/migration/V21__after_sale_coupon_compensation.sql",
+                "db/migration/V22__after_sale_evidence.sql"}) {
             apply(migration);
         }
         store = new JdbcAfterSaleStore(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());

@@ -48,7 +48,7 @@ public class AfterSaleController {
     public ResponseEntity<RequestView> request(PrincipalContext principal, @PathVariable long lineId,
             @RequestBody RequestAfterSaleRequest request) {
         long requestId = afterSales.requestAfterSale(principal.subjectId(), lineId,
-                request.quantity(), request.reason(), request.operationId());
+                request.quantity(), request.reason(), request.operationId(), request.evidenceRefs());
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(new RequestView(requestId, lineId, afterSales.requestStatus(requestId)));
     }
@@ -103,7 +103,11 @@ public class AfterSaleController {
 
     /** An after-sale command; {@code subjectId} is accepted and ignored. */
     public record RequestAfterSaleRequest(int quantity, String reason, String operationId,
-            String subjectId) {
+            String subjectId, java.util.List<String> evidenceRefs) {
+        public RequestAfterSaleRequest(int quantity, String reason, String operationId,
+                String subjectId) {
+            this(quantity, reason, operationId, subjectId, java.util.List.of());
+        }
     }
 
     /** A merchant's decision. */

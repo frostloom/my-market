@@ -99,4 +99,21 @@ func TestWorkspaceErrorsAndBodyLimits(t *testing.T) {
 			t.Fatalf("internal detail leaked: %s", w.Body.String())
 		}
 	})
+	t.Run("workspace billing maps authorization and business refusals", func(t *testing.T) {
+		forbidden := httptest.NewRecorder()
+		workspaceBillingError(forbidden, log, store.ErrWorkspaceForbidden)
+		if forbidden.Code != http.StatusForbidden {
+			t.Fatalf("forbidden status = %d, want 403", forbidden.Code)
+		}
+		missing := httptest.NewRecorder()
+		workspaceBillingError(missing, log, store.ErrWorkspaceNotFound)
+		if missing.Code != http.StatusNotFound {
+			t.Fatalf("missing status = %d, want 404", missing.Code)
+		}
+		business := httptest.NewRecorder()
+		workspaceBillingError(business, log, errors.New("无生效中的订阅"))
+		if business.Code != http.StatusBadRequest || !strings.Contains(business.Body.String(), "无生效中的订阅") {
+			t.Fatalf("business status = %d body = %s", business.Code, business.Body.String())
+		}
+	})
 }

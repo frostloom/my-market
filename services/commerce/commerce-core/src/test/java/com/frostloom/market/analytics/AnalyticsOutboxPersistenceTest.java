@@ -59,6 +59,7 @@ class AnalyticsOutboxPersistenceTest {
         for (String migration : new String[] {
                 "db/migration/V3__coupons_welfare.sql",
                 "db/migration/V4__review_messaging_governance.sql",
+                "db/migration/V12__review_images.sql",
                 "db/migration/V7__analytics_outbox.sql"}) {
             apply(migration);
         }

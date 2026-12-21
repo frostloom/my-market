@@ -1,6 +1,7 @@
 package com.frostloom.market.trade.aftersale;
 
 import com.frostloom.market.catalog.ProductNameReader;
+import com.frostloom.market.media.MediaReferences;
 import java.sql.Timestamp;
 import java.util.List;
 import java.util.Map;
@@ -45,7 +46,7 @@ public final class JdbcAfterSaleQueue implements AfterSaleQueue {
                 ? "WHERE r.status IN ('REQUESTED', 'REFUNDING', 'REFUND_UNKNOWN')"
                 : "WHERE r.status = ?";
         String sql = "SELECT r.id, r.line_id, r.shop_id, r.subject_id, r.quantity, r.refund_cents,"
-                + " r.reason, r.status, r.version, r.generation, r.created_at,"
+                + " r.reason, r.evidence_refs_json, r.status, r.version, r.generation, r.created_at,"
                 + " l.product_id AS product_id"
                 + " FROM after_sale_request r"
                 + " LEFT JOIN order_line l ON l.id = r.line_id"
@@ -59,8 +60,9 @@ public final class JdbcAfterSaleQueue implements AfterSaleQueue {
                     ? null : rs.getLong("product_id");
             return new Pending(rs.getLong("id"), rs.getLong("line_id"), rs.getLong("shop_id"),
                     rs.getString("subject_id"), productId, rs.getInt("quantity"),
-                    rs.getLong("refund_cents"), rs.getString("reason"), rs.getString("status"),
-                    rs.getLong("version"), rs.getLong("generation"),
+                    rs.getLong("refund_cents"), rs.getString("reason"),
+                    MediaReferences.decode(rs.getString("evidence_refs_json")),
+                    rs.getString("status"), rs.getLong("version"), rs.getLong("generation"),
                     created == null ? null : created.toInstant().toString());
         }, args);
         Map<Long, String> names = productNames.namesOf(rows.stream()
@@ -71,11 +73,11 @@ public final class JdbcAfterSaleQueue implements AfterSaleQueue {
                 row.subjectId(), row.productId() == null ? ""
                         : names.getOrDefault(row.productId(), ""),
                 row.quantity(), row.refundCents(), row.reason(), row.status(), row.version(),
-                row.generation(), row.createdAt())).toList();
+                row.generation(), row.createdAt(), row.evidenceRefs())).toList();
     }
 
     private record Pending(long id, long lineId, long shopId, String subjectId, Long productId,
-            int quantity, long refundCents, String reason, String status, long version,
-            long generation, String createdAt) {
+            int quantity, long refundCents, String reason, List<String> evidenceRefs,
+            String status, long version, long generation, String createdAt) {
     }
 }

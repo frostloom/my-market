@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { EmptyState, ErrorNotice, LoadingState, StatusBadge, formatDate, formatMoney } from '@my-market/web-ui'
 import { api } from '../api'
+import { operationId } from '../ids'
 
 const workspaces = ref<Array<Record<string, any>>>([])
 const models = ref<Array<Record<string, any>>>([])
@@ -29,24 +31,55 @@ const newName = ref('')
 const createdKey = ref('')
 const memberForm = ref({ subjectId: '', role: 'DEVELOPER' })
 const keyName = ref('')
+const voucherCode = ref('')
+const catalogProducts = ref<Array<Record<string, any>>>([])
+const router = useRouter()
 
 const selectedId = computed(() => Number(selected.value?.workspace_id ?? selected.value?.id ?? 0))
 const canManageMembers = computed(() => Boolean(access.value?.can_manage_members))
 const canManageKeys = computed(() => Boolean(access.value?.can_manage_keys))
 const canViewUsage = computed(() => Boolean(access.value?.can_view_usage))
+const canViewBilling = computed(() => Boolean(access.value?.can_view_billing))
+const canManageBilling = computed(() =>
+  access.value?.can_manage_billing === true
+  || (access.value?.can_manage_billing === undefined && access.value?.role === 'OWNER'))
+const subscription = computed<Record<string, any> | null>(() => overview.value?.subscription ?? null)
+const subscriptionAutoRenew = computed(() => Boolean(subscription.value?.AutoRenew ?? subscription.value?.auto_renew))
+const subscriptionCycleEnd = computed(() => subscription.value?.CycleEnd ?? subscription.value?.cycle_end ?? null)
+const subscriptionPlanName = computed(() => {
+  if (!subscription.value) return ''
+  const planId = Number(subscription.value.PlanID ?? subscription.value.plan_id ?? 0)
+  const matched = plans.value.find((plan) => Number(plan.ID ?? plan.id) === planId)
+  return String(matched?.Name ?? matched?.name ?? `套餐 #${planId}`)
+})
+
+async function loadEntitlementProducts() {
+  if (typeof api.catalog !== 'function') return []
+  try {
+    const [credits, subscriptions] = await Promise.all([
+      api.catalog({ kind: 'CREDIT', limit: 20 }),
+      api.catalog({ kind: 'SUBSCRIPTION', limit: 20 }),
+    ])
+    return [...(credits as Array<Record<string, any>>), ...(subscriptions as Array<Record<string, any>>)]
+  } catch {
+    return []
+  }
+}
 
 async function load() {
   loading.value = true
   error.value = null
   try {
-    const [workspaceList, modelList, planList] = await Promise.all([
+    const [workspaceList, modelList, planList, productList] = await Promise.all([
       api.workspaces().catch(() => []),
       api.models().catch(() => []),
       api.plans().catch(() => []),
+      loadEntitlementProducts(),
     ])
     workspaces.value = workspaceList as Array<Record<string, any>>
     models.value = modelList as Array<Record<string, any>>
     plans.value = planList as Array<Record<string, any>>
+    catalogProducts.value = productList
   } catch (caught) {
     error.value = caught
   } finally {
@@ -229,6 +262,36 @@ function planPriceCents(plan: Record<string, any>): number {
   if (plan.PriceMoney !== undefined) return Number(plan.PriceMoney) * 100
   return Number(plan.price_cent ?? plan.priceCents ?? 0)
 }
+async function redeemVoucher() {
+  if (!selectedId.value || !voucherCode.value.trim()) return
+  await run(async () => {
+    const result = (await api.redeemWorkspaceVoucher(selectedId.value, voucherCode.value.trim())) as Record<string, any>
+    voucherCode.value = ''
+    message.value = result.already_redeemed
+      ? '该兑换码已兑换到当前工作空间'
+      : `兑换成功，当前余额 ${formatMoney(Number(result.balance_cent ?? 0))}`
+    if (selected.value) await inspect(selected.value)
+  })
+}
+async function cancelSubscription() {
+  if (!selectedId.value) return
+  await run(async () => {
+    const result = (await api.cancelWorkspaceSubscription(selectedId.value)) as Record<string, any>
+    message.value = `已取消 ${result.plan_name ?? '月卡订阅'} 的自动续费，当期有效至 ${formatDate(result.current_cycle_end)}`
+    if (selected.value) await inspect(selected.value)
+  })
+}
+async function buyEntitlement(product: Record<string, any>) {
+  if (!selectedId.value) return
+  await run(async () => {
+    await api.addToCart({
+      productId: Number(product.productId),
+      quantity: 1,
+      operationId: operationId('workspace-buy'),
+    })
+    await router.push({ path: '/checkout', query: { workspaceId: String(selectedId.value) } })
+  })
+}
 function keyStatusLabel(status: unknown): string {
   return Number(status) === 0 ? '启用' : Number(status) === 1 ? '停用' : '已撤销'
 }
@@ -284,11 +347,45 @@ onMounted(load)
         <span class="note">管理成员：{{ access.can_manage_members ? '可用' : '不可用' }}</span>
         <span class="note">管理 Key：{{ access.can_manage_keys ? '可用' : '不可用' }}</span>
       </div>
-      <div v-if="overview?.balance_cent !== undefined" class="metrics">
-        <div class="grid" style="--n: 1">
-          <div class="stat"><small>余额</small><div class="num">{{ formatMoney(Number(overview.balance_cent)) }}</div></div>
+      <div v-if="canViewBilling" class="mt">
+        <h3>费用与权益</h3>
+        <div v-if="overview?.balance_cent !== undefined" class="metrics">
+          <div class="grid" style="--n: 2">
+            <div class="stat"><small>余额</small><div class="num">{{ formatMoney(Number(overview.balance_cent)) }}</div></div>
+            <div class="stat"><small>账本余额</small><div class="num">{{ formatMoney(Number(overview.ledger_balance ?? overview.balance_cent)) }}</div></div>
+          </div>
+        </div>
+        <div v-if="subscription" class="panel" style="margin:12px 0">
+          <div class="row between">
+            <b>当前订阅：{{ subscriptionPlanName }}</b>
+            <StatusBadge :status="subscriptionAutoRenew ? 'ACTIVE' : 'CANCELLED'" :label="subscriptionAutoRenew ? '自动续费中' : '已取消续费'" />
+          </div>
+          <p class="muted mt">
+            当期有效至 {{ formatDate(subscriptionCycleEnd) }}
+          </p>
+          <button v-if="canManageBilling && subscriptionAutoRenew" class="btn ghost" :disabled="busy" @click="cancelSubscription">
+            取消订阅续费
+          </button>
+        </div>
+        <p v-else class="muted">当前没有生效中的月卡订阅。</p>
+        <div v-if="canManageBilling" class="row mt">
+          <input v-model="voucherCode" class="input" placeholder="输入余额兑换码 AGV-..." :disabled="busy" />
+          <button class="btn" :disabled="busy || !voucherCode.trim()" @click="redeemVoucher">兑换余额</button>
+        </div>
+        <p v-else class="note">当前角色仅可查看账单，兑换码与退订由工作空间 OWNER 操作。</p>
+        <div class="mt">
+          <h4>购买充值或月卡</h4>
+          <p v-if="!catalogProducts.length" class="muted">商城暂无上架权益商品。</p>
+          <div v-else class="grid mt" style="--n: 2">
+            <article v-for="product in catalogProducts" :key="product.productId" class="panel" style="margin:0">
+              <b>{{ product.name }}</b>
+              <div class="muted">{{ product.entitlementKind === 'SUBSCRIPTION' ? '月卡订阅' : 'AI 余额' }} · {{ formatMoney(Number(product.priceCents)) }}</div>
+              <button v-if="canManageBilling" class="btn mt" :disabled="busy" @click="buyEntitlement(product)">购买并结算</button>
+            </article>
+          </div>
         </div>
       </div>
+      <p v-else class="note">当前角色无权查看费用与权益。</p>
 
       <h3 class="mt">成员</h3>
       <div class="field-row mt">

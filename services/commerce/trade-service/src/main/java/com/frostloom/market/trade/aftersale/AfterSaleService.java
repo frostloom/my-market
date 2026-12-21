@@ -91,6 +91,19 @@ public final class AfterSaleService {
      */
     public long requestAfterSale(String subjectId, long orderLineId, int quantity, String reason,
             String commandKey) {
+        return requestAfterSale(subjectId, orderLineId, quantity, reason, commandKey, List.of());
+    }
+
+    /**
+     * Files an after-sale request with buyer-uploaded evidence references.
+     *
+     * <p>The references are validated with the same URL rules as product media
+     * and capped at {@link com.frostloom.market.media.MediaReferences#MAX_REFERENCES}.
+     */
+    public long requestAfterSale(String subjectId, long orderLineId, int quantity, String reason,
+            String commandKey, List<String> evidenceRefs) {
+        List<String> evidence = com.frostloom.market.media.MediaReferences.normalize(
+                evidenceRefs, com.frostloom.market.media.MediaReferences.MAX_REFERENCES);
         if (quantity <= 0) {
             throw new IllegalArgumentException("an after-sale must cover at least one unit");
         }
@@ -124,7 +137,7 @@ public final class AfterSaleService {
         long refundCents = RefundAllocation.refundFor(line.paidCents(), line.quantity(),
                 reserved + refunded, quantity);
         return requests.reserveAndCreate(orderLineId, subjectId, line.shopId(), quantity, reason,
-                commandKey, reserved + refunded, refundCents);
+                commandKey, reserved + refunded, refundCents, evidence);
     }
 
     /** The current persisted state of an after-sale request. */

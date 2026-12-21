@@ -33,6 +33,18 @@ func workspaceActor(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return subject, true
 }
 
+// workspaceBillingError maps workspace authorization refusals to their HTTP
+// status and business validation refusals (an expired voucher, no subscription)
+// to 400, matching the existing portal endpoints.
+func workspaceBillingError(w http.ResponseWriter, log *slog.Logger, err error) {
+	if errors.Is(err, store.ErrWorkspaceInvalid) || errors.Is(err, store.ErrWorkspaceForbidden) ||
+		errors.Is(err, store.ErrWorkspaceNotFound) {
+		workspaceError(w, log, err)
+		return
+	}
+	writeErr(w, http.StatusBadRequest, err.Error())
+}
+
 func workspaceError(w http.ResponseWriter, log *slog.Logger, err error) {
 	switch {
 	case errors.Is(err, store.ErrWorkspaceInvalid):
@@ -311,6 +323,62 @@ func RegisterWorkspaces(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	mux.HandleFunc("/ai/workspaces/{id}/redeem", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePOST(w, r) {
+			return
+		}
+		id, ok := parseWorkspaceID(r)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, "invalid workspace id")
+			return
+		}
+		actor, ok := workspaceActor(w, r)
+		if !ok {
+			return
+		}
+		var in struct {
+			Code string `json:"code"`
+		}
+		if !parseBody(w, r, &in) {
+			return
+		}
+		if strings.TrimSpace(in.Code) == "" {
+			writeErr(w, http.StatusBadRequest, "code is required")
+			return
+		}
+		result, err := st.RedeemWorkspaceVoucher(r.Context(), id, actor, in.Code)
+		if err != nil {
+			workspaceBillingError(w, log, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	})
+
+	mux.HandleFunc("/ai/workspaces/{id}/subscription/cancel", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePOST(w, r) {
+			return
+		}
+		id, ok := parseWorkspaceID(r)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, "invalid workspace id")
+			return
+		}
+		actor, ok := workspaceActor(w, r)
+		if !ok {
+			return
+		}
+		var in struct{}
+		if !parseBody(w, r, &in) {
+			return
+		}
+		result, err := st.CancelWorkspaceSubscription(r.Context(), id, actor)
+		if err != nil {
+			workspaceBillingError(w, log, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
 	})
 
 	mux.HandleFunc("/ai/workspaces/{id}/usage", func(w http.ResponseWriter, r *http.Request) {

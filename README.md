@@ -8,7 +8,7 @@
 - [已批准的整体设计](docs/superpowers/specs/2026-12-01-AI商城平台演进与多语言微服务-design.md)
 - [实施路线图](docs/superpowers/plans/2026-12-01-AI商城平台演进-roadmap.md)
 
-> **当前定位：已有 Go AI／旧商城资产、Java 领域实现、持久化适配器、HTTP API 与重建后的桌面前端；确定性浏览器 E2E、隔离真实栈、经营分析链路、秒杀切换消费/回滚与本地三节点 K8s 高可用均有可复现证据，汇总见 [项目收尾验收证据](docs/evidence/project-closeout-2026-12-20.md)，本地缺口补验见 [本地验收缺口补齐证据](docs/evidence/local-acceptance-gaps-2026-12-21.md)，前端完善与接口对齐见 [前端完善与接口字段对齐证据](docs/evidence/frontend-completion-2026-12-21.md)，剩余生产就绪项见 [剩余生产就绪项补齐证据](docs/evidence/remaining-production-readiness-2026-12-21.md)。** 架构图展示最终目标；实际运行验收范围以证据文档列出的环境、版本与命令为准。
+> **当前定位：已有 Go AI／旧商城资产、Java 领域实现、持久化适配器、HTTP API 与重建后的桌面前端；确定性浏览器 E2E、隔离真实栈、经营分析链路、秒杀切换消费/回滚与本地三节点 K8s 高可用均有可复现证据，汇总见 [项目收尾验收证据](docs/evidence/project-closeout-2026-12-20.md)，本地缺口补验见 [本地验收缺口补齐证据](docs/evidence/local-acceptance-gaps-2026-12-21.md)，前端完善与接口对齐见 [前端完善与接口字段对齐证据](docs/evidence/frontend-completion-2026-12-21.md)，前端剩余缺口补齐见 [前端剩余缺口补齐证据](docs/evidence/frontend-remaining-gaps-2026-12-21.md)，剩余生产就绪项见 [剩余生产就绪项补齐证据](docs/evidence/remaining-production-readiness-2026-12-21.md)。** 架构图展示最终目标；实际运行验收范围以证据文档列出的环境、版本与命令为准。
 
 ## 1. 项目要做什么
 
@@ -78,7 +78,7 @@
 | Fulfillment | 实体与 AI 履约任务、重试／未知结果处理、稳定履约 ref、Go Billing gRPC 客户端、恢复和持久化测试 | `BILLING_TARGET`／控制令牌在 AI 履约时成对配置；物理履约按 `http` 渠道配置真实物流端点与凭据。 |
 | AfterSale | 订单项级部分售后、数量／金额预算、进行中退款占额、命令幂等、权益退款端口与 SQL 适配；`AfterSaleController`／`AfterSaleQueueController` 已提供 HTTP 入口 | `none`／`mock`／`http` 退款渠道适配器与签名契约测试通过；生产部署配置真实退款供应商端点与凭据。 |
 | Marketing | 券模板／领券、持久化券账本、Reserve／Commit／Release、到期与退款补券规则及测试；结算用券已实现 | Redis 高并发抢券压测列为后续性能验收项。 |
-| Review／Messaging／Governance | 已购评价资格、店铺回复授权、SQL 评价与消息存储、动态店铺参与者授权、读游标、举报与审计；Edge 有 WebSocket 接缝 | WebSocket 完整私聊产品在前端与部署接线完成后验收。 |
+| Review／Messaging／Governance | 已购评价资格（含实拍图片）、店铺回复授权、SQL 评价与消息存储、动态店铺参与者授权、读游标、举报与审计；Edge 提供一次性票据 WebSocket 与媒体上传/读取服务，客户站和运营站消息页接入实时消息刷新 | 消息持久化历史为权威数据源，WebSocket 只推送已提交消息；媒体上传仅支持不超过 2 MiB 的 PNG／JPEG／WebP／GIF 图片，生产大规模媒体可替换为对象存储 CDN 地址。 |
 | Java 秒杀订单边界 | Java `OrderService` gRPC 已实现创建、状态、支付发起、支付回调、单笔/列表查询、未支付取消、未履约退款和 15 分钟超时关单；policy2 general/credit 快照持久化，支付成功原子转售并生成单一实体／AI 履约任务；未履约退款有租约 Worker，成功才 `REFUNDED` 并只回补一次库存；BFF 混合分页可同时返回旧订单与 Java S 订单；设置 `SECKILL_ORDER_ADDR=trade-service:9091` 后，BFF 的 S 凭证状态／找回、支付／取消／退款及回调统一转给 Java，并在 `COMMERCE_ENTRY=java` 下单独保留这些 S 凭证路由 | 秒杀买家与运营入口支持 Keycloak JWT：买家 `sub` 按稳定哈希派生冻结 policy2 合同沿用的数字 `tenant_id`，运营接口要求 `platform-operator`／`admin` 且拒绝服务身份。基础 Compose 默认保持旧 `mall-order:9112` 权威并关闭 Trade RocketMQ 消费；切流覆盖将旧 Go consumer 缩到 0、启用 Trade consumer 并把 BFF 秒杀路由转给 Trade gRPC，隔离栈已验证消费、毒消息落库与关闭消费者回滚。 |
 
 主要源码在 [Commerce Core](services/commerce/commerce-core)、[Trade Service](services/commerce/trade-service) 和 [Commerce Edge](services/commerce/edge)。测试与源码放在同一 Gradle 模块的 `src/test` 中。
@@ -87,7 +87,7 @@
 
 | 部分 | 当前已有 | 验收范围与边界 |
 | --- | --- | --- |
-| 浏览器前端 | `apps/customer-web`、`apps/operations-web` 与 `packages/web/{api-client,auth,telemetry,ui,test-utils}` 已重建，支持 OIDC PKCE、商城购买链路、商家与运营后台、AI 客服确认卡片、工作空间与 AI 管理页面；`docs/design-v2` 保留为视觉基线 | 单测、类型检查、Vite 构建与 Playwright 浏览器测试通过；实栈覆盖结算地址快照、商家库存/概览、真实 Keycloak 授权码 + PKCE 登录与地址簿管理，以及 Kind 客户站与运营站浏览器实跑。Kind 已用临时人类运营账号完成 `platform-operator` 授权、首次 TOTP 注册与 `/api/analytics/*` 验收。 |
+| 浏览器前端 | `apps/customer-web`、`apps/operations-web` 与 `packages/web/{api-client,auth,telemetry,ui,test-utils}` 已重建，支持 OIDC PKCE、商城购买链路、订单物流轨迹、商家与运营后台、商家草稿商品编辑与预览、秒杀活动创建、AI 客服确认卡片、工作空间与 AI 管理页面、工作空间兑换/退订/购买结算；`docs/design-v2` 保留为视觉基线 | 单测、类型检查、Vite 构建与 Playwright 浏览器测试通过；实栈覆盖结算地址快照、商家库存/概览、真实 Keycloak 授权码 + PKCE 登录与地址簿管理，以及 Kind 客户站与运营站浏览器实跑。Kind 已用临时人类运营账号完成 `platform-operator` 授权、首次 TOTP 注册与 `/api/analytics/*` 验收。 |
 | 经营分析 | 事件目录、异步 envelope、14 项 v1 指标、维度、归因和质量规则；Behavior Collector、Kafka Connect→ClickHouse、指标 Query API，以及经网关鉴权的 `/api/analytics/metrics/:metric` 运营查询页面 | 隔离全栈与 Kind 已验证 Gateway→Collector→Kafka→Connect→ClickHouse 行为链路、Trade 结算事实→ClickHouse、Query API 目录与分组样本查询及管理代理；`0004_context_columns.sql` 与 Sink `input_format_json_read_objects_as_strings=1` 将嵌套 `context` 展开到 `subject_id`、`session_id` 等列。 |
 | 本地部署 | Go Compose、Keycloak 配置、Java Edge／Trade 的 `commerce` profile、RocketMQ `rocketmq` profile、SQL 迁移与授权脚本 | 三个 Java 单元都已独立部署：Compose 不单独启动 Commerce Core，它作为模块被 Edge 引用。 |
 | K8s | Kustomize base 声明 18 个应用工作负载（Java 3 个、Go/AI/分析 10 个含 reconciler、subagents、秒杀 API 与 legacy 消费者、customer-web 与 operations-web），每个工作负载具备 Deployment／Service／ServiceAccount／PDB／HPA／NetworkPolicy；Kind 冒烟 overlay 另含 MySQL、Keycloak、RocketMQ、Redis、Kafka、ClickHouse 与 Kafka Connect | 本地三节点 Kind 实跑验证 18 个应用工作负载 2/2 Ready、18 PDB／HPA、28 NetworkPolicy、6 张 mTLS 证书、节点反亲和／drain／滚动更新／HPA／持续负载；前端静态资源与 `/api` 代理、subagents 三个 Agent Card、秒杀 API mTLS 依赖、消费者 `/status`、Gateway `/admin/knowledge` 与 `/admin/health` 全绿、reconciler `/status` 与 Kafka Connect→ClickHouse 落数均实测；生产集群按部署环境验收。 |

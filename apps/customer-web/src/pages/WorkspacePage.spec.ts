@@ -23,6 +23,10 @@ vi.mock('../api', () => ({
     createWorkspaceKey: vi.fn(),
     revokeWorkspaceKey: vi.fn(),
     setWorkspaceKeyStatus: vi.fn(),
+    redeemWorkspaceVoucher: vi.fn(),
+    cancelWorkspaceSubscription: vi.fn(),
+    catalog: vi.fn(),
+    addToCart: vi.fn(),
   },
 }))
 
@@ -32,6 +36,7 @@ async function mountPage() {
     routes: [
       { path: '/workspace', component: WorkspacePage },
       { path: '/assistant', component: { template: '<div />' } },
+      { path: '/checkout', component: { template: '<div />' } },
     ],
   })
   await router.push('/workspace')
@@ -74,6 +79,9 @@ describe('workspace page', () => {
       has_more: false,
     } as never)
     vi.mocked(api.createWorkspaceKey).mockResolvedValue({ key: 'sk-secret-once', item: { id: 2 } } as never)
+    vi.mocked(api.catalog).mockResolvedValue([] as never)
+    vi.mocked(api.redeemWorkspaceVoucher).mockResolvedValue({ amount_cent: 1000, balance_cent: 2200, already_redeemed: false } as never)
+    vi.mocked(api.cancelWorkspaceSubscription).mockResolvedValue({ plan_name: '月卡', refund: 0, current_cycle_end: '2027-01-01T00:00:00Z' } as never)
   })
 
   it('shows workspace capabilities, usage, history and plan catalog with Go plan fields', async () => {
@@ -102,6 +110,42 @@ describe('workspace page', () => {
     await flushPromises()
     expect(api.createWorkspaceKey).toHaveBeenCalledWith(5, { name: 'ci' })
     expect(wrapper.text()).toContain('sk-secret-once')
+    wrapper.unmount()
+  })
+
+  it('redeems a voucher and cancels the active subscription for the selected workspace', async () => {
+    vi.mocked(api.workspaceOverview).mockResolvedValue({
+      overview: {
+        balance_cent: 1200,
+        subscription: { PlanID: 1, Status: 'active', AutoRenew: true, CycleEnd: '2027-01-01T00:00:00Z' },
+      },
+    } as never)
+    const wrapper = await mountPage()
+    await flushPromises()
+    await wrapper.findAll('button').find((button) => button.text().includes('团队空间'))!.trigger('click')
+    await flushPromises()
+    await wrapper.find('input[placeholder="输入余额兑换码 AGV-..."]').setValue('AGV-TEST')
+    await wrapper.findAll('button').find((button) => button.text() === '兑换余额')!.trigger('click')
+    await flushPromises()
+    expect(api.redeemWorkspaceVoucher).toHaveBeenCalledWith(5, 'AGV-TEST')
+    await wrapper.findAll('button').find((button) => button.text() === '取消订阅续费')!.trigger('click')
+    await flushPromises()
+    expect(api.cancelWorkspaceSubscription).toHaveBeenCalledWith(5)
+    wrapper.unmount()
+  })
+
+  it('adds an entitlement product to the cart and opens checkout for the selected workspace', async () => {
+    vi.mocked(api.catalog).mockResolvedValue([
+      { productId: 31, name: 'AI 余额 100 元', entitlementKind: 'CREDIT', priceCents: 9900 },
+    ] as never)
+    vi.mocked(api.addToCart).mockResolvedValue({} as never)
+    const wrapper = await mountPage()
+    await flushPromises()
+    await wrapper.findAll('button').find((button) => button.text().includes('团队空间'))!.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find((button) => button.text() === '购买并结算')!.trigger('click')
+    await flushPromises()
+    expect(api.addToCart).toHaveBeenCalledWith(expect.objectContaining({ productId: 31, quantity: 1 }))
     wrapper.unmount()
   })
 

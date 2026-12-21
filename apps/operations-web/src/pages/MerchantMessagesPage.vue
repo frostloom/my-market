@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { EmptyState, ErrorNotice, LoadingState, StatusBadge, formatDate } from '@my-market/web-ui'
+import { openMessagingSocket, type MessagingSocketHandle } from '@my-market/web-api-client'
 import { apiClient } from '../api'
 import { operationId } from '../ids'
 
@@ -12,6 +13,7 @@ const error = ref<unknown>(null)
 const message = ref('')
 const draft = ref('')
 const blockReason = ref('')
+let socket: MessagingSocketHandle | null = null
 
 async function load() {
   loading.value = true
@@ -98,7 +100,23 @@ function canSend(): boolean {
   if (active.value.status === 'CLOSED' || active.value.status === 'BLOCKED') return false
   return !active.value.blockedBy
 }
-onMounted(load)
+onMounted(async () => {
+  await load()
+  if (typeof apiClient.post === 'function') {
+    socket = openMessagingSocket(apiClient, {
+      onMessage: (event) => {
+        if (active.value && Number(active.value.conversationId) === event.conversationId) {
+          void loadMessages(event.conversationId).catch((caught) => { error.value = caught })
+        }
+        void load().catch(() => undefined)
+      },
+    })
+  }
+})
+onUnmounted(() => {
+  socket?.close()
+  socket = null
+})
 </script>
 
 <template>

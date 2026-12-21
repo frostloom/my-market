@@ -62,7 +62,7 @@ onMounted(async () => {
   <section v-else class="panel">
     <div class="scroll">
       <table>
-        <thead><tr><th>申请</th><th>商品</th><th>数量</th><th>退款</th><th>原因</th><th>状态</th><th>操作</th></tr></thead>
+        <thead><tr><th>申请</th><th>商品</th><th>数量</th><th>退款</th><th>原因</th><th>凭证</th><th>状态</th><th>操作</th></tr></thead>
         <tbody>
           <tr v-for="item in items" :key="item.requestId">
             <td>#{{ item.requestId }}</td>
@@ -70,6 +70,12 @@ onMounted(async () => {
             <td>{{ item.quantity }}</td>
             <td>{{ formatMoney(Number(item.refundCents)) }}</td>
             <td>{{ item.reason }}</td>
+            <td>
+              <div v-if="item.evidenceRefs?.length" class="media-strip">
+                <img v-for="url in item.evidenceRefs" :key="url" :src="url" alt="售后凭证" />
+              </div>
+              <span v-else>-</span>
+            </td>
             <td><StatusBadge :status="item.status" /></td>
             <td>
               <div v-if="item.status === 'REQUESTED'" class="row">
@@ -84,3 +90,16 @@ onMounted(async () => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.media-strip {
+  display: flex;
+  gap: 6px;
+}
+.media-strip img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+</style>

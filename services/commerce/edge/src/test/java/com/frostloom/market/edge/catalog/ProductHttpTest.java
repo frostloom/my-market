@@ -2,6 +2,7 @@ package com.frostloom.market.edge.catalog;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -187,6 +188,52 @@ class ProductHttpTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.priceCents").value(1790))
                 .andExpect(jsonPath("$.priceVersion").value(2));
+    }
+
+    /** A draft edit persists name, metadata and media and advances the version. */
+    @Test
+    void anOwnerEditsADraftOverHttp() throws Exception {
+        long productId = draftBy("owner-token", 7L, 1990L);
+
+        mvc.perform(put("/api/products/" + productId)
+                        .header("Authorization", "Bearer owner-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expectedVersion\":1,\"name\":\"保温杯 Pro\","
+                                + "\"spec\":\"750ml\",\"priceCents\":1,"
+                                + "\"images\":[\"/api/media/abc\"],"
+                                + "\"attributes\":{\"容量\":\"750ml\"}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("保温杯 Pro"))
+                .andExpect(jsonPath("$.spec").value("750ml"))
+                .andExpect(jsonPath("$.version").value(2))
+                .andExpect(jsonPath("$.images[0]").value("/api/media/abc"))
+                .andExpect(jsonPath("$.attributes.容量").value("750ml"));
+    }
+
+    /** An outsider cannot edit another shop's draft. */
+    @Test
+    void anOutsiderCannotEditADraftOverHttp() throws Exception {
+        long productId = draftBy("owner-token", 7L, 1990L);
+
+        mvc.perform(put("/api/products/" + productId)
+                        .header("Authorization", "Bearer outsider-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expectedVersion\":1,\"name\":\"hijack\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+    }
+
+    /** A stale editor version is a 409, not an overwrite. */
+    @Test
+    void aStaleDraftEditIsConflictOverHttp() throws Exception {
+        long productId = draftBy("owner-token", 7L, 1990L);
+
+        mvc.perform(put("/api/products/" + productId)
+                        .header("Authorization", "Bearer owner-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expectedVersion\":99,\"name\":\"stale\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("STALE_STATE"));
     }
 
     /**

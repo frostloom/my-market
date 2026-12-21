@@ -2,6 +2,25 @@ import type { ApiClient, Query } from './http'
 
 export type Json = Record<string, unknown>
 
+export interface MediaView {
+  id: string
+  url: string
+  contentType: string
+  sizeBytes: number
+}
+
+export interface SocketTicketView {
+  ticket: string
+  expiresAt: string
+}
+
+function uploadMedia(client: ApiClient, file: File | Blob): Promise<MediaView> {
+  const form = new FormData()
+  const name = typeof File !== 'undefined' && file instanceof File ? file.name : 'upload'
+  form.append('file', file, name)
+  return client.post('/api/media', form) as Promise<MediaView>
+}
+
 export interface ProductView {
   productId: number
   skuId: number
@@ -77,6 +96,8 @@ export interface CustomerApi {
   contentColumns(): Promise<Json[]>
   profile(): Promise<Json>
   saveProfile(body: Json): Promise<Json>
+  uploadMedia(file: File | Blob): Promise<MediaView>
+  socketTicket(): Promise<SocketTicketView>
   addresses(): Promise<Json[]>
   createAddress(body: Json): Promise<Json>
   updateAddress(addressId: number, body: Json): Promise<Json>
@@ -94,13 +115,14 @@ export interface CustomerApi {
   checkoutConfirm(body: { previewId: number; previewHash: string; operationId: string }): Promise<Json>
   orders(): Promise<Json[]>
   order(orderId: number): Promise<Json>
+  orderTracking(orderId: number): Promise<Json>
   cancelOrder(orderId: number): Promise<Json>
   confirmDelivery(orderId: number, lineId: number, operationId: string): Promise<Json>
   beginPayment(checkoutId: number, body: { amountCents: number; quoteVersion: number; operationId: string }): Promise<Json>
   completeMockPayment(tradeId: number): Promise<Json>
   afterSales(): Promise<Json>
   afterSale(requestId: number): Promise<Json>
-  applyAfterSale(lineId: number, body: { quantity: number; reason: string; operationId: string }): Promise<Json>
+  applyAfterSale(lineId: number, body: { quantity: number; reason: string; operationId: string; evidenceRefs?: string[] }): Promise<Json>
   shopAfterSales(shopId: number): Promise<Json>
   reports(): Promise<Json[]>
   submitReport(body: { targetType: string; targetId: number; shopId: number; reason: string; contentVersion: number; operationId: string }): Promise<Json>
@@ -114,7 +136,7 @@ export interface CustomerApi {
   claimCoupon(templateId: number, operationId: string): Promise<Json>
   myReviews(): Promise<Json>
   shopReviews(shopId: number): Promise<Json>
-  createReview(orderId: number, lineId: number, body: { rating: number; text: string; operationId: string }): Promise<Json>
+  createReview(orderId: number, lineId: number, body: { rating: number; text: string; operationId: string; images?: string[] }): Promise<Json>
   deleteReview(reviewId: number, expectedVersion: number): Promise<void>
   conversations(): Promise<Json[]>
   createConversation(body: { contextKind: string; contextRef: number; shopId: number; operationId: string }): Promise<Json>
@@ -143,6 +165,8 @@ export interface CustomerApi {
   revokeWorkspaceKey(workspaceId: number, keyId: number): Promise<Json>
   setWorkspaceKeyStatus(workspaceId: number, keyId: number, status: number): Promise<Json>
   workspaceUsage(workspaceId: number, query?: Query): Promise<Json>
+  redeemWorkspaceVoucher(workspaceId: number, code: string): Promise<Json>
+  cancelWorkspaceSubscription(workspaceId: number): Promise<Json>
   models(query?: Query): Promise<Json[]>
   plans(query?: Query): Promise<Json[]>
 }
@@ -165,6 +189,8 @@ export function createCustomerApi(client: ApiClient): CustomerApi {
     contentColumns: () => client.get('/api/content/columns'),
     profile: () => client.get('/api/me/profile'),
     saveProfile: (body) => client.put('/api/me/profile', body),
+    uploadMedia: (file) => uploadMedia(client, file),
+    socketTicket: () => client.post('/api/messaging/socket-ticket', {}),
     addresses: () => client.get('/api/me/addresses'),
     createAddress: (body) => client.post('/api/me/addresses', body),
     updateAddress: (addressId, body) => client.put(`/api/me/addresses/${addressId}`, body),
@@ -182,6 +208,7 @@ export function createCustomerApi(client: ApiClient): CustomerApi {
     checkoutConfirm: (body) => client.post('/api/checkout/confirm', body),
     orders: () => client.get('/api/orders'),
     order: (orderId) => client.get(`/api/orders/${orderId}`),
+    orderTracking: (orderId) => client.get(`/api/orders/${orderId}/tracking`),
     cancelOrder: (orderId) => client.post(`/api/orders/${orderId}/cancel`, {}),
     confirmDelivery: (orderId, lineId, operationId) => client.post(`/api/orders/${orderId}/lines/${lineId}/delivery`, { operationId }),
     beginPayment: (checkoutId, body) => client.post(`/api/payments/checkouts/${checkoutId}/begin`, body),
@@ -231,6 +258,8 @@ export function createCustomerApi(client: ApiClient): CustomerApi {
     revokeWorkspaceKey: (workspaceId, keyId) => client.delete(`/api/ai/workspaces/${workspaceId}/keys/${keyId}`),
     setWorkspaceKeyStatus: (workspaceId, keyId, status) => client.post(`/api/ai/workspaces/${workspaceId}/keys/${keyId}/status`, { status }),
     workspaceUsage: (workspaceId, query) => client.get(`/api/ai/workspaces/${workspaceId}/usage`, { query }),
+    redeemWorkspaceVoucher: (workspaceId, code) => client.post(`/api/ai/workspaces/${workspaceId}/redeem`, { code }),
+    cancelWorkspaceSubscription: (workspaceId) => client.post(`/api/ai/workspaces/${workspaceId}/subscription/cancel`, {}),
     models: (query) => client.get('/api/ai/models', { query }).then(asList),
     plans: (query) => client.get('/api/ai/plans', { query }).then(asList),
   }
@@ -250,6 +279,7 @@ export interface OperationsApi {
   products(shopId: number): Promise<Json[]>
   pendingProducts(): Promise<Json[]>
   createProduct(body: Json): Promise<Json>
+  updateProduct(productId: number, body: Json): Promise<Json>
   submitProduct(productId: number, expectedVersion: number): Promise<Json>
   reviewProduct(productId: number, body: { decision: string; expectedVersion: number }): Promise<Json>
   publishPrice(body: { skuId: number; priceCents: number; expectedVersion: number }): Promise<Json>
@@ -283,6 +313,10 @@ export interface OperationsApi {
   seckillReservations(allocationId: number): Promise<Json[]>
   seckillPoison(): Promise<Json[]>
   closeSeckillCampaign(allocationId: number, activityId: number): Promise<Json>
+  seckillAdminActivities(query?: Query): Promise<Json[]>
+  createSeckillActivity(body: Json): Promise<Json>
+  uploadMedia(file: File | Blob): Promise<MediaView>
+  socketTicket(): Promise<SocketTicketView>
   analyticsMetric(metric: string, query?: Query): Promise<Json>
   analyticsCatalog(): Promise<Json>
   couponTemplates(): Promise<Json[]>
@@ -317,6 +351,7 @@ export function createOperationsApi(client: ApiClient): OperationsApi {
     products: (shopId) => client.get('/api/products', { query: { shopId } }),
     pendingProducts: () => client.get('/api/products/review-queue'),
     createProduct: (body) => client.post('/api/products', body),
+    updateProduct: (productId, body) => client.put(`/api/products/${productId}`, body),
     submitProduct: (productId, expectedVersion) => client.post(`/api/products/${productId}/submit`, { expectedVersion }),
     reviewProduct: (productId, body) => client.post(`/api/products/${productId}/review`, body),
     publishPrice: (body) => client.post('/api/products/prices', body),
@@ -350,6 +385,10 @@ export function createOperationsApi(client: ApiClient): OperationsApi {
     seckillReservations: (allocationId) => client.get(`/api/seckill/campaigns/${allocationId}/reservations`),
     seckillPoison: () => client.get('/api/seckill/poison'),
     closeSeckillCampaign: (allocationId, activityId) => client.post(`/api/seckill/campaigns/${allocationId}/close`, { activityId }),
+    seckillAdminActivities: (query) => client.get('/api/seckill/admin/activities', { query }).then(asList),
+    createSeckillActivity: (body) => client.post('/api/seckill/admin/activities', body),
+    uploadMedia: (file) => uploadMedia(client, file),
+    socketTicket: () => client.post('/api/messaging/socket-ticket', {}),
     analyticsMetric: (metric, query) => client.get(`/api/analytics/metrics/${encodeURIComponent(metric)}`, { query }),
     analyticsCatalog: () => client.get('/api/analytics/catalog'),
     couponTemplates: () => client.get('/api/coupons/templates'),

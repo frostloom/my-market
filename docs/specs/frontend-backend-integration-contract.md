@@ -1,8 +1,8 @@
 # 前端接入契约：AI 客服、商品目录与 AI 路由
 
-> 适用范围：桌面端 `customer-web` / `operations-web` 接入聊天（`assistant`、`confirmAI`、`expired`）、商品目录列表/详情、AI 工作空间与模型/套餐接口。
+> 适用范围：桌面端 `customer-web` / `operations-web` 接入聊天（`assistant`、`confirmAI`、`expired`）、商品目录与编辑、AI 工作空间与账单、媒体上传、消息 WebSocket、物流轨迹、秒杀运营与评价/售后扩展接口。
 >
-> 证据与背景：[桌面前端接入后端评估](../evidence/design-v2-desktop-integration-2026-12-16.md)、[AI 客服商城工具接入](../evidence/agent-commerce-chat-2026-12-15.md)、[全链路联调矩阵](../evidence/full-chain-integration-matrix-2026-12-16.md)、[AI 客服服务规格](ai-customer-service.md)。
+> 证据与背景：[桌面前端接入后端评估](../evidence/design-v2-desktop-integration-2026-12-16.md)、[AI 客服商城工具接入](../evidence/agent-commerce-chat-2026-12-15.md)、[全链路联调矩阵](../evidence/full-chain-integration-matrix-2026-12-16.md)、[AI 客服服务规格](ai-customer-service.md)、[前端剩余缺口补齐证据](../evidence/frontend-remaining-gaps-2026-12-21.md)。
 
 ## 1. 鉴权与路由矩阵
 
@@ -28,13 +28,14 @@
 
 Billing `store.workspaceAccess` 按成员角色返回能力；`/api/ai/workspaces/:id/access` 原样返回以下字段：
 
-| 角色 | `can_use_ai` | `can_view_billing` | `can_manage_members` | `can_manage_keys` | `can_view_usage` |
-|---|---|---|---|---|---|
-| `OWNER` | true | true | true | true | true |
-| `DEVELOPER` | true | false | false | true | true |
-| `BILLING_VIEWER` | false | true | false | false | true |
+| 角色 | `can_use_ai` | `can_view_billing` | `can_manage_billing` | `can_manage_members` | `can_manage_keys` | `can_view_usage` |
+|---|---|---|---|---|---|---|
+| `OWNER` | true | true | true | true | true | true |
+| `DEVELOPER` | true | false | false | false | true | true |
+| `BILLING_VIEWER` | false | true | false | false | false | true |
 
 - 工作空间聊天：`CanUseAI=true` 的角色可进入对话；`DEVELOPER` 只获得计费只读工具；`OWNER` 获得计费读写工具；`BILLING_VIEWER` 在身份解析阶段返回 403。
+- 工作空间账单：`can_view_billing=true` 的角色可读取余额、订阅与流水；`can_manage_billing=true`（仅 `OWNER`）可兑换余额券与取消自动续费。
 - 普通买家无需工作空间即可使用 `/api/ai/assistant/chat`，该入口启用商城工具；安装平台知识库时同时开放公开只读 `search_platform_knowledge`，其余账户与计费工具保持关闭。
 - 工作空间成员关系由 Billing 实时查询；撤销成员或禁用工作空间后，下一次聊天返回 403。
 
@@ -393,8 +394,10 @@ Trade-service 提供已发布商品的只读目录，任何已登录买家（有
 | `GET /api/ai/me` | 无 | `{"subject_id": string, "platform_roles": string[], "service_account": bool}` | 任意人类 JWT | 401 |
 | `GET /api/ai/workspaces` | 无 | 确保 PERSONAL 工作空间存在后返回 `{"items":[WorkspaceSummary]}`；项字段 `workspace_id,name,kind,role,status,created_at` | 任意人类 JWT | 401 |
 | `POST /api/ai/workspaces` | `{"name": string}`（去空白 1–64 字符，唯一） | 新建 ORGANIZATION 工作空间，调用者成为 `OWNER`；返回 `WorkspaceSummary` | 任意人类 JWT | 400 参数无效；409 重名 |
-| `GET /api/ai/workspaces/:id/access` | 路径 ID | `WorkspaceAccess`：`workspace_id,kind,role,can_manage_members,can_manage_keys,can_use_ai,can_view_billing,can_view_usage` | 该工作空间 active 成员 | 400 ID 非法；403 非成员/禁用；404 工作空间不存在 |
+| `GET /api/ai/workspaces/:id/access` | 路径 ID | `WorkspaceAccess`：`workspace_id,kind,role,can_manage_members,can_manage_keys,can_use_ai,can_view_billing,can_manage_billing,can_view_usage` | 该工作空间 active 成员 | 400 ID 非法；403 非成员/禁用；404 工作空间不存在 |
 | `GET /api/ai/workspaces/:id/overview` | 路径 ID | `{"access": WorkspaceAccess, "overview": MeView}`；`overview` 含 `balance`、`balance_cent`（分）、`ledger_balance`、`consistent`、`subscription`、`allowance`、`refresh_hours`、`plans`、`consumption`、`consumption_by_model`、`topups`、`money_allowance` | active 成员；页面按 `access.can_view_billing` 等能力控制财务分区展示 | 400/403/404/500 |
+| `POST /api/ai/workspaces/:id/redeem` | `{"code": string}` | 兑换余额券并返回 `{"amount_cent": number, "balance_cent": number, "already_redeemed": bool}` | `can_manage_billing`（OWNER） | 400 兑换码无效/过期；403 非 OWNER；404 工作空间不存在 |
+| `POST /api/ai/workspaces/:id/subscription/cancel` | `{}` | 取消自动续费并保留当期权益，返回 `{"plan_name": string, "refund": 0, "current_cycle_end": RFC3339}` | `can_manage_billing`（OWNER） | 400 无生效定期订阅/仅一次性套餐；403 非 OWNER；404 工作空间不存在 |
 | `GET /api/ai/workspaces/:id/members` | 路径 ID | `{"items":[WorkspaceMemberView]}`；字段 `subject_id,role,status,invited_by_subject_id,created_at,updated_at` | active 成员可读 | 400/403/404 |
 | `POST /api/ai/workspaces/:id/members` | `{"subject_id": string, "role": "OWNER"\|"DEVELOPER"\|"BILLING_VIEWER"}` | `{"ok": true}`；已存在 active 成员返回 409 | `can_manage_members`（OWNER） | 400/403/404/409 |
 | `PATCH /api/ai/workspaces/:id/members/:subject` | `{"role": ...}` | `{"ok": true}`；降级最后一位 OWNER 返回 409 | `can_manage_members`（OWNER） | 400/403/404/409 |
@@ -589,3 +592,50 @@ curl -sS -H "Authorization: Bearer $TOKEN" "$TRADE/api/catalog/products?limit=10
 ```
 
 真实联调需启动 Compose 栈（Keycloak、MySQL、Redis、Billing、Trade、Agent）并配置 LLM；Compose 默认启用平台知识库与商城工具（`AGENT_KNOWLEDGE_ENABLED=1`、`COMMERCE_TRADE_URL=http://trade-service:8080`）。本地 E2E 命令与环境变量模板见[全链路联调矩阵](../evidence/full-chain-integration-matrix-2026-12-16.md)。
+
+## 8. 其余前端闭环接口
+
+### 8.1 媒体上传与读取
+
+| 方法与路径 | 请求 | 响应 | 权限与规则 |
+|---|---|---|---|
+| `POST /api/media` | `multipart/form-data`，字段 `file` | `201 {"id": uuid, "url": "/api/media/<uuid>", "contentType": string, "sizeBytes": number}` | 需已登录 JWT；仅接受 PNG／JPEG／WebP／GIF，单文件不超过 2 MiB，校验图片魔数；超限返回 413 `PAYLOAD_TOO_LARGE` |
+| `GET /api/media/{id}` | 路径 ID | 图片二进制与 `Content-Type`、`Cache-Control: public, max-age=31536000` | 公开读取；ID 为随机 UUID |
+
+客户站头像、商品图片、评价图片、售后凭证与运营站商品编辑均通过 `uploadMedia` 上传后保存返回的站内 URL；同源 Vite 与 nginx 将 `/api/media/` 代理到 Commerce Edge。
+
+### 8.2 消息 WebSocket 票据
+
+| 方法与路径 | 请求 | 响应 | 规则 |
+|---|---|---|---|
+| `POST /api/messaging/socket-ticket` | `{}` | `{"ticket": string, "expiresAt": RFC3339}` | 需 JWT；票据 60 秒内有效、仅可使用一次 |
+| `GET /api/messaging/socket?ticket=<票据>`（WebSocket Upgrade） | 查询参数 `ticket` | 服务端推送 `{"conversationId": number, "sequence": number, "sender": string, "body": string}` | 握手消费票据并把连接绑定到已验证主体；原始 `subjectId` 查询参数被拒绝 |
+
+前端 `openMessagingSocket` 先调用票据接口，再用 `ws://` 或 `wss://` 连接同源 `/api/messaging/socket`；消息持久化历史仍是权威数据源，断线重连后重新读取会话消息。
+
+### 8.3 订单物流轨迹
+
+| 方法与路径 | 响应 | 权限与规则 |
+|---|---|---|
+| `GET /api/orders/{orderId}/tracking` | `{"orderId", "orderStatus", "orderCreatedAt", "lines": [LineTracking]}`；每行含 `lineId, productId, shopId, productName, quantity, fulfilmentState, trackingRef, events`，事件含 `stage, occurredAt, detail` | 仅订单所属买家可读；未知订单 404，非本人订单 403；事件阶段包含 `ORDER_CREATED`、`PAYMENT_PENDING/SUCCEEDED/FAILED`、`FULFILLMENT_READY/EXECUTING/UNKNOWN/FAILED/CANCELLED`、`SHIPMENT_DISPATCHED`、`DELIVERY_CONFIRMED` |
+
+客户站路由 `/orders/:orderId/track` 展示每条订单行的履约状态、运单号与时间线；订单详情页提供入口。
+
+### 8.4 评价图片与售后凭证
+
+| 接口 | 请求/响应字段 | 规则 |
+|---|---|---|
+| `POST /api/orders/{orderId}/lines/{lineId}/reviews` | 请求增加可选 `images: string[]`；`ReviewView` 返回 `images` | 每条评价最多 8 个 `http(s)` 或 `/...` 站内 URL，单个不超过 512 字符；列表、店铺公开评价、商家队列与平台审核队列同步返回 `images` |
+| `POST /api/orders/lines/{lineId}/after-sales` | 请求增加可选 `evidenceRefs: string[]`；买家历史 `GET /api/me/after-sales*`、商家历史 `GET /api/shops/{shopId}/after-sales*` 与平台队列 `GET /api/after-sales/queue` 条目返回 `evidenceRefs` | 每个申请最多 8 个 URL，规则与评价图片一致；SQL 迁移为 `review.images_json` 与 `after_sale_request.evidence_refs_json` |
+
+### 8.5 商家草稿商品更新
+
+`PUT /api/products/{productId}` 由商家成员提交，请求体包含 `expectedVersion`、`name`、`spec`、`aiProduct`、`entitlementPlanRef`、`entitlementKind`、`images`、`attributes`；仅允许更新 `DRAFT` 状态的商品，成功后版本号加 1 并返回最新 `ProductView`。非店铺成员返回 403，版本过期或非草稿状态返回 409。运营站商品管理页提供编辑表单、买家侧预览、图片上传与属性键值维护；价格变更通过 `POST /api/products/prices` 发布。
+
+### 8.6 秒杀运营活动创建代理
+
+运营站以同源路径 `/api/seckill/admin/**` 调用秒杀运营接口，Vite 与 nginx 将其重写为 mall-bff 的 `/api/v1/admin/**`。`POST /api/seckill/admin/activities` 请求体字段为 `goods_id`、`expected_sale_mode_version`、`seckill_price_cent`、`quantity`、`start_at_ms`、`end_at_ms`；mall-bff 要求 Keycloak JWT 具备 `platform-operator` 或 `admin` 角色并拒绝服务身份。运营站秒杀页支持活动创建、活动列表与毒消息查询。
+
+### 8.7 工作空间购买结算联动
+
+工作空间账单区按 `can_view_billing` 展示余额与订阅状态，按 `can_manage_billing` 展示兑换码输入与取消续费按钮，并加载 `CREDIT`／`SUBSCRIPTION` 类型商品。点击“购买并结算”会把商品加入购物车并跳转 `/checkout?workspaceId=<id>`；结算页读取该查询参数并预选对应受益工作空间。
