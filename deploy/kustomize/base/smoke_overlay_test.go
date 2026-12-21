@@ -197,3 +197,92 @@ func TestTheSmokeOverlayProvidesTheNamesTheBaseResolves(t *testing.T) {
 		}
 	}
 }
+
+// Fails if the Kind overlay stops selecting local payment/refund channels or
+// starts auto-shipping physical parcels. Local live acceptance needs mock
+// payment and mock refund to close the paid/refund chain, while shipping stays
+// none so the merchant hand-over path is exercised as the merchant's action.
+func TestKindOverlaySelectsLocalPaymentAndRefundChannels(t *testing.T) {
+	kubectl, err := lookPath(t)
+	if err != nil {
+		t.Skip("kubectl not installed: the render check needs it")
+	}
+	rendered, err := render(t, kubectl, "../overlays/kind")
+	if err != nil {
+		t.Fatalf("the kind overlay does not render: %v", err)
+	}
+	found := false
+	for _, document := range documents(t, rendered) {
+		if strings.Contains(document, "kind: ConfigMap") &&
+			strings.Contains(document, "name: commerce-config\n") {
+			found = true
+			for _, want := range []string{
+				"COMMERCE_PAYMENT_CHANNEL: mock",
+				"COMMERCE_REFUND_CHANNEL: mock",
+				"COMMERCE_SHIPPING_CHANNEL: none",
+			} {
+				if !strings.Contains(document, want) {
+					t.Errorf("kind commerce-config is missing %q", want)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatal("kind overlay renders no commerce-config ConfigMap")
+	}
+	base := readFile(t, "configmap.yaml")
+	for _, stay := range []string{
+		`COMMERCE_PAYMENT_CHANNEL: "none"`,
+		`COMMERCE_REFUND_CHANNEL: "none"`,
+		`COMMERCE_SHIPPING_CHANNEL: "none"`,
+	} {
+		if !strings.Contains(base, stay) {
+			t.Errorf("base configmap no longer keeps the dark default %s", stay)
+		}
+	}
+}
+
+// Fails if trade-service cannot reach the coupon ledger in a rendered cluster
+// or diverges from the database Secret's connection settings. The review,
+// coupon and seckill-operations controllers are conditional on the ledger URL
+// and password; taking URL, username and password from commerce-db keeps the
+// ledger aligned with the runtime database host, credentials and TLS policy.
+func TestTradeServiceReceivesCouponLedgerConfiguration(t *testing.T) {
+	configMap := readFile(t, "configmap.yaml")
+	for _, key := range []string{
+		"COMMERCE_COUPONS_LEDGER_URL:",
+		"COMMERCE_COUPONS_LEDGER_USERNAME:",
+	} {
+		if strings.Contains(configMap, key) {
+			t.Errorf("base configmap must not hardcode %s; it belongs in commerce-db", key)
+		}
+	}
+	rendered := ""
+	for _, body := range manifests(t, ".") {
+		for _, document := range deploymentDocuments(body) {
+			if field(document, "name") == "trade-service" {
+				rendered = document
+			}
+		}
+	}
+	if rendered == "" {
+		t.Fatal("trade-service Deployment not found")
+	}
+	for _, env := range []struct {
+		name      string
+		secretKey string
+	}{
+		{"COMMERCE_COUPONS_LEDGER_URL", "url"},
+		{"COMMERCE_COUPONS_LEDGER_USERNAME", "username"},
+		{"COMMERCE_COUPONS_LEDGER_PASSWORD", "password"},
+	} {
+		want := "- name: " + env.name + "\n" +
+			"              valueFrom:\n" +
+			"                secretKeyRef:\n" +
+			"                  name: commerce-db\n" +
+			"                  key: " + env.secretKey
+		if !strings.Contains(rendered, want) {
+			t.Errorf("trade-service does not read %s from commerce-db/%s", env.name, env.secretKey)
+		}
+	}
+}

@@ -9,7 +9,12 @@ export async function signInWithKeycloak(page: Page, username: string, password:
   await page.locator('#kc-login').click()
 }
 
-export async function signInWithToken(page: Page, token: string, subject = 'live-buyer') {
+export async function signInWithToken(
+  page: Page,
+  token: string,
+  subject = 'live-buyer',
+  roles: string[] = ['customer', 'merchant-owner'],
+) {
   await page.addInitScript((session) => {
     localStorage.setItem('my-market.oidc.session', JSON.stringify(session))
     localStorage.setItem('my-market:telemetry-consent', 'false')
@@ -17,6 +22,6 @@ export async function signInWithToken(page: Page, token: string, subject = 'live
     accessToken: token,
     expiresAt: Date.now() + 24 * 60 * 60 * 1000,
     subject,
-    roles: ['customer', 'merchant-owner'],
+    roles,
   })
 }
