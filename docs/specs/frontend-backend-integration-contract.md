@@ -501,6 +501,8 @@ Agent 在每轮对话成功后把用户消息与助手最终回复成对写入 M
 
 ### 7.1 检查清单
 
+> 清单用途（2026-12-21）：以下复选框是接入方手工联调核对项；对应的自动化覆盖与实跑结果记录在 [浏览器 E2E 与隔离真实栈验收](../evidence/e2e-acceptance-2026-12-18.md)、[项目收尾验收证据](../evidence/project-closeout-2026-12-20.md) 与 [本地验收缺口补齐证据](../evidence/local-acceptance-gaps-2026-12-21.md)。未勾选表示尚未由接入方逐项手工签收，不作为后端接口缺失的判据。
+
 **鉴权与路由**
 
 - [ ] 无 JWT 访问 `/api/ai/me`、`/api/ai/assistant/chat`、`/api/ai/workspaces` 返回 401；服务账号访问返回 403；响应 `Cache-Control: no-store`。

@@ -1,6 +1,6 @@
 # 项目收尾验收证据（2026-12-20）
 
-基线：`feat/e2e-acceptance`，基于 `main` 的 `2e431e14` 与浏览器 E2E 提交 `95d71bed`；本轮补充真实 OIDC 登录浏览器验收、经营分析隔离全栈验收、秒杀 RocketMQ 消费修复与回滚验证。全部验证限定在本地隔离端口与临时进程；`my-market-main-*` 栈与 R4 冻结数据卷保持原状，凭据仅保存在临时目录。
+基线：`feat/e2e-acceptance`，基于 `main` 的 `2e431e14` 与浏览器 E2E 提交 `95d71bed`；本轮补充真实 OIDC 登录浏览器验收、经营分析隔离全栈验收、秒杀 RocketMQ 消费修复与回滚验证。全部验证限定在本地隔离端口与临时进程；`my-market-main-*` 栈与 R4 冻结数据卷保持原状，凭据仅保存在临时目录。2026-12-21 本地缺口补验结果见 [本地验收缺口补齐证据](local-acceptance-gaps-2026-12-21.md)。
 
 ## 1. 隔离全栈与经营分析
 
@@ -173,7 +173,7 @@ exit=0, 159 个对象：20 configured（含 2 个占位 Secret 将被覆盖，�
 
 - **生产环境接入仍按目标部署环境验收：** dev/canary/kind 使用可变 tag（`dev`/`local`）；生产 overlay、不可变 digest、数据组件多副本与持久卷、定时备份 CronJob、Prometheus/Grafana/Langfuse 集群内部署与 SLO 告警需在目标集群配置。当前 Kind 的依赖为单副本 smoke 拓扑与 emptyDir。
 - **Kind 全量重建需按顺序准备外部文件与密钥：** 从仓库 `analytics/clickhouse` 与 `analytics/connectors` 文件创建 `clickhouse-schema`、`analytics-connectors` ConfigMap；首次 apply 后通过 Keycloak Admin API 把 `commerce-edge-service` 的真实 secret 写入 `gateway-tokens`，后续 apply 过滤 `kind: Secret`，避免占位 Secret 覆盖真实密钥。
-- `commerce-config` 的支付、物流、退款渠道默认仍是 `none`；选择 `http` 渠道前需提供真实供应商端点、替换 `commerce-channels` 占位密钥并确认 443 出口可达。
+- base `commerce-config` 的支付、物流、退款渠道默认是 `none`；Kind overlay 将支付与退款设为 `mock`、物流保持 `none` 以验证手工发货，生产与其他 overlay 保持默认值。选择 `http` 渠道前需提供真实供应商端点、替换 `commerce-channels` 占位密钥并确认 443 出口可达。
 - `mall-order-worker`（`order-mq-worker` profile，RocketMQ 订单任务消费者）仍是 Compose 可选 profile；K8s 默认清单保持 `mall-order` 的 legacy 传输，待部署环境提供 `MALLMQ_ENDPOINT` 与凭据后作为独立组件加入。
 - **已有 ClickHouse 升级顺序：** 先应用 `analytics/clickhouse/migrations/0004_context_columns.sql`，再更新两个 connector 配置并重启/重注册使 `input_format_json_read_objects_as_strings=1` 生效；迁移前已写入的历史行没有保存原始 `context`，其主体列为 `NULL`，迁移后的新行自动展开。当前 Kind 为 emptyDir 烟测数据。
 
@@ -190,6 +190,13 @@ exit=0, 159 个对象：20 configured（含 2 个占位 Secret 将被覆盖，�
 
 - **真实渠道：** 在部署环境为支付、物流、退款配置具体服务商端点、HMAC 密钥、超时与出口策略后选择 `http` 渠道；本地与隔离验证使用 `none`／`mock`／`http` 契约测试。
 - **秒杀切流：** 按 `docs/runbooks/commerce-cutover.md` 先把 `SECKILL_MANAGED_INGRESS=off` 并执行 `seckillctl managed-drain` 确认计数归零，再应用 `docker-compose.java-seckill.yml` 或 Kustomize `components/java-seckill`；回滚通过恢复旧 consumer 副本与 `SECKILL_ORDER_ADDR` 完成。本轮已验证孤立 Broker 上的消费、毒消息落库与关闭开关回滚，真实活动 cohort 的 drain 计数需在目标环境记录。
-- **运营登录：** 部署环境的正式运营账号通过 `scripts/dev/provision-operator.sh` 开通并完成首次改密与 TOTP 注册；Kind 已用临时人类账号完成 `platform-operator` 授权、首次 TOTP 注册、PKCE 登录及 `/api/analytics/*` 访问 `200`，客户站真实 Keycloak OIDC 登录已由浏览器测试覆盖。
+- **运营登录：** 部署环境的正式运营账号通过 `scripts/dev/provision-operator.sh` 开通并完成首次改密与 TOTP 注册；Kind 已用临时人类账号完成 `platform-operator` 授权、首次 TOTP 注册、PKCE 登录及 `/api/analytics/*` 访问 `200`，客户站真实 Keycloak OIDC 登录已由浏览器测试覆盖。`scripts/dev/oidc/temporary_human_operator_token.py` 可在本地自动创建临时运营账号、完成 TOTP 注册、输出访问令牌并清理用户。
 - **K8s 生产化：** Kind 已在 18 个应用工作负载、前端静态托管、Connect→ClickHouse 落数与 mTLS 上完成实跑；目标生产集群需提供不可变 digest overlay、托管数据组件、定时备份任务、告警与 SLO。当前 Kind 的依赖组件为单副本 smoke 拓扑，备份演练为手工执行记录（见 `ops/observability/backup/restore-drill.md`）。
 - **Agent 多步补偿：** 首个真正多步写工具接入时补充补偿钩子；当前单步写工具与无补偿拒绝路径已有测试覆盖。
+
+## 8. 2026-12-21 本地缺口补验
+
+- **运营令牌与 API 活测试：** 新增临时 TOTP 运营账号脚本与 `tests/e2e/commerce_local_gaps_test.go`；11 个子测试在 Kind 覆盖商家、商品、优惠券、购物车、结算、支付负向回调、履约、评价、举报、会话、售后与秒杀运营，全部通过。
+- **运营浏览器与经营分析：** 新增 `apps/browser-e2e/live/operations-admin.spec.ts`，真实运营令牌完成商家审批、商品审核与经营分析查询，3/3 通过；完整 live 套件 5 通过、1 跳过（未提供真实 OIDC 登录凭据）。
+- **Kustomize 与缺陷修复：** base 从 `commerce-db` Secret 为 Trade 注入优惠券台账连接与凭据，Kind overlay 选择 `mock` 支付/退款渠道；新增清单覆盖测试与 MySQL 持久化回归测试；修复新品无库存台账时 `JdbcShopInventoryReader` 入库 404 的 LEFT JOIN 缺陷。
+- 命令、断言与剩余边界见 [本地验收缺口补齐证据](local-acceptance-gaps-2026-12-21.md)。

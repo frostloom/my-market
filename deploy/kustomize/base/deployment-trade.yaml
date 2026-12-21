@@ -83,6 +83,23 @@ spec:
                   name: commerce-channels
                   key: refund-http-secret
                   optional: true
+            # 优惠券账本通过 commerce-db Secret 访问与业务库相同的数据库，
+            # 连接串、账号和口令与 Edge/Trade 自身数据源保持一致。
+            - name: COMMERCE_COUPONS_LEDGER_URL
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-db
+                  key: url
+            - name: COMMERCE_COUPONS_LEDGER_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-db
+                  key: username
+            - name: COMMERCE_COUPONS_LEDGER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-db
+                  key: password
             - name: COMMERCE_TRADE_GRPC_PORT
               value: "9091"
             - name: COMMERCE_TRADE_GRPC_CONTROL_TOKEN
