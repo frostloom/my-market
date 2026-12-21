@@ -234,6 +234,15 @@ public final class JdbcCheckoutRepository implements CheckoutRepository, AutoClo
     public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
             ShippingSelection shipping, java.util.Map<Long, Long> reservationByLine,
             long discountCents, java.util.List<Long> couponIds, ShippingAddress shippingAddress) {
+        return save(checkout, subjectId, idemKey, quoteVersion, shipping, reservationByLine,
+                discountCents, couponIds, shippingAddress, java.util.Map.of());
+    }
+
+    @Override
+    public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
+            ShippingSelection shipping, java.util.Map<Long, Long> reservationByLine,
+            long discountCents, java.util.List<Long> couponIds, ShippingAddress shippingAddress,
+            java.util.Map<Long, Boolean> couponCompensationRules) {
         try {
             return transaction.execute(status -> {
                 jdbc.update("INSERT INTO checkout (id, subject_id, idem_key, payable_cents,"
@@ -253,11 +262,13 @@ public final class JdbcCheckoutRepository implements CheckoutRepository, AutoClo
                         shippingAddress == null ? null : shippingAddress.detail(),
                         shippingAddress == null ? null : shippingAddress.label());
                 for (long couponId : couponIds) {
-                    // The checkout remembers which coupons paid for it, so a
-                    // refund can decide whether to compensate and a dispute can
-                    // be read without joining another authority's tables.
-                    jdbc.update("INSERT INTO checkout_coupon (checkout_id, coupon_id)"
-                            + " VALUES (?, ?)", checkout.checkoutId(), couponId);
+                    // The checkout remembers which coupons paid for it and the
+                    // rule frozen at confirm, so a refund can decide whether to
+                    // compensate and a dispute can be read without joining
+                    // another authority's tables.
+                    jdbc.update("INSERT INTO checkout_coupon (checkout_id, coupon_id, compensable)"
+                            + " VALUES (?, ?, ?)", checkout.checkoutId(), couponId,
+                            couponCompensationRules.getOrDefault(couponId, false));
                 }
                 for (com.frostloom.market.trade.order.MerchantOrder order : checkout.merchantOrders()) {
                     jdbc.update("INSERT INTO merchant_order (id, checkout_id, shop_id, payable_cents,"

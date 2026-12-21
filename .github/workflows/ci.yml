@@ -190,3 +190,26 @@ jobs:
       # 仍是绿的——只有体积变了。这条门禁让那种回归在 CI 里红。
       - name: verify the atlas stores shared blocks once
         run: make atlas-check
+
+  # Live API acceptance against a disposable Kind cluster: builds Edge and Trade
+  # locally, applies deploy/kustomize/overlays/kind-live and runs
+  # TestLocalAcceptanceGapsLive through port-forwarded Edge, Trade and Keycloak.
+  kind-live-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      KIND_CLUSTER: my-market-live-ci
+      KEEP_CLUSTER: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install kind
+        run: |
+          curl -fsSL -o /tmp/kind "https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64"
+          chmod +x /tmp/kind
+          sudo mv /tmp/kind /usr/local/bin/kind
+      - name: Run Kind live acceptance
+        run: bash scripts/kind-live-acceptance.sh

@@ -356,6 +356,8 @@ Trade-service 提供已发布商品的只读目录，任何已登录买家（有
 | `priceVersion` | number | 价格版本 |
 | `availableStock` | number | 可售库存 |
 | `productVersion` | number | 商品版本 |
+| `images` | string[] | 商品图片 URL 列表，最多 8 张；支持 `http://`、`https://` 和站内相对路径 `/...` |
+| `attributes` | object<string,string> | 商品属性键值映射，最多 32 项；键 1–64 字符，值最多 255 字符 |
 
 错误响应采用 Java 统一格式：
 
@@ -378,9 +380,9 @@ Trade-service 提供已发布商品的只读目录，任何已登录买家（有
 | 价格 | `priceCents` 按整数分格式化为 CNY 元（见 6.2） |
 | 库存标签 | `availableStock > 0` 显示可售/库存数；`availableStock == 0` 显示售罄并禁用加购 |
 | 权益/AI 标识 | `aiProduct` 显示 AI 商品标识；`entitlementKind` 映射 `NONE`/`CREDIT`/`SUBSCRIPTION` 文案；`entitlementPlanRef` 在详情/权益说明中展示 |
-| 详情页 | 复用列表字段；保存 `productId`、`skuId`、`shopId`、`priceVersion`、`productVersion` 供后续购物车/结算请求与版本校验 |
+| 详情页 | 复用列表字段；展示 `images` 画廊（无图片时回退占位图）与 `attributes` 属性列表；保存 `productId`、`skuId`、`shopId`、`priceVersion`、`productVersion` 供后续购物车/结算请求与版本校验 |
 | 分页与筛选 | 用 `q`、`shopId`、`kind`、`sort`、`limit`、`offset` 组合请求；用 `X-Total-Count` 与 `offset/limit` 计算页码与是否还有下一页 |
-| 图片/分类/评价聚合 | 当前 `ProductView` 未包含媒体、分类、评价聚合字段，页面使用占位或既有评价接口；扩展字段清单见[桌面前端接入评估](../evidence/design-v2-desktop-integration-2026-12-16.md) |
+| 图片与属性 | 商品草稿创建请求可传 `images` 与 `attributes`，列表与详情响应原样返回；分类与评价聚合沿用既有接口，扩展字段清单见[桌面前端接入评估](../evidence/design-v2-desktop-integration-2026-12-16.md) |
 
 ## 5. AI 路由汇总
 

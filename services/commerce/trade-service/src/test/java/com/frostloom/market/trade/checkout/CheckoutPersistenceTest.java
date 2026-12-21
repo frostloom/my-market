@@ -72,11 +72,13 @@ class CheckoutPersistenceTest {
         "db/migration/V12__checkout_coupon.sql",
         "db/migration/V19__preview_consumption.sql",
         "db/migration/V20__checkout_shipping_address.sql",
+        "db/migration/V21__after_sale_coupon_compensation.sql",
     };
 
     private static final String[] COMMERCE_MIGRATIONS = {
         "db/migration/V2__catalog_pricing.sql",
         "db/migration/V5__catalog_entitlement_kind.sql",
+        "db/migration/V10__product_details.sql",
     };
 
     private static JdbcOfferReader offers;
@@ -213,6 +215,37 @@ class CheckoutPersistenceTest {
         assertEquals(2, orders.find(read.checkoutId()).orElseThrow().lines().size(),
                 "the order reader sees the same lines");
         assertEquals(subject, orders.find(read.checkoutId()).orElseThrow().subjectId());
+    }
+
+    /**
+     * Fails if the coupon compensation rule is not frozen with the checkout.
+     * A refund reads this snapshot; the template's current value must not
+     * change what an already-confirmed order is owed.
+     */
+    @Test
+    void aSavedCheckoutFreezesEachCouponsCompensationRule() {
+        String subject = "buyer-" + System.nanoTime();
+        Checkout checkout = sampleCheckout();
+        checkouts.save(checkout, subject, "confirm-rules", 4L, new ShippingSelection("flat", 800L),
+                Map.of(), 100L, List.of(55L, 56L), null, Map.of(55L, true, 56L, false));
+
+        java.util.Map<Long, Boolean> frozen = new java.util.LinkedHashMap<>();
+        try (Connection connection = open();
+                var statement = connection.prepareStatement(
+                        "SELECT coupon_id, compensable FROM checkout_coupon WHERE checkout_id = ?"
+                                + " ORDER BY coupon_id")) {
+            statement.setLong(1, checkout.checkoutId());
+            try (var rs = statement.executeQuery()) {
+                while (rs.next()) {
+                    frozen.put(rs.getLong(1), rs.getBoolean(2));
+                }
+            }
+        } catch (java.sql.SQLException failed) {
+            throw new IllegalStateException(failed);
+        }
+
+        assertEquals(Map.of(55L, true, 56L, false), frozen,
+                "the confirm-time rule is stored per coupon");
     }
 
     /**

@@ -384,6 +384,40 @@ class CouponLedgerTest {
                 () -> service.compensateRefund(9001L, "refund-op", coupon));
     }
 
+    /**
+     * Fails if compensation reads the template's live rule instead of the rule
+     * frozen for the refund. A later template edit must not change what an
+     * already-paid order is owed.
+     */
+    @Test
+    void anExplicitFrozenRuleAllowsCompensationEvenWhenTheTemplateDoesNot() {
+        long coupon = service.claim(SUBJECT, TEMPLATE, "c1");
+        service.reserveForCheckout(CHECKOUT, List.of(coupon), "op-1");
+        service.commitCheckout(CHECKOUT, "op-1");
+
+        service.compensateRefund(9001L, "refund-op", coupon, true);
+
+        assertEquals(2, coupons.instancesFor(SUBJECT, TEMPLATE).size(),
+                "the frozen rule allows one replacement");
+    }
+
+    /**
+     * Fails if an explicit frozen rule that disallows compensation still issues
+     * a replacement because the template currently allows it.
+     */
+    @Test
+    void aFrozenRuleThatDisallowsReplacesNothingEvenWhenTheTemplateAllows() {
+        long coupon = service.claim(SUBJECT, TEMPLATE, "c1");
+        service.reserveForCheckout(CHECKOUT, List.of(coupon), "op-1");
+        service.commitCheckout(CHECKOUT, "op-1");
+        coupons.frozenRuleAllowsCompensation(coupon);
+
+        service.compensateRefund(9001L, "refund-op", coupon, false);
+
+        assertEquals(1, coupons.instancesFor(SUBJECT, TEMPLATE).size(),
+                "a frozen rule that disallows compensation replaces nothing");
+    }
+
     // ---- fakes ----
 
     /** Redis's role: admission only. It can refuse, and it counts what it admitted. */
@@ -492,7 +526,9 @@ class CouponLedgerTest {
 
         @Override
         public long issueReplacement(String subjectId, long templateId, String idemKey) {
-            long refundId = Long.parseLong(idemKey.substring("compensation:".length()));
+            String key = idemKey.substring("compensation:".length());
+            int colon = key.indexOf(':');
+            long refundId = Long.parseLong(colon < 0 ? key : key.substring(0, colon));
             compensations.merge(refundId, 1, Integer::sum);
             return insert(subjectId, templateId, idemKey);
         }

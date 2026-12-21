@@ -1,5 +1,6 @@
 package com.frostloom.market.trade.aftersale;
 
+import java.util.List;
 import java.util.Optional;
 
 /** Persistence for after-sale requests and their budget. */
@@ -47,6 +48,53 @@ public interface AfterSaleRepository {
     void recordRefunded(long lineId, int quantity);
 
     void recordReversed(long requestId, long reversedCents);
+
+    /** Coupons on the checkout with the compensation rule frozen at confirm. */
+    default List<CheckoutCoupon> checkoutCoupons(long checkoutId) {
+        return List.of();
+    }
+
+    /** Whether every unit of every line on the checkout has been refunded. */
+    default boolean checkoutFullyRefunded(long checkoutId) {
+        return false;
+    }
+
+    /**
+     * Writes a coupon compensation intent for a successful refund. The insert
+     * is idempotent on (refund, coupon), so a replayed terminal write keeps the
+     * original snapshot.
+     */
+    default void recordCouponCompensation(long refundId, long checkoutId, long couponId,
+            boolean frozenCompensable, boolean fullRefund, String status, Long replacementCouponId,
+            String detail) {
+    }
+
+    /**
+     * Updates a coupon compensation after the ledger confirms the outcome.
+     * A failure leaves PENDING with the error detail for the sweep to retry.
+     */
+    default void updateCouponCompensation(long refundId, long couponId, String status,
+            Long replacementCouponId, String detail) {
+    }
+
+    /** Pending intents for one refund, processed right after its success commits. */
+    default List<CouponCompensationIntent> pendingCouponCompensationsFor(long refundId) {
+        return List.of();
+    }
+
+    /** Pending intents across refunds, scanned by the background sweep. */
+    default List<CouponCompensationIntent> pendingCouponCompensations(int limit) {
+        return List.of();
+    }
+
+    /** One coupon frozen with the checkout. */
+    record CheckoutCoupon(long couponId, boolean frozenCompensable) {
+    }
+
+    /** One pending coupon compensation and the frozen facts it is judged by. */
+    record CouponCompensationIntent(long refundId, long checkoutId, long couponId,
+            boolean frozenCompensable, boolean fullRefund) {
+    }
 
     /** One after-sale request. */
     record Request(long requestId, long lineId, String subjectId, long shopId, int quantity,

@@ -231,6 +231,28 @@ class CheckoutCouponTest {
                 "the stored checkout records what the coupon took off");
     }
 
+    /**
+     * Fails if confirm drops the compensation rule the ledger reports, or does
+     * not freeze it on the checkout. A refund later reads the frozen snapshot,
+     * not the template's current value.
+     */
+    @Test
+    void confirmFreezesEachCouponsCompensationRule() {
+        carts.seed("subject-1", SHOP_A, 101L, 1L, 1L, "c1");
+        offers.offer(101L, 1L, 5000L, null);
+        coupons.offer("subject-1", 55L, 1000L);
+        coupons.offerRule("subject-1", 55L, true);
+        CheckoutPreview preview = service.previewWithCoupons("subject-1", carts.versionFor("subject-1"),
+                List.of(55L), SHIPPING, "preview-1");
+
+        Checkout checkout = service.confirm("subject-1", preview.previewId(), preview.hash(),
+                "confirm-1");
+
+        assertEquals(Map.of(55L, true),
+                checkouts.compensationRulesOf(checkout.checkoutId()),
+                "the order carries the ledger's rule frozen at confirm");
+    }
+
     // ---- fakes ----
 
     /**
@@ -270,11 +292,22 @@ class CheckoutCouponTest {
 
     static final class FakeCoupons implements CouponPort {
         private final Map<String, Long> bySubjectAndCoupon = new HashMap<>();
+        private final Map<String, Boolean> rules = new HashMap<>();
         final List<Lock> locks = new ArrayList<>();
         final List<Lock> releases = new ArrayList<>();
 
         void offer(String subjectId, long couponId, long discountCents) {
             bySubjectAndCoupon.put(subjectId + "|" + couponId, discountCents);
+        }
+
+        void offerRule(String subjectId, long couponId, boolean compensable) {
+            rules.put(subjectId + "|" + couponId, compensable);
+        }
+
+        @Override
+        public List<CompensationRule> compensationRules(String subjectId, List<Long> couponIds) {
+            return couponIds.stream().map(id -> new CompensationRule(id,
+                    rules.getOrDefault(subjectId + "|" + id, false))).toList();
         }
 
         @Override
@@ -377,6 +410,7 @@ class CheckoutCouponTest {
         private final Map<String, Checkout> byIdem = new HashMap<>();
         private final Map<Long, PreviewSnapshot> previews = new HashMap<>();
         private final Map<Long, Long> discounts = new HashMap<>();
+        private final Map<Long, Map<Long, Boolean>> compensationRules = new HashMap<>();
         private final java.util.Set<Long> consumedPreviews = new java.util.HashSet<>();
         private long nextId = 1;
         boolean failNextSave;
@@ -414,6 +448,10 @@ class CheckoutCouponTest {
             return discounts.getOrDefault(checkoutId, 0L);
         }
 
+        Map<Long, Boolean> compensationRulesOf(long checkoutId) {
+            return compensationRules.getOrDefault(checkoutId, Map.of());
+        }
+
         @Override
         public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
                 ShippingSelection shipping) {
@@ -431,6 +469,16 @@ class CheckoutCouponTest {
         public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
                 ShippingSelection shipping, Map<Long, Long> reservationByLine, long discountCents,
                 List<Long> couponIds) {
+            return save(checkout, subjectId, idemKey, quoteVersion, shipping, reservationByLine,
+                    discountCents, couponIds, null, Map.of());
+        }
+
+        @Override
+        public Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
+                ShippingSelection shipping, Map<Long, Long> reservationByLine, long discountCents,
+                List<Long> couponIds,
+                com.frostloom.market.trade.order.ShippingAddress shippingAddress,
+                Map<Long, Boolean> couponCompensationRules) {
             if (failNextSave) {
                 failNextSave = false;
                 throw new IllegalStateException("the order could not be written");
@@ -438,6 +486,7 @@ class CheckoutCouponTest {
             byId.put(checkout.checkoutId(), checkout);
             byIdem.put(subjectId + "|" + idemKey, checkout);
             discounts.put(checkout.checkoutId(), discountCents);
+            compensationRules.put(checkout.checkoutId(), Map.copyOf(couponCompensationRules));
             return checkout;
         }
     }

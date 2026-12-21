@@ -2,7 +2,10 @@ package com.frostloom.market.trade.checkout;
 
 import com.frostloom.market.catalog.EntitlementKind;
 import com.frostloom.market.catalog.SellableOfferSnapshot;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -58,6 +61,21 @@ public interface OfferReader {
             String shopName, String name,
             String spec, boolean aiProduct, EntitlementKind entitlementKind,
             String entitlementPlanRef, long priceCents, long priceVersion, long availableStock,
-            long productVersion) {
+            long productVersion, List<String> images, Map<String, String> attributes) {
+
+        public CatalogueEntry {
+            images = images == null ? List.of() : List.copyOf(images);
+            attributes = attributes == null ? Map.of()
+                    : Collections.unmodifiableMap(new LinkedHashMap<>(attributes));
+        }
+
+        public CatalogueEntry(long productId, long skuId, long shopId, long merchantId,
+                String shopName, String name, String spec, boolean aiProduct,
+                EntitlementKind entitlementKind, String entitlementPlanRef, long priceCents,
+                long priceVersion, long availableStock, long productVersion) {
+            this(productId, skuId, shopId, merchantId, shopName, name, spec, aiProduct,
+                    entitlementKind, entitlementPlanRef, priceCents, priceVersion, availableStock,
+                    productVersion, List.of(), Map.of());
+        }
     }
 }

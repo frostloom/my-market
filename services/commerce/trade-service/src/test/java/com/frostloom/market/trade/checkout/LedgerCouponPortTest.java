@@ -144,6 +144,58 @@ class LedgerCouponPortTest {
                 () -> port.quote(SUBJECT, List.of(9_999_999L)));
     }
 
+    /**
+     * Fails if checkout cannot read the compensation rule it needs to freeze
+     * with the order.
+     */
+    @Test
+    void theCompensationRuleIsReadFromTheTemplateAtConfirm() {
+        assertEquals(List.of(new CouponPort.CompensationRule(couponId, true)),
+                port.compensationRules(SUBJECT, List.of(couponId)));
+    }
+
+    /**
+     * Fails if a frozen rule allowing compensation does not reach the ledger,
+     * or if the ledger acknowledges the replacement in its compensation row.
+     */
+    @Test
+    void compensatingARedeemedCouponIssuesAndRecordsTheReplacement() throws Exception {
+        port.reserve(SUBJECT, 4242L, List.of(couponId), "op-1");
+        port.commit(4242L, "op-1");
+
+        long replacement = port.compensateRefund(9001L, "refund-op", couponId, true);
+
+        assertEquals(true, replacement > 0, "a replacement coupon is issued");
+        assertEquals("2", query("SELECT COUNT(*) FROM coupon_instance WHERE subject_id = 'buyer-1'"
+                + " AND template_id = (SELECT template_id FROM coupon_instance WHERE id = " + couponId + ")"));
+        assertEquals("ISSUED", query("SELECT status FROM coupon_compensation WHERE refund_id = 9001"));
+        assertEquals(replacement, port.compensateRefund(9001L, "refund-op", couponId, true),
+                "replaying an issued compensation returns the same replacement");
+        assertEquals("2", query("SELECT COUNT(*) FROM coupon_instance WHERE subject_id = 'buyer-1'"
+                + " AND template_id = (SELECT template_id FROM coupon_instance WHERE id = " + couponId + ")"));
+    }
+
+    /**
+     * Fails if the ledger issues a replacement after the frozen rule disallows
+     * it, or leaves the disallowed outcome unrecorded.
+     */
+    @Test
+    void aFrozenRuleThatDisallowsRecordsNotAllowed() throws Exception {
+        long templateId = store.insertTemplate("不可补", 500L, 1, 10,
+                Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2027-01-01T00:00:00Z"), true);
+        long coupon = store.insert(SUBJECT, templateId, "claim-" + System.nanoTime());
+        port.reserve(SUBJECT, 4243L, List.of(coupon), "op-1");
+        port.commit(4243L, "op-1");
+
+        long replacement = port.compensateRefund(9002L, "refund-op", coupon, false);
+
+        assertEquals(0L, replacement, "the disallowed rule issues nothing");
+        assertEquals("1", query("SELECT COUNT(*) FROM coupon_instance WHERE template_id = "
+                + templateId));
+        assertEquals("NOT_ALLOWED",
+                query("SELECT status FROM coupon_compensation WHERE refund_id = 9002"));
+    }
+
     // ---- helpers ----
 
     private static Connection open() throws SQLException {

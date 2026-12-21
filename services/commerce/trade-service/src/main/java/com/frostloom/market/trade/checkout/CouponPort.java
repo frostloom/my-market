@@ -45,6 +45,30 @@ public interface CouponPort {
     record Lock(String subjectId, long checkoutId, String operationId, long couponId) {
     }
 
+    /** The compensation rule frozen with the checkout for one coupon. */
+    record CompensationRule(long couponId, boolean fullRefundReplacement) {
+    }
+
+    /**
+     * Reads each coupon's compensation rule at confirm, so the order can freeze
+     * what the ledger allows now. A port with no rule source refuses to promise
+     * compensation.
+     */
+    default List<CompensationRule> compensationRules(String subjectId, List<Long> couponIds) {
+        return couponIds.stream().map(id -> new CompensationRule(id, false)).toList();
+    }
+
+    /**
+     * Asks the ledger to compensate one redeemed coupon after a successful
+     * refund, judged by the frozen rule and refund qualification.
+     *
+     * @return the replacement coupon id, or 0 when the rule issues none
+     */
+    default long compensateRefund(long refundId, String operationId, long couponId,
+            boolean replacementAllowed) {
+        return 0L;
+    }
+
     /**
      * A ledger that accepts no coupons.
      *

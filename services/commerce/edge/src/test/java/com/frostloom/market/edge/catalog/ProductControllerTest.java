@@ -100,6 +100,21 @@ class ProductControllerTest {
         assertEquals(1L, submitted.priceVersion());
     }
 
+    /** A draft keeps the images and attributes a merchant saved with it. */
+    @Test
+    void aDraftKeepsItsImagesAndAttributes() {
+        catalog.grant("owner-1", 7L);
+
+        ProductController.ProductView view = controller.create(principal("owner-1", "merchant-user"),
+                new ProductController.CreateProductRequest(7L, "保温杯", "500ml", 1990L, false,
+                        null, null, null,
+                        List.of("https://cdn.example/cup.png", "/assets/cup-2.png"),
+                        Map.of("材质", "304 不锈钢"))).getBody();
+
+        assertEquals(List.of("https://cdn.example/cup.png", "/assets/cup-2.png"), view.images());
+        assertEquals(Map.of("材质", "304 不锈钢"), view.attributes());
+    }
+
     /**
      * Fails if a merchant cannot see the products their shop already has. The
      * console creates a draft and then loses it on reload, so the merchant has
@@ -384,7 +399,7 @@ class ProductControllerTest {
             Product stored = product.id() == 0
                     ? new Product(nextId++, product.shopId(), product.name(), product.spec(),
                             product.aiProduct(), product.entitlementPlanRef(),
-                            product.entitlementKind(), product.status(), product.version())
+                            product.entitlementKind(), product.status(), product.version(), product.images(), product.attributes())
                     : product;
             products.put(stored.id(), stored);
             return stored;

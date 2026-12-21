@@ -1,5 +1,6 @@
 package com.frostloom.market.trade.aftersale;
 
+import com.frostloom.market.trade.checkout.CouponPort;
 import com.frostloom.market.trade.checkout.ForbiddenException;
 import com.frostloom.market.trade.fulfillment.BillingPort;
 import com.frostloom.market.trade.fulfillment.BillingRefusalException;
@@ -45,16 +46,23 @@ public final class AfterSaleService {
     private final com.frostloom.market.merchant.ShopMembershipService memberships;
     private final TradeFactRecorder facts;
     private final RefundTransactions transactions;
+    private final CouponPort coupons;
 
     public AfterSaleService(AfterSaleRepository requests, PaidLinePort lines, RefundChannel channel,
             BillingPort billing, com.frostloom.market.merchant.ShopMembershipService memberships) {
         this(requests, lines, channel, billing, memberships, TradeFactRecorder.none(),
-                RefundTransactions.direct());
+                RefundTransactions.direct(), CouponPort.none());
     }
 
     public AfterSaleService(AfterSaleRepository requests, PaidLinePort lines, RefundChannel channel,
             BillingPort billing, com.frostloom.market.merchant.ShopMembershipService memberships,
             TradeFactRecorder facts, RefundTransactions transactions) {
+        this(requests, lines, channel, billing, memberships, facts, transactions, CouponPort.none());
+    }
+
+    public AfterSaleService(AfterSaleRepository requests, PaidLinePort lines, RefundChannel channel,
+            BillingPort billing, com.frostloom.market.merchant.ShopMembershipService memberships,
+            TradeFactRecorder facts, RefundTransactions transactions, CouponPort coupons) {
         this.requests = requests;
         this.lines = lines;
         this.channel = channel;
@@ -62,6 +70,7 @@ public final class AfterSaleService {
         this.memberships = memberships;
         this.facts = facts;
         this.transactions = transactions;
+        this.coupons = coupons;
     }
 
     /**
@@ -252,10 +261,84 @@ public final class AfterSaleService {
         transactions.inTransaction(() -> {
             requests.recordRefunded(settled.lineId(), settled.quantity());
             requests.save(settled.withStatus("SUCCEEDED", generation));
+            recordCouponCompensationIntents(settled, line);
             facts.refundSucceeded(settled.requestId(), line.merchantOrderId(), line.lineNo(),
                     line.checkoutId(), settled.subjectId(), settled.shopId(), line.productId(),
                     settled.quantity(), settled.refundCents(), "paid-line-merchandise",
                     occurredAt);
         });
+        // The refund is already SUCCEEDED and must stay that way. Coupon
+        // compensation is a separate, independently confirmed step; a ledger
+        // failure leaves the intent PENDING for the sweep.
+        try {
+            for (AfterSaleRepository.CouponCompensationIntent intent
+                    : requests.pendingCouponCompensationsFor(settled.requestId())) {
+                processCouponCompensation(intent);
+            }
+        } catch (RuntimeException ignored) {
+            // The refund has already committed as SUCCEEDED; any intent left
+            // PENDING is picked up by the scheduled sweep.
+        }
+    }
+
+    /**
+     * Records one compensation snapshot per coupon used on the checkout, in the
+     * same transaction as the refund's success. The frozen rule and the
+     * full-refund fact decide qualification; Core confirms independently.
+     */
+    private void recordCouponCompensationIntents(AfterSaleRepository.Request settled,
+            PaidLinePort.Line line) {
+        java.util.List<AfterSaleRepository.CheckoutCoupon> couponsOnCheckout =
+                requests.checkoutCoupons(line.checkoutId());
+        if (couponsOnCheckout.isEmpty()) {
+            return;
+        }
+        boolean fullRefund = requests.checkoutFullyRefunded(line.checkoutId());
+        for (AfterSaleRepository.CheckoutCoupon coupon : couponsOnCheckout) {
+            requests.recordCouponCompensation(settled.requestId(), line.checkoutId(),
+                    coupon.couponId(), coupon.frozenCompensable(), fullRefund, "PENDING", null,
+                    null);
+        }
+    }
+
+    /**
+     * Retries pending coupon compensation intents. Called by the background
+     * sweep and safe to call repeatedly: the ledger deduplicates by refund and
+     * coupon.
+     *
+     * @return how many intents reached a confirmed outcome
+     */
+    public int compensatePendingCoupons(int limit) {
+        int processed = 0;
+        for (AfterSaleRepository.CouponCompensationIntent intent
+                : requests.pendingCouponCompensations(limit)) {
+            processCouponCompensation(intent);
+            processed++;
+        }
+        return processed;
+    }
+
+    private void processCouponCompensation(AfterSaleRepository.CouponCompensationIntent intent) {
+        boolean replacementAllowed = intent.frozenCompensable() && intent.fullRefund();
+        try {
+            long replacementId = coupons.compensateRefund(intent.refundId(),
+                    "coupon-compensation:" + intent.refundId(), intent.couponId(),
+                    replacementAllowed);
+            if (replacementId > 0) {
+                requests.updateCouponCompensation(intent.refundId(), intent.couponId(),
+                        "ISSUED", replacementId, null);
+            } else {
+                requests.updateCouponCompensation(intent.refundId(), intent.couponId(),
+                        "NOT_ALLOWED", null, null);
+            }
+        } catch (RuntimeException failure) {
+            String detail = failure.getMessage() == null ? failure.getClass().getSimpleName()
+                    : failure.getMessage();
+            if (detail.length() > 255) {
+                detail = detail.substring(0, 255);
+            }
+            requests.updateCouponCompensation(intent.refundId(), intent.couponId(), "PENDING",
+                    null, detail);
+        }
     }
 }

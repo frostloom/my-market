@@ -8,6 +8,7 @@ import com.frostloom.market.security.PrincipalContext;
 import com.frostloom.market.trade.checkout.OfferReader;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -68,6 +69,9 @@ class CatalogControllerTest {
         assertEquals("CREDIT", detail.entitlementKind());
         assertEquals("plan-credit-1000", detail.entitlementPlanRef());
         assertEquals(990L, detail.priceCents());
+        assertEquals(List.of("/assets/credit-1.png", "https://cdn.example/credit-2.png"),
+                detail.images());
+        assertEquals(Map.of("面额", "1000 积分", "有效期", "12 个月"), detail.attributes());
         assertThrows(NoSuchElementException.class, () -> controller.detail(5002L));
         assertThrows(IllegalArgumentException.class, () -> controller.detail(0L));
     }
@@ -100,7 +104,9 @@ class CatalogControllerTest {
                 new CatalogueEntry(5001L, 5001L, 7L, 70L, "店铺 A", "机械键盘", "500ml", false,
                         EntitlementKind.NONE, null, 1990L, 1L, 9L, 2L),
                 new CatalogueEntry(5003L, 5003L, 7L, 70L, "店铺 A", "AI 积分包", "1000 积分", true,
-                        EntitlementKind.CREDIT, "plan-credit-1000", 990L, 2L, 0L, 1L),
+                        EntitlementKind.CREDIT, "plan-credit-1000", 990L, 2L, 0L, 1L,
+                        List.of("/assets/credit-1.png", "https://cdn.example/credit-2.png"),
+                        Map.of("面额", "1000 积分", "有效期", "12 个月")),
                 new CatalogueEntry(5010L, 5010L, 9L, 90L, "店铺 B", "保温杯", "1L", false,
                         EntitlementKind.NONE, null, 5000L, 1L, 4L, 1L));
 

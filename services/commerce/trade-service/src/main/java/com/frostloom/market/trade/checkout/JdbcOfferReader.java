@@ -1,6 +1,7 @@
 package com.frostloom.market.trade.checkout;
 
 import com.frostloom.market.catalog.EntitlementKind;
+import com.frostloom.market.catalog.ProductDetailsJson;
 import com.frostloom.market.catalog.SellableOfferSnapshot;
 import java.util.List;
 import java.util.Optional;
@@ -37,6 +38,7 @@ public final class JdbcOfferReader implements OfferReader, AutoCloseable {
             + " COALESCE(s.merchant_id, 0) AS merchant_id,"
             + " COALESCE(s.name, '') AS shop_name, p.name, p.spec, p.ai_product,"
             + " p.entitlement_kind, p.entitlement_plan_ref, p.version AS product_version,"
+            + " p.images_json, p.attributes_json,"
             + " sp.version AS price_version, sp.price_cents,"
             + " COALESCE(l.ordinary_available, 0) AS available_stock"
             + " FROM commerce.product p"
@@ -112,6 +114,8 @@ public final class JdbcOfferReader implements OfferReader, AutoCloseable {
                 EntitlementKind.valueOf(rs.getString("entitlement_kind")),
                 rs.getString("entitlement_plan_ref"), rs.getLong("price_cents"),
                 rs.getLong("price_version"), rs.getLong("available_stock"),
-                rs.getLong("product_version"));
+                rs.getLong("product_version"),
+                ProductDetailsJson.decodeImages(rs.getString("images_json")),
+                ProductDetailsJson.decodeAttributes(rs.getString("attributes_json")));
     }
 }

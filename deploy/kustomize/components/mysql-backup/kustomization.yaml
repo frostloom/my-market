@@ -1,0 +1,15 @@
+# Optional scheduled MySQL logical backup component.
+#
+# Enable in an overlay after the deployment environment provides:
+#   - Secret `mysql-backup` with keys host, username, password (a backup account
+#     with SELECT, LOCK TABLES, SHOW VIEW, TRIGGER, EVENT and PROCESS privileges);
+#   - a default StorageClass or a patch for the `mysql-backup` PVC.
+# Restore steps are documented in README.md and ops/observability/backup/restore-drill.md.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - serviceaccount.yaml
+  - pvc.yaml
+  - cronjob.yaml
+  - networkpolicy.yaml

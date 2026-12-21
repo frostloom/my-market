@@ -36,8 +36,7 @@
 - **Kafka broker 故障下的消息保留**：单 broker，未测。
 - **RocketMQ 双主**：单 broker，未测。
 - **ClickHouse 副本恢复**：单节点，未测。
-- **定时备份任务**：仓库里没有调度器，因此"最近一次备份"目前就是"上一次手工
-  执行"，RPO 因此以天计而不是以分钟计。接调度器之前不能宣称更小的 RPO。
+- **定时备份任务**：仓库已提供可选 Kustomize 组件 `deploy/kustomize/components/mysql-backup`（每日 02:00 CronJob、`mysql-backup` PVC、7 天保留），但生产或 Kind 集群尚未启用并执行定时调度；当前本地栈的"最近一次备份"仍是上一次手工执行，RPO 以小时/天计。目标环境启用组件并提供 `mysql-backup` Secret 后，需补一次定时任务与恢复演练记录，才能按调度频率声明 RPO。
 
 ## RPO / RTO
 

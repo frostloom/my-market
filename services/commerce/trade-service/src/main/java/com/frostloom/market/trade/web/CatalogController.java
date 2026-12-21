@@ -6,6 +6,7 @@ import com.frostloom.market.trade.checkout.OfferReader;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
@@ -136,7 +137,8 @@ public class CatalogController {
     public record ProductView(long productId, long skuId, long shopId, long merchantId,
             String shopName, String name,
             String spec, boolean aiProduct, String entitlementKind, String entitlementPlanRef,
-            long priceCents, long priceVersion, long availableStock, long productVersion) {
+            long priceCents, long priceVersion, long availableStock, long productVersion,
+            List<String> images, Map<String, String> attributes) {
 
         static ProductView of(OfferReader.CatalogueEntry entry) {
             String planRef = entry.entitlementPlanRef() == null ? "" : entry.entitlementPlanRef();
@@ -144,7 +146,7 @@ public class CatalogController {
                     entry.merchantId(), entry.shopName(), entry.name(), entry.spec(), entry.aiProduct(),
                     entry.entitlementKind().name(), planRef,
                     entry.priceCents(), entry.priceVersion(), entry.availableStock(),
-                    entry.productVersion());
+                    entry.productVersion(), entry.images(), entry.attributes());
         }
     }
 }

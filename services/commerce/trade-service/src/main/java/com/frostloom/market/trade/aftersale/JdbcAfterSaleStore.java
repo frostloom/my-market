@@ -230,6 +230,74 @@ public final class JdbcAfterSaleStore implements AfterSaleRepository, PaidLinePo
                 reversedCents, requestId);
     }
 
+    @Override
+    public List<CheckoutCoupon> checkoutCoupons(long checkoutId) {
+        return jdbc.query(
+                "SELECT coupon_id, compensable FROM checkout_coupon WHERE checkout_id = ?"
+                        + " ORDER BY coupon_id",
+                (rs, rowNum) -> new CheckoutCoupon(rs.getLong("coupon_id"),
+                        rs.getBoolean("compensable")),
+                checkoutId);
+    }
+
+    @Override
+    public boolean checkoutFullyRefunded(long checkoutId) {
+        Integer remaining = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM order_line l"
+                        + " JOIN after_sale_budget b ON b.line_id = l.id"
+                        + " WHERE l.checkout_id = ? AND b.refunded_units < b.line_quantity",
+                Integer.class, checkoutId);
+        return remaining != null && remaining == 0;
+    }
+
+    @Override
+    public void recordCouponCompensation(long refundId, long checkoutId, long couponId,
+            boolean frozenCompensable, boolean fullRefund, String status, Long replacementCouponId,
+            String detail) {
+        jdbc.update("INSERT INTO after_sale_coupon_compensation"
+                        + " (refund_id, checkout_id, coupon_id, frozen_compensable, full_refund,"
+                        + " status, replacement_coupon_id, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                        + " ON DUPLICATE KEY UPDATE refund_id = refund_id",
+                refundId, checkoutId, couponId, frozenCompensable, fullRefund, status,
+                replacementCouponId, detail);
+    }
+
+    @Override
+    public void updateCouponCompensation(long refundId, long couponId, String status,
+            Long replacementCouponId, String detail) {
+        jdbc.update("UPDATE after_sale_coupon_compensation"
+                        + " SET status = ?, replacement_coupon_id = ?, detail = ?"
+                        + " WHERE refund_id = ? AND coupon_id = ?",
+                status, replacementCouponId, detail, refundId, couponId);
+    }
+
+    @Override
+    public List<CouponCompensationIntent> pendingCouponCompensationsFor(long refundId) {
+        return pendingCouponCompensations("WHERE refund_id = ? AND status = 'PENDING' ORDER BY coupon_id",
+                refundId);
+    }
+
+    @Override
+    public List<CouponCompensationIntent> pendingCouponCompensations(int limit) {
+        int capped = Math.max(1, Math.min(limit, 500));
+        return jdbc.query("SELECT refund_id, checkout_id, coupon_id, frozen_compensable, full_refund"
+                        + " FROM after_sale_coupon_compensation WHERE status = 'PENDING'"
+                        + " ORDER BY created_at ASC, refund_id ASC, coupon_id ASC LIMIT ?",
+                (rs, rowNum) -> new CouponCompensationIntent(rs.getLong("refund_id"),
+                        rs.getLong("checkout_id"), rs.getLong("coupon_id"),
+                        rs.getBoolean("frozen_compensable"), rs.getBoolean("full_refund")),
+                capped);
+    }
+
+    private List<CouponCompensationIntent> pendingCouponCompensations(String where, long refundId) {
+        return jdbc.query("SELECT refund_id, checkout_id, coupon_id, frozen_compensable, full_refund"
+                        + " FROM after_sale_coupon_compensation " + where,
+                (rs, rowNum) -> new CouponCompensationIntent(rs.getLong("refund_id"),
+                        rs.getLong("checkout_id"), rs.getLong("coupon_id"),
+                        rs.getBoolean("frozen_compensable"), rs.getBoolean("full_refund")),
+                refundId);
+    }
+
     /** Seeds a line's budget from its paid snapshot; called by confirm. */
     public void seedBudget(long lineId, int lineQuantity, long linePaidCents) {
         jdbc.update("INSERT INTO after_sale_budget (line_id, line_quantity, line_paid_cents)"

@@ -62,4 +62,25 @@ public final class LedgerCouponPort implements CouponPort {
     public void release(long checkoutId, String operationId) {
         ledger.releaseCheckout(checkoutId, operationId);
     }
+
+    @Override
+    public List<CompensationRule> compensationRules(String subjectId, List<Long> couponIds) {
+        java.util.ArrayList<CompensationRule> rules = new java.util.ArrayList<>();
+        for (long couponId : couponIds) {
+            try {
+                rules.add(new CompensationRule(couponId,
+                        ledger.compensationRuleFor(subjectId, couponId)));
+            } catch (RuntimeException refusal) {
+                throw new CouponRejectedException(refusal.getMessage());
+            }
+        }
+        return rules;
+    }
+
+    @Override
+    public long compensateRefund(long refundId, String operationId, long couponId,
+            boolean replacementAllowed) {
+        return ledger.compensateRefund(refundId, operationId, couponId, replacementAllowed)
+                .orElse(0L);
+    }
 }

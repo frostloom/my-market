@@ -72,7 +72,7 @@
 |---|---|---|---|---|---|
 | 身份 | 门户注册/登录 | Gateway `/auth/register`、`/auth/login` | `TestCommerceParity`；门户用户与会话 | 通过 | 门户路径保留；浏览器主登录走 Keycloak OIDC |
 | 身份 | 买家 Keycloak OIDC 登录 | Keycloak realm `my-market`，client `commerce-edge` | 临时买家 PKCE 脚本；`apps/browser-e2e/live/oidc-login.spec.ts`；Java 服务验签 | 通过（真实浏览器 OIDC 用例需提供 `E2E_LIVE_OIDC_USERNAME`/`PASSWORD`） | 保持真实凭证配置 |
-| 商品 | 商品目录浏览 | Trade `GET /api/catalog/products`、`/api/catalog/products/{productId}` | `TestCommerceParity`、`TestCommerceApi`、`TestAgentCommerceToolsDriveTrade`、`commerce_local_gaps_test.go` | 列表与详情通过 | 规格/图片/属性按商品详情契约扩展 |
+| 商品 | 商品目录浏览 | Trade `GET /api/catalog/products`、`/api/catalog/products/{productId}` | `TestCommerceParity`、`TestCommerceApi`、`TestAgentCommerceToolsDriveTrade`、`commerce_local_gaps_test.go` | 列表与详情通过 | V10 已落 `images`/`attributes` 并在目录列表、详情与客户站商品页展示 |
 | 购物车 | 查看、加购、删除、改数量 | Trade `/api/cart`、`/api/cart/lines`、`/api/cart/lines/{skuId}` | `TestCommerceApi`、Agent 工具用例、`commerce_local_gaps_test.go` | 加购/查看/改量/删除与超库存边界通过 | 已覆盖本地 API 路径 |
 | 结算 | 结算预览与确认下单 | Trade `/api/checkout/preview`、`/api/checkout`、`/api/checkout/confirm` | `TestCommerceApi`、`TestCommerceParity`、`commerce_local_gaps_test.go`；Java 单测 | 多店铺、地址快照、优惠分摊与确认幂等通过 | 已覆盖本地 API 路径 |
 | 支付 | 发起支付与渠道回调 | Trade `/api/payments/checkouts/{checkoutId}/begin`、`/api/payments/callback` | `TestCommerceApi`、`TestCommerceParity`、`TestCommerceAsyncPipeline`、`TestCommerceFactsReconcileWithMySQL`、`commerce_local_gaps_test.go` | 通过（mock 渠道 + HMAC 验签，无签名/错签名/金额不符拒绝） | 真实渠道适配按部署环境接入 |

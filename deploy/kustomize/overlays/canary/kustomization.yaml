@@ -54,6 +54,8 @@ images:
     newTag: dev
   - name: my-market/mall-order
     newTag: dev
+  - name: my-market/mall-order-worker
+    newTag: dev
   - name: my-market/mall-bff
     newTag: dev
   - name: my-market/agent-subagents
@@ -115,6 +117,15 @@ secretGenerator:
       - payment-http-secret=CHANGEME-dev-only
       - shipping-http-secret=CHANGEME-dev-only
       - refund-http-secret=CHANGEME-dev-only
+    options:
+      disableNameSuffixHash: true
+  # RocketMQ order worker 的 Go SDK 连接与凭据；启用 components/order-worker 前替换。
+  - name: mallmq-credentials
+    literals:
+      - endpoint=rmq-proxy:8081
+      - plaintext=false
+      - access-key=CHANGEME-dev-only
+      - secret-key=CHANGEME-dev-only
     options:
       disableNameSuffixHash: true
   # query-api 的 ClickHouse 账号。同样只有占位值。

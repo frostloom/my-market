@@ -73,4 +73,17 @@ public interface CheckoutRepository {
         return save(checkout, subjectId, idemKey, quoteVersion, shipping, reservationByLine,
                 discountCents, couponIds);
     }
+
+    /**
+     * Writes the checkout with its shipping address and each coupon's frozen
+     * compensation rule. The snapshot is the rule that applied when the buyer
+     * confirmed; a later template edit does not rewrite what the order is owed.
+     */
+    default Checkout save(Checkout checkout, String subjectId, String idemKey, long quoteVersion,
+            ShippingSelection shipping, java.util.Map<Long, Long> reservationByLine,
+            long discountCents, java.util.List<Long> couponIds, ShippingAddress shippingAddress,
+            java.util.Map<Long, Boolean> couponCompensationRules) {
+        return save(checkout, subjectId, idemKey, quoteVersion, shipping, reservationByLine,
+                discountCents, couponIds, shippingAddress);
+    }
 }
