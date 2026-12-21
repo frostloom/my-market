@@ -10,6 +10,9 @@ import CheckoutPage from './pages/CheckoutPage.vue'
 import OrdersPage from './pages/OrdersPage.vue'
 import OrderDetailPage from './pages/OrderDetailPage.vue'
 import AfterSalesPage from './pages/AfterSalesPage.vue'
+import AfterSaleDetailPage from './pages/AfterSaleDetailPage.vue'
+import ReportsPage from './pages/ReportsPage.vue'
+import SeckillPage from './pages/SeckillPage.vue'
 import CouponsPage from './pages/CouponsPage.vue'
 import ReviewsPage from './pages/ReviewsPage.vue'
 import MessagesPage from './pages/MessagesPage.vue'
@@ -32,6 +35,9 @@ export const router = createRouter({
     { path: '/orders', component: OrdersPage },
     { path: '/orders/:orderId', component: OrderDetailPage },
     { path: '/after-sales', component: AfterSalesPage },
+    { path: '/after-sales/:requestId', component: AfterSaleDetailPage },
+    { path: '/reports', component: ReportsPage },
+    { path: '/seckill', component: SeckillPage },
     { path: '/coupons', component: CouponsPage },
     { path: '/reviews', component: ReviewsPage },
     { path: '/messages', component: MessagesPage },

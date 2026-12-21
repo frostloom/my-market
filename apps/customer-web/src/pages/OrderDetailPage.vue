@@ -14,7 +14,25 @@ const message = ref('')
 const payUrl = ref('')
 const afterSale = ref<{ lineId: number; quantity: number; reason: string } | null>(null)
 const review = ref<{ lineId: number; rating: number; text: string } | null>(null)
+const lastAfterSaleId = ref<number | null>(null)
 const orderId = computed(() => Number(route.params.orderId))
+
+function fulfilmentLabel(state: unknown): string {
+  const labels: Record<string, string> = {
+    PENDING: '待履约',
+    PENDING_SHIPMENT: '待发货',
+    READY: '待履约',
+    EXECUTING: '履约处理中',
+    PROCESSING: '履约处理中',
+    RESULT_UNKNOWN: '履约结果待确认',
+    SHIPPED: '已发货',
+    DELIVERED: '已送达',
+    FULFILLED: '已履约',
+    FAILED: '履约失败',
+    CANCELLED: '已取消',
+  }
+  return labels[String(state ?? '')] ?? String(state ?? '待确认')
+}
 
 async function load() {
   loading.value = true
@@ -74,12 +92,13 @@ function deliver(lineId: number) {
 function submitAfterSale() {
   if (!afterSale.value) return
   return run(async () => {
-    await api.applyAfterSale(afterSale.value!.lineId, {
+    const created = (await api.applyAfterSale(afterSale.value!.lineId, {
       quantity: afterSale.value!.quantity,
       reason: afterSale.value!.reason,
       operationId: operationId('aftersale'),
-    })
-    message.value = '售后申请已提交'
+    })) as Record<string, any>
+    lastAfterSaleId.value = created.requestId ? Number(created.requestId) : null
+    message.value = lastAfterSaleId.value ? `售后申请已提交（#${lastAfterSaleId.value}）` : '售后申请已提交'
     afterSale.value = null
     await load()
   })
@@ -106,7 +125,7 @@ onMounted(load)
     <router-link class="btn ghost" to="/orders">返回订单列表</router-link>
   </div>
   <ErrorNotice :error="error" />
-  <p v-if="message" class="note">{{ message }}</p>
+  <p v-if="message" class="note">{{ message }} <router-link v-if="lastAfterSaleId" :to="`/after-sales/${lastAfterSaleId}`">查看售后进度</router-link></p>
   <p v-if="payUrl" class="note">支付链接：<a :href="payUrl" class="text">{{ payUrl }}</a></p>
   <LoadingState v-if="loading" />
   <template v-else-if="order">
@@ -141,12 +160,15 @@ onMounted(load)
               <td>{{ line.productName || `SKU ${line.skuId}` }}</td>
               <td>{{ line.quantity }}</td>
               <td>{{ formatMoney(Number(line.allocatedCents)) }}</td>
-              <td><StatusBadge :status="line.fulfilmentState" /></td>
+              <td><StatusBadge :status="line.fulfilmentState" :label="fulfilmentLabel(line.fulfilmentState)" /></td>
               <td>
-                <div class="row">
-                  <button v-if="line.fulfilmentState === 'SHIPPED'" class="btn ghost" :disabled="busy" @click="deliver(Number(line.lineId))">确认收货</button>
-                  <button v-if="['PAID', 'PENDING_PAYMENT'].includes(String(order.status))" class="btn ghost" :disabled="busy" @click="afterSale = { lineId: Number(line.lineId), quantity: 1, reason: '' }">申请售后</button>
-                  <button v-if="line.fulfilmentState === 'DELIVERED'" class="btn ghost" :disabled="busy" @click="review = { lineId: Number(line.lineId), rating: 5, text: '' }">写评价</button>
+                <div class="stack">
+                  <small v-if="line.trackingRef || order.trackingRef">物流单号：{{ line.trackingRef || order.trackingRef }}</small>
+                  <div class="row">
+                    <button v-if="line.fulfilmentState === 'SHIPPED'" class="btn ghost" :disabled="busy" @click="deliver(Number(line.lineId))">确认收货</button>
+                    <button v-if="['PAID', 'PENDING_PAYMENT'].includes(String(order.status))" class="btn ghost" :disabled="busy" @click="afterSale = { lineId: Number(line.lineId), quantity: 1, reason: '' }">申请售后</button>
+                    <button v-if="line.fulfilmentState === 'DELIVERED'" class="btn ghost" :disabled="busy" @click="review = { lineId: Number(line.lineId), rating: 5, text: '' }">写评价</button>
+                  </div>
                 </div>
               </td>
             </tr>

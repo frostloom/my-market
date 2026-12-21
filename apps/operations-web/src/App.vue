@@ -5,9 +5,10 @@ import { oidc } from './api'
 
 const route = useRoute()
 const layout = computed(() => (route.meta.layout === 'plain' ? 'plain' : 'office'))
-const sections = [
+const allSections = [
   {
     title: '商家中心',
+    roles: ['merchant-user', 'merchant-owner', 'admin'],
     links: [
       ['/merchant/onboarding', '入驻申请'],
       ['/merchant/shops', '店铺与成员'],
@@ -22,6 +23,7 @@ const sections = [
   },
   {
     title: '平台运营',
+    roles: ['platform-operator', 'admin'],
     links: [
       ['/ops/applications', '商家审核'],
       ['/ops/products', '商品审核'],
@@ -37,6 +39,7 @@ const sections = [
   },
   {
     title: 'AI 管理',
+    roles: ['platform-operator', 'admin'],
     links: [
       ['/ai-admin/overview', '网关总览'],
       ['/ai-admin/sales', '销售统计'],
@@ -45,6 +48,10 @@ const sections = [
       ['/ai-admin/plans', '套餐管理'],
       ['/ai-admin/models', '模型与定价'],
       ['/ai-admin/channels', '渠道与熔断'],
+      ['/ai-admin/providers', '熔断提供方'],
+      ['/ai-admin/subscription', '订阅入账'],
+      ['/ai-admin/topups', '入账流水'],
+      ['/ai-admin/recharge-orders', '充值订单'],
       ['/ai-admin/audit', '客服审计'],
       ['/ai-admin/agent-events', 'Agent 台账'],
       ['/ai-admin/customer-service', '客服配置'],
@@ -57,6 +64,10 @@ const sections = [
     ],
   },
 ]
+const roles = computed(() => oidc.roles())
+const sections = computed(() =>
+  allSections.filter((section) => section.roles.some((role) => roles.value.includes(role))),
+)
 function logout() {
   window.location.assign(oidc.logout())
 }

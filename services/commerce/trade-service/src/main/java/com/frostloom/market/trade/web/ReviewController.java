@@ -200,12 +200,12 @@ public class ReviewController {
      */
     public record ReviewView(long reviewId, long orderId, long lineId, long shopId, int rating,
             String text, boolean verifiedPurchase, String status, String merchantReply,
-            long version) {
+            long version, String createdAt) {
 
         static ReviewView of(Review review) {
             return new ReviewView(review.id(), review.orderId(), review.lineId(), review.shopId(),
                     review.rating(), review.text(), review.verifiedPurchase(), review.status(),
-                    review.merchantReply(), review.version());
+                    review.merchantReply(), review.version(), review.createdAt());
         }
     }
 }

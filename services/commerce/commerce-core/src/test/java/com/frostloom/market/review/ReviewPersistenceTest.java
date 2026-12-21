@@ -148,7 +148,8 @@ class ReviewPersistenceTest {
         long reviewId = reviewService.submit(BUYER, ORDER, line, "cmd-1", new ReviewContent(1, "破损了"));
 
         assertThrows(IllegalStateException.class, () -> reviews.insert(new Review(0L, BUYER, ORDER,
-                line, SHOP, 5, "第二次", true, Review.PENDING_MODERATION, null, 1L, "cmd-2")));
+                line, SHOP, 5, "第二次", true, Review.PENDING_MODERATION, null, 1L, "cmd-2",
+                "")));
         assertEquals(1, count("review", "line_id = " + line));
         assertTrue(reviews.find(reviewId).isPresent());
     }
@@ -217,6 +218,9 @@ class ReviewPersistenceTest {
         DurableMessage replay = chat.send(conversationId, BUYER, "m-1", "在吗", List.of());
 
         assertEquals(first.id(), replay.id());
+        assertEquals(first.createdAt(), replay.createdAt());
+        assertTrue(first.createdAt() != null && !first.createdAt().isBlank(),
+                "persisted messages carry createdAt");
         assertEquals(1, chat.history(conversationId, OWNER, 0, 50).size());
     }
 

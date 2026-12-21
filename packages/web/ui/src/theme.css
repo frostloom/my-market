@@ -112,3 +112,6 @@ td:first-child{font-weight:500}tr:hover{background:#fafcf9}
 @media(max-width:1120px){.office{grid-template-columns:192px auto}.duo{grid-template-columns:1.6fr 1fr}.panel{padding:18px}.chat{grid-template-columns:180px 1fr}}
 @media(max-width:900px){.storelinks{display:none}.duo,.login{grid-template-columns:1fr;gap:0}.product{gap:25px}.office{display:block}aside{border-right:0;border-bottom:1px solid var(--rule)}}
 @media(max-width:680px){body{font-size:14px}.storebar,.foot{padding:0 16px}main,.store main,.content{padding:16px 16px 70px}.grid,.product,.chat{grid-template-columns:1fr;gap:12px}.banner{padding:24px 19px;aspect-ratio:auto;min-height:315px}.heading,.foot{flex-direction:column;align-items:flex-start;gap:12px}.panel,.conversation{padding:16px}.chat{min-height:480px}.threads{display:none}.toolbar{flex-wrap:wrap}}
+.modal-backdrop{position:fixed;inset:0;background:rgba(16,32,26,.42);display:grid;place-items:center;z-index:60;padding:20px}
+.modal{width:min(480px,100%);margin:0;box-shadow:0 20px 50px rgba(0,0,0,.22)}
+.countdown{font-variant-numeric:tabular-nums}

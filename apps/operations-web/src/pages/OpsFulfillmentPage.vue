@@ -8,6 +8,7 @@ const loading = ref(true)
 const busy = ref(false)
 const error = ref<unknown>(null)
 const message = ref('')
+const detail = ref<Record<string, any> | null>(null)
 
 async function load() {
   loading.value = true
@@ -18,6 +19,14 @@ async function load() {
     error.value = caught
   } finally {
     loading.value = false
+  }
+}
+async function inspect(item: Record<string, any>) {
+  error.value = null
+  try {
+    detail.value = (await api.fulfillmentTask(Number(item.taskId))) as Record<string, any>
+  } catch (caught) {
+    error.value = caught
   }
 }
 async function retry(item: Record<string, any>) {
@@ -60,10 +69,32 @@ onMounted(load)
             <td>{{ item.attempts }}</td>
             <td>{{ formatDate(item.nextRunAt) }}</td>
             <td>{{ item.lastError || '-' }}</td>
-            <td><button class="btn ghost" :disabled="busy || !item.retryable" @click="retry(item)">重试</button></td>
+            <td>
+              <div class="row">
+                <button class="btn ghost" type="button" @click="inspect(item)">详情</button>
+                <button class="btn ghost" :disabled="busy || !item.retryable" @click="retry(item)">重试</button>
+              </div>
+            </td>
           </tr>
         </tbody>
       </table>
+    </div>
+  </section>
+  <section v-if="detail" class="panel">
+    <div class="row between">
+      <h3>履约任务 #{{ detail.taskId }}</h3>
+      <StatusBadge :status="detail.state" />
+    </div>
+    <div class="grid mt" style="--n: 3">
+      <div><small class="muted">订单 / 行</small><div>#{{ detail.orderId }} / #{{ detail.lineId }}</div></div>
+      <div><small class="muted">类型 / 数量</small><div>{{ detail.kind }} × {{ detail.quantity }}</div></div>
+      <div><small class="muted">金额</small><div>{{ detail.amountCents }} 分</div></div>
+      <div><small class="muted">尝试次数</small><div>{{ detail.attempts }}</div></div>
+      <div><small class="muted">租约持有者</small><div>{{ detail.leaseOwner || '-' }}</div></div>
+      <div><small class="muted">租约到期</small><div>{{ formatDate(detail.leaseUntil) }}</div></div>
+      <div><small class="muted">发货引用</small><div>{{ detail.shipmentRef || '-' }}</div></div>
+      <div><small class="muted">下次运行</small><div>{{ formatDate(detail.nextRunAt) }}</div></div>
+      <div><small class="muted">最近错误</small><div>{{ detail.lastError || '-' }}</div></div>
     </div>
   </section>
 </template>

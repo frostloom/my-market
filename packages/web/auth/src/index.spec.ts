@@ -96,4 +96,13 @@ describe('oidc client', () => {
     expect(url.pathname).toContain('/protocol/openid-connect/logout')
     expect(url.searchParams.get('post_logout_redirect_uri')).toBe('http://127.0.0.1:5173/')
   })
+
+  it('clears the stored session without starting a logout redirect', () => {
+    storage.setItem('my-market.oidc.session', JSON.stringify({ accessToken: 'a1', expiresAt: 1, roles: ['customer'] }))
+    const client = createOidcClient(config, { storage })
+    expect(client.isAuthenticated()).toBe(true)
+    client.clearSession()
+    expect(client.isAuthenticated()).toBe(false)
+    expect(client.session()).toBeNull()
+  })
 })

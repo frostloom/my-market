@@ -175,6 +175,7 @@ class ReviewHttpTest {
                 .andExpect(jsonPath("$.rating").value(5))
                 .andExpect(jsonPath("$.verifiedPurchase").value(true))
                 .andExpect(jsonPath("$.status").value("PENDING_MODERATION"))
+                .andExpect(jsonPath("$.createdAt").isString())
                 .andExpect(jsonPath("$.subjectId").doesNotExist())
                 .andReturn().getResponse().getContentAsString();
         long reviewId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(body)

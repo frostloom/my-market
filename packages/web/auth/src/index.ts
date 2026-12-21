@@ -195,6 +195,9 @@ export function createOidcClient(config: OidcConfig, options: OidcClientOptions 
         return null
       }
     },
+    clearSession(): void {
+      storage.removeItem(SESSION_KEY)
+    },
     logout(): string {
       const session = readSession()
       storage.removeItem(SESSION_KEY)

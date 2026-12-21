@@ -75,6 +75,14 @@ class ReviewControllerTest {
      * a body field would let one account review another's purchase.
      */
     @Test
+    void aReviewViewCarriesItsCreatedAt() {
+        Review stored = new Review(1L, BUYER, ORDER, LINE, SHOP, 5, "很好", true,
+                Review.PUBLISHED, null, 1L, "cmd-1", "2026-12-01T00:00:00Z");
+
+        assertEquals("2026-12-01T00:00:00Z", ReviewController.ReviewView.of(stored).createdAt());
+    }
+
+    @Test
     void aSubmitLandsOnTheVerifiedBuyer() {
         deliveredLine();
 

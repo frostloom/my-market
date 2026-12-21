@@ -30,7 +30,7 @@ onMounted(async () => {
   <section v-else class="panel">
     <div class="scroll">
       <table>
-        <thead><tr><th>申请号</th><th>商品</th><th>数量</th><th>退款金额</th><th>原因</th><th>状态</th><th>创建时间</th></tr></thead>
+        <thead><tr><th>申请号</th><th>商品</th><th>数量</th><th>退款金额</th><th>原因</th><th>状态</th><th>创建时间</th><th></th></tr></thead>
         <tbody>
           <tr v-for="item in items" :key="item.requestId">
             <td>#{{ item.requestId }}</td>
@@ -40,6 +40,7 @@ onMounted(async () => {
             <td>{{ item.reason }}</td>
             <td><StatusBadge :status="item.status" /></td>
             <td>{{ formatDate(item.createdAt) }}</td>
+            <td><router-link class="btn ghost" :to="`/after-sales/${item.requestId}`">查看详情</router-link></td>
           </tr>
         </tbody>
       </table>

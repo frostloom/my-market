@@ -136,7 +136,7 @@ class AnalyticsOutboxPersistenceTest {
         String subject = "review-buyer-" + System.nanoTime();
         Review review = new Review(0L, subject, 7201L, 31L, 11L, 5,
                 "private review text that must not leave mysql", true,
-                Review.PENDING_MODERATION, null, 1L, "cmd-1");
+                Review.PENDING_MODERATION, null, 1L, "cmd-1", "");
 
         long reviewId = reviews.insert(review,
                 new ReviewEligibility(9001L, 2, 42L, "delivered-line:7201:31"));
@@ -212,7 +212,7 @@ class AnalyticsOutboxPersistenceTest {
         String subject = "mod-buyer-" + System.nanoTime();
         long publishedId = reviews.insert(new Review(0L, subject, 7301L, 41L, 11L, 5,
                 "private moderated text must not leak", true, Review.PENDING_MODERATION, null,
-                1L, "mod-cmd-" + System.nanoTime()));
+                1L, "mod-cmd-" + System.nanoTime(), ""));
         assertTrue(reviews.moveStatus(publishedId, Review.PENDING_MODERATION,
                 Review.PUBLISHED, 1L));
         assertTrue(reviews.moveStatus(publishedId, Review.PUBLISHED, Review.HIDDEN, 2L));
@@ -243,7 +243,7 @@ class AnalyticsOutboxPersistenceTest {
 
         long rejectedId = reviews.insert(new Review(0L, subject, 7301L, 42L, 11L, 4,
                 "second review text", true, Review.PENDING_MODERATION, null, 1L,
-                "mod-cmd-" + System.nanoTime()));
+                "mod-cmd-" + System.nanoTime(), ""));
         assertTrue(reviews.moveStatus(rejectedId, Review.PENDING_MODERATION, Review.REJECTED,
                 1L));
         assertEquals("REJECTED", JSON.readTree(
@@ -252,7 +252,7 @@ class AnalyticsOutboxPersistenceTest {
 
         long removedId = reviews.insert(new Review(0L, subject, 7301L, 43L, 11L, 3,
                 "third review text", true, Review.PENDING_MODERATION, null, 1L,
-                "mod-cmd-" + System.nanoTime()));
+                "mod-cmd-" + System.nanoTime(), ""));
         assertTrue(reviews.moveStatus(removedId, Review.PENDING_MODERATION, Review.REMOVED,
                 1L));
         assertEquals("REMOVED", JSON.readTree(
@@ -287,7 +287,7 @@ class AnalyticsOutboxPersistenceTest {
                 new JdbcAnalyticsFactOutbox(dataSource));
         long reviewId = goodReviews.insert(new Review(0L,
                 "mod-rollback-" + System.nanoTime(), 7302L, 51L, 11L, 5, "rollback text", true,
-                Review.PENDING_MODERATION, null, 1L, "mod-rollback-" + System.nanoTime()));
+                Review.PENDING_MODERATION, null, 1L, "mod-rollback-" + System.nanoTime(), ""));
         JdbcReviewStore brokenReviews = new JdbcReviewStore(dataSource, fact -> {
             throw new IllegalStateException("analytics outbox unavailable");
         });

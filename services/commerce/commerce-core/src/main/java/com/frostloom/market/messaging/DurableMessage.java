@@ -15,7 +15,8 @@ public record DurableMessage(
         long sequence,
         String senderSubjectId,
         String body,
-        List<String> attachmentRefs) {
+        List<String> attachmentRefs,
+        String createdAt) {
 
     public DurableMessage {
         attachmentRefs = List.copyOf(attachmentRefs);
