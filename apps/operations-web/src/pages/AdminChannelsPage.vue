@@ -233,9 +233,9 @@ onMounted(load)
         <tbody>
           <tr v-for="breaker in breakers" :key="breaker.id ?? breaker.name">
             <td>{{ breaker.name ?? breaker.id }}</td>
-            <td>{{ breaker.state ?? breaker.status ?? '-' }}</td>
-            <td>{{ breaker.fail_count ?? breaker.failCount ?? 0 }}</td>
-            <td>{{ breaker.cooldown_until ?? breaker.cooldownUntil ?? '-' }}</td>
+            <td>{{ breaker.breaker_state ?? '-' }}</td>
+            <td>{{ breaker.consecutive_fail ?? 0 }}</td>
+            <td>{{ breaker.next_closed_at ?? '-' }}</td>
           </tr>
         </tbody>
       </table>

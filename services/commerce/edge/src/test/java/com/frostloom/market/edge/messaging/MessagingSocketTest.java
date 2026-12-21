@@ -99,7 +99,7 @@ class MessagingSocketTest {
         RecordingSession session = new RecordingSession(attributes);
         handler.afterConnectionEstablished(session);
 
-        handler.deliver(new DurableMessage(1L, 42L, 7L, "buyer-1", "在吗", List.of()),
+        handler.deliver(new DurableMessage(1L, 42L, 7L, "buyer-1", "在吗", List.of(), "2026-12-01T00:00:00Z"),
                 List.of("buyer-1", "merchant-9"));
 
         assertEquals(1, session.sent.size());
@@ -124,7 +124,7 @@ class MessagingSocketTest {
         handler.afterConnectionEstablished(participant);
         handler.afterConnectionEstablished(stranger);
 
-        handler.deliver(new DurableMessage(1L, 42L, 7L, "buyer-1", "在吗", List.of()),
+        handler.deliver(new DurableMessage(1L, 42L, 7L, "buyer-1", "在吗", List.of(), "2026-12-01T00:00:00Z"),
                 List.of("buyer-1", "merchant-9"));
 
         assertEquals(1, participant.sent.size(), "the participant receives the message");
@@ -138,7 +138,7 @@ class MessagingSocketTest {
         RecordingSession session = session("buyer-1");
         handler.afterConnectionEstablished(session);
 
-        handler.deliver(new DurableMessage(1L, 42L, 7L, "buyer-1", "a\u0001b\u0000c", List.of()),
+        handler.deliver(new DurableMessage(1L, 42L, 7L, "buyer-1", "a\u0001b\u0000c", List.of(), "2026-12-01T00:00:00Z"),
                 List.of("buyer-1"));
 
         String json = session.sent.get(0);

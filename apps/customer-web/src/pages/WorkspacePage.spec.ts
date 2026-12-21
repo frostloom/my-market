@@ -88,6 +88,7 @@ describe('workspace page', () => {
     expect(wrapper.text()).toContain('search_products')
     expect(wrapper.text()).toContain('推荐桌灯')
     expect(wrapper.text()).toContain('¥0.30')
+    expect(wrapper.text()).not.toContain('更新时间')
     wrapper.unmount()
   })
 

@@ -224,8 +224,8 @@ public final class JdbcMessagingStore implements ConversationRepository, Message
     public Optional<DurableMessage> findByClientId(long conversationId, String senderSubjectId,
             String clientMessageId) {
         List<DurableMessage> rows = jdbc.query(
-                "SELECT id, conversation_id, sequence_no, sender_subject_id, body, attachment_refs"
-                        + " FROM conversation_message WHERE conversation_id = ?"
+                "SELECT id, conversation_id, sequence_no, sender_subject_id, body, attachment_refs,"
+                        + " created_at FROM conversation_message WHERE conversation_id = ?"
                         + " AND sender_subject_id = ? AND client_message_id = ?",
                 (rs, rowNum) -> map(rs), conversationId, senderSubjectId, clientMessageId);
         return rows.stream().findFirst();
@@ -268,8 +268,12 @@ public final class JdbcMessagingStore implements ConversationRepository, Message
                     statement.setString(6, String.join(",", attachmentRefs));
                     return statement;
                 }, keys);
-                return new DurableMessage(keys.getKey().longValue(), conversationId, sequence,
-                        senderSubjectId, body, attachmentRefs);
+                long id = keys.getKey().longValue();
+                String createdAt = jdbc.queryForObject(
+                        "SELECT created_at FROM conversation_message WHERE id = ?",
+                        (rs, rowNum) -> createdAt(rs), id);
+                return new DurableMessage(id, conversationId, sequence,
+                        senderSubjectId, body, attachmentRefs, createdAt);
             });
         } catch (DuplicateKeyException replay) {
             return findByClientId(conversationId, senderSubjectId, clientMessageId)
@@ -281,9 +285,9 @@ public final class JdbcMessagingStore implements ConversationRepository, Message
     @Override
     public List<DurableMessage> after(long conversationId, long afterSequence, int limit) {
         return jdbc.query(
-                "SELECT id, conversation_id, sequence_no, sender_subject_id, body, attachment_refs"
-                        + " FROM conversation_message WHERE conversation_id = ? AND sequence_no > ?"
-                        + " ORDER BY sequence_no LIMIT ?",
+                "SELECT id, conversation_id, sequence_no, sender_subject_id, body, attachment_refs,"
+                        + " created_at FROM conversation_message WHERE conversation_id = ?"
+                        + " AND sequence_no > ? ORDER BY sequence_no LIMIT ?",
                 (rs, rowNum) -> map(rs), conversationId, afterSequence, limit);
     }
 
@@ -294,7 +298,12 @@ public final class JdbcMessagingStore implements ConversationRepository, Message
                 : Arrays.asList(refs.split(","));
         return new DurableMessage(rs.getLong("id"), rs.getLong("conversation_id"),
                 rs.getLong("sequence_no"), rs.getString("sender_subject_id"), rs.getString("body"),
-                attachments);
+                attachments, createdAt(rs));
+    }
+
+    private static String createdAt(java.sql.ResultSet rs) throws java.sql.SQLException {
+        java.sql.Timestamp created = rs.getTimestamp("created_at");
+        return created == null ? null : created.toInstant().toString();
     }
 
     // ---- read cursors ----

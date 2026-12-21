@@ -46,6 +46,7 @@ describe('structured AI admin pages', () => {
     })
     const wrapper = mount(AdminModelsPage)
     await flushPromises()
+    expect(wrapper.text()).toContain('文本')
     await wrapper.find('input[placeholder="deepseek"]').setValue('qwen')
     await wrapper.find('input[placeholder="deepseek-chat"]').setValue('qwen-max')
     await wrapper.findAll('button').find((button) => button.text() === '创建模型')!.trigger('click')
@@ -53,6 +54,7 @@ describe('structured AI admin pages', () => {
     expect(api.adminPost).toHaveBeenCalledWith('/models', expect.objectContaining({
       vendor: 'qwen',
       model_id: 'qwen-max',
+      context_len: 4096,
       tags: [],
     }))
     await wrapper.findAll('button').find((button) => button.text() === '下架')!.trigger('click')
@@ -74,7 +76,7 @@ describe('structured AI admin pages', () => {
       if (path === '/channels') {
         return { items: [{ id: 1, name: '主渠道', base_url: 'https://api.example.com/v1', models: '["deepseek-chat"]', upstream_key: 'sk-***', weight: 1, status: 0 }] } as never
       }
-      return [{ name: '主渠道', state: 'closed', fail_count: 0 }] as never
+      return [{ id: 1, name: '主渠道', breaker_state: 'closed', consecutive_fail: 2, next_closed_at: '2026-12-01T00:05:00Z' }] as never
     })
     vi.mocked(api.adminPost).mockImplementation(async (path) => {
       if (path === '/channels/discover') {
@@ -99,6 +101,8 @@ describe('structured AI admin pages', () => {
     }))
     await wrapper.findAll('button').find((button) => button.text() === '探测模型')!.trigger('click')
     await flushPromises()
+    expect(wrapper.text()).toContain('closed')
+    expect(wrapper.text()).toContain('2026-12-01T00:05:00Z')
     expect(api.adminPost).toHaveBeenCalledWith('/channels/discover', { provider_id: 1 })
     expect(wrapper.text()).toContain('new-model')
     await wrapper.findAll('button').find((button) => button.text() === '导入所选模型')!.trigger('click')

@@ -144,7 +144,7 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
     public Optional<Review> find(long reviewId) {
         List<Review> rows = jdbc.query(
                 "SELECT id, subject_id, order_id, line_id, shop_id, rating, text,"
-                        + " verified_purchase, status, merchant_reply, version, command_key"
+                        + " verified_purchase, status, merchant_reply, version, command_key, created_at"
                         + " FROM review WHERE id = ?",
                 (rs, rowNum) -> map(rs), reviewId);
         return rows.stream().findFirst();
@@ -154,7 +154,7 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
     public Optional<Review> findByLine(long orderId, long lineId) {
         List<Review> rows = jdbc.query(
                 "SELECT id, subject_id, order_id, line_id, shop_id, rating, text,"
-                        + " verified_purchase, status, merchant_reply, version, command_key"
+                        + " verified_purchase, status, merchant_reply, version, command_key, created_at"
                         + " FROM review WHERE order_id = ? AND line_id = ?",
                 (rs, rowNum) -> map(rs), orderId, lineId);
         return rows.stream().findFirst();
@@ -164,7 +164,7 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
     public List<Review> findBySubject(String subjectId) {
         return jdbc.query(
                 "SELECT id, subject_id, order_id, line_id, shop_id, rating, text,"
-                        + " verified_purchase, status, merchant_reply, version, command_key"
+                        + " verified_purchase, status, merchant_reply, version, command_key, created_at"
                         + " FROM review WHERE subject_id = ? ORDER BY id DESC",
                 (rs, rowNum) -> map(rs), subjectId);
     }
@@ -173,7 +173,7 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
     public List<Review> findPublishedForShop(long shopId) {
         return jdbc.query(
                 "SELECT id, subject_id, order_id, line_id, shop_id, rating, text,"
-                        + " verified_purchase, status, merchant_reply, version, command_key"
+                        + " verified_purchase, status, merchant_reply, version, command_key, created_at"
                         + " FROM review WHERE shop_id = ? AND status = 'PUBLISHED' ORDER BY id DESC",
                 (rs, rowNum) -> map(rs), shopId);
     }
@@ -182,7 +182,7 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
     public List<Review> findAllForShop(long shopId) {
         return jdbc.query(
                 "SELECT id, subject_id, order_id, line_id, shop_id, rating, text,"
-                        + " verified_purchase, status, merchant_reply, version, command_key"
+                        + " verified_purchase, status, merchant_reply, version, command_key, created_at"
                         + " FROM review WHERE shop_id = ? ORDER BY id DESC",
                 (rs, rowNum) -> map(rs), shopId);
     }
@@ -191,7 +191,7 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
     public List<Review> findPendingModeration() {
         return jdbc.query(
                 "SELECT id, subject_id, order_id, line_id, shop_id, rating, text,"
-                        + " verified_purchase, status, merchant_reply, version, command_key"
+                        + " verified_purchase, status, merchant_reply, version, command_key, created_at"
                         + " FROM review WHERE status = 'PENDING_MODERATION' ORDER BY id DESC",
                 (rs, rowNum) -> map(rs));
     }
@@ -227,11 +227,13 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
     }
 
     private static Review map(java.sql.ResultSet rs) throws java.sql.SQLException {
+        java.sql.Timestamp created = rs.getTimestamp("created_at");
         return new Review(rs.getLong("id"), rs.getString("subject_id"), rs.getLong("order_id"),
                 rs.getLong("line_id"), rs.getLong("shop_id"), rs.getInt("rating"),
                 rs.getString("text"), rs.getBoolean("verified_purchase"), rs.getString("status"),
                 rs.getString("merchant_reply"), rs.getLong("version"),
-                rs.getString("command_key"));
+                rs.getString("command_key"),
+                created == null ? null : created.toInstant().toString());
     }
 
     private static DataSource dataSource(String url, String username, String password) {

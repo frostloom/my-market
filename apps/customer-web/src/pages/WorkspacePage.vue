@@ -285,9 +285,8 @@ onMounted(load)
         <span class="note">管理 Key：{{ access.can_manage_keys ? '可用' : '不可用' }}</span>
       </div>
       <div v-if="overview?.balance_cent !== undefined" class="metrics">
-        <div class="grid" style="--n: 2">
+        <div class="grid" style="--n: 1">
           <div class="stat"><small>余额</small><div class="num">{{ formatMoney(Number(overview.balance_cent)) }}</div></div>
-          <div class="stat"><small>更新时间</small><div class="num" style="font-size:16px">{{ formatDate(overview.updated_at) }}</div></div>
         </div>
       </div>
 

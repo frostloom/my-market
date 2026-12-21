@@ -223,11 +223,12 @@ public class ConversationController {
 
     /** One stored message. */
     public record MessageView(long messageId, long conversationId, long sequence, String sender,
-            String body, List<String> attachmentRefs) {
+            String body, List<String> attachmentRefs, String createdAt) {
 
         static MessageView of(DurableMessage message) {
             return new MessageView(message.id(), message.conversationId(), message.sequence(),
-                    message.senderSubjectId(), message.body(), message.attachmentRefs());
+                    message.senderSubjectId(), message.body(), message.attachmentRefs(),
+                    message.createdAt());
         }
     }
 }

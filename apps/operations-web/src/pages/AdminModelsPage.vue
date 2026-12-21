@@ -14,7 +14,7 @@ const createForm = ref({
   name: '',
   input_price_cent: 0,
   output_price_cent: 0,
-  context_len: 0,
+  context_len: 4096,
   tags: '',
 })
 const priceEdits = ref<Record<number, { input: number; output: number }>>({})
@@ -48,10 +48,25 @@ async function run(task: () => Promise<void>) {
     busy.value = false
   }
 }
+function formatTags(tags: unknown): string {
+  if (Array.isArray(tags)) return tags.join('、')
+  if (typeof tags !== 'string' || !tags.trim()) return ''
+  try {
+    const parsed = JSON.parse(tags)
+    if (Array.isArray(parsed)) return parsed.join('、')
+  } catch {
+    return tags
+  }
+  return tags
+}
 async function createModel() {
   const form = createForm.value
   if (!form.vendor.trim() || !form.model_id.trim()) {
     error.value = new Error('请填写厂商和模型编号')
+    return
+  }
+  if (!Number.isFinite(Number(form.context_len)) || Number(form.context_len) < 1) {
+    error.value = new Error('上下文长度须为正整数')
     return
   }
   await api.adminPost('/models', {
@@ -64,7 +79,7 @@ async function createModel() {
     tags: form.tags.split(',').map((tag) => tag.trim()).filter(Boolean),
   })
   message.value = '模型已创建'
-  createForm.value = { vendor: '', model_id: '', name: '', input_price_cent: 0, output_price_cent: 0, context_len: 0, tags: '' }
+  createForm.value = { vendor: '', model_id: '', name: '', input_price_cent: 0, output_price_cent: 0, context_len: 4096, tags: '' }
   await load()
 }
 async function toggleStatus(model: Record<string, any>) {
@@ -122,7 +137,7 @@ onMounted(load)
             <td>{{ formatMoney(Number(model.input_price_cent ?? 0)) }}</td>
             <td>{{ formatMoney(Number(model.output_price_cent ?? 0)) }}</td>
             <td>{{ model.context_len }}</td>
-            <td>{{ model.tags }}</td>
+            <td>{{ formatTags(model.tags) || '-' }}</td>
             <td><StatusBadge :status="Number(model.status) === 0 ? 'ACTIVE' : 'DISABLED'" :label="Number(model.status) === 0 ? '上架' : '下架'" /></td>
             <td>
               <div class="row">

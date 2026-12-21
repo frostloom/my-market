@@ -221,7 +221,8 @@ class ConversationHttpTest {
                         .content("{\"clientMessageId\":\"m-1\",\"body\":\"在吗\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.body").value("在吗"))
-                .andExpect(jsonPath("$.sequence").value(1));
+                .andExpect(jsonPath("$.sequence").value(1))
+                .andExpect(jsonPath("$.createdAt").value("2026-12-01T00:00:00Z"));
 
         mvc.perform(post("/api/conversations/" + conversationId + "/messages")
                         .header("Authorization", "Bearer owner-token")
@@ -527,7 +528,7 @@ class ConversationHttpTest {
                     .filter(m -> m.conversationId() == conversationId)
                     .count() + 1;
             DurableMessage stored = new DurableMessage(next++, conversationId, sequence,
-                    senderSubjectId, body, attachmentRefs);
+                    senderSubjectId, body, attachmentRefs, "2026-12-01T00:00:00Z");
             rows.add(stored);
             clientIds.put(stored.id(), clientMessageId);
             return stored;

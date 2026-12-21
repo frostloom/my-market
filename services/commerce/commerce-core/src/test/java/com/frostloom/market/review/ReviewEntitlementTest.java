@@ -1100,7 +1100,7 @@ class ReviewEntitlementTest {
                 throw new IllegalStateException("the database is unavailable");
             }
             DurableMessage message = new DurableMessage(nextId++, conversationId, nextSequence++,
-                    senderSubjectId, body, List.copyOf(attachmentRefs));
+                    senderSubjectId, body, List.copyOf(attachmentRefs), "2026-12-01T00:00:00Z");
             rows.add(message);
             byClientId.put(conversationId + "|" + senderSubjectId + "|" + clientMessageId, message);
             return message;

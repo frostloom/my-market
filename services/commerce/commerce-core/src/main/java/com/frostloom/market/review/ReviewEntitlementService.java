@@ -79,7 +79,7 @@ public final class ReviewEntitlementService {
         }
         Review review = new Review(0L, subjectId, orderId, lineId, line.shopId(),
                 content.rating(), content.text(), !line.fullyRefunded(),
-                Review.PENDING_MODERATION, null, 1L, idemKey);
+                Review.PENDING_MODERATION, null, 1L, idemKey, "");
         ReviewEligibility eligibility = new ReviewEligibility(line.merchantOrderId(),
                 line.lineNo(), line.productId(), "delivered-line:" + orderId + ":" + lineId);
         return reviews.insert(review, eligibility);
