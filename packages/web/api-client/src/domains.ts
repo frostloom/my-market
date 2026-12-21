@@ -59,6 +59,7 @@ export interface ChatResponse {
   session_id: string
   reply: string
   trace?: unknown
+  telemetry?: unknown
   pending_confirm: boolean
   pending_preview: string
   pending_tool: string
@@ -99,6 +100,14 @@ export interface CustomerApi {
   afterSale(requestId: number): Promise<Json>
   applyAfterSale(lineId: number, body: { quantity: number; reason: string; operationId: string }): Promise<Json>
   shopAfterSales(shopId: number): Promise<Json>
+  reports(): Promise<Json[]>
+  submitReport(body: { targetType: string; targetId: number; shopId: number; reason: string; contentVersion: number; operationId: string }): Promise<Json>
+  reportTimeline(reportId: number): Promise<Json[]>
+  appealReport(reportId: number, body: { detail: string }): Promise<Json>
+  seckillActivities(): Promise<Json[]>
+  buySeckill(activityId: number): Promise<Json>
+  seckillReservation(activityId: number): Promise<Json>
+  seckillVoucher(voucher: string): Promise<Json>
   coupons(): Promise<Json>
   claimCoupon(templateId: number, operationId: string): Promise<Json>
   myReviews(): Promise<Json>
@@ -114,7 +123,7 @@ export interface CustomerApi {
   blockConversation(conversationId: number, reason: string): Promise<Json>
   unblockConversation(conversationId: number): Promise<Json>
   markConversationRead(conversationId: number, sequence: number): Promise<void>
-  chat(body: { session_id?: string; message: string; stream?: boolean }, workspaceId?: number): Promise<ChatResponse>
+  chat(body: { session_id?: string; message: string; stream?: boolean }, workspaceId?: number, signal?: AbortSignal): Promise<ChatResponse>
   action(body: { session_id: string; action_id: string; decision: string; acknowledged_irreversible?: boolean; confirmation_level?: number }, workspaceId?: number): Promise<ChatResponse>
   tasks(sessionId: string, workspaceId?: number): Promise<Json>
   history(query?: Query, workspaceId?: number): Promise<Json>
@@ -125,10 +134,12 @@ export interface CustomerApi {
   createWorkspace(body: Json): Promise<Json>
   workspaceMembers(workspaceId: number): Promise<Json[]>
   addWorkspaceMember(workspaceId: number, body: Json): Promise<Json>
+  updateWorkspaceMember(workspaceId: number, subject: string, body: Json): Promise<Json>
   removeWorkspaceMember(workspaceId: number, subject: string): Promise<Json>
   workspaceKeys(workspaceId: number): Promise<Json[]>
   createWorkspaceKey(workspaceId: number, body: Json): Promise<Json>
   revokeWorkspaceKey(workspaceId: number, keyId: number): Promise<Json>
+  setWorkspaceKeyStatus(workspaceId: number, keyId: number, status: number): Promise<Json>
   workspaceUsage(workspaceId: number, query?: Query): Promise<Json>
   models(query?: Query): Promise<Json[]>
   plans(query?: Query): Promise<Json[]>
@@ -177,6 +188,14 @@ export function createCustomerApi(client: ApiClient): CustomerApi {
     afterSale: (requestId) => client.get(`/api/me/after-sales/${requestId}`),
     applyAfterSale: (lineId, body) => client.post(`/api/orders/lines/${lineId}/after-sales`, body),
     shopAfterSales: (shopId) => client.get(`/api/shops/${shopId}/after-sales`),
+    reports: () => client.get('/api/reports/me'),
+    submitReport: (body) => client.post('/api/reports', body),
+    reportTimeline: (reportId) => client.get(`/api/reports/${reportId}/timeline`),
+    appealReport: (reportId, body) => client.post(`/api/reports/${reportId}/appeal`, body),
+    seckillActivities: () => client.get('/api/seckill/activities').then(asList),
+    buySeckill: (activityId) => client.post(`/api/seckill/${activityId}/buy`, {}),
+    seckillReservation: (activityId) => client.get(`/api/seckill/${activityId}/reservation`),
+    seckillVoucher: (voucher) => client.get(`/api/seckill/orders/${encodeURIComponent(voucher)}`),
     coupons: () => client.get('/api/me/coupons'),
     claimCoupon: (templateId, operationId) => client.post(`/api/me/coupons/${templateId}/claim`, { operationId }),
     myReviews: () => client.get('/api/me/reviews'),
@@ -192,7 +211,7 @@ export function createCustomerApi(client: ApiClient): CustomerApi {
     blockConversation: (conversationId, reason) => client.post(`/api/conversations/${conversationId}/block`, { reason }),
     unblockConversation: (conversationId) => client.post(`/api/conversations/${conversationId}/unblock`, {}),
     markConversationRead: (conversationId, sequence) => client.post(`/api/conversations/${conversationId}/read`, { sequence }),
-    chat: (body, workspaceId) => client.post(workspacePath(workspaceId, '/chat'), body),
+    chat: (body, workspaceId, signal) => client.post(workspacePath(workspaceId, '/chat'), body, signal ? { signal } : undefined),
     action: (body, workspaceId) => client.post(workspacePath(workspaceId, '/actions'), body),
     tasks: (sessionId, workspaceId) => client.get(workspacePath(workspaceId, '/tasks'), { query: { session_id: sessionId } }),
     history: (query, workspaceId) => client.get(workspacePath(workspaceId, '/history'), { query }),
@@ -203,10 +222,12 @@ export function createCustomerApi(client: ApiClient): CustomerApi {
     createWorkspace: (body) => client.post('/api/ai/workspaces', body),
     workspaceMembers: (workspaceId) => client.get(`/api/ai/workspaces/${workspaceId}/members`).then(asList),
     addWorkspaceMember: (workspaceId, body) => client.post(`/api/ai/workspaces/${workspaceId}/members`, body),
+    updateWorkspaceMember: (workspaceId, subject, body) => client.patch(`/api/ai/workspaces/${workspaceId}/members/${encodeURIComponent(subject)}`, body),
     removeWorkspaceMember: (workspaceId, subject) => client.delete(`/api/ai/workspaces/${workspaceId}/members/${encodeURIComponent(subject)}`),
     workspaceKeys: (workspaceId) => client.get(`/api/ai/workspaces/${workspaceId}/keys`).then(asList),
     createWorkspaceKey: (workspaceId, body) => client.post(`/api/ai/workspaces/${workspaceId}/keys`, body),
     revokeWorkspaceKey: (workspaceId, keyId) => client.delete(`/api/ai/workspaces/${workspaceId}/keys/${keyId}`),
+    setWorkspaceKeyStatus: (workspaceId, keyId, status) => client.post(`/api/ai/workspaces/${workspaceId}/keys/${keyId}/status`, { status }),
     workspaceUsage: (workspaceId, query) => client.get(`/api/ai/workspaces/${workspaceId}/usage`, { query }),
     models: (query) => client.get('/api/ai/models', { query }).then(asList),
     plans: (query) => client.get('/api/ai/plans', { query }).then(asList),
@@ -275,8 +296,8 @@ export interface OperationsApi {
   removeContentProduct(columnId: number, productId: number): Promise<Json>
   adminGet<T = Json>(path: string, query?: Query): Promise<T>
   adminPost<T = Json>(path: string, body?: unknown): Promise<T>
-  adminDelete<T = Json>(path: string): Promise<T>
-  adminChat(body: { message: string; session_id?: string; tenant_id?: number }): Promise<ChatResponse>
+  adminDelete<T = Json>(path: string, query?: Query): Promise<T>
+  adminChat(body: { message: string; session_id?: string; tenant_id?: number; stream?: boolean }): Promise<ChatResponse>
 }
 
 export function createOperationsApi(client: ApiClient): OperationsApi {
@@ -342,7 +363,7 @@ export function createOperationsApi(client: ApiClient): OperationsApi {
     removeContentProduct: (columnId, productId) => client.delete(`/api/content/admin/columns/${columnId}/products/${productId}`),
     adminGet: (path, query) => client.get(`/api/ai/admin${path}`, { query }),
     adminPost: (path, body) => client.post(`/api/ai/admin${path}`, body ?? {}),
-    adminDelete: (path) => client.delete(`/api/ai/admin${path}`),
+    adminDelete: (path, query) => client.delete(`/api/ai/admin${path}`, { query }),
     adminChat: (body) => client.post('/api/ai/admin/chat', body),
   }
 }

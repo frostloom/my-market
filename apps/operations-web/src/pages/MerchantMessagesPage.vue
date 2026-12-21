@@ -1,21 +1,104 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { EmptyState, ErrorNotice, LoadingState, StatusBadge } from '@my-market/web-ui'
+import { EmptyState, ErrorNotice, LoadingState, StatusBadge, formatDate } from '@my-market/web-ui'
 import { apiClient } from '../api'
+import { operationId } from '../ids'
 
 const conversations = ref<Array<Record<string, any>>>([])
+const active = ref<Record<string, any> | null>(null)
+const messages = ref<Array<Record<string, any>>>([])
 const loading = ref(true)
 const error = ref<unknown>(null)
+const message = ref('')
+const draft = ref('')
+const blockReason = ref('')
 
-onMounted(async () => {
+async function load() {
+  loading.value = true
+  error.value = null
   try {
     conversations.value = (await apiClient.get('/api/conversations')) as unknown as Array<Record<string, any>>
+    if (active.value) {
+      const refreshed = conversations.value.find((item) => Number(item.conversationId) === Number(active.value?.conversationId))
+      if (refreshed) active.value = refreshed
+    }
   } catch (caught) {
     error.value = caught
   } finally {
     loading.value = false
   }
-})
+}
+async function loadMessages(conversationId: number) {
+  messages.value = (await apiClient.get(`/api/conversations/${conversationId}/messages`)) as unknown as Array<Record<string, any>>
+  const lastSequence = messages.value.reduce((max, item) => Math.max(max, Number(item.sequence ?? 0)), 0)
+  if (lastSequence > 0 && active.value?.status !== 'CLOSED') {
+    await apiClient.post(`/api/conversations/${conversationId}/read`, { sequence: lastSequence }).catch(() => undefined)
+  }
+}
+async function open(conversation: Record<string, any>) {
+  error.value = null
+  message.value = ''
+  try {
+    active.value = conversation
+    await loadMessages(Number(conversation.conversationId))
+    if (conversation.status === 'DRAFT') {
+      active.value = (await apiClient.post(`/api/conversations/${conversation.conversationId}/open`, {
+        expectedVersion: Number(conversation.version),
+      })) as Record<string, any>
+      await load()
+    }
+  } catch (caught) {
+    error.value = caught
+  }
+}
+async function send() {
+  if (!active.value || !draft.value.trim()) return
+  error.value = null
+  message.value = ''
+  try {
+    await apiClient.post(`/api/conversations/${Number(active.value.conversationId)}/messages`, {
+      clientMessageId: operationId('merchant-msg'),
+      body: draft.value.trim(),
+    })
+    draft.value = ''
+    message.value = '回复已发送'
+    await loadMessages(Number(active.value.conversationId))
+  } catch (caught) {
+    error.value = caught
+  }
+}
+async function updateConversation(action: 'block' | 'unblock' | 'close') {
+  if (!active.value) return
+  error.value = null
+  message.value = ''
+  try {
+    const id = Number(active.value.conversationId)
+    if (action === 'block') {
+      if (!blockReason.value.trim()) {
+        error.value = new Error('请填写屏蔽原因')
+        return
+      }
+      active.value = (await apiClient.post(`/api/conversations/${id}/block`, { reason: blockReason.value.trim() })) as Record<string, any>
+      blockReason.value = ''
+      message.value = '会话已屏蔽'
+    } else if (action === 'unblock') {
+      active.value = (await apiClient.post(`/api/conversations/${id}/unblock`, {})) as Record<string, any>
+      message.value = '会话已解除屏蔽'
+    } else {
+      active.value = (await apiClient.post(`/api/conversations/${id}/close`, {})) as Record<string, any>
+      message.value = '会话已关闭'
+    }
+    await load()
+  } catch (caught) {
+    error.value = caught
+  }
+}
+function canSend(): boolean {
+  if (!active.value) return false
+  if (active.value.status === 'CLOSED' || active.value.status === 'BLOCKED') return false
+  return !active.value.blockedBy
+}
+onMounted(load)
 </script>
 
 <template>
@@ -23,22 +106,58 @@ onMounted(async () => {
     <div><div class="cap">商家中心</div><h1>买家消息</h1></div>
   </div>
   <ErrorNotice :error="error" />
+  <p v-if="message" class="note">{{ message }}</p>
   <LoadingState v-if="loading" />
-  <EmptyState v-else-if="!conversations.length" title="暂无会话" hint="当前账号参与的店铺会话会显示在这里。" />
-  <section v-else class="panel">
-    <div class="scroll">
-      <table>
-        <thead><tr><th>会话</th><th>店铺</th><th>上下文</th><th>状态</th><th>参与者</th></tr></thead>
-        <tbody>
-          <tr v-for="conversation in conversations" :key="conversation.conversationId">
-            <td>#{{ conversation.conversationId }}</td>
-            <td>{{ conversation.shopId }}</td>
-            <td>{{ conversation.contextKind }} #{{ conversation.contextRef }}</td>
-            <td><StatusBadge :status="conversation.status" /></td>
-            <td>{{ (conversation.participants ?? []).join(', ') }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
+  <div class="chat panel">
+    <aside class="threads" style="padding:16px">
+      <h3>会话</h3>
+      <EmptyState v-if="!conversations.length" title="暂无会话" hint="当前账号参与的店铺会话会显示在这里。" />
+      <div v-else class="stack">
+        <button
+          v-for="conversation in conversations"
+          :key="conversation.conversationId"
+          class="btn ghost"
+          style="justify-content:space-between"
+          @click="open(conversation)"
+        >
+          <span>店铺 {{ conversation.shopId }} · #{{ conversation.conversationId }}</span>
+          <StatusBadge :status="conversation.status" />
+        </button>
+      </div>
+    </aside>
+    <section class="conversation">
+      <template v-if="active">
+        <div class="row between">
+          <h3>会话 #{{ active.conversationId }}</h3>
+          <StatusBadge :status="active.status" />
+        </div>
+        <small class="muted">上下文 {{ active.contextKind }} #{{ active.contextRef }} · 店铺 {{ active.shopId }}</small>
+        <div class="toolbar mt">
+          <button v-if="active.status !== 'CLOSED'" class="btn ghost" type="button" @click="updateConversation('close')">关闭会话</button>
+          <button v-if="active.status !== 'BLOCKED' && !active.blockedBy" class="btn ghost" type="button" @click="updateConversation('block')">屏蔽会话</button>
+          <button v-if="active.status === 'BLOCKED' || active.blockedBy" class="btn ghost" type="button" @click="updateConversation('unblock')">解除屏蔽</button>
+        </div>
+        <label v-if="active.status !== 'CLOSED' && active.status !== 'BLOCKED' && !active.blockedBy" class="field">
+          <span>屏蔽原因</span>
+          <input v-model="blockReason" class="input" placeholder="填写后可屏蔽该会话" />
+        </label>
+        <p v-if="active.blockedBy" class="note warn">会话已被 {{ active.blockedBy }} 屏蔽。</p>
+        <div class="stack mt" style="max-height:320px;overflow:auto">
+          <div v-for="item in messages" :key="item.messageId" class="bubble">
+            <small>{{ item.sender }} · {{ formatDate(item.createdAt) }}</small>
+            <div>{{ item.body }}</div>
+          </div>
+        </div>
+        <p v-if="!canSend()" class="note">当前会话已关闭或处于屏蔽状态，不能继续发送。</p>
+        <form class="composer" @submit.prevent="send">
+          <input v-model="draft" class="input" style="flex:1" placeholder="回复买家" :disabled="!canSend()" />
+          <button class="btn" type="submit" :disabled="!canSend() || !draft.trim()">发送</button>
+        </form>
+      </template>
+      <template v-else>
+        <h3>选择会话</h3>
+        <p class="note">从左侧选择会话后查看消息并回复买家。</p>
+      </template>
+    </section>
+  </div>
 </template>

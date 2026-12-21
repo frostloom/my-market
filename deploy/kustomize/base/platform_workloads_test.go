@@ -279,7 +279,7 @@ func TestWebImagesProxySameOriginsAsDevelopmentConfig(t *testing.T) {
 			"proxy_pass http://commerce-edge:8080;",
 			"proxy_pass http://trade-service:8080;",
 			"proxy_pass http://gateway:18080;",
-			"proxy_pass http://mall-bff:18090;",
+			"proxy_pass http://mall-bff:18090/api/v1/seckill/;",
 			"/api/(ai|events)", "/api/seckill", "/api/me/(context|profile|addresses|favorites)",
 		},
 		"operations-web.conf": {

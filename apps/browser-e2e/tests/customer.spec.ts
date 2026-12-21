@@ -216,4 +216,99 @@ test.describe('customer web browser flow', () => {
     await expect(page.getByText('王五')).toBeVisible()
     await expectNoErrors(page, errors)
   })
+
+  test('assistant shows confirmation cards, requires a second confirmation, and submits the action', async ({ page }) => {
+    await signIn(page)
+    const errors = trackPageErrors(page)
+    let actionBody: Record<string, unknown> | undefined
+
+    await mockApi(page, {
+      'GET /api/ai/workspaces': (route) => json(route, { items: [] }),
+      'POST /api/ai/assistant/chat': (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'text/event-stream',
+          body: [
+            'event: meta',
+            'data: {"session_id":"sess-1"}',
+            '',
+            'event: done',
+            'data: {"session_id":"sess-1","reply":"已准备退款，请确认。","pending_confirm":true,"pending_preview":"为订单 #9 退款 ¥19.90","pending_tool":"request_refund","pending_action":{"action_id":"act-1","tool":"request_refund","display_name":"提交退款","preview":"为订单 #9 退款 ¥19.90","status":"pending_confirmation","irreversible":true}}',
+            '',
+            '',
+          ].join('\n'),
+        }),
+      'POST /api/ai/assistant/actions': (route, body) => {
+        actionBody = body as Record<string, unknown>
+        return json(route, {
+          session_id: 'sess-1',
+          reply: '退款已提交',
+          pending_confirm: false,
+          pending_preview: '',
+          pending_tool: '',
+          pending_action: null,
+        })
+      },
+    })
+
+    await page.goto('/assistant')
+    await expect(page.getByRole('heading', { name: '商城与账户助手' })).toBeVisible()
+    await page.getByPlaceholder('发消息给 AI 客服').fill('帮我申请退款')
+    await page.getByRole('button', { name: '发送' }).click()
+    await expect(page.getByText('已准备退款，请确认。')).toBeVisible()
+    await expect(page.getByText('提交退款')).toBeVisible()
+    await page.getByRole('button', { name: '确认', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '确认不可逆操作' })
+    await expect(dialog).toBeVisible()
+    expect(actionBody).toBeUndefined()
+    await dialog.getByRole('button', { name: '我已知晓，确认执行' }).click()
+    await expect(page.getByText('退款已提交')).toBeVisible()
+    expect(actionBody).toMatchObject({
+      session_id: 'sess-1',
+      action_id: 'act-1',
+      decision: 'confirm',
+      acknowledged_irreversible: true,
+      confirmation_level: 2,
+    })
+    await expectNoErrors(page, errors)
+  })
+
+  test('seckill buyer buys an activity and refreshes reservation status', async ({ page }) => {
+    await signIn(page)
+    const errors = trackPageErrors(page)
+    let reservationCalls = 0
+
+    await mockApi(page, {
+      'GET /api/seckill/activities': (route) =>
+        json(route, {
+          items: [
+            {
+              id: 7,
+              goods: { name: '蘑菇桌灯', spec: '燕麦白' },
+              seckill_price_cent: 990,
+              remain: 3,
+            },
+          ],
+        }),
+      'POST /api/seckill/7/buy': (route) =>
+        json(route, { voucher: 'S202612211200000001', status: 'queued' }, 202),
+      'GET /api/seckill/7/reservation': (route) => {
+        reservationCalls += 1
+        return json(route, reservationCalls === 1
+          ? { voucher: 'S202612211200000001', status: 'queued' }
+          : { voucher: 'S202612211200000001', status: 'paid', order_no: 'S202612211200000001' })
+      },
+    })
+
+    await page.goto('/seckill')
+    await expect(page.getByRole('heading', { name: '限时秒杀' })).toBeVisible()
+    await expect(page.getByText('蘑菇桌灯')).toBeVisible()
+    await page.getByRole('button', { name: '立即抢购' }).click()
+    await expect(page.getByText('排队中')).toBeVisible()
+    await expect(page.getByText('凭证：S202612211200000001')).toBeVisible()
+    await page.getByRole('button', { name: '刷新结果' }).click()
+    await expect(page.getByText('已支付')).toBeVisible()
+    await expect(page.getByText('订单号：S202612211200000001')).toBeVisible()
+    await expectNoErrors(page, errors)
+  })
 })

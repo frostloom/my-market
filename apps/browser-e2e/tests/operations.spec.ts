@@ -338,4 +338,73 @@ test.describe('operations web browser flow', () => {
     })
     await expectNoErrors(page, errors)
   })
+
+  test('merchant role lands on merchant navigation and is refused platform routes', async ({ page }) => {
+    await signIn(page, ['merchant-user'], 'merchant-guard')
+    const errors = trackPageErrors(page)
+    await mockApi(page, {
+      'GET /api/me/shops': (route) => json(route, [{ shopId: 7, name: '山序器物' }]),
+      'GET /api/shops/7/members': (route) => json(route, []),
+    })
+
+    await page.goto(`${OPS}/ops/columns`)
+    await expect(page).toHaveURL(/\/forbidden\?redirect=/)
+    await expect(page.getByRole('heading', { name: '无权访问' })).toBeVisible()
+
+    await page.goto(`${OPS}/merchant/shops`)
+    await expect(page.getByRole('heading', { name: '店铺与成员' })).toBeVisible()
+    await expect(page.getByRole('link', { name: '买家消息' })).toBeVisible()
+    await expect(page.getByRole('link', { name: '栏目编排' })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: '运营助手' })).toHaveCount(0)
+    await expectNoErrors(page, errors)
+  })
+
+  test('platform operator edits an AI plan with structured fields', async ({ page }) => {
+    await signIn(page, ['platform-operator'], 'ops-browser')
+    const errors = trackPageErrors(page)
+    let posted: Record<string, unknown> | undefined
+
+    await mockApi(page, {
+      'GET /api/ai/admin/plans': (route) =>
+        json(route, {
+          items: [
+            {
+              ID: 1,
+              Name: '月卡',
+              PlanType: 'recurring',
+              PriceMoney: 29,
+              ValidityDays: 30,
+              RefreshHours: 5,
+              WindowQuotaCent: 100,
+              WeekQuotaCent: 200,
+              CycleQuotaCent: 300,
+              AllowedModels: '[]',
+              TierQuota: '{}',
+              Status: 0,
+            },
+          ],
+        }),
+      'POST /api/ai/admin/plans': (route, body) => {
+        posted = body as Record<string, unknown>
+        return json(route, { ID: 1, ...(body as Record<string, unknown>) })
+      },
+    })
+
+    await page.goto(`${OPS}/ai-admin/plans`)
+    await expect(page.getByRole('heading', { name: '套餐管理' })).toBeVisible()
+    await expect(page.getByText('¥29.00')).toBeVisible()
+    await page.getByRole('button', { name: '编辑' }).click()
+    await page.getByLabel('套餐名称').fill('月卡升级')
+    await page.getByRole('button', { name: '保存修改' }).click()
+    await expect(page.getByText('套餐已更新')).toBeVisible()
+    expect(posted).toMatchObject({
+      ID: 1,
+      Name: '月卡升级',
+      PlanType: 'recurring',
+      PriceMoney: 29,
+      ValidityDays: 30,
+      WindowQuotaCent: 100,
+    })
+    await expectNoErrors(page, errors)
+  })
 })

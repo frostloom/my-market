@@ -124,7 +124,10 @@ onMounted(load)
           <StatusBadge :status="review.status" />
         </div>
         <p>{{ review.text || review.content }}</p>
-        <small>{{ formatDate(review.createdAt) }}</small>
+        <div class="row between">
+          <small>{{ formatDate(review.createdAt) }}</small>
+          <router-link class="more" :to="`/reports?targetType=REVIEW&targetId=${Number(review.reviewId)}&shopId=${Number(review.shopId ?? product?.shopId ?? 0)}&contentVersion=${Number(review.version ?? 1)}`">举报</router-link>
+        </div>
       </article>
     </div>
   </section>

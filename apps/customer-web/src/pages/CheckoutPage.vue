@@ -29,6 +29,11 @@ const addressId = ref<number | undefined>(undefined)
 const loading = ref(true)
 const busy = ref(false)
 const error = ref<unknown>(null)
+const notice = ref('')
+const showAddressForm = ref(false)
+const newAddress = ref({
+  recipient: '', phone: '', province: '', city: '', district: '', detail: '', label: '', isDefault: false,
+})
 
 async function load() {
   loading.value = true
@@ -60,6 +65,7 @@ async function makePreview() {
   if (!cart.value) return
   busy.value = true
   error.value = null
+  notice.value = ''
   try {
     preview.value = (await api.checkoutPreview({
       cartVersion: cart.value.cartVersion,
@@ -68,6 +74,10 @@ async function makePreview() {
       addressId: addressId.value,
     })) as Record<string, any>
   } catch (caught) {
+    preview.value = null
+    if ((caught as { status?: number }).status === 409) {
+      notice.value = '报价或购物车已变化，请重新生成预览后再确认下单'
+    }
     error.value = caught
   } finally {
     busy.value = false
@@ -77,6 +87,7 @@ async function confirm() {
   if (!preview.value) return
   busy.value = true
   error.value = null
+  notice.value = ''
   try {
     const order = (await api.checkoutConfirm({
       previewId: Number(preview.value.previewId),
@@ -84,6 +95,32 @@ async function confirm() {
       operationId: operationId('checkout'),
     })) as Record<string, any>
     await router.push(`/orders/${order.orderId ?? order.order_id}`)
+  } catch (caught) {
+    if ((caught as { status?: number }).status === 409) {
+      preview.value = null
+      notice.value = '预览已失效或购物车已变化，请重新生成预览'
+    }
+    error.value = caught
+  } finally {
+    busy.value = false
+  }
+}
+async function saveAddress() {
+  const form = newAddress.value
+  if (!form.recipient.trim() || !form.phone.trim() || !form.detail.trim()) {
+    error.value = new Error('请填写收件人、电话和详细地址')
+    return
+  }
+  busy.value = true
+  error.value = null
+  notice.value = ''
+  try {
+    const created = (await api.createAddress({ ...form })) as Record<string, any>
+    addresses.value = (await api.addresses()) as unknown as AddressView[]
+    if (created.addressId) addressId.value = Number(created.addressId)
+    newAddress.value = { recipient: '', phone: '', province: '', city: '', district: '', detail: '', label: '', isDefault: false }
+    showAddressForm.value = false
+    notice.value = '收货地址已添加'
   } catch (caught) {
     error.value = caught
   } finally {
@@ -99,6 +136,7 @@ onMounted(load)
     <router-link class="btn ghost" to="/cart">返回购物车</router-link>
   </div>
   <ErrorNotice :error="error" />
+  <p v-if="notice" class="note">{{ notice }}</p>
   <LoadingState v-if="loading" />
   <div v-else-if="cart" class="duo">
     <section class="panel">
@@ -137,7 +175,23 @@ onMounted(load)
             </label>
           </div>
         </template>
-        <p v-else class="note">尚未保存收货地址，可在 <router-link to="/account">账户页</router-link> 添加；不选择地址也可下单。</p>
+        <p v-else class="note">尚未保存收货地址，可在下方直接添加；不选择地址也可下单。</p>
+        <div class="row mt">
+          <button class="btn ghost" type="button" @click="showAddressForm = !showAddressForm">
+            {{ showAddressForm ? '收起地址表单' : '新增收货地址' }}
+          </button>
+        </div>
+        <div v-if="showAddressForm" class="field-row mt">
+          <label class="field"><span>收件人</span><input v-model="newAddress.recipient" class="input" /></label>
+          <label class="field"><span>电话</span><input v-model="newAddress.phone" class="input" /></label>
+          <label class="field"><span>省</span><input v-model="newAddress.province" class="input" /></label>
+          <label class="field"><span>市</span><input v-model="newAddress.city" class="input" /></label>
+          <label class="field"><span>区</span><input v-model="newAddress.district" class="input" /></label>
+          <label class="field"><span>详细地址</span><input v-model="newAddress.detail" class="input" /></label>
+          <label class="field"><span>标签</span><input v-model="newAddress.label" class="input" placeholder="家 / 公司" /></label>
+          <label class="row"><input v-model="newAddress.isDefault" type="checkbox" /><span>设为默认</span></label>
+          <button class="btn" type="button" :disabled="busy" @click="saveAddress">保存并使用</button>
+        </div>
       </div>
       <label v-if="workspaces.length" class="field mt">
         <span>权益受益工作空间</span>

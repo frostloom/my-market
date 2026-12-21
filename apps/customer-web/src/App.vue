@@ -20,12 +20,14 @@ function chooseConsent(value: boolean) {
 }
 const workspaceLinks = [
   { to: '/', label: '逛商城' },
+  { to: '/seckill', label: '限时秒杀' },
   { to: '/cart', label: '购物车' },
   { to: '/orders', label: '订单' },
   { to: '/after-sales', label: '售后' },
   { to: '/coupons', label: '优惠券' },
   { to: '/reviews', label: '评价' },
   { to: '/messages', label: '消息' },
+  { to: '/reports', label: '我的举报' },
   { to: '/assistant', label: 'AI 客服' },
   { to: '/workspace', label: 'AI 工作台' },
   { to: '/account', label: '我的' },
@@ -38,6 +40,7 @@ watch(() => route.path, (path) => {
   telemetry.record('PageViewed', { page_view_id: newEventId('pv'), page_route: path })
 }, { immediate: true })
 function logout() {
+  try { localStorage.removeItem('my-market.assistant.session') } catch { /* storage unavailable */ }
   window.location.assign(oidc.logout())
 }
 function active(path: string) {

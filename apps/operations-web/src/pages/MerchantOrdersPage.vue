@@ -10,6 +10,17 @@ const busy = ref(false)
 const error = ref<unknown>(null)
 const message = ref('')
 const tracking = ref<Record<number, string>>({})
+const detail = ref<Record<string, any> | null>(null)
+
+async function inspect(order: Record<string, any>) {
+  if (!selectedShopId.value) return
+  error.value = null
+  try {
+    detail.value = (await api.shopOrder(Number(selectedShopId.value), Number(order.orderId))) as Record<string, any>
+  } catch (caught) {
+    error.value = caught
+  }
+}
 
 async function load() {
   if (!selectedShopId.value) return
@@ -69,7 +80,10 @@ onMounted(async () => {
     <section v-for="order in orders" :key="order.orderId" class="panel">
       <div class="row between">
         <div><b>订单 #{{ order.orderId }}</b><small>{{ formatDate(order.createdAt) }}</small></div>
-        <StatusBadge :status="order.status" />
+        <div class="row">
+          <button class="btn ghost" type="button" @click="inspect(order)">查看详情</button>
+          <StatusBadge :status="order.status" />
+        </div>
       </div>
       <div class="scroll mt">
         <table>
@@ -88,6 +102,29 @@ onMounted(async () => {
                 </div>
                 <span v-else class="muted">-</span>
               </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section v-if="detail" class="panel">
+      <div class="row between">
+        <h3>订单详情 #{{ detail.orderId }}</h3>
+        <StatusBadge :status="detail.status" />
+      </div>
+      <p class="muted">店铺 #{{ detail.shopId }} · 下单时间 {{ formatDate(detail.createdAt) }} · {{ (detail.lines ?? []).length }} 个订单行</p>
+      <div class="scroll mt">
+        <table>
+          <thead><tr><th>行</th><th>商品</th><th>数量</th><th>单价</th><th>分摊</th><th>履约状态</th><th>版本</th></tr></thead>
+          <tbody>
+            <tr v-for="line in detail.lines" :key="line.lineId">
+              <td>#{{ line.lineId }}</td>
+              <td>{{ line.productName || `#${line.productId}` }}</td>
+              <td>{{ line.quantity }}</td>
+              <td>{{ formatMoney(Number(line.unitPriceCents)) }}</td>
+              <td>{{ formatMoney(Number(line.allocatedCents)) }}</td>
+              <td><StatusBadge :status="line.fulfilmentState" /></td>
+              <td>{{ line.version }}</td>
             </tr>
           </tbody>
         </table>

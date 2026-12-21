@@ -29,11 +29,16 @@ export default defineConfig({
       '/api/reviews': { target: trade, changeOrigin: true },
       '/api/ai': { target: gateway, changeOrigin: true },
       '/api/events': { target: gateway, changeOrigin: true },
-      '/api/seckill': { target: bff, changeOrigin: true },
+      '/api/seckill': {
+        target: bff,
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/seckill/, '/api/v1/seckill'),
+      },
     },
   },
   test: {
     environment: 'jsdom',
+    setupFiles: [resolve(__dirname, 'test/setup.ts')],
     include: ['src/**/*.spec.ts', 'test/**/*.spec.ts'],
     restoreMocks: true,
   },
