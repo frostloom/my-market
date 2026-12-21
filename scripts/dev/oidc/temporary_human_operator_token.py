@@ -15,7 +15,7 @@ Environment variables mirror temporary_buyer_token.py:
     E2E_CLIENT_ID       default commerce-edge
     E2E_REDIRECT        default http://127.0.0.1:5173/callback
 
-Prints only the access token on stdout, then removes the temporary user.
+Removes the temporary user before printing the access token on stdout.
 """
 import hashlib
 import hmac
@@ -87,6 +87,14 @@ def main():
     username = "ops_human_" + secrets.token_hex(6)
     password = secrets.token_urlsafe(24)
     user_id = None
+    deleted = False
+
+    def delete_user():
+        nonlocal deleted
+        if user_id and not deleted:
+            request(base + "/users/" + user_id, method="DELETE", token=admin)
+            deleted = True
+
     try:
         headers, _ = request(
             base + "/users",
@@ -169,9 +177,12 @@ def main():
         token = body.get("access_token")
         if not token:
             sys.exit("code exchange returned no access token")
+        # Success means cleanup succeeded too: delete the privileged temporary
+        # user before emitting the token, and fail the run if deletion fails.
+        delete_user()
         sys.stdout.write(token)
     finally:
-        if user_id:
+        if user_id and not deleted:
             try:
                 request(base + "/users/" + user_id, method="DELETE", token=admin)
             except (urllib.error.URLError, KeyError, IndexError):

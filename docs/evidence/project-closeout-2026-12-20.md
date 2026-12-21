@@ -198,5 +198,5 @@ exit=0, 159 个对象：20 configured（含 2 个占位 Secret 将被覆盖，�
 
 - **运营令牌与 API 活测试：** 新增临时 TOTP 运营账号脚本与 `tests/e2e/commerce_local_gaps_test.go`；11 个子测试在 Kind 覆盖商家、商品、优惠券、购物车、结算、支付负向回调、履约、评价、举报、会话、售后与秒杀运营，全部通过。
 - **运营浏览器与经营分析：** 新增 `apps/browser-e2e/live/operations-admin.spec.ts`，真实运营令牌完成商家审批、商品审核与经营分析查询，3/3 通过；完整 live 套件 5 通过、1 跳过（未提供真实 OIDC 登录凭据）。
-- **Kustomize 与缺陷修复：** base 接线 Trade 优惠券台账，Kind overlay 选择 `mock` 支付/退款渠道；新增清单覆盖测试；修复新品无库存台账时 `JdbcShopInventoryReader` 入库 404 的 LEFT JOIN 缺陷。
+- **Kustomize 与缺陷修复：** base 从 `commerce-db` Secret 为 Trade 注入优惠券台账连接与凭据，Kind overlay 选择 `mock` 支付/退款渠道；新增清单覆盖测试与 MySQL 持久化回归测试；修复新品无库存台账时 `JdbcShopInventoryReader` 入库 404 的 LEFT JOIN 缺陷。
 - 命令、断言与剩余边界见 [本地验收缺口补齐证据](local-acceptance-gaps-2026-12-21.md)。

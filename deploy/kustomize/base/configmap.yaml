@@ -52,11 +52,6 @@ data:
   SECKILL_ADDR: "mall-seckill:9113"
   SECKILL_ORDER_ADDR: "mall-order:9112"
   COMMERCE_TRADE_URL: "http://trade-service:8080"
-  # trade 的优惠券账本、评价审核、售后/履约运营接口共享 Commerce Core 的
-  # 券表；Trade 通过 Edge 同款数据库账号访问账本，连接串与账号名在此，
-  # 口令来自 commerce-db Secret。缺少连接时这些控制器不装配。
-  COMMERCE_COUPONS_LEDGER_URL: "jdbc:mysql://mysql:3306/commerce?useSSL=false&allowPublicKeyRetrieval=true"
-  COMMERCE_COUPONS_LEDGER_USERNAME: "commerce"
   # Agent A2A 子 Agent：知识、商城与计费子 Agent 同部署在 subagents:9106。
   AGENT_A2A_ENABLED: "1"
   AGENT_SUBAGENTS: "http://subagents:9106/a2a/knowledge,http://subagents:9106/a2a/commerce,http://subagents:9106/a2a/billing"

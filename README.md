@@ -138,7 +138,7 @@ timeout/sync 明确返回 `ErrPolicyNotReady`，legacy create 队列对 policy2 
 
 - **运营令牌与 API 活测试：** 新增 `scripts/dev/oidc/temporary_human_operator_token.py`，创建临时 `platform-operator`、完成首次 TOTP 注册与 PKCE 登录并在结束后删除用户；新增 `tests/e2e/commerce_local_gaps_test.go`（标签 `e2e_local_gaps`），11 个子测试覆盖商家入驻与成员、商品审核/调价/库存、优惠券、购物车与多店结算、支付负向回调、订单取消、履约发货收货、评价与举报治理、会话完整动作、售后退款历史与秒杀运营，全部在 Kind 实跑通过。
 - **运营站浏览器与经营分析：** 新增 `apps/browser-e2e/live/operations-admin.spec.ts`，通过真实运营令牌覆盖商家审批、商品审核与经营分析查询，3/3 通过；`playwright.live.config.ts` 向 Vite 服务注入 `VITE_GATEWAY_URL`，完整 live 套件 5 通过、1 跳过（未提供真实 OIDC 登录凭据）。
-- **Kind 清单与库存修复：** base 为 Trade 接线优惠券台账 URL/用户名与 `commerce-db` 密码引用；Kind overlay 将支付与退款渠道设为 `mock`、物流保持 `none`；修复新品无库存台账时 `JdbcShopInventoryReader` 因 INNER JOIN 与残留 SKU 条件导致入库 404 的缺陷。部署清单与覆盖测试、前端类型检查通过，详细命令与边界见 [本地验收缺口补齐证据](docs/evidence/local-acceptance-gaps-2026-12-21.md)。
+- **Kind 清单与库存修复：** base 从 `commerce-db` Secret 为 Trade 注入优惠券台账 URL/用户名/密码，使其与业务库共享连接及 TLS 配置；Kind overlay 将支付与退款渠道设为 `mock`、物流保持 `none`；修复新品无库存台账时 `JdbcShopInventoryReader` 因 INNER JOIN 与残留 SKU 条件导致入库 404 的缺陷，并补充 MySQL 持久化回归测试。部署清单与覆盖测试、前端类型检查通过，详细命令与边界见 [本地验收缺口补齐证据](docs/evidence/local-acceptance-gaps-2026-12-21.md)。
 
 ## 3. 最终架构与当前目录
 

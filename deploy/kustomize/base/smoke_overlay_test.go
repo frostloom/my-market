@@ -242,17 +242,19 @@ func TestKindOverlaySelectsLocalPaymentAndRefundChannels(t *testing.T) {
 	}
 }
 
-// Fails if trade-service cannot reach the coupon ledger in a rendered cluster.
-// The review, coupon and seckill-operations controllers are conditional on the
-// ledger URL and password; missing either leaves those HTTP routes unassembled.
+// Fails if trade-service cannot reach the coupon ledger in a rendered cluster
+// or diverges from the database Secret's connection settings. The review,
+// coupon and seckill-operations controllers are conditional on the ledger URL
+// and password; taking URL, username and password from commerce-db keeps the
+// ledger aligned with the runtime database host, credentials and TLS policy.
 func TestTradeServiceReceivesCouponLedgerConfiguration(t *testing.T) {
 	configMap := readFile(t, "configmap.yaml")
 	for _, key := range []string{
 		"COMMERCE_COUPONS_LEDGER_URL:",
 		"COMMERCE_COUPONS_LEDGER_USERNAME:",
 	} {
-		if !strings.Contains(configMap, key) {
-			t.Errorf("base configmap is missing %s", key)
+		if strings.Contains(configMap, key) {
+			t.Errorf("base configmap must not hardcode %s; it belongs in commerce-db", key)
 		}
 	}
 	rendered := ""
@@ -266,12 +268,21 @@ func TestTradeServiceReceivesCouponLedgerConfiguration(t *testing.T) {
 	if rendered == "" {
 		t.Fatal("trade-service Deployment not found")
 	}
-	want := "- name: COMMERCE_COUPONS_LEDGER_PASSWORD\n" +
-		"              valueFrom:\n" +
-		"                secretKeyRef:\n" +
-		"                  name: commerce-db\n" +
-		"                  key: password"
-	if !strings.Contains(rendered, want) {
-		t.Error("trade-service does not read COMMERCE_COUPONS_LEDGER_PASSWORD from commerce-db/password")
+	for _, env := range []struct {
+		name      string
+		secretKey string
+	}{
+		{"COMMERCE_COUPONS_LEDGER_URL", "url"},
+		{"COMMERCE_COUPONS_LEDGER_USERNAME", "username"},
+		{"COMMERCE_COUPONS_LEDGER_PASSWORD", "password"},
+	} {
+		want := "- name: " + env.name + "\n" +
+			"              valueFrom:\n" +
+			"                secretKeyRef:\n" +
+			"                  name: commerce-db\n" +
+			"                  key: " + env.secretKey
+		if !strings.Contains(rendered, want) {
+			t.Errorf("trade-service does not read %s from commerce-db/%s", env.name, env.secretKey)
+		}
 	}
 }

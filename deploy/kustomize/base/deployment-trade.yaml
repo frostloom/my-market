@@ -83,8 +83,18 @@ spec:
                   name: commerce-channels
                   key: refund-http-secret
                   optional: true
-            # 优惠券账本与同库其他核心表由 commerce-db 账号访问；URL 与用户名
-            # 在 commerce-config，口令只来自 Secret。
+            # 优惠券账本通过 commerce-db Secret 访问与业务库相同的数据库，
+            # 连接串、账号和口令与 Edge/Trade 自身数据源保持一致。
+            - name: COMMERCE_COUPONS_LEDGER_URL
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-db
+                  key: url
+            - name: COMMERCE_COUPONS_LEDGER_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-db
+                  key: username
             - name: COMMERCE_COUPONS_LEDGER_PASSWORD
               valueFrom:
                 secretKeyRef:

@@ -8,7 +8,7 @@
 
 - 通过 Keycloak Admin API 创建临时用户并授予 `platform-operator`。
 - 按 PKCE 授权码流程登录，读取首次登录的 TOTP 注册表单，使用隐藏 `totpSecret` 的原始 ASCII 密钥按 HMAC-SHA256、30 秒步长生成 6 位验证码完成 `CONFIGURE_TOTP`。
-- 换取访问令牌后仅向标准输出打印 JWT，并在 `finally` 中删除临时用户。
+- 换取访问令牌后先删除临时用户，再仅向标准输出打印 JWT；删除失败时脚本以非零状态退出且不输出令牌。
 - 环境变量沿用临时买家脚本：`E2E_ADMIN_PASSWORD`、`E2E_KEYCLOAK_URL`、`E2E_REALM`、`E2E_ADMIN_USER`、`E2E_ISSUER`、`E2E_CLIENT_ID`、`E2E_REDIRECT`。
 
 该脚本供 `e2e_local_gaps` 套件与运营浏览器实测直接调用；部署环境正式运营账号继续由 `scripts/dev/provision-operator.sh` 开通。
@@ -22,13 +22,13 @@
 | `merchantOnboardingAndMembership` | 商家入驻申请、运营审批与驳回、`/api/me/shops`、成员授权/撤销与 STAFF 权限边界 |
 | `catalogDraftReviewPriceAndInventory` | 商品草稿、提交审核、运营审核队列与通过、调价、库存入库幂等与流水 |
 | `couponsTemplatesBudgetAndClaim` | 优惠券模板创建、领取、预算耗尽、展示标记、台账、过期与停发 |
-| `cartCheckoutPaymentAndNegativeCallbacks` | 购物车加购/改量/删除、超卖确认失败且库存不变、多店铺预览与地址快照、优惠分摊、确认幂等、mock 支付、无签名/错签名/金额不符回调拒绝与 mock 完成 |
+| `cartCheckoutPaymentAndNegativeCallbacks` | 购物车加购/改量/删除、超卖确认失败且库存不变、多店铺预览与地址快照、优惠分摊断言（行分摊/商家订单合计/应付对账）、确认幂等、mock 支付、无签名/错签名/金额不符回调拒绝与 mock 完成 |
 | `orderCancelReleasesCouponAndStock` | 订单列表、归属校验、取消、取消重放、优惠券锁定/释放/核销 |
 | `fulfillmentShippingDeliveryAndShopOrders` | 履约队列、履约单元、商家按店铺发货、买家确认收货、店铺订单列表 |
 | `reviewsModerationReplyDeleteAndReports` | 评价提交、审核通过/驳回、公开列表、回复、删除；举报提交、队列、证据领取、驳回、申诉、关闭与时间线；消息举报动作与关闭 |
 | `conversationLifecycleAndMessageReport` | 会话创建、开启、发送、幂等重放、`after` 历史、已读、阻断、阻断拒绝、仅阻断者解阻、关闭、列表与陌生人 403 |
 | `afterSaleDecisionRefundAndHistory` | 售后申请、历史、STAFF 403、商家驳回、商家通过、运营队列与退款执行、重放 |
-| `couponExpiryStopAndSeckillOperations` | 优惠券过期与停发；秒杀运营活动、预约与毒消息读取，买家 403，未知活动关闭 404 |
+| `couponExpiryStopAndSeckillOperations` | 优惠券过期与停发；秒杀运营活动与毒消息读取、预约接口读取（无活动时读空列表），运营查询预约时买家 403，未知活动关闭 404 |
 | `revokeShopMemberAtEnd` | 收尾撤销测试店铺成员 |
 
 运行结果：
@@ -51,7 +51,7 @@ go test -tags e2e_local_gaps ./tests/e2e -run '^TestLocalAcceptanceGapsLive$' -c
 MARKET_E2E_EDGE_URL=http://127.0.0.1:38091 \
 MARKET_E2E_TRADE_URL=http://127.0.0.1:38092 \
 MARKET_E2E_KEYCLOAK_URL=http://127.0.0.1:38081 \
-MARKET_E2E_OIDC_ISSUER=http://keycloak:8080/realms/my-market \
+MARKET_E2E_OIDC_ISSUER=http://127.0.0.1:38081/realms/my-market \
 MARKET_E2E_KEYCLOAK_ADMIN_PASSWORD='<临时管理员密码>' \
 MARKET_E2E_CALLBACK_SECRET='<本地回调密钥>' \
 go test -tags e2e_local_gaps ./tests/e2e -run '^TestLocalAcceptanceGapsLive$' -count=1 -v
@@ -81,8 +81,8 @@ pnpm --filter @my-market/browser-e2e test:live
 
 ## 4. Kustomize 本地渠道与优惠券台账接线
 
-- `deploy/kustomize/base/configmap.yaml` 增加 `COMMERCE_COUPONS_LEDGER_URL` 与 `COMMERCE_COUPONS_LEDGER_USERNAME`，Trade 使用与 Edge 兼容的 `commerce` 台账账号。
-- `deploy/kustomize/base/deployment-trade.yaml` 从 `commerce-db/password` 注入 `COMMERCE_COUPONS_LEDGER_PASSWORD`。缺少台账配置时 Trade 不装配优惠券、评价、履约与秒杀运营控制器，补齐后这些接口可用。
+- `deploy/kustomize/base/deployment-trade.yaml` 从 `commerce-db` Secret 的 `url`、`username`、`password` 注入 `COMMERCE_COUPONS_LEDGER_URL`、`COMMERCE_COUPONS_LEDGER_USERNAME`、`COMMERCE_COUPONS_LEDGER_PASSWORD`，使台账与业务库使用同一连接串、账号及 TLS 配置；ConfigMap 不保存硬编码数据库地址或账号。
+- 缺少台账连接配置时 Trade 不装配优惠券、评价、履约与秒杀运营控制器，Secret 补齐后这些接口可用。
 - `deploy/kustomize/overlays/kind/kustomization.yaml` 增加唯一变量 patch，将 `COMMERCE_PAYMENT_CHANNEL` 与 `COMMERCE_REFUND_CHANNEL` 设为 `mock`，物流渠道保持 `none` 以覆盖商家手工发货；生产与其他 overlay 保持 base 的 `none` 默认值。
 - `deploy/kustomize/base/smoke_overlay_test.go` 新增两项测试：`TestKindOverlaySelectsLocalPaymentAndRefundChannels`、`TestTradeServiceReceivesCouponLedgerConfiguration`。
 - 验证结果：`go test ./deploy/kustomize/... ./deploy/compose` 全部通过。
@@ -95,15 +95,17 @@ pnpm --filter @my-market/browser-e2e test:live
 
 - 以 `commerce.product p LEFT JOIN inventory_ledger l ON l.sku_id = p.id` 读取库存，缺失台账按 `COALESCE` 返回 0。
 - 店铺库存查询按 `p.shop_id` 过滤并按 `p.id` 排序；SKU 库存查询按 `p.shop_id` 与 `p.id` 过滤。
-- 修复后 `catalogDraftReviewPriceAndInventory` 的首次入库与幂等流水断言通过。
+- 修复后 `catalogDraftReviewPriceAndInventory` 的首次入库与幂等流水断言通过；新增 `JdbcShopInventoryReaderTest` 在真实 MySQL 上固定“商品无台账行时可见为零库存并接受首次入库”的回归。
 
 ## 6. 验证结果与剩余边界
 
 - `./gradlew :services:commerce:commerce-core:test :services:commerce:edge:test :services:commerce:trade-service:test`：`BUILD SUCCESSFUL in 4m 59s`（Commerce Core 与 Trade 测试执行，Edge 测试产物为 UP-TO-DATE）。
+- `./gradlew :services:commerce:trade-service:test --tests com.frostloom.market.trade.inventory.JdbcShopInventoryReaderTest --offline`：通过。
 - `go test ./deploy/kustomize/... ./deploy/compose`：通过。
 - `go vet -tags e2e_local_gaps ./tests/e2e` 与 `go test -tags e2e_local_gaps ./tests/e2e -run '^$'`：通过。
 - `make verify-platform-plans`：151 项测试通过，26 份文档校验通过。
 - `pnpm --dir apps/browser-e2e typecheck`：通过。
+- 审核修复后复验：`JdbcShopInventoryReaderTest` 通过；将 Kind `commerce-config` 台账改为读取 `commerce-db` Secret 并滚动重启 Trade 后，`TestLocalAcceptanceGapsLive` 11/11 子测试通过（含分摊对账断言、预约接口读取与过期轮询），并验证修正后的 `MARKET_E2E_OIDC_ISSUER` 命令可在宿主执行。
 - Kind API 与浏览器实跑结果见第 2、3 节。
 - 仍需目标环境或后续规格承接的边界：
   - 真实支付、物流、退款服务商端点与凭据接入；Kind 仅验证 `mock` 支付/退款与手工发货。

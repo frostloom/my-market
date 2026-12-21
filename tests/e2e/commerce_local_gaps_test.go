@@ -344,6 +344,7 @@ func TestLocalAcceptanceGapsLive(t *testing.T) {
 			DiscountCents int64   `json:"discountCents"`
 			CouponIDs     []int64 `json:"couponIds"`
 			Lines         []struct {
+				LineID         int64 `json:"lineId"`
 				ShopID         int64 `json:"shopId"`
 				AllocatedCents int64 `json:"allocatedCents"`
 			} `json:"lines"`
@@ -365,6 +366,47 @@ func TestLocalAcceptanceGapsLive(t *testing.T) {
 		}
 		if len(preview.MerchantOrders) != 2 || len(preview.Lines) != 2 {
 			t.Fatalf("preview did not split two merchant orders: %+v", preview)
+		}
+		// The discount and shipping spread must reconcile at both levels:
+		// line allocations sum to the discounted payable, and each merchant
+		// order carries exactly its shop's lines and allocation.
+		type lineAllocation struct {
+			shopID int64
+			cents  int64
+		}
+		allocations := map[int64]lineAllocation{}
+		var allocatedTotal int64
+		for _, line := range preview.Lines {
+			if line.LineID == 0 || line.AllocatedCents <= 0 {
+				t.Fatalf("preview line allocation = %+v, want positive allocation", line)
+			}
+			allocations[line.LineID] = lineAllocation{shopID: line.ShopID, cents: line.AllocatedCents}
+			allocatedTotal += line.AllocatedCents
+		}
+		if allocatedTotal != preview.PayableCents {
+			t.Fatalf("line allocations sum %d, want payable %d", allocatedTotal, preview.PayableCents)
+		}
+		var merchantTotal int64
+		for _, merchant := range preview.MerchantOrders {
+			if len(merchant.LineIDs) == 0 || merchant.PayableCents <= 0 {
+				t.Fatalf("merchant order %+v has no positive allocation", merchant)
+			}
+			var shopTotal int64
+			for _, lineID := range merchant.LineIDs {
+				line, ok := allocations[lineID]
+				if !ok || line.shopID != merchant.ShopID {
+					t.Fatalf("merchant order %+v references line %d from another shop", merchant, lineID)
+				}
+				shopTotal += line.cents
+			}
+			if shopTotal != merchant.PayableCents {
+				t.Fatalf("merchant order %+v line allocation sum %d, want %d",
+					merchant, shopTotal, merchant.PayableCents)
+			}
+			merchantTotal += merchant.PayableCents
+		}
+		if merchantTotal != preview.PayableCents {
+			t.Fatalf("merchant payables sum %d, want payable %d", merchantTotal, preview.PayableCents)
 		}
 		if !strings.Contains(preview.ShippingAddress.Detail, "本地验收地址一-"+run) {
 			t.Fatalf("preview address snapshot = %+v", preview.ShippingAddress)
@@ -1315,16 +1357,15 @@ func TestLocalAcceptanceGapsLive(t *testing.T) {
 	})
 
 	t.Run("couponExpiryStopAndSeckillOperations", func(t *testing.T) {
-		now := time.Now().UTC()
+		now := time.Now().UTC().Truncate(time.Second)
 		expiryTemplate := gapCouponTemplate(t, client, trade, operator, "本地验收过期券-"+run,
-			50, 1, 3, now.Add(-2*time.Hour), now.Add(3*time.Second), false)
+			50, 1, 3, now.Add(-2*time.Hour), now.Add(10*time.Second), false)
 		var claim struct {
 			CouponID int64 `json:"couponId"`
 		}
 		gapExpected(t, client, http.MethodPost,
 			fmt.Sprintf("%s/api/me/coupons/%d/claim", trade, expiryTemplate), buyer2,
 			map[string]any{"operationId": "claim-expiry-" + run}, &claim, http.StatusCreated)
-		time.Sleep(4 * time.Second)
 		var welfare struct {
 			Coupons []struct {
 				CouponID int64  `json:"couponId"`
@@ -1335,10 +1376,17 @@ func TestLocalAcceptanceGapsLive(t *testing.T) {
 				Claimable  bool  `json:"claimable"`
 			} `json:"offers"`
 		}
-		gapExpected(t, client, http.MethodGet, trade+"/api/me/coupons", buyer2, nil, &welfare,
-			http.StatusOK)
-		if !gapHasCouponStatus(welfare.Coupons, claim.CouponID, "EXPIRED") {
-			t.Fatalf("coupon #%d after expiry = %+v, want EXPIRED", claim.CouponID, welfare.Coupons)
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			gapExpected(t, client, http.MethodGet, trade+"/api/me/coupons", buyer2, nil, &welfare,
+				http.StatusOK)
+			if gapHasCouponStatus(welfare.Coupons, claim.CouponID, "EXPIRED") {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("coupon #%d did not expire before deadline: %+v", claim.CouponID, welfare.Coupons)
+			}
+			time.Sleep(500 * time.Millisecond)
 		}
 		for _, offer := range welfare.Offers {
 			if offer.TemplateID == expiryTemplate && offer.Claimable {
@@ -1368,11 +1416,18 @@ func TestLocalAcceptanceGapsLive(t *testing.T) {
 		}
 		gapExpected(t, client, http.MethodGet, trade+"/api/seckill/campaigns", operator, nil,
 			&campaigns, http.StatusOK)
+		reservationAllocationID := int64(999999999)
 		if len(campaigns) > 0 {
-			var reservations []json.RawMessage
-			gapExpected(t, client, http.MethodGet,
-				fmt.Sprintf("%s/api/seckill/campaigns/%d/reservations", trade,
-					campaigns[0].AllocationID), operator, nil, &reservations, http.StatusOK)
+			reservationAllocationID = campaigns[0].AllocationID
+		}
+		var reservations []json.RawMessage
+		gapExpected(t, client, http.MethodGet,
+			fmt.Sprintf("%s/api/seckill/campaigns/%d/reservations", trade,
+				reservationAllocationID), operator, nil, &reservations, http.StatusOK)
+		if status, _ := gapRequest(t, client, http.MethodGet,
+			fmt.Sprintf("%s/api/seckill/campaigns/%d/reservations", trade,
+				reservationAllocationID), buyer1, nil); status != http.StatusForbidden {
+			t.Fatalf("buyer reading seckill reservations answered %d, want 403", status)
 		}
 		var poison []json.RawMessage
 		gapExpected(t, client, http.MethodGet, trade+"/api/seckill/poison", operator, nil,
