@@ -1,0 +1,107 @@
+# Independent order task worker: gRPC + RocketMQ only, no SQL credentials.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mall-order-worker
+  labels:
+    app.kubernetes.io/name: mall-order-worker
+    app.kubernetes.io/component: commerce-go
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mall-order-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mall-order-worker
+        app.kubernetes.io/component: commerce-go
+    spec:
+      serviceAccountName: mall-order-worker
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: app
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: my-market/mall-order-worker:0.1.0
+          ports:
+            - name: http
+              containerPort: 9121
+          envFrom:
+            - configMapRef:
+                name: commerce-config
+          env:
+            - name: ORDER_TASK_TRANSPORT
+              value: rocketmq
+            - name: ORDER_ADDR
+              valueFrom:
+                configMapKeyRef:
+                  name: commerce-config
+                  key: ORDER_ADDR
+            - name: ORDER_WORKER_HTTP_ADDR
+              value: ":9121"
+            - name: MALLMQ_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: mallmq-credentials
+                  key: endpoint
+            - name: MALLMQ_PLAINTEXT
+              valueFrom:
+                secretKeyRef:
+                  name: mallmq-credentials
+                  key: plaintext
+            - name: MALLMQ_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: mallmq-credentials
+                  key: access-key
+            - name: MALLMQ_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: mallmq-credentials
+                  key: secret-key
+            - name: CONTROL_PLANE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: control-plane-token
+            - name: MARKET_SERVICE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-tokens
+                  key: market-service-client-secret
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}

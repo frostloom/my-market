@@ -76,7 +76,7 @@ freeze-r4:
 atlas-check:
 	python3 tools/atlas-dedupe.py --check docs/architecture/my-market-final-atlas.html
 
-.PHONY: verify-platform-plans
+.PHONY: verify-platform-plans kind-live-acceptance
 verify-platform-plans:
 	python3 -m unittest tools.verify.tests.test_post_r4_plan_materializer -v
 	python3 -m unittest tools.verify.tests.test_platform_plan_docs -v
@@ -96,3 +96,8 @@ gradle-projects:
 
 .PHONY: polyglot-verify
 polyglot-verify: build-check gradle-projects
+
+# Builds the two Java images, applies deploy/kustomize/overlays/kind-live to a
+# disposable Kind cluster and runs TestLocalAcceptanceGapsLive.
+kind-live-acceptance:
+	bash scripts/kind-live-acceptance.sh

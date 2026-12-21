@@ -174,27 +174,66 @@ public final class CouponLedgerService {
     }
 
     /**
-     * Issues a replacement coupon for a redeemed one, if the frozen rule allows.
+     * The compensation rule frozen at checkout confirm, read by Trade before it
+     * records the order's snapshot.
+     */
+    public boolean compensationRuleFor(String subjectId, long couponId) {
+        CouponRepository.Instance instance = coupons.find(couponId)
+                .orElseThrow(() -> new IllegalStateException("no coupon " + couponId));
+        if (!instance.subjectId().equals(subjectId)) {
+            throw new IllegalStateException("coupon " + couponId + " does not belong to "
+                    + subjectId);
+        }
+        return coupons.compensationAllowed(couponId);
+    }
+
+    /**
+     * Issues a replacement coupon for a redeemed one, judged by the rule frozen
+     * for that refund rather than the template's current setting.
      *
      * <p>The redeemed fact is never rewritten. The refund id is the
      * compensation's deduplicator, so a redelivered refund event is a no-op.
+     * A disallowed refund records {@code NOT_ALLOWED} and issues nothing.
+     *
+     * @return the replacement coupon id, or empty when none was issued
      */
-    public void compensateRefund(long refundId, String operationId, long couponInstanceId) {
+    public Optional<Long> compensateRefund(long refundId, String operationId,
+            long couponInstanceId, boolean replacementAllowed) {
         CouponRepository.Instance instance = coupons.find(couponInstanceId)
                 .orElseThrow(() -> new IllegalStateException("no coupon " + couponInstanceId));
         if (!REDEEMED.equals(instance.status())) {
             throw new IllegalStateException("coupon " + couponInstanceId
                     + " was never redeemed; there is no discount to return");
         }
-        if (!coupons.compensationAllowed(couponInstanceId)) {
-            // The frozen rule does not allow a replacement for this refund.
-            return;
+        boolean claimed = coupons.claimCompensation(refundId, couponInstanceId);
+        if (!claimed) {
+            String status = coupons.compensationStatus(refundId, couponInstanceId).orElse("");
+            if ("ISSUED".equals(status)) {
+                // A retried refund/event after the replacement was issued:
+                // report the same replacement so the caller can reconcile its
+                // own pending intent instead of recording NOT_ALLOWED.
+                return coupons.compensationReplacement(refundId, couponInstanceId);
+            }
+            if (!"PENDING".equals(status)) {
+                return Optional.empty();
+            }
         }
-        if (!coupons.claimCompensation(refundId, couponInstanceId)) {
-            // A redelivered refund event: the replacement already exists.
-            return;
+        if (!replacementAllowed) {
+            coupons.markCompensationNotAllowed(refundId, couponInstanceId);
+            return Optional.empty();
         }
-        coupons.issueReplacement(instance.subjectId(), instance.templateId(),
-                "compensation:" + refundId);
+        long replacementId = coupons.issueReplacement(instance.subjectId(), instance.templateId(),
+                "compensation:" + refundId + ":" + couponInstanceId);
+        coupons.markCompensationIssued(refundId, couponInstanceId, replacementId);
+        return Optional.of(replacementId);
+    }
+
+    /**
+     * Issues a replacement coupon for a redeemed one, using the template's
+     * current rule. Trade passes its frozen rule snapshot to the overload above.
+     */
+    public void compensateRefund(long refundId, String operationId, long couponInstanceId) {
+        compensateRefund(refundId, operationId, couponInstanceId,
+                coupons.compensationAllowed(couponInstanceId));
     }
 }

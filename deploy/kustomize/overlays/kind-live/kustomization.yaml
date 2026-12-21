@@ -1,0 +1,280 @@
+# Kind live API acceptance overlay.
+#
+# This overlay is the smallest stack that can run the live commerce API suite
+# (tests/e2e/commerce_local_gaps_test.go): Edge, Trade, the schema migration
+# Job, MySQL and Keycloak. It inherits the base Deployment shape, probes and
+# Secret references, deletes the unrelated workloads and their HPAs, selects
+# local mock payment/refund channels, and keeps the full platform Kind smoke in
+# ../kind. CI builds only the two Java images this suite drives.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: my-market-smoke
+
+resources:
+  - ../../base
+  - dependencies.yaml
+
+secretGenerator:
+  - name: commerce-db
+    literals:
+      - url=jdbc:mysql://mysql:3306/commerce
+      - username=commerce
+      - password=CHANGEME-dev-only
+      - migration-password=CHANGEME-dev-only
+    options:
+      disableNameSuffixHash: true
+  - name: commerce-callback
+    literals:
+      - pay-callback-secret=CHANGEME-dev-only
+    options:
+      disableNameSuffixHash: true
+  - name: gateway-tokens
+    literals:
+      - control-plane-token=CHANGEME-dev-only
+      - market-service-client-secret=CHANGEME-dev-only
+    options:
+      disableNameSuffixHash: true
+  - name: commerce-channels
+    literals:
+      - payment-http-secret=CHANGEME-dev-only
+      - shipping-http-secret=CHANGEME-dev-only
+      - refund-http-secret=CHANGEME-dev-only
+    options:
+      disableNameSuffixHash: true
+
+patches:
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: commerce-core
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: gateway
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: query-api
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: billing
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: router
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: agent
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: reconciler
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: subagents
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: behavior-collector
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: mall-goods
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: mall-order
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: mall-bff
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: mall-seckill
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: mall-seckill-consumer
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: customer-web
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: operations-web
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: commerce-core
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: gateway
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: query-api
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: billing
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: router
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: agent
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: reconciler
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: subagents
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: behavior-collector
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: mall-goods
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: mall-order
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: mall-bff
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: mall-seckill
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: mall-seckill-consumer
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: customer-web
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: operations-web
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: commerce-edge
+  - patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: trade-service
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: commerce-config
+      data:
+        COMMERCE_PAYMENT_CHANNEL: mock
+        COMMERCE_REFUND_CHANNEL: mock
+        COMMERCE_ANALYTICS_KAFKA_BROKERS: ""
+        COMMERCE_ANALYTICS_OUTBOX_SWEEP_MS: "60000"
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: commerce-edge
+      spec:
+        replicas: 1
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: trade-service
+      spec:
+        replicas: 1
+
+images:
+  - name: my-market/commerce-edge
+    newTag: local
+  - name: my-market/trade-service
+    newTag: local

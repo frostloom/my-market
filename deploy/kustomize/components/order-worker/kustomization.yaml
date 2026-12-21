@@ -1,0 +1,69 @@
+# Optional RocketMQ order task worker component.
+#
+# Enable only after a deployment environment provides the `mallmq-credentials`
+# Secret (keys: endpoint, plaintext, access-key, secret-key). The component
+# switches mall-order to rocketmq task transport and adds an independent worker
+# that consumes order tasks over gRPC without holding business SQL credentials.
+# The worker reuses the existing gateway-tokens client secret for servicecall
+# client credentials and the Redis/session settings from commerce-config.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - serviceaccount.yaml
+  - deployment.yaml
+  - ha.yaml
+  - networkpolicy.yaml
+
+patches:
+  - target:
+      kind: Deployment
+      name: mall-order
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: mall-order
+      spec:
+        template:
+          spec:
+            containers:
+              - name: app
+                env:
+                  - name: ORDER_TASK_TRANSPORT
+                    value: rocketmq
+                  - name: MALLMQ_ENDPOINT
+                    valueFrom:
+                      secretKeyRef:
+                        name: mallmq-credentials
+                        key: endpoint
+                  - name: MALLMQ_PLAINTEXT
+                    valueFrom:
+                      secretKeyRef:
+                        name: mallmq-credentials
+                        key: plaintext
+                  - name: MALLMQ_ACCESS_KEY
+                    valueFrom:
+                      secretKeyRef:
+                        name: mallmq-credentials
+                        key: access-key
+                  - name: MALLMQ_SECRET_KEY
+                    valueFrom:
+                      secretKeyRef:
+                        name: mallmq-credentials
+                        key: secret-key
+  - target:
+      kind: NetworkPolicy
+      name: mall-order
+    patch: |-
+      - op: add
+        path: /spec/ingress/0/from/-
+        value:
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mall-order-worker
+      - op: add
+        path: /spec/egress/1/ports/-
+        value:
+          port: 8081
+          protocol: TCP

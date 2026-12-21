@@ -5,6 +5,7 @@ import com.frostloom.market.trade.aftersale.JdbcAfterSaleHistory;
 import com.frostloom.market.trade.aftersale.JdbcAfterSaleQueue;
 import com.frostloom.market.trade.aftersale.JdbcAfterSaleStore;
 import com.frostloom.market.trade.aftersale.RefundChannel;
+import com.frostloom.market.trade.checkout.CouponPort;
 import com.frostloom.market.catalog.ProductNameReader;
 import com.frostloom.market.trade.fulfillment.BillingControlPlaneConfigured;
 import com.frostloom.market.trade.fulfillment.BillingPort;
@@ -54,10 +55,33 @@ public class AfterSaleConfiguration {
     public AfterSaleService afterSaleService(JdbcAfterSaleStore store, RefundChannel channel,
             com.frostloom.market.merchant.ShopMembershipService memberships,
             ObjectProvider<BillingPort> billing,
-            com.frostloom.market.trade.analytics.TradeFactRecorder tradeFacts) {
+            com.frostloom.market.trade.analytics.TradeFactRecorder tradeFacts,
+            ObjectProvider<CouponPort> coupons) {
         return new AfterSaleService(store, store, channel,
                 billing.getIfAvailable(UnconfiguredBilling::new), memberships, tradeFacts,
-                store::inTransaction);
+                store::inTransaction, coupons.getIfAvailable(CouponPort::none));
+    }
+
+    /** Retries coupon compensation intents the ledger has not confirmed yet. */
+    @Bean
+    public AfterSaleCouponCompensationSweep afterSaleCouponCompensationSweep(
+            AfterSaleService afterSales) {
+        return new AfterSaleCouponCompensationSweep(afterSales);
+    }
+
+    /** The coupon compensation sweep's tick. */
+    public static final class AfterSaleCouponCompensationSweep {
+        private final AfterSaleService afterSales;
+
+        AfterSaleCouponCompensationSweep(AfterSaleService afterSales) {
+            this.afterSales = afterSales;
+        }
+
+        @org.springframework.scheduling.annotation.Scheduled(
+                fixedDelayString = "${commerce.trade.coupon-compensation-sweep-ms:5000}")
+        public void run() {
+            afterSales.compensatePendingCoupons(100);
+        }
     }
 
     /**

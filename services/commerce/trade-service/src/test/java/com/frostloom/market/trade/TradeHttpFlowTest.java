@@ -139,6 +139,7 @@ class TradeHttpFlowTest {
             "db/migration/V12__checkout_coupon.sql",
         "db/migration/V19__preview_consumption.sql",
         "db/migration/V20__checkout_shipping_address.sql",
+        "db/migration/V21__after_sale_coupon_compensation.sql",
             "db/migration/V7__analytics_outbox.sql"}) {
             for (String sql : MigrationSql.statements(migration)) {
                 try (Connection connection = open(); Statement statement = connection.createStatement()) {
@@ -162,6 +163,12 @@ class TradeHttpFlowTest {
             }
         }
         for (String sql : MigrationSql.statements("db/migration/V5__catalog_entitlement_kind.sql")) {
+            try (Connection connection = openAsRoot(); Statement statement = connection.createStatement()) {
+                statement.execute("USE commerce");
+                statement.execute(sql);
+            }
+        }
+        for (String sql : MigrationSql.statements("db/migration/V10__product_details.sql")) {
             try (Connection connection = openAsRoot(); Statement statement = connection.createStatement()) {
                 statement.execute("USE commerce");
                 statement.execute(sql);

@@ -10,6 +10,7 @@ import com.frostloom.market.merchant.ForbiddenException;
 import com.frostloom.market.pricing.PriceBook;
 import com.frostloom.market.security.PrincipalContext;
 import java.util.List;
+import java.util.Map;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -65,7 +66,7 @@ public class ProductController {
                 ? EntitlementKind.NONE : EntitlementKind.valueOf(request.entitlementKind());
         ProductDraftCommand command = new ProductDraftCommand(request.name(),
                 request.spec() == null ? "" : request.spec(), request.aiProduct(),
-                request.entitlementPlanRef(), kind);
+                request.entitlementPlanRef(), kind, request.images(), request.attributes());
         long productId = request.shopId() > 0 && isOperator(principal)
                 ? products.createDraftOnBehalf(request.shopId(), command)
                 : products.createDraft(principal.subjectId(), request.shopId(), command);
@@ -173,7 +174,8 @@ public class ProductController {
         var price = prices.current(product.id()).orElse(PriceBook.PricePoint.UNPRICED);
         return new ProductView(product.id(), product.shopId(), product.name(), product.spec(),
                 product.aiProduct(), product.entitlementPlanRef(), product.entitlementKind().name(),
-                price.cents(), product.status().name(), product.version(), price.version());
+                price.cents(), product.status().name(), product.version(), price.version(),
+                product.images(), product.attributes());
     }
 
     /**
@@ -194,7 +196,16 @@ public class ProductController {
 
     /** A draft command. {@code subjectId} is accepted and ignored. */
     public record CreateProductRequest(long shopId, String name, String spec, long priceCents,
-            boolean aiProduct, String entitlementPlanRef, String entitlementKind, String subjectId) {
+            boolean aiProduct, String entitlementPlanRef, String entitlementKind, String subjectId,
+            List<String> images, Map<String, String> attributes) {
+
+        /** A draft command with no detail media or attributes. */
+        public CreateProductRequest(long shopId, String name, String spec, long priceCents,
+                boolean aiProduct, String entitlementPlanRef, String entitlementKind,
+                String subjectId) {
+            this(shopId, name, spec, priceCents, aiProduct, entitlementPlanRef, entitlementKind,
+                    subjectId, List.of(), Map.of());
+        }
     }
 
     /** The version the caller read. */
@@ -222,6 +233,7 @@ public class ProductController {
     /** What the merchant sees back. */
     public record ProductView(long productId, long shopId, String name, String spec,
             boolean aiProduct, String entitlementPlanRef, String entitlementKind, long priceCents,
-            String status, long version, long priceVersion) {
+            String status, long version, long priceVersion, List<String> images,
+            Map<String, String> attributes) {
     }
 }

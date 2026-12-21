@@ -54,6 +54,7 @@ class TradeMigrationsTest {
         "db/migration/V18__seckill_refund_execution.sql",
         "db/migration/V19__preview_consumption.sql",
         "db/migration/V20__checkout_shipping_address.sql",
+        "db/migration/V21__after_sale_coupon_compensation.sql",
     };
 
     @BeforeAll
@@ -83,7 +84,8 @@ class TradeMigrationsTest {
                             "seckill_reservation", "seckill_payment_attempt", "seckill_refund",
                             "inventory_movement",
                             "cart", "cart_line", "cart_line_command", "checkout_id_seq",
-                            "checkout_reservation", "checkout_coupon", "delivery")),
+                            "checkout_reservation", "checkout_coupon", "delivery",
+                            "after_sale_coupon_compensation")),
                     "missing tables: " + tables);
         }
     }

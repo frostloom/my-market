@@ -110,6 +110,6 @@ pnpm --filter @my-market/browser-e2e test:live
 - 仍需目标环境或后续规格承接的边界：
   - 真实支付、物流、退款服务商端点与凭据接入；Kind 仅验证 `mock` 支付/退款与手工发货。
   - 正式运营账号开通、首次改密与 TOTP 注册由部署环境通过 `provision-operator.sh` 执行；本轮脚本只创建并清理临时测试账号。
-  - 退款补券的台账能力 `CouponLedgerService.compensateRefund` 已有 Core 单元与持久化测试；Trade 售后退款尚未接入补券调用，需先落购买/售后时冻结的补偿规则快照再接线，避免用统一全额规则替代逐单快照。
+  - 退款补券冻结规则快照与 Trade 售后接线已在后续分支补齐，见 [剩余生产就绪项补齐证据](remaining-production-readiness-2026-12-21.md) 第 1 节。
   - 秒杀真实活动 cohort 的 `managed-drain` 计数与切流需在目标环境按 runbook 记录。
-  - 生产 K8s 的不可变镜像 digest、托管数据组件、持久卷、定时备份、Prometheus/Grafana/Langfuse 与 SLO 告警按目标集群验收。
+  - 生产 K8s 的不可变镜像 digest、托管数据组件、持久卷、定时备份、Prometheus/Grafana/Langfuse 与 SLO 告警按目标集群验收；仓库已补生产清单、备份组件、订单 Worker 组件与 ClickHouse 升级 Runbook，见 [剩余生产就绪项补齐证据](remaining-production-readiness-2026-12-21.md) 第 4 节。

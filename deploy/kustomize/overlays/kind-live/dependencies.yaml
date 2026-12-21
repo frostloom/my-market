@@ -1,0 +1,228 @@
+# Minimal Kind dependencies for the live API acceptance suite.
+#
+# Only the services the commerce API suite needs: MySQL for the commerce schema
+# and Keycloak for temporary buyer/operator tokens. Single replica with emptyDir
+# is sufficient because this is a test fixture, not an environment. The full
+# Kind smoke topology lives in ../kind/smoke-dependencies.yaml.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+  labels:
+    app.kubernetes.io/name: mysql
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  ports:
+    - name: mysql
+      port: 3306
+      targetPort: mysql
+  selector:
+    app.kubernetes.io/name: mysql
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mysql
+  labels:
+    app.kubernetes.io/name: mysql
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mysql
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mysql
+    spec:
+      containers:
+        - name: mysql
+          image: mysql:8.0.40
+          env:
+            # 与 dev overlay 的 commerce-db Secret 一致：冒烟要验证的是清单能否
+            # 启动，不是凭据轮换。真实口令永远不写进清单。
+            - name: MYSQL_ROOT_PASSWORD
+              value: CHANGEME-dev-only
+            - name: MYSQL_DATABASE
+              value: commerce
+            - name: MYSQL_USER
+              value: commerce
+            - name: MYSQL_PASSWORD
+              value: CHANGEME-dev-only
+          ports:
+            - name: mysql
+              containerPort: 3306
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - mysqladmin ping -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD" --silent
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - mysqladmin ping -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD" --silent
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/mysql
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+# 邮件接收器：realm 的 smtpServer 指向 mailpit:1025，密码找回的邮件落在这里。
+#
+# 冒烟不点"忘记密码"，但 realm 导入时会读 smtpServer；没有这个 Service，
+# Keycloak 的发送只会在需要时才失败——而那时页面对买家说的是"请查收邮件"。
+# 让依赖与 realm 文件一致，比让它在第一次真用时才发现便宜得多。
+apiVersion: v1
+kind: Service
+metadata:
+  name: mailpit
+  labels:
+    app.kubernetes.io/name: mailpit
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  ports:
+    - name: smtp
+      port: 1025
+      targetPort: smtp
+    - name: http
+      port: 8025
+      targetPort: http
+  selector:
+    app.kubernetes.io/name: mailpit
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailpit
+  labels:
+    app.kubernetes.io/name: mailpit
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mailpit
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mailpit
+    spec:
+      containers:
+        - name: mailpit
+          image: axllent/mailpit:v1.21
+          env:
+            - name: MP_MAX_MESSAGES
+              value: "500"
+          ports:
+            - name: smtp
+              containerPort: 1025
+            - name: http
+              containerPort: 8025
+          readinessProbe:
+            httpGet:
+              path: /api/v1/messages
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+
+---
+# Keycloak：只提供 issuer 的发现端点与 JWKS，冒烟不签发 token。
+# 用与本地栈相同的镜像与 realm 导入，所以 issuer 路径、realm 名、签名算法
+# 与真实环境一致；不导入一个假的 OIDC 响应，否则验签路径本身就没被测到。
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  labels:
+    app.kubernetes.io/name: keycloak
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+  selector:
+    app.kubernetes.io/name: keycloak
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  labels:
+    app.kubernetes.io/name: keycloak
+    app.kubernetes.io/component: smoke-dependency
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: keycloak
+    spec:
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.4.2
+          args:
+            - start-dev
+            - --import-realm
+            - --http-port=8080
+            - --hostname-strict=false
+          env:
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              value: admin
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              value: CHANGEME-dev-only
+            # issuer 必须与 base ConfigMap 的 MARKET_OIDC_ISSUER 逐字相同，
+            # 否则 token 的 iss 与验签方期望的 issuer 不一致，所有请求 401。
+            - name: KC_HOSTNAME
+              value: http://keycloak:8080
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /realms/my-market/.well-known/openid-configuration
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: realm
+              mountPath: /opt/keycloak/data/import
+              readOnly: true
+      volumes:
+        - name: realm
+          configMap:
+            name: keycloak-realm

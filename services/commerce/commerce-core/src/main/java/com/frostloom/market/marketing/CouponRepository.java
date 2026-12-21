@@ -23,6 +23,24 @@ public interface CouponRepository {
 
     boolean claimCompensation(long refundId, long instanceId);
 
+    /** The recorded compensation's status, or empty when none was recorded. */
+    default java.util.Optional<String> compensationStatus(long refundId, long instanceId) {
+        return java.util.Optional.empty();
+    }
+
+    /** Records that the frozen rule did not allow a replacement for this refund. */
+    default void markCompensationNotAllowed(long refundId, long instanceId) {
+    }
+
+    /** Records the replacement issued for this refund. */
+    default void markCompensationIssued(long refundId, long instanceId, long replacementId) {
+    }
+
+    /** The replacement issued for an already-confirmed compensation, when one exists. */
+    default java.util.Optional<Long> compensationReplacement(long refundId, long instanceId) {
+        return java.util.Optional.empty();
+    }
+
     long issueReplacement(String subjectId, long templateId, String idemKey);
 
     /** The template's per-subject claim limit. */

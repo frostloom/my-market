@@ -33,6 +33,26 @@ class ProductApplicationServiceTest {
     private static final ProductDraftCommand AI_CREDIT =
             new ProductDraftCommand("AI 充值", "100 元", true, "plan-topup-100", EntitlementKind.CREDIT);
 
+    /** Rejects unsafe image URLs, too many images and oversized attribute keys. */
+    @Test
+    void productDetailsRejectUnsafeMediaAndOversizedAttributes() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new ProductDraftCommand("保温杯", "", false, null, EntitlementKind.NONE,
+                        List.of("javascript:alert(1)"), Map.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> new ProductDraftCommand("保温杯", "", false, null, EntitlementKind.NONE,
+                        List.of("//evil.example/cup.png"), Map.of()));
+        List<String> nine = new ArrayList<>(List.of(
+                "/1.png", "/2.png", "/3.png", "/4.png", "/5.png", "/6.png", "/7.png", "/8.png"));
+        nine.add("/9.png");
+        assertThrows(IllegalArgumentException.class,
+                () -> new ProductDraftCommand("保温杯", "", false, null, EntitlementKind.NONE,
+                        nine, Map.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> new ProductDraftCommand("保温杯", "", false, null, EntitlementKind.NONE,
+                        List.of(), Map.of("x".repeat(65), "v")));
+    }
+
     /**
      * Fails if drafting stops checking shop membership: a subject who is not a
      * member could create products for a shop they do not run.
@@ -239,7 +259,7 @@ class ProductApplicationServiceTest {
             Product stored = product.id() == 0
                     ? new Product(nextId++, product.shopId(), product.name(), product.spec(),
                             product.aiProduct(), product.entitlementPlanRef(), product.entitlementKind(),
-                            product.status(), product.version())
+                            product.status(), product.version(), product.images(), product.attributes())
                     : product;
             products.put(stored.id(), stored);
             return stored;

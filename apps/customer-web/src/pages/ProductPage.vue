@@ -16,7 +16,10 @@ const quantity = ref(1)
 const busy = ref(false)
 const message = ref('')
 const favorite = ref(false)
+const selectedImage = ref(0)
 const productId = computed(() => Number(route.params.productId))
+const images = computed(() => (product.value?.images ?? []).filter(Boolean))
+const attributeEntries = computed(() => Object.entries(product.value?.attributes ?? {}))
 const artStyle = computed(() => {
   const id = productId.value
   return { backgroundPosition: `${(id % 3) * 50}% ${(Math.floor(id / 3) % 3) * 50}%` }
@@ -27,6 +30,7 @@ async function load() {
   error.value = null
   try {
     product.value = await api.catalogDetail(productId.value)
+    selectedImage.value = 0
     try {
       const favoriteIds = await api.favorites()
       favorite.value = favoriteIds.includes(productId.value)
@@ -86,8 +90,22 @@ onMounted(load)
   <LoadingState v-if="loading" />
   <ErrorNotice v-else-if="error && !product" :error="error" />
   <div v-else-if="product" class="product">
-    <div>
-      <div class="pic" :style="artStyle"></div>
+    <div class="gallery">
+      <img v-if="images.length" class="pic gallery-main" :src="images[selectedImage] || images[0]" :alt="product.name" />
+      <div v-else class="pic" :style="artStyle"></div>
+      <div v-if="images.length > 1" class="gallery-thumbs">
+        <button
+          v-for="(image, index) in images"
+          :key="image"
+          class="gallery-thumb"
+          :class="{ active: index === selectedImage }"
+          type="button"
+          :aria-label="`查看第 ${index + 1} 张图片`"
+          @click="selectedImage = index"
+        >
+          <img :src="image" :alt="`${product.name} 图片 ${index + 1}`" />
+        </button>
+      </div>
     </div>
     <section class="buy">
       <div class="cap">{{ product.shopName || 'MY MARKET' }}</div>
@@ -110,6 +128,12 @@ onMounted(load)
         </button>
       </div>
       <p class="note">当前库存 {{ product.availableStock }}，价格版本 {{ product.priceVersion }}。</p>
+      <dl v-if="attributeEntries.length" class="panel attributes">
+        <div v-for="[key, value] in attributeEntries" :key="key" class="attribute">
+          <dt>{{ key }}</dt>
+          <dd>{{ value }}</dd>
+        </div>
+      </dl>
       <ErrorNotice :error="error" />
       <p v-if="message" class="note">{{ message }}</p>
     </section>
@@ -132,3 +156,50 @@ onMounted(load)
     </div>
   </section>
 </template>
+
+<style scoped>
+.gallery-main {
+  display: block;
+  width: 100%;
+  object-fit: cover;
+}
+.gallery-thumbs {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.gallery-thumb {
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: pointer;
+}
+.gallery-thumb.active {
+  border-color: currentColor;
+}
+.gallery-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.attributes {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+}
+.attribute {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.attribute dt {
+  opacity: 0.7;
+}
+.attribute dd {
+  margin: 0;
+}
+</style>

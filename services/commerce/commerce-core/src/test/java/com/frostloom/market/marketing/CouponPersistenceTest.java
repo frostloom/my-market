@@ -255,7 +255,54 @@ class CouponPersistenceTest {
         assertEquals(1, store.countForSubject("subject-2", noRule), "no replacement");
     }
 
+    /**
+     * Fails if a frozen rule that allows compensation is ignored because the
+     * template was later changed to disallow it.
+     */
+    @Test
+    void aFrozenRuleCanAllowCompensationAfterTheTemplateChanges() {
+        long coupon = store.insert("subject-3", templateId, "claim-1");
+        store.lock(coupon, 7002L, "op-1");
+        store.redeem(coupon, 7002L);
+        execute("UPDATE coupon_template SET compensable = FALSE WHERE id = " + templateId);
+
+        service.compensateRefund(9003L, "refund-op", coupon, true);
+
+        assertEquals(2, store.countForSubject("subject-3", templateId),
+                "the frozen rule issues the replacement");
+        assertEquals("ISSUED",
+                store.compensationStatus(9003L, coupon).orElse(""));
+    }
+
+    /**
+     * Fails if a frozen rule that disallows compensation is ignored because the
+     * template currently allows it, or if the disallowed outcome is not recorded.
+     */
+    @Test
+    void aFrozenRuleCanDisallowCompensationAndRecordsTheOutcome() {
+        long coupon = store.insert("subject-4", templateId, "claim-1");
+        store.lock(coupon, 7003L, "op-1");
+        store.redeem(coupon, 7003L);
+
+        service.compensateRefund(9004L, "refund-op", coupon, false);
+
+        assertEquals(1, store.countForSubject("subject-4", templateId),
+                "the disallowed rule replaces nothing");
+        assertEquals("NOT_ALLOWED",
+                store.compensationStatus(9004L, coupon).orElse(""));
+    }
+
     // ---- helpers ----
+
+    private static void execute(String sql) {
+        try (Connection connection = DriverManager.getConnection(
+                MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+                Statement statement = connection.createStatement()) {
+            statement.execute(sql);
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     private static void apply(String resource) throws IOException, SQLException {
         String sql;

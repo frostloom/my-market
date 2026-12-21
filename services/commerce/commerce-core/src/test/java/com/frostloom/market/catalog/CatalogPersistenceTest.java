@@ -54,6 +54,7 @@ class CatalogPersistenceTest {
         apply("db/migration/V1__account_merchant.sql");
         apply("db/migration/V2__catalog_pricing.sql");
         apply("db/migration/V5__catalog_entitlement_kind.sql");
+        apply("db/migration/V10__product_details.sql");
         catalog = new JdbcCatalogRepository(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
                 MYSQL.getPassword());
         prices = new JdbcPriceRepository(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
@@ -117,6 +118,26 @@ class CatalogPersistenceTest {
         assertTrue(catalog.isMember("owner-1", 8L));
         assertFalse(catalog.isMember("outsider", 8L));
         assertFalse(catalog.isMember("owner-1", 9L));
+    }
+
+    /**
+     * Fails if the product detail media and attributes are not frozen with the
+     * row and read back intact. The merchant submits them with the draft and
+     * the published offer serves the same snapshot.
+     */
+    @Test
+    void aProductKeepsItsImagesAndAttributes() {
+        List<String> images = List.of("https://cdn.example/tea-1.jpg", "/assets/tea-2.jpg");
+        java.util.Map<String, String> attributes = new java.util.LinkedHashMap<>();
+        attributes.put("材质", "304 不锈钢");
+        attributes.put("容量", "500ml");
+        Product saved = catalog.save(new Product(0L, 7L, "保温杯", "500ml", false, null,
+                EntitlementKind.NONE, ProductStatus.PUBLISHED, 1L, images, attributes));
+
+        Product read = catalog.findById(saved.id()).orElseThrow();
+
+        assertEquals(images, read.images());
+        assertEquals(attributes, read.attributes());
     }
 
     /**

@@ -237,6 +237,7 @@ public final class CheckoutService {
                         line.quantity(), line.unitPriceCents(), line.allocatedCents(),
                         snapshot.planRefs().get(line.skuId()), line.beneficiaryWorkspaceId()));
             }
+            Map<Long, Boolean> couponCompensationRules = Map.of();
             if (!live.couponIds().isEmpty()) {
                 // Locked before the order is written: the ledger's conditional
                 // update is what stops one coupon paying for two orders. The
@@ -244,7 +245,14 @@ public final class CheckoutService {
                 // these coupons.
                 coupons.reserve(subjectId, checkoutId, live.couponIds(), idemKey);
                 couponsLocked = true;
+                // Freeze the ledger's current compensation rule with the order.
+                couponCompensationRules = new LinkedHashMap<>();
+                for (CouponPort.CompensationRule rule
+                        : coupons.compensationRules(subjectId, live.couponIds())) {
+                    couponCompensationRules.put(rule.couponId(), rule.fullRefundReplacement());
+                }
             }
+            final Map<Long, Boolean> frozenRules = couponCompensationRules;
             Checkout checkout = new Checkout(checkoutId, live.payableCents(), live.discountCents(),
                     snapshot.quoteVersion(), "PENDING_PAYMENT", lines, merchantOrders(live),
                     fulfillmentGroups(live), snapshot.shippingAddress());
@@ -260,7 +268,8 @@ public final class CheckoutService {
                 }
                 Checkout stored = checkouts.save(checkout, subjectId, idemKey,
                         snapshot.quoteVersion(), snapshot.shipping(), reservationByLine,
-                        live.discountCents(), live.couponIds(), snapshot.shippingAddress());
+                        live.discountCents(), live.couponIds(), snapshot.shippingAddress(),
+                        frozenRules);
                 Instant confirmedAt = clock.instant();
                 facts.checkoutConfirmed(stored, subjectId, confirmedAt,
                         confirmedAt.plus(Duration.ofMinutes(15)));

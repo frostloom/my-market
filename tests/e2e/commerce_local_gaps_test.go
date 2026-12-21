@@ -175,6 +175,19 @@ func TestLocalAcceptanceGapsLive(t *testing.T) {
 		if !found {
 			t.Fatalf("catalog does not list published product #%d", st.product1)
 		}
+		var detail struct {
+			ProductID  int64             `json:"productId"`
+			Images     []string          `json:"images"`
+			Attributes map[string]string `json:"attributes"`
+		}
+		gapExpected(t, client, http.MethodGet,
+			fmt.Sprintf("%s/api/catalog/products/%d", trade, st.product1), buyer1, nil, &detail,
+			http.StatusOK)
+		if detail.ProductID != st.product1 || len(detail.Images) != 2 ||
+			detail.Images[0] != "https://cdn.local-acceptance.example/product-a.png" ||
+			detail.Attributes["材质"] != "本地验收" || detail.Attributes["容量"] != "500ml" {
+			t.Fatalf("catalog detail #%d = %+v, want images and attributes", st.product1, detail)
+		}
 	})
 
 	t.Run("couponsTemplatesBudgetAndClaim", func(t *testing.T) {
@@ -1642,19 +1655,24 @@ func gapPublishedProduct(t *testing.T, client *http.Client, edge, trade, operato
 	shopID int64, name string, priceCents, stock int64, stockKey string) (int64, int64) {
 	t.Helper()
 	var product struct {
-		ProductID    int64  `json:"productId"`
-		ShopID       int64  `json:"shopId"`
-		Status       string `json:"status"`
-		Version      int64  `json:"version"`
-		PriceCents   int64  `json:"priceCents"`
-		PriceVersion int64  `json:"priceVersion"`
+		ProductID    int64             `json:"productId"`
+		ShopID       int64             `json:"shopId"`
+		Status       string            `json:"status"`
+		Version      int64             `json:"version"`
+		PriceCents   int64             `json:"priceCents"`
+		PriceVersion int64             `json:"priceVersion"`
+		Images       []string          `json:"images"`
+		Attributes   map[string]string `json:"attributes"`
 	}
 	gapExpected(t, client, http.MethodPost, edge+"/api/products", merchant,
 		map[string]any{"shopId": shopID, "name": name, "spec": "local acceptance",
-			"priceCents": priceCents, "aiProduct": false, "entitlementKind": "NONE"},
+			"priceCents": priceCents, "aiProduct": false, "entitlementKind": "NONE",
+			"images":     []string{"https://cdn.local-acceptance.example/product-a.png", "/assets/design-v2/product-a-2.png"},
+			"attributes": map[string]string{"材质": "本地验收", "容量": "500ml"}},
 		&product, http.StatusCreated)
 	if product.ProductID == 0 || product.ShopID != shopID || product.Status != "DRAFT" ||
-		product.PriceCents != priceCents || product.PriceVersion == 0 {
+		product.PriceCents != priceCents || product.PriceVersion == 0 ||
+		len(product.Images) != 2 || product.Attributes["材质"] != "本地验收" {
 		t.Fatalf("product draft = %+v", product)
 	}
 	var submitted struct {

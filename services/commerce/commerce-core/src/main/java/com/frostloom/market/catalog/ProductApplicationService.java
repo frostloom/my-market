@@ -57,7 +57,8 @@ public final class ProductApplicationService {
         }
         return catalog.save(new Product(
                 0L, shopId, command.name(), command.spec(), command.aiProduct(),
-                command.entitlementPlanRef(), command.entitlementKind(), ProductStatus.DRAFT, 1L)).id();
+                command.entitlementPlanRef(), command.entitlementKind(), ProductStatus.DRAFT, 1L,
+                command.images(), command.attributes())).id();
     }
 
     /**
@@ -117,7 +118,8 @@ public final class ProductApplicationService {
         }
         catalog.save(new Product(product.id(), product.shopId(), product.name(), product.spec(),
                 product.aiProduct(), product.entitlementPlanRef(), product.entitlementKind(),
-                ProductStatus.PENDING_REVIEW, product.version() + 1));
+                ProductStatus.PENDING_REVIEW, product.version() + 1, product.images(),
+                product.attributes()));
     }
 
     /** Approves or rejects a pending product at the version the reviewer saw. */
@@ -137,6 +139,6 @@ public final class ProductApplicationService {
                 : ProductStatus.DELISTED;
         catalog.save(new Product(product.id(), product.shopId(), product.name(), product.spec(),
                 product.aiProduct(), product.entitlementPlanRef(), product.entitlementKind(), next,
-                product.version() + 1));
+                product.version() + 1, product.images(), product.attributes()));
     }
 }

@@ -8,7 +8,7 @@
 - [已批准的整体设计](docs/superpowers/specs/2026-12-01-AI商城平台演进与多语言微服务-design.md)
 - [实施路线图](docs/superpowers/plans/2026-12-01-AI商城平台演进-roadmap.md)
 
-> **当前定位：已有 Go AI／旧商城资产、Java 领域实现、持久化适配器、HTTP API 与重建后的桌面前端；确定性浏览器 E2E、隔离真实栈、经营分析链路、秒杀切换消费/回滚与本地三节点 K8s 高可用均有可复现证据，汇总见 [项目收尾验收证据](docs/evidence/project-closeout-2026-12-20.md)，本地缺口补验见 [本地验收缺口补齐证据](docs/evidence/local-acceptance-gaps-2026-12-21.md)。** 架构图展示最终目标；实际运行验收范围以证据文档列出的环境、版本与命令为准。
+> **当前定位：已有 Go AI／旧商城资产、Java 领域实现、持久化适配器、HTTP API 与重建后的桌面前端；确定性浏览器 E2E、隔离真实栈、经营分析链路、秒杀切换消费/回滚与本地三节点 K8s 高可用均有可复现证据，汇总见 [项目收尾验收证据](docs/evidence/project-closeout-2026-12-20.md)，本地缺口补验见 [本地验收缺口补齐证据](docs/evidence/local-acceptance-gaps-2026-12-21.md)，前端完善与接口对齐见 [前端完善与接口字段对齐证据](docs/evidence/frontend-completion-2026-12-21.md)，剩余生产就绪项见 [剩余生产就绪项补齐证据](docs/evidence/remaining-production-readiness-2026-12-21.md)。** 架构图展示最终目标；实际运行验收范围以证据文档列出的环境、版本与命令为准。
 
 ## 1. 项目要做什么
 
@@ -96,10 +96,10 @@
 
 项目已覆盖「Go AI 服务 + Java 商城交易 + 重建前端 + 经营分析 + 容器与 K8s 部署」的代码、清单、测试和分环境运行证据。当前收尾状态按可复现证据收敛为：
 
-- **已运行验收：** 浏览器确定性 E2E 6 条与实栈 3 条（结算地址快照、商家库存／概览、真实 Keycloak 授权码 + PKCE 登录与地址簿增删），外加 Kind 客户站与运营站浏览器实跑；隔离全栈 Behavior Collector→Kafka→Connect→ClickHouse 行为与结算事实对账，Kind 实跑核验新写入的行为与事实主体列；Query API 14 项指标目录、标量/分组样本查询与经 TOTP 运维员令牌访问的网关分析目录／指标；隔离 RocketMQ 秒杀消费、毒消息落库与关闭消费者回滚；本地三节点 Kind 18 个应用 Deployment 2/2、PDB／HPA／NetworkPolicy／6 张 mTLS 证书、节点 drain、滚动更新、10 分钟持续负载、前端静态托管与 API 代理、subagents A2A、秒杀 mTLS 依赖、reconciler 对账、OIDC JWKS 出站放行与 Gateway→Connect→ClickHouse 实跑；`none`／`mock`／`http` 支付、物流、退款渠道契约测试。汇总与命令见 [项目收尾验收证据](docs/evidence/project-closeout-2026-12-20.md)。本地缺口 API 活测试（11 个子测试）与运营站浏览器活测试（3 条）已在 Kind 实跑通过，见 [本地验收缺口补齐证据](docs/evidence/local-acceptance-gaps-2026-12-21.md)。
+- **已运行验收：** 浏览器确定性 E2E 10 条与实栈 6 条（结算地址快照、商家库存／概览、真实 Keycloak 授权码 + PKCE 登录与地址簿增删、运营审批/商品审核与经营分析），外加 Kind 客户站与运营站浏览器实跑；隔离全栈 Behavior Collector→Kafka→Connect→ClickHouse 行为与结算事实对账，Kind 实跑核验新写入的行为与事实主体列；Query API 14 项指标目录、标量/分组样本查询与经 TOTP 运维员令牌访问的网关分析目录／指标；隔离 RocketMQ 秒杀消费、毒消息落库与关闭消费者回滚；本地三节点 Kind 18 个应用 Deployment 2/2、PDB／HPA／NetworkPolicy／6 张 mTLS 证书、节点 drain、滚动更新、10 分钟持续负载、前端静态托管与 API 代理、subagents A2A、秒杀 mTLS 依赖、reconciler 对账、OIDC JWKS 出站放行与 Gateway→Connect→ClickHouse 实跑；`none`／`mock`／`http` 支付、物流、退款渠道契约测试。汇总与命令见 [项目收尾验收证据](docs/evidence/project-closeout-2026-12-20.md)。本地缺口 API 活测试（11 个子测试）与运营站浏览器活测试（3 条）已在 Kind 实跑通过，见 [本地验收缺口补齐证据](docs/evidence/local-acceptance-gaps-2026-12-21.md)。
 - **已通过清单门禁与 Kind 实跑：** 18 个应用工作负载（新增 subagents、reconciler、mall-seckill、mall-seckill-consumer、customer-web、operations-web）、Trade HTTP 渠道环境与密钥引用、Kafka Connect 与 ClickHouse 初始化、秒杀切流组件删除 legacy 消费者，均通过 `kubectl kustomize` 渲染、`go test ./deploy/compose ./deploy/kustomize/...` 与 Kind 集群服务端 `--dry-run=server`（159 个对象）；对应镜像已全部构建、`kind load` 并应用到 `my-market-smoke` 完成运行态验收。
 - **部署时接入：** Kind 重建时先从仓库 `analytics/clickhouse/migrations`（含 `0004_context_columns.sql`）与 `analytics/connectors` 文件创建 `clickhouse-schema`、`analytics-connectors` ConfigMap；首次 apply 后通过 Keycloak Admin API 把 `commerce-edge-service` 的真实 secret 写入 `gateway-tokens`，后续 apply 过滤 `kind: Secret` 防止占位 Secret 覆盖真实密钥；支付、物流、退款按 `http` 渠道配置真实供应商端点、密钥和出口策略；`BILLING_TARGET` 与控制令牌成对配置后启用 AI 履约；秒杀切流按 runbook 先停用 `SECKILL_MANAGED_INGRESS`、运行 `seckillctl managed-drain` 确认计数归零，再应用切流覆盖并保留回滚步骤。
-- **按目标环境验收：** 生产 K8s 集群的多节点资源、托管数据组件、定时备份、告警与 SLO 按部署环境验收；Kind 已用临时人类账号验证平台角色 + TOTP + PKCE 登录与分析接口，部署环境正式运营账号通过 `scripts/dev/provision-operator.sh` 开通后验收；Agent 多步补偿钩子随首个真正多步写工具接入。
+- **按目标环境验收：** 生产 K8s 集群的多节点资源、托管数据组件、定时备份、告警与 SLO 按 `deploy/kustomize/PRODUCTION.md` 在部署环境验收；仓库提供 `components/order-worker`、`components/mysql-backup`、镜像 digest 校验脚本与 ClickHouse 升级 Runbook；Kind 已用临时人类账号验证平台角色 + TOTP + PKCE 登录与分析接口，部署环境正式运营账号通过 `scripts/dev/provision-operator.sh` 开通后验收；Agent 多步补偿钩子随首个真正多步写工具接入。
 
 已具备的模块：Java 购物车／结算／下单／售后／营销的 HTTP 控制器（Trade 14 个、Edge 6 个）、商家审批与店铺成员的 REST 入口、结算用券（`previewWithCoupons` 已实现，缺券连接时拒收而非静默全价）、商城 AI 客服的两阶段 Preview／Confirm 一次性确认令牌。
 
@@ -139,6 +139,12 @@ timeout/sync 明确返回 `ErrPolicyNotReady`，legacy create 队列对 policy2 
 - **运营令牌与 API 活测试：** 新增 `scripts/dev/oidc/temporary_human_operator_token.py`，创建临时 `platform-operator`、完成首次 TOTP 注册与 PKCE 登录并在结束后删除用户；新增 `tests/e2e/commerce_local_gaps_test.go`（标签 `e2e_local_gaps`），11 个子测试覆盖商家入驻与成员、商品审核/调价/库存、优惠券、购物车与多店结算、支付负向回调、订单取消、履约发货收货、评价与举报治理、会话完整动作、售后退款历史与秒杀运营，全部在 Kind 实跑通过。
 - **运营站浏览器与经营分析：** 新增 `apps/browser-e2e/live/operations-admin.spec.ts`，通过真实运营令牌覆盖商家审批、商品审核与经营分析查询，3/3 通过；`playwright.live.config.ts` 向 Vite 服务注入 `VITE_GATEWAY_URL`，完整 live 套件 5 通过、1 跳过（未提供真实 OIDC 登录凭据）。
 - **Kind 清单与库存修复：** base 从 `commerce-db` Secret 为 Trade 注入优惠券台账 URL/用户名/密码，使其与业务库共享连接及 TLS 配置；Kind overlay 将支付与退款渠道设为 `mock`、物流保持 `none`；修复新品无库存台账时 `JdbcShopInventoryReader` 因 INNER JOIN 与残留 SKU 条件导致入库 404 的缺陷，并补充 MySQL 持久化回归测试。部署清单与覆盖测试、前端类型检查通过，详细命令与边界见 [本地验收缺口补齐证据](docs/evidence/local-acceptance-gaps-2026-12-21.md)。
+
+### 2.9 2026-12-21 前端完善与接口对齐
+
+- **前端页面闭环：** 客户站补齐举报时间线、秒杀预约与凭证、售后详情、消息完整会话、结算地址选择与 AI 客服流式确认；运营站补齐 AI 管理端渠道/模型/套餐/客服/助手与商家消息、订单、履约、经营分析页面；路由与导航覆盖全部入口。
+- **接口字段对齐：** 消息与评价增加 `createdAt` 输出，渠道管理页使用 `breaker_state`／`consecutive_fail`／`next_closed_at`，工作空间概览移除不存在的 `updated_at`，模型表单校验 `context_len` 并格式化标签；商品详情契约补充 `images` 与 `attributes`。
+- **验证结果：** `pnpm -r typecheck`、`pnpm -r build` 与 `pnpm -r test` 通过（Vitest 47 条、确定性 Playwright 10 条）；Commerce Java 测试、Go 部署/混沌测试、`scripts` 68 项单测与 `make verify-platform-plans` 通过。详细记录见 [前端完善与接口字段对齐证据](docs/evidence/frontend-completion-2026-12-21.md)。
 
 ## 3. 最终架构与当前目录
 
@@ -263,7 +269,7 @@ docker compose -f deploy/compose/docker-compose.yml \
 | 领域／组件测试 | 验证规则、状态机、授权和幂等；Mock／内存端口不证明真实服务接线。 |
 | SQL／Testcontainers 测试 | 验证特定持久化适配器和并发约束；履约持久化测试虽用真实 MySQL 和 gRPC 传输，服务端仍为 FakeBillingService；券持久化测试未验证真实 Redis 抢券。 |
 | `tests/e2e` | 既有兼容/异步/Analytics 用例按各自环境变量或标签运行；`e2e_local_gaps` 在设置了 Edge、Trade 与 Keycloak 管理密码时执行 11 个本地缺口子测试；缺少环境变量时跳过，跳过不是端到端通过。 |
-| `apps/browser-e2e` | Playwright + 系统 Chrome 驱动客户站与运营站；默认套件使用确定性 API fixture（6 条流程），`test:live` 通过 `E2E_LIVE_BUYER_TOKEN`、`E2E_LIVE_OPERATOR_TOKEN` 与 `E2E_LIVE_OIDC_USERNAME`／`E2E_LIVE_OIDC_PASSWORD` 对接真实栈（6 条流程，含真实 Keycloak 授权码 + PKCE 登录、运营审批/商品审核与经营分析）。证据见 [浏览器 E2E 与隔离真实栈验收](docs/evidence/e2e-acceptance-2026-12-18.md)、[项目收尾验收证据](docs/evidence/project-closeout-2026-12-20.md) 与 [本地验收缺口补齐证据](docs/evidence/local-acceptance-gaps-2026-12-21.md)。 |
+| `apps/browser-e2e` | Playwright + 系统 Chrome 驱动客户站与运营站；默认套件使用确定性 API fixture（10 条流程），`test:live` 通过 `E2E_LIVE_BUYER_TOKEN`、`E2E_LIVE_OPERATOR_TOKEN` 与 `E2E_LIVE_OIDC_USERNAME`／`E2E_LIVE_OIDC_PASSWORD` 对接真实栈（6 条流程，含真实 Keycloak 授权码 + PKCE 登录、运营审批/商品审核与经营分析）。证据见 [浏览器 E2E 与隔离真实栈验收](docs/evidence/e2e-acceptance-2026-12-18.md)、[项目收尾验收证据](docs/evidence/project-closeout-2026-12-20.md)、[本地验收缺口补齐证据](docs/evidence/local-acceptance-gaps-2026-12-21.md) 与 [前端完善与接口字段对齐证据](docs/evidence/frontend-completion-2026-12-21.md)。 |
 | CI `mall` | 测试所列 Go 普通商城与公共包，不是所有秒杀／全平台测试的统称。 |
 | CI `ai-gateway` | 执行 AI 域与公共 Go 测试（网关、计费、路由、Agent、Mock Provider、analytics、connectors、libs/go、pkg、tools），以及 `tools/verify` 与 `scripts` 脚本测试。 |
 | CI `polyglot-build` | 构建规则、Gradle 工程解析、Java 测试与计划文档门禁；不是完整商城验收。 |

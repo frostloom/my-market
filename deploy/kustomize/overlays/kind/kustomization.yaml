@@ -64,6 +64,8 @@ images:
     newTag: local
   - name: my-market/mall-order
     newTag: local
+  - name: my-market/mall-order-worker
+    newTag: local
   - name: my-market/mall-bff
     newTag: local
   - name: my-market/agent-subagents

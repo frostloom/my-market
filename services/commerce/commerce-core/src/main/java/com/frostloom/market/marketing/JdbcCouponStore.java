@@ -252,7 +252,43 @@ public final class JdbcCouponStore implements CouponRepository, AutoCloseable {
     }
 
     @Override
+    public java.util.Optional<String> compensationStatus(long refundId, long instanceId) {
+        List<String> rows = jdbc.query(
+                "SELECT status FROM coupon_compensation WHERE refund_id = ? AND instance_id = ?",
+                (rs, rowNum) -> rs.getString("status"), refundId, instanceId);
+        return rows.stream().findFirst();
+    }
+
+    @Override
+    public void markCompensationNotAllowed(long refundId, long instanceId) {
+        jdbc.update("UPDATE coupon_compensation SET status = 'NOT_ALLOWED'"
+                        + " WHERE refund_id = ? AND instance_id = ? AND status = 'PENDING'",
+                refundId, instanceId);
+    }
+
+    @Override
+    public java.util.Optional<Long> compensationReplacement(long refundId, long instanceId) {
+        List<Long> rows = jdbc.query(
+                "SELECT replacement_id FROM coupon_compensation"
+                        + " WHERE refund_id = ? AND instance_id = ? AND status = 'ISSUED'"
+                        + " AND replacement_id IS NOT NULL",
+                (rs, rowNum) -> rs.getLong("replacement_id"), refundId, instanceId);
+        return rows.stream().findFirst();
+    }
+
+    @Override
+    public void markCompensationIssued(long refundId, long instanceId, long replacementId) {
+        jdbc.update("UPDATE coupon_compensation SET status = 'ISSUED', replacement_id = ?"
+                        + " WHERE refund_id = ? AND instance_id = ? AND status = 'PENDING'",
+                replacementId, refundId, instanceId);
+    }
+
+    @Override
     public long issueReplacement(String subjectId, long templateId, String idemKey) {
+        Optional<Long> replay = findByClaimKey(subjectId, templateId, idemKey);
+        if (replay.isPresent()) {
+            return replay.get();
+        }
         return transaction.execute(status -> {
             KeyHolder keys = new GeneratedKeyHolder();
             jdbc.update(connection -> {

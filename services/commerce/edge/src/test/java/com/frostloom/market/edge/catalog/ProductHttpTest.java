@@ -141,6 +141,21 @@ class ProductHttpTest {
                 .andExpect(jsonPath("$.status").value("DRAFT"));
     }
 
+    /** A draft created over HTTP returns its images and attributes. */
+    @Test
+    void anOwnerCreatesADraftWithImagesAndAttributes() throws Exception {
+        mvc.perform(post("/api/products").header("Authorization", "Bearer owner-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"shopId\":7,\"name\":\"保温杯\",\"priceCents\":1990,"
+                                + "\"images\":[\"https://cdn.example/cup.png\",\"/assets/cup-2.png\"],"
+                                + "\"attributes\":{\"材质\":\"304 不锈钢\",\"容量\":\"500ml\"}}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.images[0]").value("https://cdn.example/cup.png"))
+                .andExpect(jsonPath("$.images[1]").value("/assets/cup-2.png"))
+                .andExpect(jsonPath("$.attributes.材质").value("304 不锈钢"))
+                .andExpect(jsonPath("$.attributes.容量").value("500ml"));
+    }
+
     /**
      * Fails if the domain's refusal leaves as a 500. The client parses
      * {@code error.code} to decide what to show; a crash has no code.
@@ -286,7 +301,7 @@ class ProductHttpTest {
             Product stored = product.id() == 0
                     ? new Product(nextId.getAndIncrement(), product.shopId(), product.name(),
                             product.spec(), product.aiProduct(), product.entitlementPlanRef(),
-                            product.entitlementKind(), product.status(), product.version())
+                            product.entitlementKind(), product.status(), product.version(), product.images(), product.attributes())
                     : product;
             products.put(stored.id(), stored);
             return stored;

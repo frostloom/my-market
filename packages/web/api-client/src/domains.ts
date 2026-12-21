@@ -17,6 +17,8 @@ export interface ProductView {
   priceVersion: number
   availableStock: number
   productVersion: number
+  images?: string[]
+  attributes?: Record<string, string>
 }
 
 export interface CartLine {
