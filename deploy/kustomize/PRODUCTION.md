@@ -30,7 +30,7 @@ bash scripts/verify-image-digests.sh /tmp/prod.yaml
 
 ## 2. 托管数据组件与持久化
 
-生产环境由托管服务或独立 chart 提供 MySQL、Redis、Kafka、RocketMQ、ClickHouse、Keycloak 与对象存储；`overlays/kind` 中的单副本 smoke 依赖与 emptyDir 只用于本地验证。在目标 overlay 中通过外部 Secret 注入 `commerce-db`、`go-service-db`、`gateway-tokens`、`commerce-callback`、`commerce-channels`、`commerce-analytics`、`clickhouse-credentials` 等真实凭据，并按 `components/mtls/README.md` 提供 CA Secret 与 cert-manager。
+生产环境由托管服务或独立 chart 提供 MySQL、Redis、Kafka、RocketMQ、ClickHouse、Keycloak 与对象存储；`overlays/kind` 中的单副本 smoke 依赖与 emptyDir 只用于本地验证。在目标 overlay 中通过外部 Secret 注入 `commerce-db`、`go-service-db`、`gateway-tokens`、`commerce-callback`、`commerce-channels`、`commerce-analytics`、`clickhouse-credentials`、`media-s3-credentials` 等真实凭据，并按 `components/mtls/README.md` 提供 CA Secret 与 cert-manager。
 
 ## 3. 定时备份与恢复
 
@@ -55,3 +55,21 @@ kubectl -n "$NAMESPACE" logs job/mysql-backup-drill
 - 导入 `ops/observability/dashboards/platform.json` 到 Grafana，核对数据源 uid `prometheus`。
 - 验证 `ops/runbooks/*.md` 中的 Runbook 路径可从告警跳转；对 `HTTPErrorRateHigh`、`RocketMQ` 积压、`MySQLUnavailable`、`ClickHouseUnavailable`、`LangfuseExporterDropping` 做一次告警演练。
 - 按 `ops/runbooks/clickhouse-upgrade.md` 安排 ClickHouse 迁移与升级，升级前做恢复演练并记录 RPO/RTO。
+
+## 6. 媒体对象存储与 CDN
+
+默认 `MARKET_MEDIA_STORAGE=jdbc` 将不超过 2 MiB 的图片字节保存在 MySQL `media_object`。生产大流量场景在目标 overlay 中 patch `commerce-config` 并注入 `media-s3-credentials` Secret（`access-key`、`secret-key`）：
+
+```yaml
+data:
+  MARKET_MEDIA_STORAGE: s3
+  MARKET_MEDIA_S3_ENDPOINT: https://s3.example.internal
+  MARKET_MEDIA_S3_BUCKET: my-market-media
+  MARKET_MEDIA_S3_REGION: cn-north-1
+  MARKET_MEDIA_S3_PREFIX: media
+  MARKET_MEDIA_S3_TIMEOUT_SECONDS: "5"
+```
+
+- 端点使用 `http` 或 `https` 且按 path-style 访问；桶和最小权限凭据由对象存储服务提供，出口策略放行 Commerce Edge 到该端点。
+- 迁移 Job 会自动执行 `V15__media_object_external_storage.sql` 将 `bytes` 改为可空；旧行仍可回退读取。启用后验证上传（JWT）、读取（公开 capability）、跨 Edge 副本读取与对象删除策略。
+- 对外 URL 保持 `/api/media/<id>`；CDN 可在客户站/运营站同源路径前缓存图片响应，上传与 413 规则仍由 Edge 执行。

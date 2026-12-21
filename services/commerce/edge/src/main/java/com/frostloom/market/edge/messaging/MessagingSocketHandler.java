@@ -5,6 +5,7 @@ import com.frostloom.market.messaging.RealtimeDelivery;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
@@ -25,7 +26,29 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
  */
 public final class MessagingSocketHandler extends TextWebSocketHandler implements RealtimeDelivery {
 
+    private final MessagingRealtimeEventStore events;
+    private final String instanceId = UUID.randomUUID().toString();
     private final Map<String, Set<WebSocketSession>> sessionsBySubject = new ConcurrentHashMap<>();
+    private volatile boolean cursorInitialized;
+    private long lastEventId;
+    private long lastCleanupMillis = System.currentTimeMillis();
+
+    public MessagingSocketHandler() {
+        this(null);
+    }
+
+    MessagingSocketHandler(MessagingRealtimeEventStore events) {
+        this.events = events;
+        if (events != null) {
+            try {
+                this.lastEventId = events.latestId();
+                this.cursorInitialized = true;
+            } catch (RuntimeException unavailable) {
+                // The first scheduled poll retries cursor initialization once
+                // the datasource is reachable.
+            }
+        }
+    }
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
@@ -65,11 +88,64 @@ public final class MessagingSocketHandler extends TextWebSocketHandler implement
     @Override
     public void deliver(DurableMessage message, List<String> participants) {
         String payload = json(message);
-        for (String subject : participants) {
-            Set<WebSocketSession> sessions = sessionsBySubject.get(subject);
-            if (sessions != null) {
-                sessions.forEach(session -> push(session, payload));
+        pushToParticipants(participants, payload);
+        if (events != null && participants != null && !participants.isEmpty()) {
+            long now = System.currentTimeMillis();
+            try {
+                for (String subject : participants) {
+                    events.append(instanceId, subject, payload, now);
+                }
+            } catch (RuntimeException unavailable) {
+                // The durable message history remains the authority; the
+                // client polling fallback and the next send recover delivery.
             }
+        }
+    }
+
+    /**
+     * Relays events appended by other Edge replicas to sockets connected here.
+     * The event log is best-effort; a failure leaves history untouched and
+     * retries on the next scheduled tick.
+     */
+    void poll() {
+        if (events == null) {
+            return;
+        }
+        try {
+            if (!cursorInitialized) {
+                lastEventId = events.latestId();
+                cursorInitialized = true;
+            }
+            List<MessagingRealtimeEventStore.StoredEvent> batch = events.after(lastEventId, 200);
+            for (MessagingRealtimeEventStore.StoredEvent event : batch) {
+                lastEventId = Math.max(lastEventId, event.id());
+                if (!instanceId.equals(event.originId())) {
+                    pushToSubject(event.subjectId(), event.payloadJson());
+                }
+            }
+            long now = System.currentTimeMillis();
+            if (now - lastCleanupMillis >= 60_000) {
+                events.deleteOlderThan(now - 3_600_000);
+                lastCleanupMillis = now;
+            }
+        } catch (RuntimeException unavailable) {
+            // Retry on the next scheduled poll; each replica keeps its own cursor.
+        }
+    }
+
+    private void pushToParticipants(List<String> participants, String payload) {
+        if (participants == null) {
+            return;
+        }
+        for (String subject : participants) {
+            pushToSubject(subject, payload);
+        }
+    }
+
+    private void pushToSubject(String subject, String payload) {
+        Set<WebSocketSession> sessions = sessionsBySubject.get(subject);
+        if (sessions != null) {
+            sessions.forEach(session -> push(session, payload));
         }
     }
 

@@ -19,6 +19,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry;
@@ -39,14 +40,16 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 @Configuration
 @ConditionalOnProperty(prefix = "spring.datasource", name = "url")
 @EnableWebSocket
+@EnableScheduling
 @Import(AnalyticsOutboxConfiguration.class)
 public class MessagingConfiguration implements WebSocketConfigurer {
 
-    private final MessagingSocketHandler socketHandler = new MessagingSocketHandler();
+    private final MessagingSocketHandler socketHandler;
     private final MessagingTicketService handshakeTickets;
 
     public MessagingConfiguration(DataSource dataSource) {
         this.handshakeTickets = new MessagingTicketService(new JdbcMessagingTicketStore(dataSource));
+        this.socketHandler = new MessagingSocketHandler(new JdbcMessagingRealtimeEventStore(dataSource));
     }
 
     @Bean
@@ -63,6 +66,11 @@ public class MessagingConfiguration implements WebSocketConfigurer {
     @Bean
     public MessagingSocketHandler messagingSocketHandler() {
         return socketHandler;
+    }
+
+    @Bean
+    public MessagingRealtimeRelay messagingRealtimeRelay(MessagingSocketHandler handler) {
+        return new MessagingRealtimeRelay(handler);
     }
 
     /**

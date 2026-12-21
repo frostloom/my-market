@@ -16,17 +16,23 @@ const draft = ref('')
 const blockReason = ref('')
 const newShopId = ref<number | null>(null)
 const newContextRef = ref<number | null>(null)
+const POLL_INTERVAL_MS = 5000
 let socket: MessagingSocketHandle | null = null
+let poller: ReturnType<typeof setInterval> | null = null
+let lastRead = { conversationId: 0, sequence: 0 }
 
+async function refreshConversations() {
+  conversations.value = (await api.conversations()) as unknown as Array<Record<string, any>>
+  if (active.value) {
+    const refreshed = conversations.value.find((item) => Number(item.conversationId) === Number(active.value?.conversationId))
+    if (refreshed) active.value = refreshed
+  }
+}
 async function load() {
   loading.value = true
   error.value = null
   try {
-    conversations.value = (await api.conversations()) as unknown as Array<Record<string, any>>
-    if (active.value) {
-      const refreshed = conversations.value.find((item) => Number(item.conversationId) === Number(active.value?.conversationId))
-      if (refreshed) active.value = refreshed
-    }
+    await refreshConversations()
   } catch (caught) {
     error.value = caught
   } finally {
@@ -36,8 +42,23 @@ async function load() {
 async function loadMessages(conversationId: number) {
   messages.value = (await api.messages(conversationId)) as unknown as Array<Record<string, any>>
   const lastSequence = messages.value.reduce((max, item) => Math.max(max, Number(item.sequence ?? 0)), 0)
-  if (lastSequence > 0 && active.value?.status !== 'CLOSED') {
+  if (
+    lastSequence > 0 &&
+    active.value?.status !== 'CLOSED' &&
+    (lastRead.conversationId !== conversationId || lastSequence > lastRead.sequence)
+  ) {
+    lastRead = { conversationId, sequence: lastSequence }
     await api.markConversationRead(conversationId, lastSequence).catch(() => undefined)
+  }
+}
+async function pollConversations() {
+  try {
+    await refreshConversations()
+    if (active.value) {
+      await loadMessages(Number(active.value.conversationId))
+    }
+  } catch {
+    // Keep the current view; the next polling tick or socket event recovers.
   }
 }
 async function open(conversation: Record<string, any>) {
@@ -144,8 +165,13 @@ onMounted(async () => {
       },
     })
   }
+  poller = setInterval(() => { void pollConversations() }, POLL_INTERVAL_MS)
 })
 onUnmounted(() => {
+  if (poller) {
+    clearInterval(poller)
+    poller = null
+  }
   socket?.close()
   socket = null
 })

@@ -604,6 +604,8 @@ curl -sS -H "Authorization: Bearer $TOKEN" "$TRADE/api/catalog/products?limit=10
 
 客户站头像、商品图片、评价图片、售后凭证与运营站商品编辑均通过 `uploadMedia` 上传后保存返回的站内 URL；同源 Vite 与 nginx 将 `/api/media` 与 `/api/media/{id}` 代理到 Commerce Edge，nginx 媒体请求体上限设为 4 MiB，由 Edge 返回 2 MiB 以上的 413 `PAYLOAD_TOO_LARGE`。
 
+媒体元数据保存在 `media_object` 表；字节默认存 MySQL（`MARKET_MEDIA_STORAGE=jdbc`），配置 `MARKET_MEDIA_STORAGE=s3` 后由 `S3MediaBlobStore` 以 path-style + AWS SigV4 写入 MinIO/S3，元数据仍通过 `media_object` 与历史内联 `MEDIUMBLOB` 行兼容读取。S3 配置项为 `MARKET_MEDIA_S3_ENDPOINT`、`MARKET_MEDIA_S3_BUCKET`、`MARKET_MEDIA_S3_REGION`、`MARKET_MEDIA_S3_PREFIX`、`MARKET_MEDIA_S3_TIMEOUT_SECONDS`，凭据由 `MARKET_MEDIA_S3_ACCESS_KEY`／`MARKET_MEDIA_S3_SECRET_KEY`（K8s `media-s3-credentials` Secret）注入；对外 `/api/media/<id>` 契约保持不变，CDN 可部署在该同源路径前。
+
 ### 8.2 消息 WebSocket 票据
 
 | 方法与路径 | 请求 | 响应 | 规则 |
@@ -611,7 +613,7 @@ curl -sS -H "Authorization: Bearer $TOKEN" "$TRADE/api/catalog/products?limit=10
 | `POST /api/messaging/socket-ticket` | `{}` | `{"ticket": string, "expiresAt": RFC3339}` | 需 JWT；票据 60 秒内有效、仅可使用一次 |
 | `GET /api/messaging/socket?ticket=<票据>`（WebSocket Upgrade） | 查询参数 `ticket` | 服务端推送 `{"conversationId": number, "sequence": number, "sender": string, "body": string}` | 握手消费票据并把连接绑定到已验证主体；原始 `subjectId` 查询参数被拒绝 |
 
-前端 `openMessagingSocket` 先调用票据接口，再用 `ws://` 或 `wss://` 连接同源 `/api/messaging/socket`；消息持久化历史仍是权威数据源，断线重连后重新读取会话消息。票据以 SHA-256 摘要存于共享 MySQL 表 `messaging_socket_ticket`，任一 Edge 副本在同一行锁事务内原子消费一次。
+前端 `openMessagingSocket` 先调用票据接口，再用 `ws://` 或 `wss://` 连接同源 `/api/messaging/socket`；消息持久化历史仍是权威数据源，断线重连后重新读取会话消息。票据以 SHA-256 摘要存于共享 MySQL 表 `messaging_socket_ticket`，任一 Edge 副本在同一行锁事务内原子消费一次。消息提交后 Edge 将每个参与主体的实时事件写入共享表 `messaging_realtime_event`，各副本以 `market.messaging.realtime-poll-ms`（默认 250ms）轮询并推送给本副本在线连接；客户站与运营站消息页同时每 5 秒轮询会话列表与当前会话消息作为兜底，仅在序列推进时更新已读游标。
 
 ### 8.3 订单物流轨迹
 
