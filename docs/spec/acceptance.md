@@ -4,6 +4,8 @@
 
 > 每项可执行、可判定（命令级）；全绿才算里程碑完成。引用：[总体设计](../superpowers/specs/2026-12-01-AI商城平台演进与多语言微服务-design.md)。
 
+> **当前状态（2026-12-21）**：本文件保留历史里程碑原始验收项与当时的命令口径，未勾选项不等同于当前未实现。当前实现、Kind 实跑与浏览器证据汇总见 [项目收尾验收证据](../evidence/project-closeout-2026-12-20.md) 与 [本地验收缺口补齐证据](../evidence/local-acceptance-gaps-2026-12-21.md)。R3 的 Win k3s、双架构 registry 推送与 R6 的旧 `web/` 双入口方案已被当前三节点 Kind + 重建后的 `apps/customer-web`／`apps/operations-web` 方案替代，保留原文供追溯。
+
 ---
 
 ## R0 迁移
@@ -63,6 +65,8 @@
 
 ## R3 K8s 化（七项逐一验收）
 
+> 历史环境项说明：Win 机 k3s、buildx 双架构推送 `registry:2` 与 Jaeger/Ingress 原方案未在当前环境重建；当前已通过本地三节点 Kind 验证多副本反亲和、HPA、滚动更新、探针、节点 drain、mTLS 与服务可观测端点，Prometheus/Grafana/Langfuse 集群部署与 SLO 按目标环境验收，证据见 [项目收尾验收证据](../evidence/project-closeout-2026-12-20.md)。
+
 - [ ] Win 机 k3s server 就绪；Mac `kubectl get nodes` 双节点（演示时）
 - [ ] 全部镜像 buildx 双架构（amd64+arm64）推送 registry:2；无 ImagePullBackOff
 - [ ] 无状态服务 ≥2 副本 + Pod 反亲和（`kubectl get pods -o wide` 跨节点分布）
@@ -99,7 +103,9 @@
 
 原"鸿蒙 App + 作业四件套"冲刺不再交付；客户端改为 Web 双前端（v0.5）。
 
-## R6 双前端（v0.5 新增；详细验收随 admin 契约 spec 增补冻结后细化）
+## R6 双前端（历史 v0.5 方案，已由当前重建前端替代）
+
+> 当前方案：`apps/customer-web` 与 `apps/operations-web` 已完成登录、购买、商家、运营与分析页面及浏览器 E2E；静态资源由独立镜像与 K8s Deployment 托管，不再采用下方 `web/` 双入口与 `mall-bff go:embed` 路径。证据见 [项目收尾验收证据](../evidence/project-closeout-2026-12-20.md) 与 [本地验收缺口补齐证据](../evidence/local-acceptance-gaps-2026-12-21.md)。以下原始条目保留供追溯。
 
 - [ ] spec 增补：api-contract.md §9 管理端契约冻结（含鉴权方案裁定）
 - [ ] web/ 工程（Vue3+Vite+TS 双入口 mall-user/mall-admin）建立，设计系统 tokens 移植

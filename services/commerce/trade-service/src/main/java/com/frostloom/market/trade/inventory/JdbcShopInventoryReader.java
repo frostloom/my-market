@@ -8,11 +8,19 @@ import org.springframework.jdbc.core.JdbcTemplate;
 /** Reads trade inventory joined to the catalog product row that owns the SKU. */
 public final class JdbcShopInventoryReader implements ShopInventoryReader {
 
-    private static final String STOCK_SELECT = "SELECT l.sku_id, p.id AS product_id, p.shop_id,"
-            + " p.name, p.status, l.ordinary_available, l.seckill_allocated, l.order_reserved,"
-            + " l.sold, l.returned, l.traceable_total, l.version"
-            + " FROM inventory_ledger l"
-            + " JOIN commerce.product p ON p.id = l.sku_id";
+    // Products exist in the catalog before their first stock-in creates an
+    // inventory_ledger row. A LEFT JOIN keeps a new product visible with zero
+    // stock, so the merchant can select it and record the first receipt; an
+    // INNER JOIN made stock-in refuse every SKU that had never been stocked.
+    private static final String STOCK_SELECT = "SELECT p.id AS sku_id, p.id AS product_id, p.shop_id,"
+            + " p.name, p.status, COALESCE(l.ordinary_available, 0) AS ordinary_available,"
+            + " COALESCE(l.seckill_allocated, 0) AS seckill_allocated,"
+            + " COALESCE(l.order_reserved, 0) AS order_reserved,"
+            + " COALESCE(l.sold, 0) AS sold, COALESCE(l.returned, 0) AS returned,"
+            + " COALESCE(l.traceable_total, 0) AS traceable_total,"
+            + " COALESCE(l.version, 0) AS version"
+            + " FROM commerce.product p"
+            + " LEFT JOIN inventory_ledger l ON l.sku_id = p.id";
 
     private final JdbcTemplate jdbc;
 
@@ -22,13 +30,13 @@ public final class JdbcShopInventoryReader implements ShopInventoryReader {
 
     @Override
     public List<StockRow> stockForShop(long shopId) {
-        return jdbc.query(STOCK_SELECT + " WHERE p.shop_id = ? ORDER BY l.sku_id",
+        return jdbc.query(STOCK_SELECT + " WHERE p.shop_id = ? ORDER BY p.id",
                 (rs, rowNum) -> stock(rs), shopId);
     }
 
     @Override
     public Optional<StockRow> stockForSku(long shopId, long skuId) {
-        return jdbc.query(STOCK_SELECT + " WHERE p.shop_id = ? AND l.sku_id = ?",
+        return jdbc.query(STOCK_SELECT + " WHERE p.shop_id = ? AND p.id = ?",
                 (rs, rowNum) -> stock(rs), shopId, skuId).stream().findFirst();
     }
 

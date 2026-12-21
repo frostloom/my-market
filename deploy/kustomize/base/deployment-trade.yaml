@@ -83,6 +83,13 @@ spec:
                   name: commerce-channels
                   key: refund-http-secret
                   optional: true
+            # 优惠券账本与同库其他核心表由 commerce-db 账号访问；URL 与用户名
+            # 在 commerce-config，口令只来自 Secret。
+            - name: COMMERCE_COUPONS_LEDGER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-db
+                  key: password
             - name: COMMERCE_TRADE_GRPC_PORT
               value: "9091"
             - name: COMMERCE_TRADE_GRPC_CONTROL_TOKEN

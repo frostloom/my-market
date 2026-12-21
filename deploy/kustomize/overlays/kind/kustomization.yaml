@@ -7,7 +7,9 @@
 #
 # 它不改变工作负载的任何性质：base 的探针、PDB、HPA、NetworkPolicy、Secret
 # 引用全部原样继承。冒烟要验证的正是这些性质在真集群里的行为，而不是另一套
-# 清单的性质。因此这里只加依赖，不加 patch。
+# 清单的性质。唯一的 patch 是 ConfigMap 里支付与退款渠道选择本地 mock：
+# 让 Kind 能跑通真实支付结算与退款执行链路，同时物流保持 none 以验证商家
+# 手工发货；生产 overlay 不继承这两个选择。
 #
 # realm、RocketMQ 初始化脚本、MySQL/ClickHouse schema 与 Kafka Connect 连接器
 # 配置住在 overlay 目录之外，Kustomize 拒绝加载这些文件（这是它的安全边界）。
@@ -26,6 +28,16 @@ resources:
   - ../dev
   - smoke-dependencies.yaml
   - dependency-networkpolicy.yaml
+
+patches:
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: commerce-config
+      data:
+        COMMERCE_PAYMENT_CHANNEL: mock
+        COMMERCE_REFUND_CHANNEL: mock
 
 images:
   - name: my-market/commerce-core
