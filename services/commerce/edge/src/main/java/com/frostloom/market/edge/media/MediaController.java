@@ -52,7 +52,7 @@ public class MediaController {
             throw new IllegalArgumentException("an image file is required");
         }
         if (file.getSize() > MAX_BYTES) {
-            throw new IllegalArgumentException("image must be at most 2 MiB");
+            throw new MediaTooLargeException("image must be at most 2 MiB");
         }
         String contentType = normalizeType(file.getContentType());
         if (!ALLOWED_TYPES.contains(contentType)) {

@@ -271,6 +271,23 @@ func (a *adminAuth) sameOrigin(r *http.Request) (present bool, ok bool) {
 	return true, valid && normalized == a.origin
 }
 
+// requestHostOrigin compares the supplied browser Origin host with the Host the
+// browser used for the Keycloak-JWT admin surface. Scripts may omit Origin.
+func requestHostOrigin(r *http.Request) (present bool, ok bool) {
+	values := r.Header.Values(adminOriginHeader)
+	if len(values) == 0 {
+		return false, false
+	}
+	if len(values) != 1 {
+		return true, false
+	}
+	u, err := url.Parse(strings.TrimSpace(values[0]))
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return true, false
+	}
+	return true, strings.EqualFold(u.Host, r.Host)
+}
+
 // adminHasPlatformRole reports whether the verified principal holds one of the
 // platform operator roles allowed to manage the mall.
 func adminHasPlatformRole(p authcontext.Principal) bool {
@@ -319,9 +336,9 @@ func adminAuthMiddleware(a *adminAuth, log *slog.Logger) gin.HandlerFunc {
 				abortWith(c, mallerr.E(mallerr.CodeUnauthenticated, false, "管理员令牌缺少有效主体"))
 				return
 			}
-			originPresent, originOK := a.sameOrigin(c.Request)
+			originPresent, originOK := requestHostOrigin(c.Request)
 			if originPresent && !originOK {
-				abortWith(c, mallerr.E(mallerr.CodeAdminForbidden, false, "管理员请求 Origin 与配置不一致"))
+				abortWith(c, mallerr.E(mallerr.CodeAdminForbidden, false, "管理员请求 Origin 与访问主机不一致"))
 				return
 			}
 			c.Set(ctxKeyAdminUser, adminIdentity{Username: principal.SubjectID})

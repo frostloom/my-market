@@ -22,14 +22,23 @@ public final class MessagingTicketService {
     private static final Duration TTL = Duration.ofSeconds(60);
 
     private final SecureRandom random = new SecureRandom();
-    private final Map<String, Ticket> tickets = new ConcurrentHashMap<>();
+    private final MessagingTicketStore store;
     private final Clock clock;
 
     public MessagingTicketService() {
-        this(Clock.systemUTC());
+        this(new InMemoryMessagingTicketStore(), Clock.systemUTC());
     }
 
     public MessagingTicketService(Clock clock) {
+        this(new InMemoryMessagingTicketStore(), clock);
+    }
+
+    MessagingTicketService(MessagingTicketStore store) {
+        this(store, Clock.systemUTC());
+    }
+
+    MessagingTicketService(MessagingTicketStore store, Clock clock) {
+        this.store = store;
         this.clock = clock;
     }
 
@@ -38,12 +47,12 @@ public final class MessagingTicketService {
             throw new IllegalArgumentException("a socket ticket needs a subject");
         }
         long now = clock.millis();
-        tickets.entrySet().removeIf(entry -> entry.getValue().expiresAtMillis() <= now);
+        store.deleteExpired(now);
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         String raw = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         Instant expiresAt = Instant.ofEpochMilli(now + TTL.toMillis());
-        tickets.put(raw, new Ticket(subjectId, expiresAt.toEpochMilli()));
+        store.save(raw, subjectId, expiresAt.toEpochMilli());
         return new Issued(raw, expiresAt);
     }
 
@@ -51,16 +60,33 @@ public final class MessagingTicketService {
         if (raw == null || raw.isBlank()) {
             return Optional.empty();
         }
-        Ticket ticket = tickets.remove(raw);
-        if (ticket == null || ticket.expiresAtMillis() <= clock.millis()) {
+        Optional<MessagingTicketStore.StoredTicket> ticket = store.consume(raw);
+        if (ticket.isEmpty() || ticket.get().expiresAtMillis() <= clock.millis()) {
             return Optional.empty();
         }
-        return Optional.of(ticket.subjectId());
+        return Optional.of(ticket.get().subjectId());
     }
 
     public record Issued(String ticket, Instant expiresAt) {
     }
 
-    private record Ticket(String subjectId, long expiresAtMillis) {
+    private static final class InMemoryMessagingTicketStore implements MessagingTicketStore {
+
+        private final Map<String, StoredTicket> tickets = new ConcurrentHashMap<>();
+
+        @Override
+        public void deleteExpired(long nowMillis) {
+            tickets.entrySet().removeIf(entry -> entry.getValue().expiresAtMillis() <= nowMillis);
+        }
+
+        @Override
+        public void save(String ticket, String subjectId, long expiresAtMillis) {
+            tickets.put(ticket, new StoredTicket(subjectId, expiresAtMillis));
+        }
+
+        @Override
+        public Optional<StoredTicket> consume(String ticket) {
+            return Optional.ofNullable(tickets.remove(ticket));
+        }
     }
 }

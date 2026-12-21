@@ -602,7 +602,7 @@ curl -sS -H "Authorization: Bearer $TOKEN" "$TRADE/api/catalog/products?limit=10
 | `POST /api/media` | `multipart/form-data`，字段 `file` | `201 {"id": uuid, "url": "/api/media/<uuid>", "contentType": string, "sizeBytes": number}` | 需已登录 JWT；仅接受 PNG／JPEG／WebP／GIF，单文件不超过 2 MiB，校验图片魔数；超限返回 413 `PAYLOAD_TOO_LARGE` |
 | `GET /api/media/{id}` | 路径 ID | 图片二进制与 `Content-Type`、`Cache-Control: public, max-age=31536000` | 公开读取；ID 为随机 UUID |
 
-客户站头像、商品图片、评价图片、售后凭证与运营站商品编辑均通过 `uploadMedia` 上传后保存返回的站内 URL；同源 Vite 与 nginx 将 `/api/media/` 代理到 Commerce Edge。
+客户站头像、商品图片、评价图片、售后凭证与运营站商品编辑均通过 `uploadMedia` 上传后保存返回的站内 URL；同源 Vite 与 nginx 将 `/api/media` 与 `/api/media/{id}` 代理到 Commerce Edge，nginx 媒体请求体上限设为 4 MiB，由 Edge 返回 2 MiB 以上的 413 `PAYLOAD_TOO_LARGE`。
 
 ### 8.2 消息 WebSocket 票据
 
@@ -611,7 +611,7 @@ curl -sS -H "Authorization: Bearer $TOKEN" "$TRADE/api/catalog/products?limit=10
 | `POST /api/messaging/socket-ticket` | `{}` | `{"ticket": string, "expiresAt": RFC3339}` | 需 JWT；票据 60 秒内有效、仅可使用一次 |
 | `GET /api/messaging/socket?ticket=<票据>`（WebSocket Upgrade） | 查询参数 `ticket` | 服务端推送 `{"conversationId": number, "sequence": number, "sender": string, "body": string}` | 握手消费票据并把连接绑定到已验证主体；原始 `subjectId` 查询参数被拒绝 |
 
-前端 `openMessagingSocket` 先调用票据接口，再用 `ws://` 或 `wss://` 连接同源 `/api/messaging/socket`；消息持久化历史仍是权威数据源，断线重连后重新读取会话消息。
+前端 `openMessagingSocket` 先调用票据接口，再用 `ws://` 或 `wss://` 连接同源 `/api/messaging/socket`；消息持久化历史仍是权威数据源，断线重连后重新读取会话消息。票据以 SHA-256 摘要存于共享 MySQL 表 `messaging_socket_ticket`，任一 Edge 副本在同一行锁事务内原子消费一次。
 
 ### 8.3 订单物流轨迹
 
@@ -634,7 +634,7 @@ curl -sS -H "Authorization: Bearer $TOKEN" "$TRADE/api/catalog/products?limit=10
 
 ### 8.6 秒杀运营活动创建代理
 
-运营站以同源路径 `/api/seckill/admin/**` 调用秒杀运营接口，Vite 与 nginx 将其重写为 mall-bff 的 `/api/v1/admin/**`。`POST /api/seckill/admin/activities` 请求体字段为 `goods_id`、`expected_sale_mode_version`、`seckill_price_cent`、`quantity`、`start_at_ms`、`end_at_ms`；mall-bff 要求 Keycloak JWT 具备 `platform-operator` 或 `admin` 角色并拒绝服务身份。运营站秒杀页支持活动创建、活动列表与毒消息查询。
+运营站以同源路径 `/api/seckill/admin/**` 调用秒杀运营接口，Vite 与 nginx 将其重写为 mall-bff 的 `/api/v1/admin/seckill/**`。`POST /api/seckill/admin/activities` 请求体字段为 `goods_id`、`expected_sale_mode_version`、`seckill_price_cent`、`quantity`、`start_at_ms`、`end_at_ms`；mall-bff 要求 Keycloak JWT 具备 `platform-operator` 或 `admin` 角色并拒绝服务身份。运营站秒杀页支持活动创建、活动列表与毒消息查询。同源 nginx 代理保留浏览器 Host，mall-bff 的 JWT 管理路径校验浏览器 `Origin` 主机与访问 `Host` 一致，脚本请求可省略 `Origin`，跨源 `Origin` 返回 403。
 
 ### 8.7 工作空间购买结算联动
 

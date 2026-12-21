@@ -281,15 +281,15 @@ func TestWebImagesProxySameOriginsAsDevelopmentConfig(t *testing.T) {
 			"proxy_pass http://gateway:18080;",
 			"proxy_pass http://mall-bff:18090/api/v1/seckill/;",
 			"/api/(ai|events)", "/api/seckill", "/api/me/(context|profile|addresses|favorites)",
-			"/api/messaging/socket", "/api/media/", "ws-proxy.conf",
+			"/api/messaging/socket", "/api/messaging/", "location ~ ^/api/media(/|$)", "client_max_body_size 4m", "ws-proxy.conf",
 		},
 		"operations-web.conf": {
 			"proxy_pass http://commerce-edge:8080;",
 			"proxy_pass http://trade-service:8080;",
 			"proxy_pass http://gateway:18080;",
 			"/api/(ai|analytics)", "/api/shops/[^/]+/(orders|after-sales|reviews|inventory|overview)",
-			"/api/messaging/socket", "/api/media/", "ws-proxy.conf",
-			"proxy_pass http://mall-bff:18090;", "/api/seckill/admin", "/api/v1/admin",
+			"/api/messaging/socket", "/api/messaging/", "location ~ ^/api/media(/|$)", "client_max_body_size 4m", "ws-proxy.conf",
+			"proxy_pass http://mall-bff:18090;", "/api/seckill/admin", "/api/v1/admin/seckill",
 		},
 	}
 	for file, wants := range cases {
@@ -299,6 +299,23 @@ func TestWebImagesProxySameOriginsAsDevelopmentConfig(t *testing.T) {
 				t.Errorf("%s missing %q", file, want)
 			}
 		}
+	}
+}
+
+func TestWebProxyEgressAllowsMallBff(t *testing.T) {
+	for _, workload := range []string{"customer-web", "operations-web"} {
+		document := policyDocument(t, readFile(t, "networkpolicy-web.yaml"), workload)
+		egress := document[strings.Index(document, "egress:"):]
+		if !strings.Contains(egress, "port: 18090") {
+			t.Errorf("%s egress does not allow mall-bff port 18090", workload)
+		}
+	}
+}
+
+func TestAPINginxProxyPreservesBrowserHostForSameOriginChecks(t *testing.T) {
+	body := readFile(t, "../../docker/nginx/api-proxy.conf")
+	if !strings.Contains(body, "proxy_set_header Host $http_host;") {
+		t.Fatal("api-proxy.conf must preserve the browser Host for backend same-origin checks")
 	}
 }
 
