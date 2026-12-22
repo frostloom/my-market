@@ -66,6 +66,19 @@ spec:
                 secretKeyRef:
                   name: gateway-tokens
                   key: control-plane-token
+            # 对象存储凭据仅在 MARKET_MEDIA_STORAGE=s3 时使用；缺省继续走 MySQL。
+            - name: MARKET_MEDIA_S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: media-s3-credentials
+                  key: access-key
+                  optional: true
+            - name: MARKET_MEDIA_S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: media-s3-credentials
+                  key: secret-key
+                  optional: true
           # startup 允许冷启动：JVM 起来之前 liveness 不应判死。
           startupProbe:
             httpGet:

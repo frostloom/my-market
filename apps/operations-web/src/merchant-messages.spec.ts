@@ -53,6 +53,35 @@ describe('merchant messages page', () => {
     wrapper.unmount()
   })
 
+  it('refreshes the active conversation on the polling fallback', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(MerchantMessagesPage)
+      await flushPromises()
+      await wrapper.findAll('button').find((button) => button.text().includes('#4'))!.trigger('click')
+      await flushPromises()
+
+      const initialGet = vi.mocked(apiClient.get).getMockImplementation()!
+      vi.mocked(apiClient.get).mockImplementation(async (path) => {
+        if (path === '/api/conversations/4/messages') {
+          return [
+            { messageId: 1, sender: 'BUYER', body: '有货吗', sequence: 1, createdAt: '2026-12-01T00:00:00Z' },
+            { messageId: 2, sender: 'BUYER', body: '新消息', sequence: 2, createdAt: '2026-12-01T00:01:00Z' },
+          ] as never
+        }
+        return initialGet(path)
+      })
+      await vi.advanceTimersByTimeAsync(5000)
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('新消息')
+      expect(apiClient.post).toHaveBeenCalledWith('/api/conversations/4/read', { sequence: 2 })
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('requires a block reason and disables sending once blocked', async () => {
     const wrapper = mount(MerchantMessagesPage)
     await flushPromises()

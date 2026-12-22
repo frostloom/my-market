@@ -42,6 +42,12 @@ secretGenerator:
       - refund-http-secret=CHANGEME-dev-only
     options:
       disableNameSuffixHash: true
+  - name: media-s3-credentials
+    literals:
+      - access-key=CHANGEME-dev-only
+      - secret-key=CHANGEME-dev-only
+    options:
+      disableNameSuffixHash: true
 
 patches:
   - patch: |-

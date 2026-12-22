@@ -35,10 +35,14 @@ func (h *combinedHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis
 }
 func (h *combinedHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 	return func(ctx context.Context, cmd redis.Cmder) error {
-		h.commands = append(h.commands, cmd.Name())
-		if h.inspect != nil {
-			if err := h.inspect(ctx); err != nil {
-				return err
+		// HELLO is part of go-redis connection setup; background pool filling
+		// can interleave it with application commands on larger pools.
+		if cmd.Name() != "hello" {
+			h.commands = append(h.commands, cmd.Name())
+			if h.inspect != nil {
+				if err := h.inspect(ctx); err != nil {
+					return err
+				}
 			}
 		}
 		return next(ctx, cmd)

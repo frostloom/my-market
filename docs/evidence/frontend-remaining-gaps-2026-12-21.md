@@ -1,6 +1,6 @@
 # 前端剩余缺口补齐证据（2026-12-21）
 
-基线：分支 `feat/frontend-remaining-gaps`，基于 `main` @ `8f599140`；相关改动已合并到 `main` @ `afbfd1d7`，随后在 `verify/kind-frontend-gaps` 分支完成 Kind 多副本实栈验证与修复。
+基线：分支 `feat/frontend-remaining-gaps`，基于 `main` @ `8f599140`；相关改动已合并到 `main` @ `afbfd1d7`，随后在 `verify/kind-frontend-gaps` 分支完成 Kind 多副本实栈验证与修复，并通过 PR #12 合并到 `main` @ `fb31d50e`。
 
 ## 1. 消息 WebSocket 私聊闭环
 
@@ -68,11 +68,13 @@
 - `TestLocalAcceptanceGapsLive`：11 个子用例通过。
 - 内置镜像浏览器验收 `pnpm --dir apps/browser-e2e test:kind`：2 条通过，覆盖客户站工作空间账单、消息票据与物流路由，以及运营站通过 nginx 管理代理创建并停止秒杀活动。
 - 回归：`./gradlew :services:commerce:edge:test --offline` 返回 `BUILD SUCCESSFUL`（含新增 `MessagingTicketStoreTest`、媒体与异常处理测试）；`go test ./services/mall-bff ./services/gateway/internal/handler ./services/billing/admin ./services/billing/store ./deploy/compose ./deploy/kustomize/...` 全部通过；`go test ./tests/chaos -run '^TestTheR4FreezeStillDescribesThisTree$'` 通过；`git diff --check` 通过。
+- 提交与合并：验证分支提交 `f5b60a74` 已通过 PR #12 合并到 `main`（合并提交 `fb31d50e`）。
 
 ## 10. 剩余边界
 
-- 真实 Keycloak 授权码登录的浏览器完整走通仍需人工测试账号；本次 Kind 验收使用临时 Keycloak 买家/人类运营令牌与内置前端镜像。
+- 真实 Keycloak 授权码登录的浏览器完整走通需要正式测试账号与密码凭据；客户站授权码 + PKCE 登录已有通过记录，最新 live 套件在未提供 `E2E_LIVE_OIDC_USERNAME` / `E2E_LIVE_OIDC_PASSWORD` 时跳过该用例，本次 Kind 验收使用临时 Keycloak 买家/人类运营令牌与内置前端镜像。
 - Edge 的 WebSocket 连接表保存在单个实例内；双副本下跨实例即时推送需引入共享 Pub/Sub 或在客户端增加轮询刷新，历史消息仍以 MySQL 为权威数据源。
 - 媒体对象当前存储在 MySQL `MEDIUMBLOB`，适合不超过 2 MiB 的图片；生产大流量场景可在保持 `/api/media/<id>` URL 契约的前提下切换为对象存储与 CDN。
 - 秒杀活动创建在部署环境使用具备 `platform-operator` 或 `admin` 角色的 Keycloak 人类账号验收；支付、物流与退款供应商凭据在目标环境按 Runbook 配置。
-- 本次验证修复保留在本地分支 `verify/kind-frontend-gaps`，提交与推送前等待用户确认。
+- 验证修复已通过 PR #12 合并到 `main`（提交 `f5b60a74`，合并提交 `fb31d50e`）。
+- 上述跨副本消息与媒体对象存储边界已在后续分支补齐，见 [剩余缺口收尾证据](remaining-gaps-closeout-2026-12-21.md)。

@@ -8,7 +8,7 @@
 - [已批准的整体设计](docs/superpowers/specs/2026-12-01-AI商城平台演进与多语言微服务-design.md)
 - [实施路线图](docs/superpowers/plans/2026-12-01-AI商城平台演进-roadmap.md)
 
-> **当前定位：已有 Go AI／旧商城资产、Java 领域实现、持久化适配器、HTTP API 与重建后的桌面前端；确定性浏览器 E2E、隔离真实栈、经营分析链路、秒杀切换消费/回滚与本地三节点 K8s 高可用均有可复现证据，汇总见 [项目收尾验收证据](docs/evidence/project-closeout-2026-12-20.md)，本地缺口补验见 [本地验收缺口补齐证据](docs/evidence/local-acceptance-gaps-2026-12-21.md)，前端完善与接口对齐见 [前端完善与接口字段对齐证据](docs/evidence/frontend-completion-2026-12-21.md)，前端剩余缺口补齐见 [前端剩余缺口补齐证据](docs/evidence/frontend-remaining-gaps-2026-12-21.md)，剩余生产就绪项见 [剩余生产就绪项补齐证据](docs/evidence/remaining-production-readiness-2026-12-21.md)。** 架构图展示最终目标；实际运行验收范围以证据文档列出的环境、版本与命令为准。
+> **当前定位：已有 Go AI／旧商城资产、Java 领域实现、持久化适配器、HTTP API 与重建后的桌面前端；确定性浏览器 E2E、隔离真实栈、经营分析链路、秒杀切换消费/回滚与本地三节点 K8s 高可用均有可复现证据，汇总见 [项目收尾验收证据](docs/evidence/project-closeout-2026-12-20.md)，本地缺口补验见 [本地验收缺口补齐证据](docs/evidence/local-acceptance-gaps-2026-12-21.md)，前端完善与接口对齐见 [前端完善与接口字段对齐证据](docs/evidence/frontend-completion-2026-12-21.md)，前端剩余缺口补齐与 Kind 多副本验证见 [前端剩余缺口补齐证据](docs/evidence/frontend-remaining-gaps-2026-12-21.md)（PR #12 已合并至 `main` @ `fb31d50e`），剩余生产就绪项见 [剩余生产就绪项补齐证据](docs/evidence/remaining-production-readiness-2026-12-21.md)，本轮收尾项见 [剩余缺口收尾证据](docs/evidence/remaining-gaps-closeout-2026-12-21.md)。** 架构图展示最终目标；实际运行验收范围以证据文档列出的环境、版本与命令为准。
 
 ## 1. 项目要做什么
 
@@ -78,7 +78,7 @@
 | Fulfillment | 实体与 AI 履约任务、重试／未知结果处理、稳定履约 ref、Go Billing gRPC 客户端、恢复和持久化测试 | `BILLING_TARGET`／控制令牌在 AI 履约时成对配置；物理履约按 `http` 渠道配置真实物流端点与凭据。 |
 | AfterSale | 订单项级部分售后、数量／金额预算、进行中退款占额、命令幂等、权益退款端口与 SQL 适配；`AfterSaleController`／`AfterSaleQueueController` 已提供 HTTP 入口 | `none`／`mock`／`http` 退款渠道适配器与签名契约测试通过；生产部署配置真实退款供应商端点与凭据。 |
 | Marketing | 券模板／领券、持久化券账本、Reserve／Commit／Release、到期与退款补券规则及测试；结算用券已实现 | Redis 高并发抢券压测列为后续性能验收项。 |
-| Review／Messaging／Governance | 已购评价资格（含实拍图片）、店铺回复授权、SQL 评价与消息存储、动态店铺参与者授权、读游标、举报与审计；Edge 提供一次性票据 WebSocket 与媒体上传/读取服务，客户站和运营站消息页接入实时消息刷新 | 消息持久化历史为权威数据源，WebSocket 只推送已提交消息；媒体上传仅支持不超过 2 MiB 的 PNG／JPEG／WebP／GIF 图片，生产大规模媒体可替换为对象存储 CDN 地址。 |
+| Review／Messaging／Governance | 已购评价资格（含实拍图片）、店铺回复授权、SQL 评价与消息存储、动态店铺参与者授权、读游标、举报与审计；Edge 提供一次性票据 WebSocket、共享事件中继与媒体上传/读取服务，客户站和运营站消息页接入实时消息刷新与 5 秒轮询兜底 | 消息持久化历史为权威数据源，WebSocket 与跨副本事件只推送已提交消息；媒体上传仅支持不超过 2 MiB 的 PNG／JPEG／WebP／GIF 图片，默认存 MySQL `MEDIUMBLOB`，配置 `MARKET_MEDIA_STORAGE=s3` 后可切换 MinIO/S3 并保留 `/api/media/<id>` 与 CDN 接入 |
 | Java 秒杀订单边界 | Java `OrderService` gRPC 已实现创建、状态、支付发起、支付回调、单笔/列表查询、未支付取消、未履约退款和 15 分钟超时关单；policy2 general/credit 快照持久化，支付成功原子转售并生成单一实体／AI 履约任务；未履约退款有租约 Worker，成功才 `REFUNDED` 并只回补一次库存；BFF 混合分页可同时返回旧订单与 Java S 订单；设置 `SECKILL_ORDER_ADDR=trade-service:9091` 后，BFF 的 S 凭证状态／找回、支付／取消／退款及回调统一转给 Java，并在 `COMMERCE_ENTRY=java` 下单独保留这些 S 凭证路由 | 秒杀买家与运营入口支持 Keycloak JWT：买家 `sub` 按稳定哈希派生冻结 policy2 合同沿用的数字 `tenant_id`，运营接口要求 `platform-operator`／`admin` 且拒绝服务身份。基础 Compose 默认保持旧 `mall-order:9112` 权威并关闭 Trade RocketMQ 消费；切流覆盖将旧 Go consumer 缩到 0、启用 Trade consumer 并把 BFF 秒杀路由转给 Trade gRPC，隔离栈已验证消费、毒消息落库与关闭消费者回滚。 |
 
 主要源码在 [Commerce Core](services/commerce/commerce-core)、[Trade Service](services/commerce/trade-service) 和 [Commerce Edge](services/commerce/edge)。测试与源码放在同一 Gradle 模块的 `src/test` 中。
@@ -145,6 +145,13 @@ timeout/sync 明确返回 `ErrPolicyNotReady`，legacy create 队列对 policy2 
 - **前端页面闭环：** 客户站补齐举报时间线、秒杀预约与凭证、售后详情、消息完整会话、结算地址选择与 AI 客服流式确认；运营站补齐 AI 管理端渠道/模型/套餐/客服/助手与商家消息、订单、履约、经营分析页面；路由与导航覆盖全部入口。
 - **接口字段对齐：** 消息与评价增加 `createdAt` 输出，渠道管理页使用 `breaker_state`／`consecutive_fail`／`next_closed_at`，工作空间概览移除不存在的 `updated_at`，模型表单校验 `context_len` 并格式化标签；商品详情契约补充 `images` 与 `attributes`。
 - **验证结果：** `pnpm -r typecheck`、`pnpm -r build` 与 `pnpm -r test` 通过（Vitest 47 条、确定性 Playwright 10 条）；Commerce Java 测试、Go 部署/混沌测试、`scripts` 68 项单测与 `make verify-platform-plans` 通过。详细记录见 [前端完善与接口字段对齐证据](docs/evidence/frontend-completion-2026-12-21.md)。
+- **Kind 多副本验证：** 前端剩余缺口在 Kind 三节点、双副本实栈完成 API 与内置镜像浏览器验收（`TestFrontendRemainingGapsLive` 5/5、Playwright `test:kind` 2/2），修复媒体/消息代理、413 响应、跨副本 WebSocket 票据、秒杀运营代理/出站策略与浏览器 Origin/Host 校验，PR #12 已合并。详细记录见 [前端剩余缺口补齐证据](docs/evidence/frontend-remaining-gaps-2026-12-21.md) §9。
+
+### 2.10 2026-12-21 剩余缺口收尾
+
+- **跨副本消息：** 新增 `V14__messaging_realtime_events.sql` 与 Edge 共享事件中继，消息提交后各副本通过 `messaging_realtime_event` 的本地会话推送接收跨副本事件；客户站与运营站消息页增加 5 秒轮询兜底并仅在序列推进时更新已读。
+- **媒体对象存储：** 新增 `S3MediaBlobStore`（path-style + AWS SigV4）、`ObjectStorageMediaRepository` 与 `V15__media_object_external_storage.sql`，默认保持 MySQL 存储，设置 `MARKET_MEDIA_STORAGE=s3` 后可切换到 MinIO/S3；配置说明见 [前端接入契约](docs/specs/frontend-backend-integration-contract.md) §8.1 与 [生产清单](deploy/kustomize/PRODUCTION.md)。
+- **CI 与 OIDC 复验：** CI 新增 `web` 门禁与 R4 冻结显式步骤，并已为 `main` 启用包含六个 job 的必需检查分支保护；真实 Keycloak 授权码 + PKCE 浏览器用例在本地临时 Keycloak、当前分支 Edge 与 Kind MySQL 上 1/1 通过。详细命令与外部部署边界见 [剩余缺口收尾证据](docs/evidence/remaining-gaps-closeout-2026-12-21.md)。
 
 ## 3. 最终架构与当前目录
 
@@ -272,7 +279,10 @@ docker compose -f deploy/compose/docker-compose.yml \
 | `apps/browser-e2e` | Playwright + 系统 Chrome 驱动客户站与运营站；默认套件使用确定性 API fixture（10 条流程），`test:live` 通过 `E2E_LIVE_BUYER_TOKEN`、`E2E_LIVE_OPERATOR_TOKEN` 与 `E2E_LIVE_OIDC_USERNAME`／`E2E_LIVE_OIDC_PASSWORD` 对接真实栈（6 条流程，含真实 Keycloak 授权码 + PKCE 登录、运营审批/商品审核与经营分析）。证据见 [浏览器 E2E 与隔离真实栈验收](docs/evidence/e2e-acceptance-2026-12-18.md)、[项目收尾验收证据](docs/evidence/project-closeout-2026-12-20.md)、[本地验收缺口补齐证据](docs/evidence/local-acceptance-gaps-2026-12-21.md) 与 [前端完善与接口字段对齐证据](docs/evidence/frontend-completion-2026-12-21.md)。 |
 | CI `mall` | 测试所列 Go 普通商城与公共包，不是所有秒杀／全平台测试的统称。 |
 | CI `ai-gateway` | 执行 AI 域与公共 Go 测试（网关、计费、路由、Agent、Mock Provider、analytics、connectors、libs/go、pkg、tools），以及 `tools/verify` 与 `scripts` 脚本测试。 |
-| CI `polyglot-build` | 构建规则、Gradle 工程解析、Java 测试与计划文档门禁；不是完整商城验收。 |
+| CI `polyglot-build` | 构建规则、Gradle 工程解析、Java 全量测试、显式 R4 冻结门禁、计划文档门禁与图集体积检查；不是完整商城验收。 |
+| CI `web` | pnpm 冻结安装、全工作区类型检查、前端单元测试、客户站/运营站生产构建与 10 条确定性 Playwright 套件。 |
+| CI `deploy-contracts` | 部署 Compose/Kustomize 契约测试与 `tests/chaos/...` 观测/冻结清单校验。 |
+| CI `kind-live-acceptance` | 在一次性 Kind 集群运行 `scripts/kind-live-acceptance.sh`，执行 Edge/Trade 与 Keycloak 本地实栈验收。 |
 | 冻结／性能／故障记录 | 必须同时看版本、环境、命令、实际结果、跳过项和缺失项，不把历史或占位记录当成当前运行结果。 |
 
 ## 7. 文档地图

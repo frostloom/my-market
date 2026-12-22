@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.frostloom.market.messaging.DurableMessage;
 import com.frostloom.market.security.PrincipalContext;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -215,6 +216,34 @@ class MessagingSocketTest {
                 new TestHandshakeRequest("ticket=" + raw), null, null, new HashMap<>()));
     }
 
+    /**
+     * Fails if a message stored on one replica is not relayed to a socket
+     * connected to another replica. The originating replica must not duplicate
+     * its own locally pushed event.
+     */
+    @Test
+    void aReplicaRelaysAnEventAppendedByAnotherReplica() {
+        InMemoryRealtimeEventStore events = new InMemoryRealtimeEventStore();
+        MessagingSocketHandler replicaA = new MessagingSocketHandler(events);
+        MessagingSocketHandler replicaB = new MessagingSocketHandler(events);
+        RecordingSession buyerA = session("buyer-1");
+        RecordingSession buyerB = session("buyer-1");
+        RecordingSession strangerB = session("buyer-2");
+        replicaA.afterConnectionEstablished(buyerA);
+        replicaB.afterConnectionEstablished(buyerB);
+        replicaB.afterConnectionEstablished(strangerB);
+
+        replicaA.deliver(new DurableMessage(1L, 42L, 7L, "buyer-1", "跨副本消息", List.of(), "2026-12-01T00:00:00Z"),
+                List.of("buyer-1"));
+        replicaB.poll();
+        replicaA.poll();
+
+        assertEquals(1, buyerA.sent.size(), "local delivery happens once");
+        assertEquals(1, buyerB.sent.size(), "the other replica relays the event");
+        assertTrue(buyerB.sent.get(0).contains("\"body\":\"跨副本消息\""));
+        assertEquals(0, strangerB.sent.size(), "a non-participant receives nothing");
+    }
+
     private static RecordingSession session(String subjectId) {
         Map<String, Object> attributes = new HashMap<>();
         attributes.put("subjectId", subjectId);
@@ -273,6 +302,31 @@ class MessagingSocketTest {
         @Override
         public java.net.InetSocketAddress getLocalAddress() {
             return null;
+        }
+    }
+
+    /** Minimal in-memory event store shared by two handler instances in tests. */
+    private static final class InMemoryRealtimeEventStore implements MessagingRealtimeEventStore {
+        private final List<StoredEvent> events = new ArrayList<>();
+        private long nextId = 1;
+
+        @Override
+        public void append(String originId, String subjectId, String payloadJson, long createdAtMillis) {
+            events.add(new StoredEvent(nextId++, originId, subjectId, payloadJson));
+        }
+
+        @Override
+        public List<StoredEvent> after(long id, int limit) {
+            return events.stream().filter(event -> event.id() > id).limit(limit).toList();
+        }
+
+        @Override
+        public long latestId() {
+            return events.isEmpty() ? 0L : events.get(events.size() - 1).id();
+        }
+
+        @Override
+        public void deleteOlderThan(long cutoffMillis) {
         }
     }
 

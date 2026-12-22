@@ -69,6 +69,29 @@ describe('customer messages page', () => {
     wrapper.unmount()
   })
 
+  it('refreshes the active conversation on the polling fallback', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = await mountPage()
+      await flushPromises()
+      await wrapper.findAll('button').find((button) => button.text().includes('#4'))!.trigger('click')
+      await flushPromises()
+
+      vi.mocked(api.messages).mockResolvedValue([
+        { messageId: 8, sender: 'BUYER', body: '你好', sequence: 1, createdAt: '2026-12-01T00:00:00Z' },
+        { messageId: 9, sender: 'MERCHANT', body: '新回复', sequence: 2, createdAt: '2026-12-01T00:01:00Z' },
+      ] as never)
+      await vi.advanceTimersByTimeAsync(5000)
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('新回复')
+      expect(api.markConversationRead).toHaveBeenCalledWith(4, 2)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('requires a reason to block and disables sending after blocking', async () => {
     const wrapper = await mountPage()
     await flushPromises()

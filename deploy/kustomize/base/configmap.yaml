@@ -75,3 +75,10 @@ data:
   # Analytics fact relay: trade writes shared-envelope facts to Kafka; empty
   # keeps them PENDING in analytics_outbox without blocking commerce.
   COMMERCE_ANALYTICS_KAFKA_BROKERS: "kafka:9092"
+  # 媒体字节默认存 MySQL（jdbc）；切到 s3 时由 MinIO/S3 端点与可选 Secret 提供凭据。
+  MARKET_MEDIA_STORAGE: "jdbc"
+  MARKET_MEDIA_S3_ENDPOINT: ""
+  MARKET_MEDIA_S3_BUCKET: ""
+  MARKET_MEDIA_S3_REGION: "us-east-1"
+  MARKET_MEDIA_S3_PREFIX: "media"
+  MARKET_MEDIA_S3_TIMEOUT_SECONDS: "5"

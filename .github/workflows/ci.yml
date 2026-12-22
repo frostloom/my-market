@@ -167,6 +167,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          # tests/chaos 核对冻结提交是否为 HEAD 祖先，需要完整历史。
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -183,6 +186,8 @@ jobs:
       # 都红的时候保持绿。
       - name: test
         run: ./gradlew test --console=plain
+      - name: R4 freeze manifest gate
+        run: go test ./tests/chaos -run '^TestTheR4FreezeStillDescribesThisTree$' -count=1
       - name: verify platform plan documents
         run: make verify-platform-plans
       # 图集是单文件、12 页；每页都带同一份运行时和字体。重新生成后若把这些
@@ -190,6 +195,30 @@ jobs:
       # 仍是绿的——只有体积变了。这条门禁让那种回归在 CI 里红。
       - name: verify the atlas stores shared blocks once
         run: make atlas-check
+
+  # Browser frontend workspaces: typecheck, unit tests, production build and
+  # deterministic Playwright suites. These run in the required PR gate so web
+  # proxy/contract regressions fail before merge.
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm -r typecheck
+      - name: Unit tests
+        run: pnpm -r --filter '!@my-market/browser-e2e' --if-present test
+      - name: Production build
+        run: pnpm -r --filter '!@my-market/browser-e2e' build
+      - name: Deterministic Playwright tests
+        run: pnpm --dir apps/browser-e2e test
 
   # Live API acceptance against a disposable Kind cluster: builds Edge and Trade
   # locally, applies deploy/kustomize/overlays/kind-live and runs

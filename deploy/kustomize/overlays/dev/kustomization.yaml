@@ -114,6 +114,13 @@ secretGenerator:
       - refund-http-secret=CHANGEME-dev-only
     options:
       disableNameSuffixHash: true
+  # 媒体对象存储凭据；选择 MARKET_MEDIA_STORAGE=s3 前替换为 MinIO/S3 真实值。
+  - name: media-s3-credentials
+    literals:
+      - access-key=CHANGEME-dev-only
+      - secret-key=CHANGEME-dev-only
+    options:
+      disableNameSuffixHash: true
   # RocketMQ order worker 的 Go SDK 连接与凭据；启用 components/order-worker 前替换。
   - name: mallmq-credentials
     literals:

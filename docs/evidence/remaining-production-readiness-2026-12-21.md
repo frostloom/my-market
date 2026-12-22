@@ -50,3 +50,7 @@
 - **目标生产集群**：按 `deploy/kustomize/PRODUCTION.md` 提供不可变 digest、托管数据组件、持久卷、真实 Secret、Prometheus/Grafana/Jaeger/Langfuse 部署与 SLO 告警；启用 `mysql-backup` 后执行定时任务与恢复演练；当前 Kind 仍为单副本 smoke 依赖与 emptyDir。
 - **秒杀真实 cohort**：在目标环境按 `docs/runbooks/commerce-cutover.md` 记录 `seckillctl managed-drain` 计数、切流与回滚；目标负载/性能验收按目标环境执行，本地验证限于隔离 Broker 与本地负载实验。
 - **Agent 多步补偿**：当前写工具均为单步并已有无补偿拒绝路径与人工干预测试；首个真正多步写工具接入时补充补偿钩子。
+
+## 7. 后续本地收尾
+
+- 跨 Edge 副本消息中继与客户端轮询、媒体 S3/MinIO 适配、CI `web` 门禁/`main` 分支保护、真实 OIDC 浏览器复验与文档同步见 [剩余缺口收尾证据](remaining-gaps-closeout-2026-12-21.md)。
