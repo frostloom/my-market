@@ -45,7 +45,7 @@ func TestSearchProductsForwardsCatalogQueryAndValidates(t *testing.T) {
 	p := principal("subject-1")
 
 	page, err := tools.SearchProducts(ctx, p, CatalogQuery{
-		Query: " 模型 ", ShopID: 7, Kind: "credit", Sort: "PRICE_ASC", Limit: 10, Offset: 20,
+		Query: " 模型 ", ShopID: 7, Category: " 家居 ", Kind: "credit", Sort: "PRICE_ASC", Limit: 10, Offset: 20,
 	})
 	if err != nil {
 		t.Fatalf("SearchProducts: %v", err)
@@ -53,7 +53,7 @@ func TestSearchProductsForwardsCatalogQueryAndValidates(t *testing.T) {
 	if len(page.Products) != 1 || page.Total != 5 {
 		t.Fatalf("page = %+v, want 1 product with total 5", page)
 	}
-	if reader.query.Query != "模型" || reader.query.Kind != "CREDIT" || reader.query.Sort != "price_asc" ||
+	if reader.query.Query != "模型" || reader.query.Category != "家居" || reader.query.Kind != "CREDIT" || reader.query.Sort != "price_asc" ||
 		reader.query.ShopID != 7 || reader.query.Limit != 10 || reader.query.Offset != 20 {
 		t.Fatalf("catalog query = %+v", reader.query)
 	}
@@ -65,6 +65,7 @@ func TestSearchProductsForwardsCatalogQueryAndValidates(t *testing.T) {
 		"negative offset": {Offset: -1},
 		"unknown kind":    {Kind: "UNKNOWN"},
 		"unknown sort":    {Sort: "cheapest"},
+		"long category":   {Category: strings.Repeat("类", 33)},
 	} {
 		if _, err := tools.SearchProducts(ctx, p, bad); err == nil {
 			t.Fatalf("%s was accepted: %+v", name, bad)
@@ -107,18 +108,18 @@ func TestHTTPReaderCatalogForwardsQueryAndDecodesEnrichedProduct(t *testing.T) {
 		if withTotal {
 			w.Header().Set("X-Total-Count", "42")
 		}
-		_, _ = io.WriteString(w, `[{"productId":101,"skuId":9001,"shopId":7,"shopName":"店铺甲","name":"模型A","spec":"500ml","aiProduct":true,"entitlementKind":"CREDIT","entitlementPlanRef":"plan-credit-1000","priceCents":1990,"priceVersion":3,"availableStock":5,"productVersion":2}]`)
+		_, _ = io.WriteString(w, `[{"productId":101,"skuId":9001,"shopId":7,"shopName":"店铺甲","name":"模型A","spec":"500ml","category":"AI 权益","aiProduct":true,"entitlementKind":"CREDIT","entitlementPlanRef":"plan-credit-1000","priceCents":1990,"priceVersion":3,"availableStock":5,"productVersion":2}]`)
 	}))
 	defer server.Close()
 	reader := NewHTTPCommerceReader(server.URL, func(context.Context) (string, error) { return "t", nil })
 
-	query := CatalogQuery{Query: "模型", ShopID: 7, Kind: "CREDIT", Sort: "price_asc", Limit: 10, Offset: 20}
+	query := CatalogQuery{Query: "模型", ShopID: 7, Category: "AI 权益", Kind: "CREDIT", Sort: "price_asc", Limit: 10, Offset: 20}
 	page, err := reader.Catalog(context.Background(), query)
 	if err != nil {
 		t.Fatalf("Catalog: %v", err)
 	}
 	for key, want := range map[string]string{
-		"q": "模型", "shopId": "7", "kind": "CREDIT", "sort": "price_asc", "limit": "10", "offset": "20",
+		"q": "模型", "shopId": "7", "category": "AI 权益", "kind": "CREDIT", "sort": "price_asc", "limit": "10", "offset": "20",
 	} {
 		if got := gotQuery.Get(key); got != want {
 			t.Fatalf("query %s = %q, want %q (all=%v)", key, got, want, gotQuery)
@@ -132,7 +133,7 @@ func TestHTTPReaderCatalogForwardsQueryAndDecodesEnrichedProduct(t *testing.T) {
 	}
 	product := page.Products[0]
 	if product.ID != 101 || product.SKU != 9001 || product.ShopID != 7 || product.ShopName != "店铺甲" ||
-		product.Name != "模型A" || product.Spec != "500ml" || !product.AIProduct ||
+		product.Name != "模型A" || product.Spec != "500ml" || product.Category != "AI 权益" || !product.AIProduct ||
 		product.EntitlementKind != "CREDIT" || product.EntitlementPlanRef != "plan-credit-1000" ||
 		product.PriceCents != 1990 || product.PriceVersion != 3 || product.AvailableStock != 5 ||
 		product.ProductVersion != 2 {
@@ -148,7 +149,7 @@ func TestHTTPReaderCatalogForwardsQueryAndDecodesEnrichedProduct(t *testing.T) {
 	if page.Total != 1 {
 		t.Fatalf("fallback total = %d, want 1", page.Total)
 	}
-	if gotQuery.Has("q") || gotQuery.Has("shopId") || gotQuery.Has("kind") || gotQuery.Has("sort") ||
+	if gotQuery.Has("q") || gotQuery.Has("shopId") || gotQuery.Has("category") || gotQuery.Has("kind") || gotQuery.Has("sort") ||
 		gotQuery.Has("limit") || gotQuery.Has("offset") {
 		t.Fatalf("zero query sent parameters: %v", gotQuery)
 	}
@@ -200,13 +201,13 @@ func TestHTTPReaderCartAddUsesCatalogSKUWithFallback(t *testing.T) {
 // silently become defaults.
 func TestCatalogQueryArgParsesAndRejectsBadValues(t *testing.T) {
 	query, err := catalogQueryArg(map[string]any{
-		"query": " 模型 ", "shop_id": float64(7), "kind": "CREDIT", "sort": "price_asc",
+		"query": " 模型 ", "shop_id": float64(7), "category": " 家居 ", "kind": "CREDIT", "sort": "price_asc",
 		"limit": float64(10), "offset": float64(2),
 	})
 	if err != nil {
 		t.Fatalf("catalogQueryArg: %v", err)
 	}
-	if query.Query != "模型" || query.ShopID != 7 || query.Kind != "CREDIT" || query.Sort != "price_asc" ||
+	if query.Query != "模型" || query.ShopID != 7 || query.Category != "家居" || query.Kind != "CREDIT" || query.Sort != "price_asc" ||
 		query.Limit != 10 || query.Offset != 2 {
 		t.Fatalf("parsed query = %+v", query)
 	}
@@ -221,6 +222,7 @@ func TestCatalogQueryArgParsesAndRejectsBadValues(t *testing.T) {
 		"limit too big":   {"limit": float64(101)},
 		"limit fraction":  {"limit": float64(1.5)},
 		"offset negative": {"offset": float64(-1)},
+		"category long":   {"category": strings.Repeat("类", 33)},
 	} {
 		if _, err := catalogQueryArg(args); err == nil {
 			t.Fatalf("%s was accepted: %v", name, args)
@@ -233,13 +235,14 @@ func TestCatalogQueryArgParsesAndRejectsBadValues(t *testing.T) {
 func TestFormatProductsIncludesEnrichedFactsAndTotal(t *testing.T) {
 	product := CommerceProduct{
 		ID: 101, SKU: 9001, ShopID: 7, ShopName: "店铺甲", Name: "模型A", Spec: "500ml",
+		Category:  "AI 权益",
 		AIProduct: true, EntitlementKind: "CREDIT", EntitlementPlanRef: "plan-credit-1000",
 		PriceCents: 1990, AvailableStock: 5, ProductVersion: 2,
 	}
 	text := formatProducts([]CommerceProduct{product}, "没有找到匹配的商品。")
 	for _, want := range []string{
 		"商品 101", "价格 19.90 元", "店铺 7", "店铺甲", "规格 500ml",
-		"CREDIT", "plan-credit-1000", "AI 商品", "库存 5", "商品版本 2",
+		"品类 AI 权益", "CREDIT", "plan-credit-1000", "AI 商品", "库存 5", "商品版本 2",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("formatted product %q missing %q", text, want)
@@ -272,7 +275,7 @@ func TestCommerceToolDefinitionsExposeCatalogFilters(t *testing.T) {
 		t.Fatal("search_products or compare_products definition missing")
 	}
 	props, _ := search.Function.Parameters["properties"].(map[string]any)
-	for _, key := range []string{"query", "shop_id", "kind", "sort", "limit", "offset"} {
+	for _, key := range []string{"query", "shop_id", "category", "kind", "sort", "limit", "offset"} {
 		if props[key] == nil {
 			t.Fatalf("search_products missing property %q: %v", key, props)
 		}

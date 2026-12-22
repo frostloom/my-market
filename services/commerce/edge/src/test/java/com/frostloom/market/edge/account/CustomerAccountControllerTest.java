@@ -254,6 +254,11 @@ class CustomerAccountControllerTest {
         }
 
         @Override
+        public List<Product> findAll() {
+            return List.copyOf(products.values());
+        }
+
+        @Override
         public Optional<SellableOfferSnapshot> sellableOffer(long productId, long skuId) {
             return Optional.empty();
         }

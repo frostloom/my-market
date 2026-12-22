@@ -188,6 +188,12 @@ func commerceErrorReply(err error) string {
 	if errors.Is(err, errCommerceUnavailable) {
 		return commerceUnavailable()
 	}
+	if errors.Is(err, ErrCompensationFailed) {
+		return "执行失败且购物车数量恢复未确认，请立即检查购物车并联系客服。"
+	}
+	if errors.Is(err, ErrBatchCompensated) {
+		return "执行失败，之前已加入的商品已恢复原数量，请确认后重试。"
+	}
 	if errors.Is(err, ErrConfirmationTokenRequired) || errors.Is(err, ErrConfirmationTokenMismatch) ||
 		errors.Is(err, ErrConfirmationTokenForeign) || errors.Is(err, ErrConfirmationTokenExpired) ||
 		errors.Is(err, ErrConfirmationTokenUsed) {

@@ -29,6 +29,7 @@ export interface ProductView {
   shopName: string
   name: string
   spec: string
+  category?: string
   aiProduct: boolean
   entitlementKind: string
   entitlementPlanRef: string
@@ -38,6 +39,38 @@ export interface ProductView {
   productVersion: number
   images?: string[]
   attributes?: Record<string, string>
+}
+
+export interface ManagedProductView {
+  productId: number
+  shopId: number
+  name: string
+  spec: string
+  category?: string
+  aiProduct: boolean
+  entitlementPlanRef?: string
+  entitlementKind: string
+  priceCents: number
+  status: string
+  version: number
+  priceVersion: number
+  images?: string[]
+  attributes?: Record<string, string>
+}
+
+export interface ProductCategorySummary {
+  category: string
+  total: number
+  published: number
+  pendingReview: number
+  draft: number
+  delisted: number
+}
+
+export interface ProductOperationsView {
+  categories: ProductCategorySummary[]
+  products: ManagedProductView[]
+  total: number
 }
 
 export interface CartLine {
@@ -105,7 +138,7 @@ export interface CustomerApi {
   favorites(): Promise<number[]>
   addFavorite(productId: number): Promise<void>
   removeFavorite(productId: number): Promise<void>
-  catalog(query?: { q?: string; shopId?: number; kind?: string; sort?: string; limit?: number; offset?: number }): Promise<ProductView[]>
+  catalog(query?: { q?: string; shopId?: number; category?: string; kind?: string; sort?: string; limit?: number; offset?: number }): Promise<ProductView[]>
   catalogDetail(productId: number): Promise<ProductView>
   cart(): Promise<CartView>
   addToCart(body: { productId: number; quantity: number; operationId: string }): Promise<CartView>
@@ -277,6 +310,7 @@ export interface OperationsApi {
   addShopMember(shopId: number, body: Json): Promise<Json>
   removeShopMember(shopId: number, subjectId: string): Promise<Json>
   products(shopId: number): Promise<Json[]>
+  productOperations(query?: { category?: string; status?: string; q?: string }): Promise<ProductOperationsView>
   pendingProducts(): Promise<Json[]>
   createProduct(body: Json): Promise<Json>
   updateProduct(productId: number, body: Json): Promise<Json>
@@ -349,6 +383,7 @@ export function createOperationsApi(client: ApiClient): OperationsApi {
     addShopMember: (shopId, body) => client.post(`/api/shops/${shopId}/members`, body),
     removeShopMember: (shopId, subjectId) => client.delete(`/api/shops/${shopId}/members/${encodeURIComponent(subjectId)}`),
     products: (shopId) => client.get('/api/products', { query: { shopId } }),
+    productOperations: (query) => client.get('/api/products/operations', { query }),
     pendingProducts: () => client.get('/api/products/review-queue'),
     createProduct: (body) => client.post('/api/products', body),
     updateProduct: (productId, body) => client.put(`/api/products/${productId}`, body),

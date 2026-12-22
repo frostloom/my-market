@@ -19,14 +19,16 @@ images:
   # mall-seckill、mall-seckill-consumer、customer-web、operations-web 同样处理
 ```
 
-渲染后校验所有镜像均由 digest 固定：
+渲染后校验所有镜像均由 digest 固定，并执行生产清单预检（digest、副本数、托管依赖、迁移镜像一致、mTLS 与 MySQL 备份组件）：
 
 ```bash
 kubectl kustomize deploy/kustomize/overlays/prod > /tmp/prod.yaml
 bash scripts/verify-image-digests.sh /tmp/prod.yaml
+python3 scripts/verify-prod-manifest.py /tmp/prod.yaml
+bash scripts/prod-k8s-acceptance.sh /tmp/prod.yaml
 ```
 
-同时确认 `commerce-migrate` Job 使用 `commerce-edge` 的同一 digest。
+同时确认 `commerce-migrate` Job 使用 `commerce-edge` 的同一 digest；迁移 Job 会按 Flyway 顺序应用 `commerce-core` 与 `trade-service` 的新迁移（当前商品品类为 `V16__product_category.sql`），执行前按生产变更流程完成备份与版本核对。
 
 ## 2. 托管数据组件与持久化
 

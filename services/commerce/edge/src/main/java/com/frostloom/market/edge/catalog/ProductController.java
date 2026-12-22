@@ -5,12 +5,15 @@ import com.frostloom.market.catalog.Money;
 import com.frostloom.market.catalog.Product;
 import com.frostloom.market.catalog.ProductApplicationService;
 import com.frostloom.market.catalog.ProductDraftCommand;
+import com.frostloom.market.catalog.ProductStatus;
 import com.frostloom.market.catalog.ReviewDecision;
 import com.frostloom.market.merchant.ForbiddenException;
 import com.frostloom.market.pricing.PriceBook;
 import com.frostloom.market.security.PrincipalContext;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -67,7 +70,8 @@ public class ProductController {
                 ? EntitlementKind.NONE : EntitlementKind.valueOf(request.entitlementKind());
         ProductDraftCommand command = new ProductDraftCommand(request.name(),
                 request.spec() == null ? "" : request.spec(), request.aiProduct(),
-                request.entitlementPlanRef(), kind, request.images(), request.attributes());
+                request.entitlementPlanRef(), kind, request.images(), request.attributes(),
+                request.category());
         long productId = request.shopId() > 0 && isOperator(principal)
                 ? products.createDraftOnBehalf(request.shopId(), command)
                 : products.createDraft(principal.subjectId(), request.shopId(), command);
@@ -83,9 +87,74 @@ public class ProductController {
                 ? EntitlementKind.NONE : EntitlementKind.valueOf(request.entitlementKind());
         ProductDraftCommand command = new ProductDraftCommand(request.name(),
                 request.spec() == null ? "" : request.spec(), request.aiProduct(),
-                request.entitlementPlanRef(), kind, request.images(), request.attributes());
+                request.entitlementPlanRef(), kind, request.images(), request.attributes(),
+                request.category());
         products.updateDraft(principal.subjectId(), productId, request.expectedVersion(), command);
         return ResponseEntity.ok(view(productId));
+    }
+
+    /**
+     * All products grouped by category plus the filtered product rows, for the
+     * platform operations view. Operators only.
+     */
+    @GetMapping("/operations")
+    public ResponseEntity<OperationsView> operations(PrincipalContext principal,
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String q) {
+        requireOperator(principal);
+        String categoryFilter = category == null ? "" : category.trim();
+        ProductStatus statusFilter = parseStatus(status);
+        String needle = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
+
+        List<Product> all = products.allProducts();
+        Map<String, long[]> counts = new TreeMap<>();
+        for (Product product : all) {
+            long[] bucket = counts.computeIfAbsent(product.category(), key -> new long[5]);
+            bucket[0]++;
+            switch (product.status()) {
+                case PUBLISHED -> bucket[1]++;
+                case PENDING_REVIEW -> bucket[2]++;
+                case DRAFT -> bucket[3]++;
+                case DELISTED -> bucket[4]++;
+            }
+        }
+        List<CategorySummary> categories = counts.entrySet().stream()
+                .map(entry -> new CategorySummary(entry.getKey(), entry.getValue()[0],
+                        entry.getValue()[1], entry.getValue()[2], entry.getValue()[3],
+                        entry.getValue()[4]))
+                .toList();
+        List<ProductView> matched = all.stream()
+                .filter(product -> categoryFilter.isEmpty()
+                        || product.category().equalsIgnoreCase(categoryFilter))
+                .filter(product -> statusFilter == null || product.status() == statusFilter)
+                .filter(product -> needle.isEmpty() || matchesOperations(product, needle))
+                .map(this::view)
+                .toList();
+        return ResponseEntity.ok(new OperationsView(categories, matched, matched.size()));
+    }
+
+    private static ProductStatus parseStatus(String status) {
+        if (status == null || status.isBlank()) {
+            return null;
+        }
+        try {
+            return ProductStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException unknown) {
+            throw new IllegalArgumentException("unknown product status: " + status);
+        }
+    }
+
+    private static boolean matchesOperations(Product product, String needle) {
+        String id = String.valueOf(product.id());
+        String shopId = String.valueOf(product.shopId());
+        return contains(product.name(), needle) || contains(product.spec(), needle)
+                || contains(product.category(), needle) || id.contains(needle)
+                || shopId.contains(needle);
+    }
+
+    private static boolean contains(String value, String needle) {
+        return value != null && value.toLowerCase(Locale.ROOT).contains(needle);
     }
 
     /** Moves a draft into the review queue. */
@@ -189,7 +258,7 @@ public class ProductController {
         return new ProductView(product.id(), product.shopId(), product.name(), product.spec(),
                 product.aiProduct(), product.entitlementPlanRef(), product.entitlementKind().name(),
                 price.cents(), product.status().name(), product.version(), price.version(),
-                product.images(), product.attributes());
+                product.images(), product.attributes(), product.category());
     }
 
     /**
@@ -211,21 +280,37 @@ public class ProductController {
     /** A draft command. {@code subjectId} is accepted and ignored. */
     public record CreateProductRequest(long shopId, String name, String spec, long priceCents,
             boolean aiProduct, String entitlementPlanRef, String entitlementKind, String subjectId,
-            List<String> images, Map<String, String> attributes) {
+            List<String> images, Map<String, String> attributes, String category) {
 
-        /** A draft command with no detail media or attributes. */
+        /** A draft command with no detail media, attributes or category. */
         public CreateProductRequest(long shopId, String name, String spec, long priceCents,
                 boolean aiProduct, String entitlementPlanRef, String entitlementKind,
                 String subjectId) {
             this(shopId, name, spec, priceCents, aiProduct, entitlementPlanRef, entitlementKind,
-                    subjectId, List.of(), Map.of());
+                    subjectId, List.of(), Map.of(), null);
+        }
+
+        /** A draft command with detail media and attributes, before categories were added. */
+        public CreateProductRequest(long shopId, String name, String spec, long priceCents,
+                boolean aiProduct, String entitlementPlanRef, String entitlementKind,
+                String subjectId, List<String> images, Map<String, String> attributes) {
+            this(shopId, name, spec, priceCents, aiProduct, entitlementPlanRef, entitlementKind,
+                    subjectId, images, attributes, null);
         }
     }
 
     /** A draft edit at the version the editor read. */
     public record UpdateProductRequest(long expectedVersion, String name, String spec,
             boolean aiProduct, String entitlementPlanRef, String entitlementKind,
-            List<String> images, Map<String, String> attributes) {
+            List<String> images, Map<String, String> attributes, String category) {
+
+        /** A draft edit from before categories were added. */
+        public UpdateProductRequest(long expectedVersion, String name, String spec,
+                boolean aiProduct, String entitlementPlanRef, String entitlementKind,
+                List<String> images, Map<String, String> attributes) {
+            this(expectedVersion, name, spec, aiProduct, entitlementPlanRef, entitlementKind,
+                    images, attributes, null);
+        }
     }
 
     /** The version the caller read. */
@@ -254,6 +339,16 @@ public class ProductController {
     public record ProductView(long productId, long shopId, String name, String spec,
             boolean aiProduct, String entitlementPlanRef, String entitlementKind, long priceCents,
             String status, long version, long priceVersion, List<String> images,
-            Map<String, String> attributes) {
+            Map<String, String> attributes, String category) {
+    }
+
+    /** One category's product counts for the platform operations view. */
+    public record CategorySummary(String category, long total, long published, long pendingReview,
+            long draft, long delisted) {
+    }
+
+    /** Category totals plus the filtered product list for platform operations. */
+    public record OperationsView(List<CategorySummary> categories, List<ProductView> products,
+            int total) {
     }
 }

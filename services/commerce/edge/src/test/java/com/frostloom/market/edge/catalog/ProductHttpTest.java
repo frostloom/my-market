@@ -268,6 +268,31 @@ class ProductHttpTest {
                 .andExpect(jsonPath("$.status").value("DRAFT"));
     }
 
+    /** Operators read category totals and filtered rows over HTTP. */
+    @Test
+    void anOperatorReadsProductOperationsOverHttp() throws Exception {
+        mvc.perform(post("/api/products").header("Authorization", "Bearer operator-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"shopId\":7,\"name\":\"品类桌灯\",\"category\":\"家居\","
+                                + "\"priceCents\":1990}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.category").value("家居"));
+
+        mvc.perform(get("/api/products/operations").param("category", "家居")
+                        .header("Authorization", "Bearer operator-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.categories[?(@.category == '家居')].total")
+                        .value(org.hamcrest.Matchers.contains(1)))
+                .andExpect(jsonPath("$.products[0].name").value("品类桌灯"))
+                .andExpect(jsonPath("$.products[0].category").value("家居"));
+
+        mvc.perform(get("/api/products/operations")
+                        .header("Authorization", "Bearer owner-token"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+    }
+
     /** Fails if the HTTP review queue is missing or exposes drafts. */
     @Test
     void anOperatorReadsTheReviewQueueOverHttp() throws Exception {
@@ -348,7 +373,8 @@ class ProductHttpTest {
             Product stored = product.id() == 0
                     ? new Product(nextId.getAndIncrement(), product.shopId(), product.name(),
                             product.spec(), product.aiProduct(), product.entitlementPlanRef(),
-                            product.entitlementKind(), product.status(), product.version(), product.images(), product.attributes())
+                            product.entitlementKind(), product.status(), product.version(), product.images(), product.attributes(),
+                            product.category())
                     : product;
             products.put(stored.id(), stored);
             return stored;
@@ -372,6 +398,12 @@ class ProductHttpTest {
         @Override
         public List<Product> findByStatus(ProductStatus status) {
             return products.values().stream().filter(p -> p.status() == status).toList();
+        }
+
+        @Override
+        public List<Product> findAll() {
+            return products.values().stream()
+                    .sorted(java.util.Comparator.comparingLong(Product::id)).toList();
         }
 
         @Override

@@ -61,12 +61,14 @@ public interface OfferReader {
             String shopName, String name,
             String spec, boolean aiProduct, EntitlementKind entitlementKind,
             String entitlementPlanRef, long priceCents, long priceVersion, long availableStock,
-            long productVersion, List<String> images, Map<String, String> attributes) {
+            long productVersion, List<String> images, Map<String, String> attributes,
+            String category) {
 
         public CatalogueEntry {
             images = images == null ? List.of() : List.copyOf(images);
             attributes = attributes == null ? Map.of()
                     : Collections.unmodifiableMap(new LinkedHashMap<>(attributes));
+            category = category == null || category.isBlank() ? "精选" : category.trim();
         }
 
         public CatalogueEntry(long productId, long skuId, long shopId, long merchantId,
@@ -75,7 +77,17 @@ public interface OfferReader {
                 long priceVersion, long availableStock, long productVersion) {
             this(productId, skuId, shopId, merchantId, shopName, name, spec, aiProduct,
                     entitlementKind, entitlementPlanRef, priceCents, priceVersion, availableStock,
-                    productVersion, List.of(), Map.of());
+                    productVersion, List.of(), Map.of(), "精选");
+        }
+
+        public CatalogueEntry(long productId, long skuId, long shopId, long merchantId,
+                String shopName, String name, String spec, boolean aiProduct,
+                EntitlementKind entitlementKind, String entitlementPlanRef, long priceCents,
+                long priceVersion, long availableStock, long productVersion, List<String> images,
+                Map<String, String> attributes) {
+            this(productId, skuId, shopId, merchantId, shopName, name, spec, aiProduct,
+                    entitlementKind, entitlementPlanRef, priceCents, priceVersion, availableStock,
+                    productVersion, images, attributes, "精选");
         }
     }
 }

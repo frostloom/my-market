@@ -17,6 +17,7 @@ const columns = ref<HomeColumn[]>([])
 const loading = ref(false)
 const error = ref<unknown>(null)
 const q = ref('')
+const category = ref('')
 const kind = ref('')
 const sort = ref('default')
 const offset = ref(0)
@@ -56,6 +57,7 @@ async function load(trackSearch = false) {
     }
     products.value = await api.catalog({
       q: q.value || undefined,
+      category: category.value.trim() || undefined,
       kind: kind.value || undefined,
       sort: sort.value,
       limit,
@@ -87,7 +89,7 @@ function artStyle(productId: number) {
   const row = Math.floor(productId / 3) % 3
   return { backgroundPosition: `${col * 50}% ${row * 50}%` }
 }
-watch([kind, sort], search)
+watch([category, kind, sort], search)
 onMounted(() => load(false))
 </script>
 
@@ -115,7 +117,7 @@ onMounted(() => load(false))
       >
         <div class="pic" :style="artStyle(product.productId)"></div>
         <h3>{{ product.name }}</h3>
-        <small>{{ product.spec || product.entitlementKind }}</small>
+        <small v-if="product.category">{{ product.category }} · </small><small>{{ product.spec || product.entitlementKind }}</small>
         <div class="row between">
           <b>{{ formatMoney(product.priceCents) }}</b>
           <span class="muted">{{ product.shopName }}</span>
@@ -131,7 +133,8 @@ onMounted(() => load(false))
       <router-link class="more" to="/coupons">查看我的优惠券</router-link>
     </div>
     <form class="filters" @submit.prevent="search">
-      <input v-model="q" class="input" placeholder="搜索商品、规格或店铺" />
+      <input v-model="q" class="input" placeholder="搜索商品、规格、品类或店铺" />
+      <input v-model="category" class="input" aria-label="商品品类" placeholder="品类，例如 家居" />
       <select v-model="kind" aria-label="商品类型">
         <option value="">全部类型</option>
         <option value="NONE">实物商品</option>
@@ -159,7 +162,7 @@ onMounted(() => load(false))
       >
         <div class="pic" :style="artStyle(product.productId)"></div>
         <h3>{{ product.name }}</h3>
-        <small>{{ product.spec || product.entitlementKind }}</small>
+        <small v-if="product.category">{{ product.category }} · </small><small>{{ product.spec || product.entitlementKind }}</small>
         <div class="row between">
           <b>{{ formatMoney(product.priceCents) }}</b>
           <span class="muted">{{ product.shopName }}</span>

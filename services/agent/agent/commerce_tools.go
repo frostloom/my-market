@@ -42,7 +42,27 @@ var (
 	ErrConfirmationTokenStore    = errors.New("commerce: confirmation usage store is unavailable")
 	ErrConfirmationConsumed      = errors.New("commerce: confirmation was consumed before execution failed")
 	ErrCartVersionChanged        = errors.New("commerce: the cart changed since the preview")
+	ErrBatchCompensated          = errors.New("commerce: multi-step write failed and earlier steps were compensated")
+	ErrCompensationFailed        = errors.New("commerce: multi-step write failed and compensation did not complete")
 )
+
+// CartSnapshot is the buyer's cart version and line quantities read together
+// before a multi-step write preview.
+type CartSnapshot struct {
+	Version int64
+	Lines   []CartLine
+}
+
+// CartSnapshotReader is the optional read surface used to capture the original
+// cart quantities a multi-step write may need to restore.
+type CartSnapshotReader interface {
+	CartSnapshot(ctx context.Context, subjectID string) (CartSnapshot, error)
+}
+
+// CartLineWriter restores one cart line to a previous quantity for compensation.
+type CartLineWriter interface {
+	SetCartLineQuantity(ctx context.Context, subjectID string, skuID, quantity int64) (string, error)
+}
 
 // CommerceReader is the trade-service read surface. Reads go through the
 // verified principal; the interface exists so the tool layer is testable.
@@ -92,12 +112,13 @@ type CatalogProductReader interface {
 // CatalogQuery are the server-side filters the catalog supports. Zero values
 // leave the corresponding filter unset.
 type CatalogQuery struct {
-	Query  string
-	ShopID int64
-	Kind   string
-	Sort   string
-	Limit  int
-	Offset int
+	Query    string
+	ShopID   int64
+	Category string
+	Kind     string
+	Sort     string
+	Limit    int
+	Offset   int
 }
 
 // CatalogPage is one slice of the published catalog plus the total matches
@@ -123,8 +144,66 @@ type CartChangeCommand struct {
 	ProductID   int64  `json:"productId"`
 	Quantity    int64  `json:"quantity"`
 	CartVersion int64  `json:"cartVersion"`
+	OperationID string `json:"operationId,omitempty"`
 	SubjectID   string `json:"-"`
 }
+
+// BatchCartItem is one add in a multi-step cart write. OriginalQuantity is the
+// cart quantity observed at preview time and is restored if a later step fails.
+type BatchCartItem struct {
+	ProductID        int64  `json:"productId"`
+	SKUID            int64  `json:"skuId"`
+	Quantity         int64  `json:"quantity"`
+	OriginalQuantity int64  `json:"originalQuantity"`
+	OperationID      string `json:"operationId"`
+}
+
+// BatchCartCommand is the preview-bound multi-step cart write.
+type BatchCartCommand struct {
+	BatchID     string          `json:"batchId"`
+	CartVersion int64           `json:"cartVersion"`
+	Items       []BatchCartItem `json:"items"`
+	SubjectID   string          `json:"-"`
+}
+
+const (
+	BatchStepPending            = "pending"
+	BatchStepExecuting          = "executing"
+	BatchStepSucceeded          = "succeeded"
+	BatchStepFailed             = "failed"
+	BatchStepCompensating       = "compensating"
+	BatchStepCompensated        = "compensated"
+	BatchStepCompensationFailed = "compensation_failed"
+
+	CompensationNotApplicable = "not_applicable"
+	CompensationPending       = "pending"
+	CompensationCompensating  = "compensating"
+	CompensationCompensated   = "compensated"
+	CompensationFailedStatus  = "compensation_failed"
+)
+
+// BatchCartStep is one persisted step checkpoint.
+type BatchCartStep struct {
+	Index            int    `json:"index"`
+	ProductID        int64  `json:"product_id"`
+	SKUID            int64  `json:"sku_id"`
+	Quantity         int64  `json:"quantity"`
+	OriginalQuantity int64  `json:"original_quantity"`
+	OperationID      string `json:"operation_id"`
+	Status           string `json:"status"`
+	Error            string `json:"error,omitempty"`
+}
+
+// BatchCartProgress is the checkpoint snapshot passed to the caller on every
+// step transition. The subagent persists it before the next Trade call.
+type BatchCartProgress struct {
+	Steps              []BatchCartStep `json:"steps"`
+	CompensationStatus string          `json:"compensation_status"`
+}
+
+// BatchCartCheckpoint receives each progress transition. Returning an error
+// stops further writes and triggers compensation for steps already applied.
+type BatchCartCheckpoint func(BatchCartProgress) error
 
 // AfterSaleCommand is the buyer's request to file an after-sale against one of
 // their paid lines. OperationID is the buyer's command key: trade uses it so a
@@ -274,8 +353,12 @@ func (t *CommerceTools) SearchProducts(ctx context.Context, _ authcontext.Princi
 		return CatalogPage{}, errors.New("commerce: this deployment has no product catalog")
 	}
 	query.Query = strings.TrimSpace(query.Query)
+	query.Category = strings.TrimSpace(query.Category)
 	query.Kind = strings.ToUpper(strings.TrimSpace(query.Kind))
 	query.Sort = strings.ToLower(strings.TrimSpace(query.Sort))
+	if len([]rune(query.Category)) > 32 {
+		return CatalogPage{}, commerceUserErrorf("category 长度不能超过 32 个字符")
+	}
 	if query.ShopID < 0 {
 		return CatalogPage{}, commerceUserErrorf("shop_id 必须是正整数")
 	}
@@ -395,6 +478,168 @@ func (t *CommerceTools) ConfirmCartChange(ctx context.Context, principal authcon
 	return updated, nil
 }
 
+// PreviewBatchCartChange binds a 1..5 item cart write to the current cart
+// version and original line quantities.
+func (t *CommerceTools) PreviewBatchCartChange(ctx context.Context, principal authcontext.Principal, cmd BatchCartCommand) (ConfirmationToken, error) {
+	if len(cmd.Items) == 0 || len(cmd.Items) > 5 {
+		return ConfirmationToken{}, commerceUserErrorf("一次最多添加 5 件商品")
+	}
+	if strings.TrimSpace(cmd.BatchID) == "" {
+		return ConfirmationToken{}, errors.New("commerce: a batch cart write needs a batch id")
+	}
+	for _, item := range cmd.Items {
+		if item.ProductID <= 0 || item.Quantity <= 0 || item.SKUID <= 0 || strings.TrimSpace(item.OperationID) == "" {
+			return ConfirmationToken{}, commerceUserErrorf("商品 ID 和数量必须是正整数")
+		}
+	}
+	current, err := t.reader.CartVersion(ctx, principal.SubjectID)
+	if err != nil {
+		return ConfirmationToken{}, fmt.Errorf("commerce: read cart version: %w", err)
+	}
+	if cmd.CartVersion != current {
+		return ConfirmationToken{}, fmt.Errorf("%w: preview=%d current=%d", ErrCartVersionChanged, cmd.CartVersion, current)
+	}
+	expires := t.now().Add(ConfirmationTTL)
+	token := t.issueAny(principal.SubjectID, "batch_cart_change", cmd, cmd.CartVersion, expires)
+	return ConfirmationToken{
+		Token:         token,
+		SubjectID:     principal.SubjectID,
+		Preview:       fmt.Sprintf("将依次把 %d 件商品加入购物车（购物车版本 %d）。", len(cmd.Items), cmd.CartVersion),
+		ExpiresAt:     expires,
+		ObjectVersion: fmt.Sprintf("%d", cmd.CartVersion),
+	}, nil
+}
+
+// ConfirmBatchCartChange applies items sequentially. Any failure, including a
+// checkpoint persistence failure, restores every attempted line to its preview
+// quantity in reverse order and reports the compensation outcome.
+func (t *CommerceTools) ConfirmBatchCartChange(ctx context.Context, principal authcontext.Principal, token string, cmd BatchCartCommand, checkpoint BatchCartCheckpoint) (string, error) {
+	if token == "" {
+		return "", ErrConfirmationTokenRequired
+	}
+	if err := t.redeemAny(ctx, principal.SubjectID, "batch_cart_change", cmd, token); err != nil {
+		return "", err
+	}
+	current, err := t.reader.CartVersion(ctx, principal.SubjectID)
+	if err != nil {
+		return "", fmt.Errorf("%w: commerce: read cart version: %w", ErrConfirmationConsumed, err)
+	}
+	if current != cmd.CartVersion {
+		return "", fmt.Errorf("%w: confirmed=%d current=%d", ErrCartVersionChanged, cmd.CartVersion, current)
+	}
+	if len(cmd.Items) == 0 {
+		return "", commerceUserErrorf("一次最多添加 5 件商品")
+	}
+	progress := BatchCartProgress{
+		Steps:              make([]BatchCartStep, len(cmd.Items)),
+		CompensationStatus: CompensationPending,
+	}
+	for i, item := range cmd.Items {
+		progress.Steps[i] = BatchCartStep{
+			Index: i, ProductID: item.ProductID, SKUID: item.SKUID,
+			Quantity: item.Quantity, OriginalQuantity: item.OriginalQuantity,
+			OperationID: item.OperationID, Status: BatchStepPending,
+		}
+	}
+	notify := func() error {
+		if checkpoint == nil {
+			return nil
+		}
+		copied := make([]BatchCartStep, len(progress.Steps))
+		copy(copied, progress.Steps)
+		return checkpoint(BatchCartProgress{Steps: copied, CompensationStatus: progress.CompensationStatus})
+	}
+	if err := notify(); err != nil {
+		return "", fmt.Errorf("%w: checkpoint failed before execution: %w", ErrConfirmationConsumed, err)
+	}
+	attempted := make([]int, 0, len(cmd.Items))
+	var runErr error
+	for i, item := range cmd.Items {
+		progress.Steps[i].Status = BatchStepExecuting
+		if err := notify(); err != nil {
+			runErr = fmt.Errorf("checkpoint failed: %w", err)
+			break
+		}
+		attempted = append(attempted, i)
+		if _, err := t.reader.ApplyCartChange(ctx, principal.SubjectID, CartChangeCommand{
+			ProductID: item.ProductID, Quantity: item.Quantity,
+			CartVersion: cmd.CartVersion, OperationID: item.OperationID,
+		}); err != nil {
+			progress.Steps[i].Status = BatchStepFailed
+			progress.Steps[i].Error = err.Error()
+			_ = notify()
+			runErr = err
+			break
+		}
+		progress.Steps[i].Status = BatchStepSucceeded
+		if err := notify(); err != nil {
+			runErr = fmt.Errorf("checkpoint failed: %w", err)
+			break
+		}
+	}
+	if runErr == nil {
+		progress.CompensationStatus = CompensationNotApplicable
+		_ = notify()
+		return fmt.Sprintf("已将 %d 件商品加入购物车。", len(cmd.Items)), nil
+	}
+
+	writer, canCompensate := t.reader.(CartLineWriter)
+	needsCompensation := false
+	for _, idx := range attempted {
+		if progress.Steps[idx].Status == BatchStepSucceeded {
+			needsCompensation = true
+			break
+		}
+	}
+	if !canCompensate || (!needsCompensation && len(attempted) == 0) {
+		if needsCompensation {
+			progress.CompensationStatus = CompensationFailedStatus
+			for _, idx := range attempted {
+				if progress.Steps[idx].Status == BatchStepSucceeded {
+					progress.Steps[idx].Status = BatchStepCompensationFailed
+					progress.Steps[idx].Error = "cart line writer unavailable"
+				}
+			}
+			_ = notify()
+			return "", fmt.Errorf("%w: %w", ErrCompensationFailed, runErr)
+		}
+		progress.CompensationStatus = CompensationNotApplicable
+		_ = notify()
+		return "", fmt.Errorf("%w: %w", ErrConfirmationConsumed, runErr)
+	}
+
+	progress.CompensationStatus = CompensationCompensating
+	_ = notify()
+	failedCompensation := false
+	for i := len(attempted) - 1; i >= 0; i-- {
+		idx := attempted[i]
+		step := &progress.Steps[idx]
+		if step.Status == BatchStepCompensationFailed {
+			failedCompensation = true
+			continue
+		}
+		step.Status = BatchStepCompensating
+		_ = notify()
+		if _, err := writer.SetCartLineQuantity(ctx, principal.SubjectID, step.SKUID, step.OriginalQuantity); err != nil {
+			step.Status = BatchStepCompensationFailed
+			step.Error = err.Error()
+			failedCompensation = true
+		} else {
+			step.Status = BatchStepCompensated
+			step.Error = ""
+		}
+		_ = notify()
+	}
+	if failedCompensation {
+		progress.CompensationStatus = CompensationFailedStatus
+		_ = notify()
+		return "", fmt.Errorf("%w: %w", ErrCompensationFailed, runErr)
+	}
+	progress.CompensationStatus = CompensationCompensated
+	_ = notify()
+	return "", fmt.Errorf("%w: %w", ErrBatchCompensated, runErr)
+}
+
 // PreviewAfterSaleRequest previews filing an after-sale request.
 //
 // There is no object version to read first: trade's after-sale request is the
@@ -466,6 +711,9 @@ func (t *CommerceTools) issueAny(subject, tool string, cmd any, version int64, e
 func clearSubject(cmd any) any {
 	switch typed := cmd.(type) {
 	case CartChangeCommand:
+		typed.SubjectID = ""
+		return typed
+	case BatchCartCommand:
 		typed.SubjectID = ""
 		return typed
 	case AfterSaleCommand:

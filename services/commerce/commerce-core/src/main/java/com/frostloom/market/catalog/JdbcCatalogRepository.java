@@ -87,12 +87,12 @@ public final class JdbcCatalogRepository implements CatalogRepository, AutoClose
         int moved = jdbc.update(
                 "UPDATE product SET name = ?, spec = ?, ai_product = ?, entitlement_plan_ref = ?,"
                         + " entitlement_kind = ?, status = ?, version = ?, images_json = ?,"
-                        + " attributes_json = ? WHERE id = ? AND version = ?",
+                        + " attributes_json = ?, category = ? WHERE id = ? AND version = ?",
                 product.name(), product.spec(), product.aiProduct(), product.entitlementPlanRef(),
                 product.entitlementKind().name(), product.status().name(), product.version(),
                 ProductDetailsJson.encodeImages(product.images()),
                 ProductDetailsJson.encodeAttributes(product.attributes()),
-                product.id(), product.version() - 1);
+                product.category(), product.id(), product.version() - 1);
         if (moved == 0) {
             throw new OptimisticLockException("product " + product.id() + " is not at version "
                     + (product.version() - 1));
@@ -105,8 +105,8 @@ public final class JdbcCatalogRepository implements CatalogRepository, AutoClose
         jdbc.update(connection -> {
             PreparedStatement statement = connection.prepareStatement(
                     "INSERT INTO product (shop_id, name, spec, ai_product, entitlement_plan_ref,"
-                            + " entitlement_kind, status, version, images_json, attributes_json)"
-                            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            + " entitlement_kind, status, version, images_json, attributes_json,"
+                            + " category) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     Statement.RETURN_GENERATED_KEYS);
             statement.setLong(1, product.shopId());
             statement.setString(2, product.name());
@@ -118,6 +118,7 @@ public final class JdbcCatalogRepository implements CatalogRepository, AutoClose
             statement.setLong(8, product.version());
             statement.setString(9, ProductDetailsJson.encodeImages(product.images()));
             statement.setString(10, ProductDetailsJson.encodeAttributes(product.attributes()));
+            statement.setString(11, product.category());
             return statement;
         }, keys);
         Number id = keys.getKey();
@@ -126,14 +127,15 @@ public final class JdbcCatalogRepository implements CatalogRepository, AutoClose
         }
         return new Product(id.longValue(), product.shopId(), product.name(), product.spec(),
                 product.aiProduct(), product.entitlementPlanRef(), product.entitlementKind(),
-                product.status(), product.version(), product.images(), product.attributes());
+                product.status(), product.version(), product.images(), product.attributes(),
+                product.category());
     }
 
     @Override
     public Optional<Product> findById(long id) {
         List<Product> rows = jdbc.query(
                 "SELECT id, shop_id, name, spec, ai_product, entitlement_plan_ref,"
-                        + " entitlement_kind, status, version, images_json, attributes_json"
+                        + " entitlement_kind, status, version, images_json, attributes_json, category"
                         + " FROM product WHERE id = ?",
                 (rs, rowNum) -> productRow(rs), id);
         return rows.stream().findFirst();
@@ -157,7 +159,7 @@ public final class JdbcCatalogRepository implements CatalogRepository, AutoClose
     public List<Product> findByShop(long shopId) {
         return jdbc.query(
                 "SELECT id, shop_id, name, spec, ai_product, entitlement_plan_ref,"
-                        + " entitlement_kind, status, version, images_json, attributes_json"
+                        + " entitlement_kind, status, version, images_json, attributes_json, category"
                         + " FROM product WHERE shop_id = ? ORDER BY id",
                 (rs, rowNum) -> productRow(rs), shopId);
     }
@@ -166,9 +168,18 @@ public final class JdbcCatalogRepository implements CatalogRepository, AutoClose
     public List<Product> findByStatus(ProductStatus status) {
         return jdbc.query(
                 "SELECT id, shop_id, name, spec, ai_product, entitlement_plan_ref,"
-                        + " entitlement_kind, status, version, images_json, attributes_json"
+                        + " entitlement_kind, status, version, images_json, attributes_json, category"
                         + " FROM product WHERE status = ? ORDER BY id",
                 (rs, rowNum) -> productRow(rs), status.name());
+    }
+
+    @Override
+    public List<Product> findAll() {
+        return jdbc.query(
+                "SELECT id, shop_id, name, spec, ai_product, entitlement_plan_ref,"
+                        + " entitlement_kind, status, version, images_json, attributes_json, category"
+                        + " FROM product ORDER BY id",
+                (rs, rowNum) -> productRow(rs));
     }
 
     private static Product productRow(ResultSet rs) throws SQLException {
@@ -178,7 +189,8 @@ public final class JdbcCatalogRepository implements CatalogRepository, AutoClose
                 EntitlementKind.valueOf(rs.getString("entitlement_kind")),
                 ProductStatus.valueOf(rs.getString("status")), rs.getLong("version"),
                 ProductDetailsJson.decodeImages(rs.getString("images_json")),
-                ProductDetailsJson.decodeAttributes(rs.getString("attributes_json")));
+                ProductDetailsJson.decodeAttributes(rs.getString("attributes_json")),
+                rs.getString("category"));
     }
 
     /**

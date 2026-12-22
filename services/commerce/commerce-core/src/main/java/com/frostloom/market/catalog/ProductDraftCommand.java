@@ -16,13 +16,16 @@ import java.util.Map;
  *     activates a subscription; {@link EntitlementKind#NONE} for physical goods
  * @param images gallery image URLs; http(s) or site-relative paths
  * @param attributes display attributes such as material or capacity
+ * @param category merchant-assigned category label; blank defaults to 精选
  */
 public record ProductDraftCommand(
         String name, String spec, boolean aiProduct, String entitlementPlanRef,
-        EntitlementKind entitlementKind, List<String> images, Map<String, String> attributes) {
+        EntitlementKind entitlementKind, List<String> images, Map<String, String> attributes,
+        String category) {
 
     public static final int MAX_IMAGES = 8;
     public static final int MAX_ATTRIBUTES = 32;
+    public static final int MAX_CATEGORY_LENGTH = 32;
 
     public ProductDraftCommand {
         if (name == null || name.isBlank()) {
@@ -37,12 +40,34 @@ public record ProductDraftCommand(
         }
         images = normalizeImages(images);
         attributes = normalizeAttributes(attributes);
+        category = normalizeCategory(category);
     }
 
     /** A draft without detail media or attributes. */
     public ProductDraftCommand(String name, String spec, boolean aiProduct,
             String entitlementPlanRef, EntitlementKind entitlementKind) {
-        this(name, spec, aiProduct, entitlementPlanRef, entitlementKind, List.of(), Map.of());
+        this(name, spec, aiProduct, entitlementPlanRef, entitlementKind, List.of(), Map.of(),
+                Product.DEFAULT_CATEGORY);
+    }
+
+    /** A draft with detail media and attributes, before categories were added. */
+    public ProductDraftCommand(String name, String spec, boolean aiProduct,
+            String entitlementPlanRef, EntitlementKind entitlementKind, List<String> images,
+            Map<String, String> attributes) {
+        this(name, spec, aiProduct, entitlementPlanRef, entitlementKind, images, attributes,
+                Product.DEFAULT_CATEGORY);
+    }
+
+    private static String normalizeCategory(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Product.DEFAULT_CATEGORY;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.length() > MAX_CATEGORY_LENGTH) {
+            throw new IllegalArgumentException(
+                    "category must be at most " + MAX_CATEGORY_LENGTH + " characters");
+        }
+        return trimmed;
     }
 
     private static List<String> normalizeImages(List<String> raw) {

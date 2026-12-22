@@ -45,15 +45,17 @@ public class CatalogController {
     /**
      * The published offers, newest price version.
      *
-     * <p>Supports the list page's search ({@code q} over name, spec and shop),
-     * shop filter, entitlement-kind filter, sort and offset/limit slice. The
-     * response stays a JSON array for existing clients; {@code X-Total-Count}
-     * carries the count before slicing so a paged list can render its pager.
+     * <p>Supports the list page's search ({@code q} over name, spec, category and
+     * shop), shop filter, category filter, entitlement-kind filter, sort and
+     * offset/limit slice. The response stays a JSON array for existing clients;
+     * {@code X-Total-Count} carries the count before slicing so a paged list can
+     * render its pager.
      */
     @GetMapping
     public ResponseEntity<List<ProductView>> list(PrincipalContext principal,
             @RequestParam(required = false) String q,
             @RequestParam(required = false) Long shopId,
+            @RequestParam(required = false) String category,
             @RequestParam(required = false) String kind,
             @RequestParam(required = false) String sort,
             @RequestParam(required = false) Integer limit,
@@ -68,12 +70,18 @@ public class CatalogController {
             throw new IllegalArgumentException("offset must not be negative");
         }
         EntitlementKind kindFilter = parseKind(kind);
+        String categoryFilter = category == null ? "" : category.trim();
+        if (categoryFilter.length() > 32) {
+            throw new IllegalArgumentException("category must be at most 32 characters");
+        }
         Comparator<OfferReader.CatalogueEntry> order = orderOf(sort);
         String needle = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
 
         List<OfferReader.CatalogueEntry> matched = offers.sellable().stream()
                 .filter(entry -> shopId == null || entry.shopId() == shopId)
                 .filter(entry -> kindFilter == null || entry.entitlementKind() == kindFilter)
+                .filter(entry -> categoryFilter.isEmpty()
+                        || entry.category().equalsIgnoreCase(categoryFilter))
                 .filter(entry -> needle.isEmpty() || matches(entry, needle))
                 .sorted(order)
                 .toList();
@@ -126,7 +134,7 @@ public class CatalogController {
 
     private static boolean matches(OfferReader.CatalogueEntry entry, String needle) {
         return contains(entry.name(), needle) || contains(entry.spec(), needle)
-                || contains(entry.shopName(), needle);
+                || contains(entry.category(), needle) || contains(entry.shopName(), needle);
     }
 
     private static boolean contains(String value, String needle) {
@@ -138,7 +146,7 @@ public class CatalogController {
             String shopName, String name,
             String spec, boolean aiProduct, String entitlementKind, String entitlementPlanRef,
             long priceCents, long priceVersion, long availableStock, long productVersion,
-            List<String> images, Map<String, String> attributes) {
+            List<String> images, Map<String, String> attributes, String category) {
 
         static ProductView of(OfferReader.CatalogueEntry entry) {
             String planRef = entry.entitlementPlanRef() == null ? "" : entry.entitlementPlanRef();
@@ -146,7 +154,7 @@ public class CatalogController {
                     entry.merchantId(), entry.shopName(), entry.name(), entry.spec(), entry.aiProduct(),
                     entry.entitlementKind().name(), planRef,
                     entry.priceCents(), entry.priceVersion(), entry.availableStock(),
-                    entry.productVersion(), entry.images(), entry.attributes());
+                    entry.productVersion(), entry.images(), entry.attributes(), entry.category());
         }
     }
 }

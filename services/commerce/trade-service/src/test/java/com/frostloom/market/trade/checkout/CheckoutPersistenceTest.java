@@ -80,6 +80,7 @@ class CheckoutPersistenceTest {
         "db/migration/V2__catalog_pricing.sql",
         "db/migration/V5__catalog_entitlement_kind.sql",
         "db/migration/V10__product_details.sql",
+        "db/migration/V16__product_category.sql",
     };
 
     private static JdbcOfferReader offers;

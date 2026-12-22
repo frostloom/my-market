@@ -175,6 +175,12 @@ class TradeHttpFlowTest {
                 statement.execute(sql);
             }
         }
+        for (String sql : MigrationSql.statements("db/migration/V16__product_category.sql")) {
+            try (Connection connection = openAsRoot(); Statement statement = connection.createStatement()) {
+                statement.execute("USE commerce");
+                statement.execute(sql);
+            }
+        }
         try (Connection connection = openAsRoot(); Statement statement = connection.createStatement()) {
             statement.execute("GRANT SELECT ON commerce.product TO 'trade'@'%'");
             statement.execute("GRANT SELECT ON commerce.sku_price TO 'trade'@'%'");
