@@ -23,30 +23,46 @@ const (
 	releaseLockLua  = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`
 )
 
+// Step is one checkpointed step of a multi-step subagent action.
+type Step struct {
+	Index            int       `json:"index"`
+	Tool             string    `json:"tool,omitempty"`
+	ProductID        int64     `json:"product_id,omitempty"`
+	SKUID            int64     `json:"sku_id,omitempty"`
+	Quantity         int64     `json:"quantity,omitempty"`
+	OriginalQuantity int64     `json:"original_quantity,omitempty"`
+	OperationID      string    `json:"operation_id,omitempty"`
+	Status           string    `json:"status"`
+	Error            string    `json:"error,omitempty"`
+	UpdatedAt        time.Time `json:"updated_at,omitempty"`
+}
+
 // Record is a subagent-owned pending write action: opaque id, bound caller,
 // resolved arguments, status and any subagent-private execution anchor.
 type Record struct {
-	ActionID          string         `json:"action_id"`
-	Skill             string         `json:"skill"`
-	Tool              string         `json:"tool"`
-	SubjectID         string         `json:"subject_id"`
-	SessionID         string         `json:"session_id"`
-	WorkspaceID       uint64         `json:"workspace_id"`
-	TaskID            string         `json:"task_id,omitempty"`
-	Preview           string         `json:"preview"`
-	Args              map[string]any `json:"args"`
-	Token             string         `json:"token,omitempty"`
-	IdemKey           string         `json:"idem_key,omitempty"`
-	Status            string         `json:"status"`
-	CancelPolicy      string         `json:"cancel_policy"`
-	ConfirmationLevel int            `json:"confirmation_level"`
-	Irreversible      bool           `json:"irreversible"`
-	Retryable         bool           `json:"retryable,omitempty"`
-	Attempts          int            `json:"attempts,omitempty"`
-	ResultMessage     string         `json:"result_message,omitempty"`
-	ExpiresAt         time.Time      `json:"expires_at"`
-	CreatedAt         time.Time      `json:"created_at"`
-	UpdatedAt         time.Time      `json:"updated_at"`
+	ActionID           string         `json:"action_id"`
+	Skill              string         `json:"skill"`
+	Tool               string         `json:"tool"`
+	SubjectID          string         `json:"subject_id"`
+	SessionID          string         `json:"session_id"`
+	WorkspaceID        uint64         `json:"workspace_id"`
+	TaskID             string         `json:"task_id,omitempty"`
+	Preview            string         `json:"preview"`
+	Args               map[string]any `json:"args"`
+	Token              string         `json:"token,omitempty"`
+	IdemKey            string         `json:"idem_key,omitempty"`
+	Status             string         `json:"status"`
+	CancelPolicy       string         `json:"cancel_policy"`
+	ConfirmationLevel  int            `json:"confirmation_level"`
+	Irreversible       bool           `json:"irreversible"`
+	Retryable          bool           `json:"retryable,omitempty"`
+	Attempts           int            `json:"attempts,omitempty"`
+	ResultMessage      string         `json:"result_message,omitempty"`
+	CompensationStatus string         `json:"compensation_status,omitempty"`
+	Steps              []Step         `json:"steps,omitempty"`
+	ExpiresAt          time.Time      `json:"expires_at"`
+	CreatedAt          time.Time      `json:"created_at"`
+	UpdatedAt          time.Time      `json:"updated_at"`
 }
 
 // Store persists subagent-owned actions and serializes decisions per action id

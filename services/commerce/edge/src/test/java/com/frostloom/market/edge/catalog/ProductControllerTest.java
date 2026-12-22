@@ -372,6 +372,54 @@ class ProductControllerTest {
                 () -> controller.reviewQueue(principal("buyer-1", "customer")));
     }
 
+    /** Operators see category totals and can filter products by category, status and keyword. */
+    @Test
+    void anOperatorReadsCategoryTotalsAndFiltersTheOperationsView() {
+        catalog.grant("owner-1", 7L);
+        catalog.grant("owner-1", 8L);
+        long lamp = controller.create(principal("owner-1", "merchant-user"),
+                new ProductController.CreateProductRequest(7L, "蘑菇桌灯", "燕麦白", 19900L, false,
+                        null, null, null, List.of(), Map.of(), "家居")).getBody().productId();
+        long keyboard = controller.create(principal("owner-1", "merchant-user"),
+                new ProductController.CreateProductRequest(8L, "机械键盘", "87 键", 29900L, false,
+                        null, null, null, List.of(), Map.of(), "数码")).getBody().productId();
+        controller.submit(principal("owner-1", "merchant-user"), lamp,
+                new ProductController.VersionRequest(1L));
+        controller.review(principal("operator-1", "platform-operator"), lamp,
+                new ProductController.ReviewRequest("APPROVE", 2L));
+
+        ProductController.OperationsView all = controller.operations(
+                principal("operator-1", "platform-operator"), null, null, null).getBody();
+
+        assertEquals(2, all.total());
+        assertEquals(2, all.categories().size());
+        ProductController.CategorySummary home = all.categories().stream()
+                .filter(row -> row.category().equals("家居")).findFirst().orElseThrow();
+        assertEquals(1, home.total());
+        assertEquals(1, home.published());
+        ProductController.CategorySummary digital = all.categories().stream()
+                .filter(row -> row.category().equals("数码")).findFirst().orElseThrow();
+        assertEquals(1, digital.draft());
+
+        ProductController.OperationsView filtered = controller.operations(
+                principal("operator-1", "platform-operator"), "数码", "DRAFT", "键盘").getBody();
+        assertEquals(1, filtered.total());
+        assertEquals(keyboard, filtered.products().getFirst().productId());
+        assertEquals("数码", filtered.products().getFirst().category());
+        ProductController.OperationsView published = controller.operations(
+                principal("operator-1", "platform-operator"), "家居", "PUBLISHED", null).getBody();
+        assertEquals(lamp, published.products().getFirst().productId());
+        assertThrows(IllegalArgumentException.class, () -> controller.operations(
+                principal("operator-1", "platform-operator"), null, "UNKNOWN", null));
+    }
+
+    /** Category operations view is an operator surface. */
+    @Test
+    void theOperationsViewNeedsThePlatformOperatorRole() {
+        assertThrows(ForbiddenException.class,
+                () -> controller.operations(principal("buyer-1", "customer"), null, null, null));
+    }
+
     // ---- fakes ----
 
     static final class InMemoryCatalog implements CatalogRepository {
@@ -399,7 +447,8 @@ class ProductControllerTest {
             Product stored = product.id() == 0
                     ? new Product(nextId++, product.shopId(), product.name(), product.spec(),
                             product.aiProduct(), product.entitlementPlanRef(),
-                            product.entitlementKind(), product.status(), product.version(), product.images(), product.attributes())
+                            product.entitlementKind(), product.status(), product.version(), product.images(), product.attributes(),
+                            product.category())
                     : product;
             products.put(stored.id(), stored);
             return stored;
@@ -423,6 +472,12 @@ class ProductControllerTest {
         @Override
         public List<Product> findByStatus(ProductStatus status) {
             return products.values().stream().filter(p -> p.status() == status).toList();
+        }
+
+        @Override
+        public List<Product> findAll() {
+            return products.values().stream()
+                    .sorted(java.util.Comparator.comparingLong(Product::id)).toList();
         }
 
         @Override

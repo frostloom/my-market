@@ -26,7 +26,7 @@ const allSections = [
     roles: ['platform-operator', 'admin'],
     links: [
       ['/ops/applications', '商家审核'],
-      ['/ops/products', '商品审核'],
+      ['/ops/products', '商品与品类'],
       ['/ops/reviews', '评价审核'],
       ['/ops/reports', '举报治理'],
       ['/ops/after-sales', '售后仲裁'],

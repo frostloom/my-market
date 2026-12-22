@@ -221,6 +221,27 @@ class ProductApplicationServiceTest {
         assertEquals(1, service.myProducts("owner-1", 8L).size());
     }
 
+    /** Draft creation and edits keep the category; surrounding whitespace is trimmed. */
+    @Test
+    void aDraftKeepsItsCategoryAcrossEditAndReview() {
+        catalog.grantMembership("owner-1", SHOP);
+        long id = service.createDraft("owner-1", SHOP,
+                new ProductDraftCommand("桌灯", "燕麦白", false, null, EntitlementKind.NONE,
+                        List.of(), Map.of(), " 家居 "));
+        assertEquals("家居", service.find(id).category());
+
+        service.updateDraft("owner-1", id, 1L,
+                new ProductDraftCommand("桌灯", "燕麦白", false, null, EntitlementKind.NONE,
+                        List.of(), Map.of(), "数码"));
+        assertEquals("数码", service.find(id).category());
+
+        service.submit(id, 2L);
+        assertEquals("数码", service.find(id).category());
+        service.review(id, ReviewDecision.APPROVE, "operator-1", 3L);
+        assertEquals("数码", service.find(id).category());
+        assertEquals(1, service.allProducts().size());
+    }
+
     /**
      * Fails if a non-member can read a shop's catalog. The shop id is in the
      * query and is not a secret; membership is what makes it the caller's.
@@ -259,7 +280,8 @@ class ProductApplicationServiceTest {
             Product stored = product.id() == 0
                     ? new Product(nextId++, product.shopId(), product.name(), product.spec(),
                             product.aiProduct(), product.entitlementPlanRef(), product.entitlementKind(),
-                            product.status(), product.version(), product.images(), product.attributes())
+                            product.status(), product.version(), product.images(), product.attributes(),
+                            product.category())
                     : product;
             products.put(stored.id(), stored);
             return stored;
@@ -287,6 +309,12 @@ class ProductApplicationServiceTest {
         @Override
         public List<Product> findByStatus(ProductStatus status) {
             return products.values().stream().filter(p -> p.status() == status).toList();
+        }
+
+        @Override
+        public List<Product> findAll() {
+            return products.values().stream()
+                    .sorted(java.util.Comparator.comparingLong(Product::id)).toList();
         }
 
         @Override

@@ -22,6 +22,21 @@
 （core 6 行、trade 13 行），说明备份与 Flyway 的版本记录是同一份事实，恢复后
 可以直接接续迁移，不需要重新 baseline。
 
+### 2026-12-22：隔离 MySQL 三库逻辑备份与恢复
+
+在独立的一次性 Docker `mysql:8.0.40` 实例上执行，源实例与恢复实例使用隔离端口
+23317／23318，演练结束后删除容器，不触碰 `my-market-r4-verify` 等既有实例。
+
+| 项目 | 命令 | 结果 | 实测 |
+|---|---|---|---|
+| 逻辑备份 | `mysqldump --single-transaction --routines --triggers --databases commerce market ai_gateway` | 成功，5,011 字节 | 0.162 s |
+| 恢复到全新实例 | `mysql < dump.sql` | 成功 | 0.155 s |
+| 表数比对 | `information_schema.tables` 按 schema 计数 | 源与恢复一致：`ai_gateway=1`、`commerce=2`、`market=1` | 一致 |
+| 行数比对 | `commerce.product=3`、`market.drill_marker=2`、`ai_gateway.r4_verification_ownership=1`、`commerce.flyway_schema_history=1` | 源 = 恢复 | 一致 |
+
+本轮验证了跨三库逻辑导出、独立实例恢复、表数与关键行数比对流程可重复执行；
+样本数据用于隔离演练，生产数据量与恢复耗时按目标环境实测。
+
 ### 更早的执行（沿用，未在本次重跑）
 
 | 项目 | 命令 | 结果 |

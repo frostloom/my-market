@@ -55,6 +55,7 @@ class CatalogPersistenceTest {
         apply("db/migration/V2__catalog_pricing.sql");
         apply("db/migration/V5__catalog_entitlement_kind.sql");
         apply("db/migration/V10__product_details.sql");
+        apply("db/migration/V16__product_category.sql");
         catalog = new JdbcCatalogRepository(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
                 MYSQL.getPassword());
         prices = new JdbcPriceRepository(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
@@ -138,6 +139,30 @@ class CatalogPersistenceTest {
 
         assertEquals(images, read.images());
         assertEquals(attributes, read.attributes());
+    }
+
+    /**
+     * Fails if a product loses its category across insert and update, or if an
+     * old insert without a category stops defaulting to 精选.
+     */
+    @Test
+    void aProductKeepsItsCategoryAndDefaultsToFeatured() {
+        Product legacy = catalog.save(new Product(0L, 7L, "默认品类", "", false, null,
+                EntitlementKind.NONE, ProductStatus.DRAFT, 1L));
+        assertEquals("精选", legacy.category());
+        assertEquals("精选", catalog.findById(legacy.id()).orElseThrow().category());
+
+        Product homed = catalog.save(new Product(0L, 7L, "桌灯", "燕麦白", false, null,
+                EntitlementKind.NONE, ProductStatus.DRAFT, 1L, List.of(), java.util.Map.of(),
+                "家居"));
+        assertEquals("家居", catalog.findById(homed.id()).orElseThrow().category());
+
+        Product moved = catalog.save(new Product(homed.id(), 7L, homed.name(), homed.spec(),
+                false, null, EntitlementKind.NONE, ProductStatus.PENDING_REVIEW, 2L,
+                homed.images(), homed.attributes(), "数码"));
+        assertEquals("数码", catalog.findById(moved.id()).orElseThrow().category());
+        assertTrue(catalog.findAll().stream().anyMatch(p -> p.id() == moved.id()
+                && "数码".equals(p.category())));
     }
 
     /**

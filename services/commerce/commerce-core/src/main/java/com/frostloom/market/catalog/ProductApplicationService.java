@@ -55,7 +55,7 @@ public final class ProductApplicationService {
         return catalog.save(new Product(
                 0L, shopId, command.name(), command.spec(), command.aiProduct(),
                 command.entitlementPlanRef(), command.entitlementKind(), ProductStatus.DRAFT, 1L,
-                command.images(), command.attributes())).id();
+                command.images(), command.attributes(), command.category())).id();
     }
 
     private static void requireEntitlementPlan(ProductDraftCommand command) {
@@ -91,7 +91,7 @@ public final class ProductApplicationService {
         catalog.save(new Product(product.id(), product.shopId(), command.name(), command.spec(),
                 command.aiProduct(), command.entitlementPlanRef(), command.entitlementKind(),
                 ProductStatus.DRAFT, product.version() + 1, command.images(),
-                command.attributes()));
+                command.attributes(), command.category()));
     }
 
     /**
@@ -137,8 +137,12 @@ public final class ProductApplicationService {
         return catalog.findByStatus(ProductStatus.PENDING_REVIEW);
     }
 
-    /** Moves a draft into the review queue; only a draft may be submitted. */
-    public void submit(long productId, long expectedVersion) {
+    /** Every product, oldest first, for the platform operations category view. */
+    public List<Product> allProducts() {
+        return catalog.findAll();
+    }
+
+    /** Moves a draft into the review queue; only a draft may be submitted. */    public void submit(long productId, long expectedVersion) {
         Product product = catalog.findById(productId)
                 .orElseThrow(() -> new NoSuchElementException("unknown product " + productId));
         if (product.version() != expectedVersion) {
@@ -152,7 +156,7 @@ public final class ProductApplicationService {
         catalog.save(new Product(product.id(), product.shopId(), product.name(), product.spec(),
                 product.aiProduct(), product.entitlementPlanRef(), product.entitlementKind(),
                 ProductStatus.PENDING_REVIEW, product.version() + 1, product.images(),
-                product.attributes()));
+                product.attributes(), product.category()));
     }
 
     /** Approves or rejects a pending product at the version the reviewer saw. */
@@ -172,6 +176,7 @@ public final class ProductApplicationService {
                 : ProductStatus.DELISTED;
         catalog.save(new Product(product.id(), product.shopId(), product.name(), product.spec(),
                 product.aiProduct(), product.entitlementPlanRef(), product.entitlementKind(), next,
-                product.version() + 1, product.images(), product.attributes()));
+                product.version() + 1, product.images(), product.attributes(),
+                product.category()));
     }
 }

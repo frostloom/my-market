@@ -183,6 +183,7 @@ func newSubagentsHandler(cfg subagentsConfig, taskStore a2a.TaskStore, answerer 
 				commerceagent.SkillGetAfterSale:     commerceSvc.HandleAfterSale,
 				commerceagent.SkillGetCoupons:       commerceSvc.HandleCoupons,
 				commerceagent.SkillAddToCart:        commerceSvc.HandleAddToCart,
+				commerceagent.SkillBatchAddToCart:   commerceSvc.HandleBatchAddToCart,
 				commerceagent.SkillRequestAfterSale: commerceSvc.HandleRequestAfterSale,
 			},
 		)

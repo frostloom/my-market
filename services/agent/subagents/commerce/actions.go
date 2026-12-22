@@ -16,9 +16,11 @@ import (
 
 const (
 	ToolAddToCart        = "add_to_cart"
+	ToolBatchAddToCart   = "batch_add_to_cart"
 	ToolRequestAfterSale = "request_after_sale"
 
 	SkillAddToCart        = "commerce.add_to_cart"
+	SkillBatchAddToCart   = "commerce.batch_add_to_cart"
 	SkillRequestAfterSale = "commerce.request_after_sale"
 
 	ArtifactConfirmation = "commerce_confirmation"
@@ -30,6 +32,7 @@ const (
 	actionStatusFailed              = "failed"
 	actionStatusCancelled           = "cancelled"
 	actionStatusExpired             = "expired"
+	actionStatusCompensating        = "compensating"
 
 	cancelPolicyBeforeExecute = "cancel_before_execute"
 	actionRecordTTL           = 24 * time.Hour
@@ -59,6 +62,15 @@ type addToCartInput struct {
 	Quantity  int64 `json:"quantity"`
 }
 
+type batchAddToCartItemInput struct {
+	ProductID int64 `json:"product_id"`
+	Quantity  int64 `json:"quantity"`
+}
+
+type batchAddToCartInput struct {
+	Items []batchAddToCartItemInput `json:"items"`
+}
+
 type requestAfterSaleInput struct {
 	LineID   int64  `json:"line_id"`
 	Quantity int64  `json:"quantity"`
@@ -72,6 +84,26 @@ var addToCartInputSchema = map[string]any{
 	"properties": map[string]any{
 		"product_id": map[string]any{"type": "integer"},
 		"quantity":   map[string]any{"type": "integer"},
+	},
+}
+
+var batchAddToCartInputSchema = map[string]any{
+	"type":                 "object",
+	"additionalProperties": false,
+	"required":             []string{"items"},
+	"properties": map[string]any{
+		"items": map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"required":             []string{"product_id", "quantity"},
+				"properties": map[string]any{
+					"product_id": map[string]any{"type": "integer"},
+					"quantity":   map[string]any{"type": "integer"},
+				},
+			},
+		},
 	},
 }
 
@@ -145,6 +177,32 @@ func (s *Service) HandleAddToCart(ctx context.Context, req a2a.SkillRequest) (a2
 		return toolFailure(err)
 	}
 	return s.createPendingAction(ctx, req, SkillAddToCart, ToolAddToCart, principal.SubjectID, preview)
+}
+
+func (s *Service) HandleBatchAddToCart(ctx context.Context, req a2a.SkillRequest) (a2a.SkillResult, error) {
+	if s == nil || s.tools == nil {
+		return a2a.SkillResult{}, errors.New("商城子 Agent 未配置")
+	}
+	principal, err := commercePrincipal(ctx, req)
+	if err != nil {
+		return a2a.SkillResult{}, err
+	}
+	var input batchAddToCartInput
+	if err := decodeStrict(req.Input, &input); err != nil {
+		return userFailure("参数格式不正确")
+	}
+	if len(input.Items) == 0 || len(input.Items) > 5 {
+		return userFailure("一次最多添加 5 件商品")
+	}
+	args, err := normalizeWriteArgs(req.Input)
+	if err != nil {
+		return userFailure("参数格式不正确")
+	}
+	preview, err := agent.PreviewCommerceWrite(ctx, s.tools, principal, ToolBatchAddToCart, args)
+	if err != nil {
+		return toolFailure(err)
+	}
+	return s.createPendingAction(ctx, req, SkillBatchAddToCart, ToolBatchAddToCart, principal.SubjectID, preview)
 }
 
 func (s *Service) HandleRequestAfterSale(ctx context.Context, req a2a.SkillRequest) (a2a.SkillResult, error) {
@@ -424,7 +482,44 @@ func (s *Service) executeAction(ctx context.Context, rec *ActionRecord, caller a
 		"attempts":           rec.Attempts,
 		"confirmation_level": req.ConfirmationLevel,
 	})
-	result, err := agent.ConfirmCommerceWrite(ctx, s.tools, principal, rec.Tool, rec.Token, rec.Args)
+	var checkpoint agent.BatchCartCheckpoint
+	if rec.Tool == ToolBatchAddToCart {
+		lastCompensation := ""
+		checkpoint = func(progress agent.BatchCartProgress) error {
+			rec.Steps = actionStateSteps(progress.Steps)
+			rec.CompensationStatus = progress.CompensationStatus
+			if progress.CompensationStatus == agent.CompensationCompensating {
+				rec.Status = actionStatusCompensating
+			}
+			rec.UpdatedAt = s.now()
+			if err := s.actions.Save(ctx, *rec, actionRecordTTL); err != nil {
+				return err
+			}
+			s.recordActionEvent(ctx, *rec, "action.step_checkpoint", map[string]any{
+				"steps":               actionStateSteps(progress.Steps),
+				"compensation_status": progress.CompensationStatus,
+			})
+			if progress.CompensationStatus != lastCompensation {
+				switch progress.CompensationStatus {
+				case agent.CompensationCompensating:
+					s.recordActionEvent(ctx, *rec, "action.compensating", map[string]any{
+						"compensation_status": progress.CompensationStatus,
+					})
+				case agent.CompensationCompensated:
+					s.recordActionEvent(ctx, *rec, "action.compensated", map[string]any{
+						"compensation_status": progress.CompensationStatus,
+					})
+				case agent.CompensationFailedStatus:
+					s.recordActionEvent(ctx, *rec, "action.compensation_failed", map[string]any{
+						"compensation_status": progress.CompensationStatus,
+					})
+				}
+				lastCompensation = progress.CompensationStatus
+			}
+			return nil
+		}
+	}
+	result, err := agent.ConfirmCommerceWriteWithCheckpoint(ctx, s.tools, principal, rec.Tool, rec.Token, rec.Args, checkpoint)
 	if err != nil {
 		retryable := isRetryableCommerceError(err)
 		message := agent.CommerceErrorReply(err)
@@ -441,21 +536,48 @@ func (s *Service) executeAction(ctx context.Context, rec *ActionRecord, caller a
 		if saveErr := s.actions.Save(ctx, *rec, actionRecordTTL); saveErr != nil {
 			return a2a.ActionDecisionResult{}, saveErr
 		}
-		s.recordActionEvent(ctx, *rec, "action.failed", map[string]any{"retryable": retryable})
+		s.recordActionEvent(ctx, *rec, "action.failed", map[string]any{
+			"retryable":           retryable,
+			"compensation_status": rec.CompensationStatus,
+		})
 		result := actionResult(rec.ActionID, actionStatusFailed, "", message)
 		result.Retryable = rec.Retryable
+		result.CompensationStatus = rec.CompensationStatus
 		return result, nil
 	}
 	rec.Status = actionStatusSucceeded
 	rec.Retryable = false
 	rec.ResultMessage = result
 	rec.Token = ""
+	if rec.CompensationStatus == "" || rec.CompensationStatus == agent.CompensationPending {
+		rec.CompensationStatus = agent.CompensationNotApplicable
+	}
 	rec.UpdatedAt = s.now()
 	if err := s.actions.Save(ctx, *rec, actionRecordTTL); err != nil {
 		return a2a.ActionDecisionResult{}, err
 	}
 	s.recordActionEvent(ctx, *rec, "action.succeeded", nil)
-	return actionResult(rec.ActionID, actionStatusSucceeded, "", result), nil
+	res := actionResult(rec.ActionID, actionStatusSucceeded, "", result)
+	if rec.Tool == ToolBatchAddToCart {
+		res.CompensationStatus = rec.CompensationStatus
+	}
+	return res, nil
+}
+
+func actionStateSteps(steps []agent.BatchCartStep) []actionstate.Step {
+	if len(steps) == 0 {
+		return nil
+	}
+	out := make([]actionstate.Step, 0, len(steps))
+	for _, step := range steps {
+		out = append(out, actionstate.Step{
+			Index: step.Index, Tool: ToolBatchAddToCart,
+			ProductID: step.ProductID, SKUID: step.SKUID,
+			Quantity: step.Quantity, OriginalQuantity: step.OriginalQuantity,
+			OperationID: step.OperationID, Status: step.Status, Error: step.Error,
+		})
+	}
+	return out
 }
 
 func isRetryableCommerceError(err error) bool {
@@ -467,6 +589,8 @@ func isRetryableCommerceError(err error) bool {
 		agent.ErrConfirmationTokenRequired,
 		agent.ErrCartVersionChanged,
 		agent.ErrConfirmationConsumed,
+		agent.ErrBatchCompensated,
+		agent.ErrCompensationFailed,
 	} {
 		if errors.Is(err, terminal) {
 			return false

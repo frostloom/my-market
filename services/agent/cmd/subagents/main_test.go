@@ -289,7 +289,7 @@ func TestSubagentsHandlerServesCommerceCardAndTask(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fetch commerce card: %v", err)
 	}
-	if card.ID != commerceagent.AgentID || len(card.Skills) != 7 {
+	if card.ID != commerceagent.AgentID || len(card.Skills) != 8 {
 		t.Fatalf("commerce card = %+v", card)
 	}
 	now := time.Now()

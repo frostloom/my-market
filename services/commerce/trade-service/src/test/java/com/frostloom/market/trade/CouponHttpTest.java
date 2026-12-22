@@ -143,6 +143,9 @@ class CouponHttpTest {
         for (String sql : MigrationSql.statements("db/migration/V10__product_details.sql")) {
             executeRoot("USE commerce", sql);
         }
+        for (String sql : MigrationSql.statements("db/migration/V16__product_category.sql")) {
+            executeRoot("USE commerce", sql);
+        }
         for (String sql : MigrationSql.statements("db/migration/V3__coupons_welfare.sql")) {
             executeRoot("USE commerce", sql);
         }

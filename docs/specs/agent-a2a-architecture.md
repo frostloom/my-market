@@ -179,7 +179,7 @@ go test -tags e2e_agent_commerce ./tests/e2e -run '^TestAgentKnowledgeSubagentCo
   - `commerce.get_order`（替代 `get_order`）
   - `commerce.get_after_sale`（替代 `get_after_sale`）
   - `commerce.get_coupons`（替代 `get_coupons`）
-- 子 Agent 为确定性直连 Trade HTTP 读接口（复用 `HTTPCommerceReader`/`CommerceTools`），不额外调用 LLM；每个 skill 输入严格拒绝未知字段、原始对话字段与尾随 JSON，输出为带 `summary` 与结构化字段的 JSON Artifact，并由 A2A 服务的 OutputSchema 校验。
+- 子 Agent 为确定性直连 Trade HTTP 读接口（复用 `HTTPCommerceReader`/`CommerceTools`），不额外调用 LLM；每个 skill 输入严格拒绝未知字段、原始对话字段与尾随 JSON，输出为带 `summary` 与结构化字段的 JSON Artifact，并由 A2A 服务的 OutputSchema 校验。`commerce.search_products` 与主 Agent `search_products` 支持 `query`、`shop_id`、`category`、`kind`、`sort`、`limit`、`offset` 筛选，返回商品品类字段。
 - 主 Agent 按 `replaces_local_tool` 通用替换五个本地商城读工具；`add_to_cart`、`request_after_sale` 写操作与确认令牌在第三阶段收尾时迁移到 `/a2a/commerce`（见第 13 节）。没有买家身份时商城远程工具不暴露，直接调用会被拒绝并记失败审计。
 - 买家 bearer 通过内部请求头 `X-Buyer-Authorization` 从主 Agent 传入商城子 Agent，再用于 Trade 请求；不写入任务输入、任务库事件或 Agent 产物。
 - `pkg/a2a` 增加请求级 `WithBuyerToken`/`BuyerTokenFromContext` 与 `HeaderBuyerAuthorization`；客户端只在该上下文存在时附加请求头并拒绝跟随重定向，服务端校验 `Bearer ` 格式后注入 handler context。商城子 Agent 把可安全展示的领域/校验错误标记为 `user_facing` 失败状态，由主 Agent 作为工具错误结果回传给模型。
@@ -203,11 +203,11 @@ go vet ./pkg/a2a ./services/agent/... ./deploy/compose
 - **结构化卡片决策接口**：Agent `POST /actions`（网关 `/api/ai/assistant/actions`、`/api/ai/workspaces/:id/actions`、`/admin/actions`、`/api/ai/admin/actions`），请求包含 `session_id`、`action_id`、`decision`（`confirm`/`cancel`/`pause`/`resume`）、`acknowledged_irreversible`、`confirmation_level`。接口按会话租户归属与 `action_id` 校验，单次只执行一个动作，重复确认返回 404 且不重复执行。
 - **二次确认**：`refund_recharge` 声明为不可逆动作（`confirmation_level=2`、`irreversible=true`）；结构化确认缺少 `acknowledged_irreversible=true` 或 `confirmation_level < 2` 返回 400 并记录拒绝事件；`/chat` 自然语言“确认”对该动作返回卡片二次确认指引，不执行退款。
 - **暂停/恢复/取消与状态机**：卡片状态覆盖 `pending_confirmation`、`paused`、`executing`、`succeeded`、`failed`、`cancelled`、`expired`；`pause` 将待确认卡片置为暂停，`resume` 恢复待确认或重试可重试的失败动作；取消在确认前生效，不触发领域写入。执行中断的 `executing` 动作在下次加载时转为可重试失败状态，等待用户显式恢复，不自动重复写操作。
-- **checkpoint 与动作台账**：每次状态迁移记录 `checkpoint`、`attempts`、`compensation_status`（当前单步写工具由上游原子失败恢复，标记 `not_applicable`）并写入 `agent_tasks`；`agent_action_events` 记录 `card.created`、`card.confirmed`、`card.secondary_confirmed`、`action.secondary_confirmation_rejected`、`card.paused`、`card.resumed`、`card.cancelled`、`card.expired`、`action.executing`、`action.succeeded`、`action.failed`、`action.retry_requested`、`action.recovered`。管理端继续通过 `GET /admin/agent-events` 按 `session_id`/`task_id`/`action_id`/`event_type` 查询。
+- **checkpoint 与动作台账**：每次状态迁移记录 `checkpoint`、`attempts`、`compensation_status` 并写入 `agent_tasks`；单步写工具由上游原子失败恢复，标记 `not_applicable`，多步写工具 `batch_add_to_cart` 逐项保存步骤检查点并记录实际补偿状态。`agent_action_events` 记录 `card.created`、`card.confirmed`、`card.secondary_confirmed`、`action.secondary_confirmation_rejected`、`card.paused`、`card.resumed`、`card.cancelled`、`card.expired`、`action.executing`、`action.step_checkpoint`、`action.compensating`、`action.compensated`、`action.compensation_failed`、`action.succeeded`、`action.failed`、`action.retry_requested`、`action.recovered`。管理端继续通过 `GET /admin/agent-events` 按 `session_id`/`task_id`/`action_id`/`event_type` 查询。
 - **状态栏 `task` SSE 事件与快照接口**：流式 `/chat` 在卡片创建与状态变化时发送 `event: task`，数据包含 `session_id` 与任务快照（`display_name`、`running_label`、`state`、`visible_state` 等）；Agent `GET /tasks?session_id=...`（网关 `/api/ai/assistant/tasks`、`/api/ai/workspaces/:id/tasks`、`/admin/tasks`、`/api/ai/admin/tasks`）返回 `tasks`、`pending_actions` 与旧版 pending 字段，供刷新/重连恢复。
-- **商城写操作**：`add_to_cart`、`request_after_sale` 通过通用待确认卡片、`/actions` 决策、暂停/取消、任务快照与审计事件运行。`AGENT_A2A_ENABLED=1` 时写 skill 由 `/a2a/commerce` 托管，确认令牌与动作状态留在子 Agent；`0` 时保持主 Agent 本地直连 Trade 路径。
+- **商城写操作**：`add_to_cart`、`batch_add_to_cart`、`request_after_sale` 通过通用待确认卡片、`/actions` 决策、暂停/取消、任务快照与审计事件运行。`AGENT_A2A_ENABLED=1` 时写 skill 由 `/a2a/commerce` 托管，确认令牌与动作状态留在子 Agent；`0` 时保持主 Agent 本地直连 Trade 路径。
 
-边界：现有写工具为同步单步执行，暂停在确认前卡片上生效，确认执行在同一请求内原子完成；补偿状态字段与事件结构已进入台账，当前单步动作没有可执行补偿步骤，管理员 `terminate`/`retry` 已接入；计费子 Agent 已接入，见第 14 节。
+边界：单步写工具在确认执行时同步完成；多步工具 `batch_add_to_cart` 按步骤执行并保存检查点，失败时逆序补偿已变更步骤，主 Agent 与子 Agent 共享 `compensation_status` 结果。暂停在确认前卡片上生效；管理员 `terminate`/`retry` 已接入；计费子 Agent 已接入，见第 14 节。
 
 
 ## 13. 商城写 skill 子 Agent 迁移（第三阶段收尾）
@@ -219,8 +219,9 @@ go vet ./pkg/a2a ./services/agent/... ./deploy/compose
 - **子 Agent 动作所有权**：子 Agent 用 `ActionStore`（生产 Redis、测试内存）保存按主体/会话/工作空间绑定的 `ActionRecord`、一次性确认令牌、预览参数、到期时间、状态与重试结果；用共享 `AGENT_CONFIRMATION_SECRET`（缺省由 `CONTROL_PLANE_TOKEN` 派生）签名确认令牌，用共享 Redis 消费 nonce，并对同一 `action_id` 加决策锁。状态覆盖 `pending_confirmation`、`paused`、`executing`、`succeeded`、`failed`、`cancelled`、`expired`；确认成功后重复确认返回已记录结果且不重复写 Trade；可重试失败通过 `resume` 显式重试；过期动作拒绝执行。动作决策与状态迁移同时写入子 Agent 审计事件（`subagents` 进程适配到 `agent_action_events`）。
 - **主 Agent 接入**：`AGENT_A2A_ENABLED=1` 且配置 `/a2a/commerce` 时，主 Agent 用远程写 skill 替换本地 `add_to_cart`、`request_after_sale`；收到确认产物后在 `pending_actions` 保存不透明 `action_id`、`remote_agent`/`remote_skill`、预览与展示参数，`CommerceToken` 为空。`POST /actions` 与自然语言兼容取消/确认、JEV 写守门、任务快照、SSE `task` 事件、历史归档与错误码映射继续由主 Agent 统一处理；缺失买家身份或子 Agent 不可达时返回明确错误，不伪造执行结果。
 - **回退路径**：`AGENT_A2A_ENABLED=0` 保持主 Agent 本地写预览、确认令牌与 Trade 直连；两条路径共用 `PreviewCommerceWrite`/`ConfirmCommerceWrite` 的领域校验与 Trade 调用，避免预览文案和校验口径分叉。
+- **多步写与首个补偿钩子**：新增 `batch_add_to_cart`（`/a2a/commerce` 的 `commerce.batch_add_to_cart`），一次预览 1–5 件不同商品；预览读取当前购物车版本与原有数量并绑定确认令牌，每项生成唯一 `operationId`。确认执行时逐项写入购物车并在每次状态迁移调用 checkpoint，子 Agent 将步骤状态（`pending`、`applied`、`compensating`、`compensated`、`compensation_failed`、`failed`）与 `compensation_status` 持久化到 `ActionRecord.Steps` 和 `CompensationStatus`，同时记录 `action.step_checkpoint`、`action.compensating`、`action.compensated`/`action.compensation_failed` 事件。任一加入失败或 checkpoint 失败时，按逆序对已变更项调用 `PATCH /api/cart/lines/{skuId}` 恢复原数量（原数量为 0 时删除商品行），返回 `ErrBatchCompensated`（已恢复）或 `ErrCompensationFailed`（恢复未确认），两者均视为终态失败而非可自动重试。`ActionDecisionResult.CompensationStatus` 回传主 Agent，任务快照展示 `compensation_status`；主 Agent 本地路径与子 Agent 路径共用同一预览、确认与补偿实现。
 
-真实链路契约：`tests/e2e/agent_commerce_tools_test.go` 的 `TestAgentCommerceWriteSubagentContract` 覆盖聊天预览、`POST /api/ai/assistant/actions` 结构化确认、子 Agent 执行 Trade 写入及管理端 `task.completed`/`action.succeeded` 时间线断言。
+真实链路契约：`tests/e2e/agent_commerce_tools_test.go` 的 `TestAgentCommerceWriteSubagentContract` 覆盖聊天预览、`POST /api/ai/assistant/actions` 结构化确认、子 Agent 执行 Trade 写入及管理端 `task.completed`/`action.succeeded` 时间线断言；`services/agent/agent/commerce_batch_test.go` 与 `services/agent/subagents/commerce/batch_actions_test.go` 覆盖多步检查点、失败逆序补偿、补偿失败与动作台账持久化。
 
 验证命令：
 
@@ -230,7 +231,7 @@ go vet ./pkg/a2a ./services/agent/... ./deploy/compose
 go vet -tags 'e2e_agent_commerce,e2e_commerce,e2e_analytics' ./tests/e2e/
 ```
 
-边界：当前写工具为同步单步执行，写操作以原子单步执行，管理员可终止待确认/可重试失败动作并重试失败动作；多步补偿钩子与灰度验收在后续阶段接入。计费子 Agent 已接入，见第 14 节。
+边界：单步写工具以原子单步执行，`batch_add_to_cart` 已接入步骤检查点与逆序补偿；管理员可终止待确认/可重试失败动作并重试失败动作；灰度验收在后续阶段接入。计费子 Agent 已接入，见第 14 节。
 
 
 ## 14. 计费子 Agent 迁移（第四阶段）

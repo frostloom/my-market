@@ -328,8 +328,9 @@ Trade-service 提供已发布商品的只读目录，任何已登录买家（有
 
 | 参数 | 类型/取值 | 默认 | 校验与行为 |
 |---|---|---|---|
-| `q` | string | 空 | 去除首尾空白、忽略大小写匹配 `name`、`spec`、`shopName` |
+| `q` | string | 空 | 去除首尾空白、忽略大小写匹配 `name`、`spec`、`category`、`shopName` |
 | `shopId` | 正整数 | 无过滤 | `<=0` 返回 400 `shopId must be positive` |
+| `category` | string（最多 32 字符） | 无过滤 | 去除首尾空白后按品类过滤；超过 32 字符返回 400 |
 | `kind` | `NONE` / `CREDIT` / `SUBSCRIPTION`（忽略大小写） | 无过滤 | 非法值返回 400 `unknown entitlement kind: <value>` |
 | `sort` | `default`（或 `id`）/ `newest` / `price_asc` / `price_desc` | `default`（`productId` 升序） | 非法值返回 400 `unknown sort: <value>`；`newest` 按 `productId` 降序；价格排序以 `productId` 升序打破并列 |
 | `limit` | 1–100 整数 | 返回全部匹配项 | 超出范围返回 400 `limit must be between 1 and 100` |
@@ -350,6 +351,7 @@ Trade-service 提供已发布商品的只读目录，任何已登录买家（有
 | `shopName` | string | 店铺名 |
 | `name` | string | 商品名 |
 | `spec` | string | 规格描述 |
+| `category` | string | 商品品类，默认 `精选`，最多 32 字符 |
 | `aiProduct` | boolean | 是否 AI 商品 |
 | `entitlementKind` | string | 权益类型 `NONE` / `CREDIT` / `SUBSCRIPTION` |
 | `entitlementPlanRef` | string | 关联套餐引用（普通商品可为空串） |
@@ -376,14 +378,14 @@ Trade-service 提供已发布商品的只读目录，任何已登录买家（有
 
 | 页面区域 | 字段 |
 |---|---|
-| 商品卡片标题/副标题 | `name`、`spec` |
+| 商品卡片标题/副标题 | `name`、`category`、`spec` |
 | 店铺信息 | `shopName`（点击可跳店铺/筛选 `shopId`） |
 | 价格 | `priceCents` 按整数分格式化为 CNY 元（见 6.2） |
 | 库存标签 | `availableStock > 0` 显示可售/库存数；`availableStock == 0` 显示售罄并禁用加购 |
 | 权益/AI 标识 | `aiProduct` 显示 AI 商品标识；`entitlementKind` 映射 `NONE`/`CREDIT`/`SUBSCRIPTION` 文案；`entitlementPlanRef` 在详情/权益说明中展示 |
 | 详情页 | 复用列表字段；展示 `images` 画廊（无图片时回退占位图）与 `attributes` 属性列表；保存 `productId`、`skuId`、`shopId`、`priceVersion`、`productVersion` 供后续购物车/结算请求与版本校验 |
-| 分页与筛选 | 用 `q`、`shopId`、`kind`、`sort`、`limit`、`offset` 组合请求；用 `X-Total-Count` 与 `offset/limit` 计算页码与是否还有下一页 |
-| 图片与属性 | 商品草稿创建请求可传 `images` 与 `attributes`，列表与详情响应原样返回；分类与评价聚合沿用既有接口，扩展字段清单见[桌面前端接入评估](../evidence/design-v2-desktop-integration-2026-12-16.md) |
+| 分页与筛选 | 用 `q`、`shopId`、`category`、`kind`、`sort`、`limit`、`offset` 组合请求；用 `X-Total-Count` 与 `offset/limit` 计算页码与是否还有下一页 |
+| 图片与属性 | 商品草稿创建请求可传 `images`、`attributes` 与 `category`，列表与详情响应原样返回；分类与评价聚合沿用既有接口，扩展字段清单见[桌面前端接入评估](../evidence/design-v2-desktop-integration-2026-12-16.md) |
 
 ## 5. AI 路由汇总
 
@@ -530,7 +532,7 @@ Agent 在每轮对话成功后把用户消息与助手最终回复成对写入 M
 
 **目录与 AI 路由**
 
-- [ ] `GET /api/catalog/products` 支持 `q/shopId/kind/sort/limit/offset`；返回 `X-Total-Count` 为切片前总数；非法 `limit=101`、负 `offset`、非法 `kind/sort/shopId` 返回 400 Java 错误体。
+- [ ] `GET /api/catalog/products` 支持 `q/shopId/category/kind/sort/limit/offset`；返回 `X-Total-Count` 为切片前总数；非法 `limit=101`、负 `offset`、非法 `kind/sort/shopId` 或超长 `category` 返回 400 Java 错误体。
 - [ ] 详情返回完整 13 个字段；不存在 ID 返回 404；`productId<=0` 返回 400。
 - [ ] `/api/ai/workspaces` 首次 GET 自动创建 PERSONAL 工作空间；POST 创建 ORGANIZATION；成员/密钥/用量操作按角色返回结果或 403/409。
 - [ ] `/api/ai/models` 与 `/api/ai/plans` 返回 `{items:[...]}`，前端按字段名映射价格（分）与模型标签。
@@ -632,7 +634,14 @@ curl -sS -H "Authorization: Bearer $TOKEN" "$TRADE/api/catalog/products?limit=10
 
 ### 8.5 商家草稿商品更新
 
-`PUT /api/products/{productId}` 由商家成员提交，请求体包含 `expectedVersion`、`name`、`spec`、`aiProduct`、`entitlementPlanRef`、`entitlementKind`、`images`、`attributes`；仅允许更新 `DRAFT` 状态的商品，成功后版本号加 1 并返回最新 `ProductView`。非店铺成员返回 403，版本过期或非草稿状态返回 409。运营站商品管理页提供编辑表单、买家侧预览、图片上传与属性键值维护；价格变更通过 `POST /api/products/prices` 发布。
+`PUT /api/products/{productId}` 由商家成员提交，请求体包含 `expectedVersion`、`name`、`spec`、`category`、`aiProduct`、`entitlementPlanRef`、`entitlementKind`、`images`、`attributes`；仅允许更新 `DRAFT` 状态的商品，成功后版本号加 1 并返回最新 `ProductView`。非店铺成员返回 403，版本过期或非草稿状态返回 409。运营站商品管理页提供编辑表单、买家侧预览、图片上传、品类维护与属性键值维护；价格变更通过 `POST /api/products/prices` 发布。
+
+### 8.5.1 商品品类与多品类运营视图
+
+- Commerce Core 迁移 `V16__product_category.sql` 为 `product` 增加 `category VARCHAR(32) NOT NULL DEFAULT '精选'` 与 `(category, status)` 索引。
+- `POST /api/products` 与 `PUT /api/products/{productId}` 接收可选 `category`（去除首尾空白，空值默认 `精选`，最多 32 字符）；商品响应返回 `category`。
+- `GET /api/products/operations?category=&status=&q=` 仅允许 `platform-operator`／`admin`：返回 `categories`（每品类 `total`、`published`、`pendingReview`、`draft`、`delisted`）、按品类／状态／关键词过滤后的 `products` 与 `total`。
+- 客户站首页支持 `category` 查询过滤与商品品类展示；运营站商品页展示品类汇总切换、状态／关键词筛选和商品列表，商家商品页支持创建、编辑与预览品类。
 
 ### 8.6 秒杀运营活动创建代理
 

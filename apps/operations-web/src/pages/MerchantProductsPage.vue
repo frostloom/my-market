@@ -11,6 +11,7 @@ const error = ref<unknown>(null)
 const message = ref('')
 const name = ref('')
 const spec = ref('')
+const category = ref('精选')
 const priceCents = ref(1000)
 const aiProduct = ref(false)
 const entitlementKind = ref('NONE')
@@ -20,6 +21,7 @@ const editingId = ref<number | null>(null)
 const editForm = ref({
   name: '',
   spec: '',
+  category: '精选',
   aiProduct: false,
   entitlementKind: 'NONE',
   entitlementPlanRef: '',
@@ -31,6 +33,7 @@ const editForm = ref({
 const editPreview = computed(() => ({
   name: editForm.value.name || '商品名称',
   spec: editForm.value.spec || '规格待填写',
+  category: editForm.value.category.trim() || '精选',
   priceCents: Number(editForm.value.priceCents) || 0,
   images: editForm.value.images,
   attributes: Object.fromEntries(editForm.value.attributes
@@ -61,6 +64,7 @@ async function create() {
       shopId: selectedShopId.value,
       name: name.value.trim(),
       spec: spec.value.trim(),
+      category: category.value.trim() || undefined,
       priceCents: Number(priceCents.value),
       aiProduct: aiProduct.value,
       entitlementPlanRef: entitlementPlanRef.value.trim() || undefined,
@@ -111,6 +115,7 @@ function openEdit(product: Record<string, any>) {
   editForm.value = {
     name: String(product.name ?? ''),
     spec: String(product.spec ?? ''),
+    category: String(product.category ?? '精选'),
     aiProduct: Boolean(product.aiProduct),
     entitlementKind: String(product.entitlementKind ?? 'NONE'),
     entitlementPlanRef: String(product.entitlementPlanRef ?? ''),
@@ -159,6 +164,7 @@ async function saveEdit() {
       expectedVersion: Number(product.version),
       name: editForm.value.name.trim(),
       spec: editForm.value.spec.trim(),
+      category: editForm.value.category.trim() || undefined,
       aiProduct: editForm.value.aiProduct,
       entitlementKind: editForm.value.entitlementKind,
       entitlementPlanRef: editForm.value.entitlementPlanRef.trim() || undefined,
@@ -203,6 +209,7 @@ onMounted(async () => {
     <div class="field-row mt">
       <label class="field"><span>名称</span><input v-model="name" /></label>
       <label class="field"><span>规格</span><input v-model="spec" /></label>
+      <label class="field"><span>品类</span><input v-model="category" placeholder="精选" /></label>
       <label class="field"><span>价格（分）</span><input v-model.number="priceCents" type="number" min="0" /></label>
       <label class="field"><span>权益类型</span>
         <select v-model="entitlementKind"><option value="NONE">NONE</option><option value="CREDIT">CREDIT</option><option value="SUBSCRIPTION">SUBSCRIPTION</option></select>
@@ -217,11 +224,12 @@ onMounted(async () => {
   <section v-else class="panel">
     <div class="scroll">
       <table>
-        <thead><tr><th>ID</th><th>名称</th><th>规格</th><th>现价</th><th>状态</th><th>版本</th><th>操作</th></tr></thead>
+        <thead><tr><th>ID</th><th>名称</th><th>品类</th><th>规格</th><th>现价</th><th>状态</th><th>版本</th><th>操作</th></tr></thead>
         <tbody>
           <tr v-for="product in products" :key="product.productId">
             <td>#{{ product.productId }}</td>
             <td>{{ product.name }}</td>
+            <td>{{ product.category || '精选' }}</td>
             <td>{{ product.spec }}</td>
             <td>{{ formatMoney(Number(product.priceCents)) }}</td>
             <td><StatusBadge :status="product.status" /></td>
@@ -251,6 +259,7 @@ onMounted(async () => {
       <div class="field-row">
         <label class="field"><span>名称</span><input v-model="editForm.name" /></label>
         <label class="field"><span>规格</span><input v-model="editForm.spec" /></label>
+        <label class="field"><span>品类</span><input v-model="editForm.category" placeholder="精选" /></label>
         <label class="field"><span>价格（分）</span><input v-model.number="editForm.priceCents" type="number" min="0" /></label>
         <label class="field"><span>权益类型</span>
           <select v-model="editForm.entitlementKind">
@@ -284,7 +293,7 @@ onMounted(async () => {
         <small class="muted">买家端预览</small>
         <img v-if="editPreview.images.length" :src="editPreview.images[0]" alt="商品预览图" class="preview-image mt" />
         <h3 class="mt">{{ editPreview.name }}</h3>
-        <p class="muted">{{ editPreview.spec }}</p>
+        <p class="muted">{{ editPreview.category }} · {{ editPreview.spec }}</p>
         <b>{{ formatMoney(editPreview.priceCents) }}</b>
         <dl v-if="Object.keys(editPreview.attributes).length" class="mt">
           <div v-for="(value, key) in editPreview.attributes" :key="key" class="row between">

@@ -44,7 +44,7 @@ var productOutputSchema = map[string]any{
 	"type":                 "object",
 	"additionalProperties": false,
 	"required": []string{
-		"product_id", "sku_id", "shop_id", "shop_name", "name", "spec",
+		"product_id", "sku_id", "shop_id", "shop_name", "name", "spec", "category",
 		"ai_product", "entitlement_kind", "entitlement_plan_ref",
 		"price_cents", "price_version", "available_stock", "product_version",
 	},
@@ -55,6 +55,7 @@ var productOutputSchema = map[string]any{
 		"shop_name":            map[string]any{"type": "string"},
 		"name":                 map[string]any{"type": "string"},
 		"spec":                 map[string]any{"type": "string"},
+		"category":             map[string]any{"type": "string"},
 		"ai_product":           map[string]any{"type": "boolean"},
 		"entitlement_kind":     map[string]any{"type": "string"},
 		"entitlement_plan_ref": map[string]any{"type": "string"},
@@ -113,12 +114,13 @@ var searchInputSchema = map[string]any{
 	"type":                 "object",
 	"additionalProperties": false,
 	"properties": map[string]any{
-		"query":   map[string]any{"type": "string", "maxLength": 256},
-		"shop_id": map[string]any{"type": "integer"},
-		"kind":    map[string]any{"type": "string", "enum": []string{"NONE", "CREDIT", "SUBSCRIPTION"}},
-		"sort":    map[string]any{"type": "string", "enum": []string{"default", "newest", "price_asc", "price_desc"}},
-		"limit":   map[string]any{"type": "integer"},
-		"offset":  map[string]any{"type": "integer"},
+		"query":    map[string]any{"type": "string", "maxLength": 256},
+		"shop_id":  map[string]any{"type": "integer"},
+		"category": map[string]any{"type": "string", "maxLength": 32},
+		"kind":     map[string]any{"type": "string", "enum": []string{"NONE", "CREDIT", "SUBSCRIPTION"}},
+		"sort":     map[string]any{"type": "string", "enum": []string{"default", "newest", "price_asc", "price_desc"}},
+		"limit":    map[string]any{"type": "integer"},
+		"offset":   map[string]any{"type": "integer"},
 	},
 }
 
@@ -256,7 +258,7 @@ func (s *Service) Card(baseURL string) a2a.AgentCard {
 			{
 				ID:                SkillSearchProducts,
 				Name:              "search_products",
-				Description:       "搜索已发布商品目录，支持关键词、店铺、权益类型筛选与排序分页，返回价格、店铺、规格、库存等实时信息",
+				Description:       "搜索已发布商品目录，支持关键词、品类、店铺、权益类型筛选与排序分页，返回价格、店铺、规格、库存等实时信息",
 				DisplayName:       "商品搜索",
 				RunningLabel:      "正在查询商品",
 				InputSchema:       searchInputSchema,
@@ -332,6 +334,19 @@ func (s *Service) Card(baseURL string) a2a.AgentCard {
 				ReplacesLocalTool: ToolAddToCart,
 			},
 			{
+				ID:                SkillBatchAddToCart,
+				Name:              ToolBatchAddToCart,
+				Description:       "把 1 到 5 件不同商品依次加入当前买家购物车；先返回待确认预览，用户确认后执行，失败时自动恢复已变更数量",
+				DisplayName:       "批量加入购物车",
+				RunningLabel:      "正在准备批量加入购物车",
+				InputSchema:       batchAddToCartInputSchema,
+				OutputSchema:      confirmationOutputSchema,
+				NeedsReasoning:    false,
+				CancelPolicy:      cancelPolicyBeforeExecute,
+				ConfirmationLevel: 1,
+				ReplacesLocalTool: ToolBatchAddToCart,
+			},
+			{
 				ID:                SkillRequestAfterSale,
 				Name:              ToolRequestAfterSale,
 				Description:       "为当前买家一条已支付订单行提交售后申请；先返回待确认预览，用户确认后仅创建申请",
@@ -349,12 +364,13 @@ func (s *Service) Card(baseURL string) a2a.AgentCard {
 }
 
 type searchInput struct {
-	Query  string `json:"query"`
-	ShopID *int64 `json:"shop_id"`
-	Kind   string `json:"kind"`
-	Sort   string `json:"sort"`
-	Limit  *int64 `json:"limit"`
-	Offset *int64 `json:"offset"`
+	Query    string `json:"query"`
+	ShopID   *int64 `json:"shop_id"`
+	Category string `json:"category"`
+	Kind     string `json:"kind"`
+	Sort     string `json:"sort"`
+	Limit    *int64 `json:"limit"`
+	Offset   *int64 `json:"offset"`
 }
 
 type compareInput struct {
@@ -374,6 +390,7 @@ type productOutput struct {
 	ShopName           string `json:"shop_name"`
 	Name               string `json:"name"`
 	Spec               string `json:"spec"`
+	Category           string `json:"category"`
 	AIProduct          bool   `json:"ai_product"`
 	EntitlementKind    string `json:"entitlement_kind"`
 	EntitlementPlanRef string `json:"entitlement_plan_ref"`
@@ -450,12 +467,16 @@ func (s *Service) HandleSearch(ctx context.Context, req a2a.SkillRequest) (a2a.S
 		return userFailure("参数格式不正确")
 	}
 	query := agent.CatalogQuery{
-		Query: strings.TrimSpace(input.Query),
-		Kind:  strings.ToUpper(strings.TrimSpace(input.Kind)),
-		Sort:  strings.ToLower(strings.TrimSpace(input.Sort)),
+		Query:    strings.TrimSpace(input.Query),
+		Category: strings.TrimSpace(input.Category),
+		Kind:     strings.ToUpper(strings.TrimSpace(input.Kind)),
+		Sort:     strings.ToLower(strings.TrimSpace(input.Sort)),
 	}
 	if utf8.RuneCountInString(query.Query) > 256 {
 		return userFailure("query 长度不能超过 256 个字符")
+	}
+	if utf8.RuneCountInString(query.Category) > 32 {
+		return userFailure("category 长度不能超过 32 个字符")
 	}
 	if input.ShopID != nil {
 		if *input.ShopID <= 0 {
@@ -605,6 +626,7 @@ func productsResult(artifactName, summary string, total int, products []agent.Co
 			ShopName:           product.ShopName,
 			Name:               product.Name,
 			Spec:               product.Spec,
+			Category:           product.Category,
 			AIProduct:          product.AIProduct,
 			EntitlementKind:    product.EntitlementKind,
 			EntitlementPlanRef: product.EntitlementPlanRef,

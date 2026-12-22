@@ -8,7 +8,7 @@
 - [已批准的整体设计](docs/superpowers/specs/2026-12-01-AI商城平台演进与多语言微服务-design.md)
 - [实施路线图](docs/superpowers/plans/2026-12-01-AI商城平台演进-roadmap.md)
 
-> **当前定位：已有 Go AI／旧商城资产、Java 领域实现、持久化适配器、HTTP API 与重建后的桌面前端；确定性浏览器 E2E、隔离真实栈、经营分析链路、秒杀切换消费/回滚与本地三节点 K8s 高可用均有可复现证据，汇总见 [项目收尾验收证据](docs/evidence/project-closeout-2026-12-20.md)，本地缺口补验见 [本地验收缺口补齐证据](docs/evidence/local-acceptance-gaps-2026-12-21.md)，前端完善与接口对齐见 [前端完善与接口字段对齐证据](docs/evidence/frontend-completion-2026-12-21.md)，前端剩余缺口补齐与 Kind 多副本验证见 [前端剩余缺口补齐证据](docs/evidence/frontend-remaining-gaps-2026-12-21.md)（PR #12 已合并至 `main` @ `fb31d50e`），剩余生产就绪项见 [剩余生产就绪项补齐证据](docs/evidence/remaining-production-readiness-2026-12-21.md)，本轮收尾项见 [剩余缺口收尾证据](docs/evidence/remaining-gaps-closeout-2026-12-21.md)。** 架构图展示最终目标；实际运行验收范围以证据文档列出的环境、版本与命令为准。
+> **当前定位：已有 Go AI／旧商城资产、Java 领域实现、持久化适配器、HTTP API 与重建后的桌面前端；确定性浏览器 E2E、隔离真实栈、经营分析链路、秒杀切换消费/回滚与本地三节点 K8s 高可用均有可复现证据，汇总见 [项目收尾验收证据](docs/evidence/project-closeout-2026-12-20.md)，本地缺口补验见 [本地验收缺口补齐证据](docs/evidence/local-acceptance-gaps-2026-12-21.md)，前端完善与接口对齐见 [前端完善与接口字段对齐证据](docs/evidence/frontend-completion-2026-12-21.md)，前端剩余缺口补齐与 Kind 多副本验证见 [前端剩余缺口补齐证据](docs/evidence/frontend-remaining-gaps-2026-12-21.md)（PR #12 已合并至 `main` @ `fb31d50e`），剩余生产就绪项见 [剩余生产就绪项补齐证据](docs/evidence/remaining-production-readiness-2026-12-21.md)，本轮收尾项见 [剩余缺口收尾证据](docs/evidence/remaining-gaps-closeout-2026-12-21.md)，收尾后生产就绪与产品补齐见 [收尾后生产就绪与产品补齐证据](docs/evidence/post-closeout-production-readiness-2026-12-22.md)。** 架构图展示最终目标；实际运行验收范围以证据文档列出的环境、版本与命令为准。
 
 ## 1. 项目要做什么
 
@@ -71,7 +71,7 @@
 | --- | --- | --- |
 | 工程与身份 | Java 21／Gradle 根工程、三个应用入口、Security／Health／Telemetry starter、OIDC 主体映射、ShopMember 授权与架构边界测试；Billing Workspace（PERSONAL／ORGANIZATION）成员角色、API Key 归属与按成员／Key 用量归因；Gateway `/api/ai/*` 统一 Keycloak JWT 入口并把已验证 `X-Market-Subject` 转给 Billing；Agent 支持纯 Keycloak 买家与按 Workspace 角色收敛计费工具 | 客户站已通过真实 Keycloak 授权码 + PKCE 浏览器登录；内部服务委托与生产部署按各自 runbook 验收。 |
 | 账户／商家／店铺 | 身份与 Workspace 模型、入驻申请和店铺成员规则、Edge JDBC 适配器，以及申请、审批（`/{id}/approve`）、我的店铺 REST 入口 | 客户站真实 Keycloak 会话、账户上下文与地址簿增删已通过实栈浏览器验收；商家后台真实会话按操作账号验收。 |
-| Catalog／Pricing | 商品草稿、审核／发布状态、价格与可售报价快照、领域测试和 SQL 迁移；`ProductController`／`CatalogController` 已提供 HTTP 入口 | 商品搜索与多品类运营视图列为后续扩展。 |
+| Catalog／Pricing | 商品草稿、审核／发布状态、价格与可售报价快照、商品品类（`V16__product_category.sql`）、领域测试和 SQL 迁移；`ProductController`／`CatalogController` 提供 HTTP 入口，目录搜索支持 `q`／`category`／`kind`／`shopId`／排序分页，运营端提供 `GET /api/products/operations` 多品类聚合与筛选；客户站、商家商品页与运营商品页已接入品类筛选和展示 | 目标生产集群应用 `V16` 迁移后生效；本轮测试覆盖领域、持久化、HTTP 与前端单测。 |
 | Inventory | SQL 库存账本、预留、活动分配、释放／归还、movement 记录和对账测试 | 普通结算已由隔离栈与浏览器实栈验收；秒杀切换通过 Compose 渲染与隔离 RocketMQ 消费/回滚验证。 |
 | Cart／Checkout／MerchantOrder | 无券报价／确认、购物车和报价版本检查、跨商家拆单、实体／AI 分履约组、整数分摊、权益类型与受益 Workspace 快照；`CartController`／`CheckoutController`／`OrderController` 已提供 HTTP 入口 | 隔离栈与浏览器实栈已覆盖加购、带地址快照结算预览、确认下单与订单读取。 |
 | Payment／Outbox／Deadline | JDBC 支付记录、幂等回调、支付状态和履约任务同事务、Outbox／Inbox 抽象、SQL 截止扫尾、显式支付渠道选择（`none` 仅回调结算／`mock` 本地验证／`http` 签名建单适配器）、持久化测试 | `none`／`mock`／`http` 渠道契约与测试通过；生产部署配置真实服务商端点与凭据。 |
@@ -99,7 +99,7 @@
 - **已运行验收：** 浏览器确定性 E2E 10 条与实栈 6 条（结算地址快照、商家库存／概览、真实 Keycloak 授权码 + PKCE 登录与地址簿增删、运营审批/商品审核与经营分析），外加 Kind 客户站与运营站浏览器实跑；隔离全栈 Behavior Collector→Kafka→Connect→ClickHouse 行为与结算事实对账，Kind 实跑核验新写入的行为与事实主体列；Query API 14 项指标目录、标量/分组样本查询与经 TOTP 运维员令牌访问的网关分析目录／指标；隔离 RocketMQ 秒杀消费、毒消息落库与关闭消费者回滚；本地三节点 Kind 18 个应用 Deployment 2/2、PDB／HPA／NetworkPolicy／6 张 mTLS 证书、节点 drain、滚动更新、10 分钟持续负载、前端静态托管与 API 代理、subagents A2A、秒杀 mTLS 依赖、reconciler 对账、OIDC JWKS 出站放行与 Gateway→Connect→ClickHouse 实跑；`none`／`mock`／`http` 支付、物流、退款渠道契约测试。汇总与命令见 [项目收尾验收证据](docs/evidence/project-closeout-2026-12-20.md)。本地缺口 API 活测试（11 个子测试）与运营站浏览器活测试（3 条）已在 Kind 实跑通过，见 [本地验收缺口补齐证据](docs/evidence/local-acceptance-gaps-2026-12-21.md)。
 - **已通过清单门禁与 Kind 实跑：** 18 个应用工作负载（新增 subagents、reconciler、mall-seckill、mall-seckill-consumer、customer-web、operations-web）、Trade HTTP 渠道环境与密钥引用、Kafka Connect 与 ClickHouse 初始化、秒杀切流组件删除 legacy 消费者，均通过 `kubectl kustomize` 渲染、`go test ./deploy/compose ./deploy/kustomize/...` 与 Kind 集群服务端 `--dry-run=server`（159 个对象）；对应镜像已全部构建、`kind load` 并应用到 `my-market-smoke` 完成运行态验收。
 - **部署时接入：** Kind 重建时先从仓库 `analytics/clickhouse/migrations`（含 `0004_context_columns.sql`）与 `analytics/connectors` 文件创建 `clickhouse-schema`、`analytics-connectors` ConfigMap；首次 apply 后通过 Keycloak Admin API 把 `commerce-edge-service` 的真实 secret 写入 `gateway-tokens`，后续 apply 过滤 `kind: Secret` 防止占位 Secret 覆盖真实密钥；支付、物流、退款按 `http` 渠道配置真实供应商端点、密钥和出口策略；`BILLING_TARGET` 与控制令牌成对配置后启用 AI 履约；秒杀切流按 runbook 先停用 `SECKILL_MANAGED_INGRESS`、运行 `seckillctl managed-drain` 确认计数归零，再应用切流覆盖并保留回滚步骤。
-- **按目标环境验收：** 生产 K8s 集群的多节点资源、托管数据组件、定时备份、告警与 SLO 按 `deploy/kustomize/PRODUCTION.md` 在部署环境验收；仓库提供 `components/order-worker`、`components/mysql-backup`、镜像 digest 校验脚本与 ClickHouse 升级 Runbook；Kind 已用临时人类账号验证平台角色 + TOTP + PKCE 登录与分析接口，部署环境正式运营账号通过 `scripts/dev/provision-operator.sh` 开通后验收；Agent 多步补偿钩子随首个真正多步写工具接入。
+- **按目标环境验收：** 生产 K8s 集群的多节点资源、托管数据组件、定时备份、告警与 SLO 按 `deploy/kustomize/PRODUCTION.md` 在部署环境验收；仓库提供 `components/order-worker`、`components/mysql-backup`、镜像 digest 校验脚本、生产清单预检 `scripts/verify-prod-manifest.py` 与汇总入口 `scripts/prod-k8s-acceptance.sh`，以及 ClickHouse 升级 Runbook；隔离 MySQL 备份恢复演练已实测（备份 0.162 s／恢复 0.155 s／表行数一致）；Kind 已用临时人类账号验证平台角色 + TOTP + PKCE 登录与分析接口，部署环境正式运营账号通过 `scripts/dev/provision-operator.sh` 开通后验收；Agent 多步补偿已随 `batch_add_to_cart` 接入，秒杀 managed-drain 与切流回滚已通过隔离真实 cohort 及 Compose／Kustomize 断言演练。
 
 已具备的模块：Java 购物车／结算／下单／售后／营销的 HTTP 控制器（Trade 14 个、Edge 6 个）、商家审批与店铺成员的 REST 入口、结算用券（`previewWithCoupons` 已实现，缺券连接时拒收而非静默全价）、商城 AI 客服的两阶段 Preview／Confirm 一次性确认令牌。
 
@@ -152,6 +152,14 @@ timeout/sync 明确返回 `ErrPolicyNotReady`，legacy create 队列对 policy2 
 - **跨副本消息：** 新增 `V14__messaging_realtime_events.sql` 与 Edge 共享事件中继，消息提交后各副本通过 `messaging_realtime_event` 的本地会话推送接收跨副本事件；客户站与运营站消息页增加 5 秒轮询兜底并仅在序列推进时更新已读。
 - **媒体对象存储：** 新增 `S3MediaBlobStore`（path-style + AWS SigV4）、`ObjectStorageMediaRepository` 与 `V15__media_object_external_storage.sql`，默认保持 MySQL 存储，设置 `MARKET_MEDIA_STORAGE=s3` 后可切换到 MinIO/S3；配置说明见 [前端接入契约](docs/specs/frontend-backend-integration-contract.md) §8.1 与 [生产清单](deploy/kustomize/PRODUCTION.md)。
 - **CI 与 OIDC 复验：** CI 新增 `web` 门禁与 R4 冻结显式步骤，并已为 `main` 启用包含六个 job 的必需检查分支保护；真实 Keycloak 授权码 + PKCE 浏览器用例在本地临时 Keycloak、当前分支 Edge 与 Kind MySQL 上 1/1 通过。详细命令与外部部署边界见 [剩余缺口收尾证据](docs/evidence/remaining-gaps-closeout-2026-12-21.md)。
+
+### 2.11 2026-12-22 收尾后生产就绪与产品补齐
+
+- **生产 K8s 预检与备份演练：** 新增 `scripts/verify-prod-manifest.py`（digest、18+1 工作负载副本、迁移镜像一致、mTLS、MySQL 备份与占位值检查）、对应 Python 单测与 `scripts/prod-k8s-acceptance.sh`；在隔离 `mysql:8.0.40` 实例完成 `commerce`／`market`／`ai_gateway` 逻辑备份恢复实测（备份 0.162 s、恢复 0.155 s、5,011 字节、表与关键行数一致），结果写入 `ops/observability/backup/restore-drill.md`。
+- **秒杀 managed-drain 与切流回滚：** 新增 `TestManagedDrainCLIRealCohort` 与 `scripts/seckill-managed-drain-drill.sh`，用隔离 MySQL + `storetest` 策略 2 cohort 走真实 `seckillctl managed-drain`，断言 ingress 开关与未完成 outbox／票据计数变化，并验证 Compose 与 Kustomize 切流／回滚渲染；脚本实跑通过。
+- **Agent 多步补偿：** 新增 `batch_add_to_cart`（1–5 件不同商品），预览绑定购物车快照与原数量并生成逐项 `operationId`；确认时逐项 checkpoint，失败时逆序恢复原数量，记录 `compensating`／`compensated`／`compensation_failed`、步骤台账与审计事件，并通过 `ActionDecisionResult.CompensationStatus` 与任务快照 `compensation_status` 回传主 Agent。
+- **商品搜索与多品类运营视图：** 新增 `V16__product_category.sql` 与商品品类字段；Commerce Core／Edge 支持品类维护与运营聚合接口 `GET /api/products/operations`，Trade 目录支持 `category` 筛选与搜索；Agent 商品搜索透传 `category` 并输出品类；客户站首页、商家商品页与运营商品页补齐品类筛选、编辑与多品类运营视图。
+- **验证结果：** `scripts/prod-k8s-acceptance.sh`、`scripts/seckill-managed-drain-drill.sh`、Commerce Core／Edge／Trade 相关 Java 测试、Agent Go 全量包测试与前端工作区测试／类型检查／构建通过。详细命令、实测数据与部署环境边界见 [收尾后生产就绪与产品补齐证据](docs/evidence/post-closeout-production-readiness-2026-12-22.md)。
 
 ## 3. 最终架构与当前目录
 

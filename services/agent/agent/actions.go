@@ -43,6 +43,8 @@ func actionPolicyFor(tool string) actionPolicy {
 	switch tool {
 	case commerceAddToCart:
 		return actionPolicy{Subagent: "commerce", DisplayName: "加入购物车", CancelPolicy: cancelPolicyBeforeExecute, ConfirmationLevel: 1}
+	case commerceBatchAddToCart:
+		return actionPolicy{Subagent: "commerce", DisplayName: "批量加入购物车", CancelPolicy: cancelPolicyBeforeExecute, ConfirmationLevel: 1}
 	case commerceRequestAfterSale:
 		return actionPolicy{Subagent: "commerce", DisplayName: "提交售后申请", CancelPolicy: cancelPolicyBeforeExecute, ConfirmationLevel: 1}
 	case "refund_recharge":
@@ -453,7 +455,13 @@ func (h *Handler) updateActionTask(ctx context.Context, sessionID string, tenant
 	snap.Preview = pa.Preview
 	snap.Checkpoint = checkpointForState(state)
 	if snap.CompensationStatus == "" {
-		snap.CompensationStatus = "not_applicable"
+		if pa.CompensationStatus != "" {
+			snap.CompensationStatus = pa.CompensationStatus
+		} else {
+			snap.CompensationStatus = "not_applicable"
+		}
+	} else if pa.CompensationStatus != "" {
+		snap.CompensationStatus = pa.CompensationStatus
 	}
 	if state == actionStatusExecuting {
 		snap.Attempts++
@@ -774,14 +782,27 @@ func (h *Handler) executePendingAction(ctx context.Context, sessionID string, te
 			if h.log != nil {
 				h.log.Error("commerce confirmation failed", "tool", pa.Tool, "err", err)
 			}
-			if errors.Is(err, ErrConfirmationTokenExpired) || errors.Is(err, ErrConfirmationTokenUsed) ||
+			switch {
+			case errors.Is(err, ErrCompensationFailed):
+				pa.Status = actionStatusFailed
+				pa.Retryable = false
+				pa.CompensationStatus = CompensationFailedStatus
+				reply = commerceErrorReply(err)
+				ses.removePendingPtr(pa)
+			case errors.Is(err, ErrBatchCompensated):
+				pa.Status = actionStatusFailed
+				pa.Retryable = false
+				pa.CompensationStatus = CompensationCompensated
+				reply = commerceErrorReply(err)
+				ses.removePendingPtr(pa)
+			case errors.Is(err, ErrConfirmationTokenExpired) || errors.Is(err, ErrConfirmationTokenUsed) ||
 				errors.Is(err, ErrConfirmationTokenMismatch) || errors.Is(err, ErrCartVersionChanged) ||
-				errors.Is(err, ErrConfirmationConsumed) {
+				errors.Is(err, ErrConfirmationConsumed):
 				reply = commerceErrorReply(err)
 				ses.removePendingPtr(pa)
 				pa.Status = actionStatusFailed
 				pa.Retryable = false
-			} else {
+			default:
 				pa.Status = actionStatusFailed
 				pa.Retryable = true
 				reply = "执行失败：" + commerceErrorReply(err)
@@ -859,6 +880,9 @@ func (h *Handler) executeRemotePendingAction(ctx context.Context, sessionID stri
 			}
 			pa.Status = actionStatusFailed
 			pa.Retryable = result.Retryable
+			if result.CompensationStatus != "" {
+				pa.CompensationStatus = result.CompensationStatus
+			}
 			if !result.Retryable {
 				ses.removePendingPtr(pa)
 			}

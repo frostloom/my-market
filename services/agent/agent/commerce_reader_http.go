@@ -172,6 +172,34 @@ func (r *HTTPCommerceReader) CartVersion(ctx context.Context, _ string) (int64, 
 	return view.CartVersion, nil
 }
 
+// CartSnapshot reads the version and line quantities in one request so a
+// multi-step preview binds the exact baseline it may restore.
+func (r *HTTPCommerceReader) CartSnapshot(ctx context.Context, _ string) (CartSnapshot, error) {
+	var view cartView
+	if err := r.do(ctx, http.MethodGet, "/api/cart", nil, &view); err != nil {
+		return CartSnapshot{}, err
+	}
+	lines := make([]CartLine, 0, len(view.Lines))
+	for _, line := range view.Lines {
+		lines = append(lines, CartLine{SKU: line.SKU, Quantity: line.Quantity})
+	}
+	return CartSnapshot{Version: view.CartVersion, Lines: lines}, nil
+}
+
+// SetCartLineQuantity restores one cart line during multi-step compensation.
+// PATCH quantity 0 removes the line on Trade.
+func (r *HTTPCommerceReader) SetCartLineQuantity(ctx context.Context, _ string, skuID, quantity int64) (string, error) {
+	if skuID <= 0 || quantity < 0 {
+		return "", commerceUserErrorf("商品 ID 和数量必须是正整数")
+	}
+	var view cartView
+	path := "/api/cart/lines/" + strconv.FormatInt(skuID, 10)
+	if err := r.do(ctx, http.MethodPatch, path, map[string]any{"quantity": quantity}, &view); err != nil {
+		return "", err
+	}
+	return strconv.FormatInt(view.CartVersion, 10), nil
+}
+
 // ApplyCartChange adds the previewed quantity and returns the cart version the
 // server answered with.
 //
@@ -202,6 +230,9 @@ func (r *HTTPCommerceReader) ApplyCartChange(ctx context.Context, _ string, cmd 
 		// instead of adding twice.
 		"operationId": fmt.Sprintf("agent-cart-%d-%d-%d", cmd.ProductID, cmd.Quantity, cmd.CartVersion),
 	}
+	if strings.TrimSpace(cmd.OperationID) != "" {
+		body["operationId"] = cmd.OperationID
+	}
 	var view cartView
 	if err := r.do(ctx, http.MethodPost, "/api/cart/lines", body, &view); err != nil {
 		return "", err
@@ -217,6 +248,7 @@ type catalogProductView struct {
 	ShopName           string `json:"shopName"`
 	Name               string `json:"name"`
 	Spec               string `json:"spec"`
+	Category           string `json:"category"`
 	AIProduct          bool   `json:"aiProduct"`
 	EntitlementKind    string `json:"entitlementKind"`
 	EntitlementPlanRef string `json:"entitlementPlanRef"`
@@ -237,6 +269,9 @@ func (r *HTTPCommerceReader) Catalog(ctx context.Context, query CatalogQuery) (C
 	}
 	if query.ShopID > 0 {
 		values.Set("shopId", strconv.FormatInt(query.ShopID, 10))
+	}
+	if category := strings.TrimSpace(query.Category); category != "" {
+		values.Set("category", category)
 	}
 	if kind := strings.TrimSpace(query.Kind); kind != "" {
 		values.Set("kind", kind)
@@ -280,6 +315,7 @@ type CommerceProduct struct {
 	ShopName           string `json:"shopName,omitempty"`
 	Name               string `json:"name"`
 	Spec               string `json:"spec,omitempty"`
+	Category           string `json:"category,omitempty"`
 	AIProduct          bool   `json:"aiProduct,omitempty"`
 	EntitlementKind    string `json:"entitlementKind,omitempty"`
 	EntitlementPlanRef string `json:"entitlementPlanRef,omitempty"`
@@ -297,6 +333,7 @@ func (p catalogProductView) commerceProduct() CommerceProduct {
 		ShopName:           p.ShopName,
 		Name:               p.Name,
 		Spec:               p.Spec,
+		Category:           p.Category,
 		AIProduct:          p.AIProduct,
 		EntitlementKind:    p.EntitlementKind,
 		EntitlementPlanRef: p.EntitlementPlanRef,

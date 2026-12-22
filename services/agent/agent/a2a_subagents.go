@@ -572,6 +572,36 @@ func normalizeCommerceRemoteInput(skill a2a.Skill, raw json.RawMessage) json.Raw
 				changed = true
 			}
 		}
+	case commerceBatchAddToCart:
+		rawItems, ok := obj["items"]
+		if !ok {
+			break
+		}
+		var items []map[string]json.RawMessage
+		if err := json.Unmarshal(rawItems, &items); err != nil {
+			break
+		}
+		itemsChanged := false
+		for _, item := range items {
+			for _, key := range []string{"product_id", "quantity"} {
+				value, ok := item[key]
+				if !ok {
+					continue
+				}
+				if normalized, ok := coerceInt(value); ok {
+					item[key] = normalized
+					itemsChanged = true
+				}
+			}
+		}
+		if itemsChanged {
+			encoded, err := json.Marshal(items)
+			if err != nil {
+				return raw
+			}
+			obj["items"] = encoded
+			changed = true
+		}
 	case commerceRequestAfterSale:
 		for _, key := range []string{"line_id", "quantity"} {
 			value, ok := obj[key]

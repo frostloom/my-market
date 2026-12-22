@@ -29,26 +29,27 @@ const sessionTTL = 30 * time.Minute
 
 // pendingAction 写操作待确认状态：算好预览后挂起，等用户「确认/取消」。
 type pendingAction struct {
-	ActionID          string         `json:"action_id,omitempty"`
-	PendingID         string         `json:"pending_id,omitempty"`
-	TaskID            string         `json:"task_id,omitempty"`
-	Subagent          string         `json:"subagent,omitempty"`
-	Status            string         `json:"status,omitempty"`
-	CancelPolicy      string         `json:"cancel_policy,omitempty"`
-	ConfirmationLevel int            `json:"confirmation_level,omitempty"`
-	Irreversible      bool           `json:"irreversible,omitempty"`
-	Retryable         bool           `json:"retryable,omitempty"`
-	CreatedAt         *time.Time     `json:"created_at,omitempty"`
-	UpdatedAt         *time.Time     `json:"updated_at,omitempty"`
-	Tool              string         `json:"tool"`
-	Args              map[string]any `json:"args"`
-	Preview           string         `json:"preview"`
-	IdemKey           string         `json:"idem_key"` // 幂等锚点：重试同一次确认不重复入账
-	TenantID          uint64         `json:"tenant_id"`
-	CommerceToken     string         `json:"commerce_token,omitempty"` // 本地商城写操作的一次性确认令牌；子 Agent 托管时为空
-	RemoteAgent       string         `json:"remote_agent,omitempty"`   // 子 Agent 托管的动作所属 Agent
-	RemoteSkill       string         `json:"remote_skill,omitempty"`   // 子 Agent 托管的写 skill
-	ExpiresAt         *time.Time     `json:"expires_at,omitempty"`     // 预览过期时间；计费写操作为空
+	ActionID           string         `json:"action_id,omitempty"`
+	PendingID          string         `json:"pending_id,omitempty"`
+	TaskID             string         `json:"task_id,omitempty"`
+	Subagent           string         `json:"subagent,omitempty"`
+	Status             string         `json:"status,omitempty"`
+	CancelPolicy       string         `json:"cancel_policy,omitempty"`
+	ConfirmationLevel  int            `json:"confirmation_level,omitempty"`
+	Irreversible       bool           `json:"irreversible,omitempty"`
+	Retryable          bool           `json:"retryable,omitempty"`
+	CreatedAt          *time.Time     `json:"created_at,omitempty"`
+	UpdatedAt          *time.Time     `json:"updated_at,omitempty"`
+	Tool               string         `json:"tool"`
+	Args               map[string]any `json:"args"`
+	Preview            string         `json:"preview"`
+	IdemKey            string         `json:"idem_key"` // 幂等锚点：重试同一次确认不重复入账
+	TenantID           uint64         `json:"tenant_id"`
+	CommerceToken      string         `json:"commerce_token,omitempty"` // 本地商城写操作的一次性确认令牌；子 Agent 托管时为空
+	RemoteAgent        string         `json:"remote_agent,omitempty"`   // 子 Agent 托管的动作所属 Agent
+	RemoteSkill        string         `json:"remote_skill,omitempty"`   // 子 Agent 托管的写 skill
+	CompensationStatus string         `json:"compensation_status,omitempty"`
+	ExpiresAt          *time.Time     `json:"expires_at,omitempty"` // 预览过期时间；计费写操作为空
 }
 
 type session struct {
@@ -770,7 +771,7 @@ func isGearToolLine(t string) bool {
 	if !strings.HasPrefix(t, "⚙") {
 		return false
 	}
-	for _, n := range []string{"get_balance", "get_consumption", "get_recent_bills", "list_models", "list_plans", "get_my_subscription", "recharge", "refund", "subscribe_plan", "change_plan", "cancel_subscription", "search_products", "compare_products", "get_order", "get_after_sale", "get_coupons", "add_to_cart", "request_after_sale"} {
+	for _, n := range []string{"get_balance", "get_consumption", "get_recent_bills", "list_models", "list_plans", "get_my_subscription", "recharge", "refund", "subscribe_plan", "change_plan", "cancel_subscription", "search_products", "compare_products", "get_order", "get_after_sale", "get_coupons", "add_to_cart", "batch_add_to_cart", "request_after_sale"} {
 		if strings.Contains(t, n) {
 			return true
 		}

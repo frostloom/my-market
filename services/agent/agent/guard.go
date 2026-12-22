@@ -149,6 +149,7 @@ func intentChoicesFor(ctx context.Context) map[string]string {
 	choices["get_after_sale"] = "查询本人订单售后状态"
 	choices["get_coupons"] = "查询本人优惠券"
 	choices["add_to_cart"] = "把商品加入本人购物车（先预览后确认）"
+	choices["batch_add_to_cart"] = "一次把多件商品加入本人购物车（先预览后确认）"
 	choices["request_after_sale"] = "为本人订单行提交售后申请（先预览后确认）"
 	return choices
 }

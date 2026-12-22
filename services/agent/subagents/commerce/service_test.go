@@ -63,10 +63,10 @@ func (f *fakeTrade) handler(t *testing.T) http.Handler {
 	}
 	products := []map[string]any{
 		{"productId": 101, "skuId": 1011, "shopId": 7, "shopName": "店铺甲", "name": "模型A", "spec": "500ml",
-			"aiProduct": true, "entitlementKind": "CREDIT", "entitlementPlanRef": "plan-credit-1000",
+			"category": "AI 权益", "aiProduct": true, "entitlementKind": "CREDIT", "entitlementPlanRef": "plan-credit-1000",
 			"priceCents": 1990, "priceVersion": 2, "availableStock": 5, "productVersion": 3},
 		{"productId": 102, "skuId": 1022, "shopId": 8, "shopName": "店铺乙", "name": "模型B", "spec": "",
-			"aiProduct": false, "entitlementKind": "NONE", "entitlementPlanRef": "",
+			"category": "家居", "aiProduct": false, "entitlementKind": "NONE", "entitlementPlanRef": "",
 			"priceCents": 2990, "priceVersion": 1, "availableStock": 9, "productVersion": 1},
 	}
 	mux.HandleFunc("/api/catalog/products", func(w http.ResponseWriter, r *http.Request) {
@@ -180,6 +180,7 @@ func skillHandlers(svc *Service) map[string]a2a.SkillHandler {
 		SkillGetAfterSale:     svc.HandleAfterSale,
 		SkillGetCoupons:       svc.HandleCoupons,
 		SkillAddToCart:        svc.HandleAddToCart,
+		SkillBatchAddToCart:   svc.HandleBatchAddToCart,
 		SkillRequestAfterSale: svc.HandleRequestAfterSale,
 	}
 }
@@ -219,6 +220,7 @@ func TestCommerceCardSkillMetadataAndSchemas(t *testing.T) {
 		SkillGetAfterSale:     {"get_after_sale", "cancellable"},
 		SkillGetCoupons:       {"get_coupons", "cancellable"},
 		SkillAddToCart:        {ToolAddToCart, cancelPolicyBeforeExecute},
+		SkillBatchAddToCart:   {ToolBatchAddToCart, cancelPolicyBeforeExecute},
 		SkillRequestAfterSale: {ToolRequestAfterSale, cancelPolicyBeforeExecute},
 	}
 	if len(card.Skills) != len(want) {
@@ -268,7 +270,7 @@ func TestCommerceSubagentTasksUseForwardedBuyerBearer(t *testing.T) {
 		{
 			name:         "search products",
 			skill:        SkillSearchProducts,
-			input:        `{"query":"模型A","shop_id":7,"kind":"CREDIT","sort":"price_asc","limit":10,"offset":20}`,
+			input:        `{"query":"模型A","shop_id":7,"category":"AI 权益","kind":"CREDIT","sort":"price_asc","limit":10,"offset":20}`,
 			artifactName: ArtifactProducts,
 			wantSummary:  "商品 101",
 			check: func(t *testing.T, data json.RawMessage) {
@@ -278,7 +280,7 @@ func TestCommerceSubagentTasksUseForwardedBuyerBearer(t *testing.T) {
 				}
 				if out.Total != 1 || len(out.Products) != 1 || out.Products[0].ProductID != 101 ||
 					out.Products[0].ShopName != "店铺甲" || out.Products[0].PriceCents != 1990 ||
-					out.Products[0].AvailableStock != 5 {
+					out.Products[0].Category != "AI 权益" || out.Products[0].AvailableStock != 5 {
 					t.Fatalf("search output = %+v", out)
 				}
 			},
@@ -401,7 +403,7 @@ func TestCommerceSubagentTasksUseForwardedBuyerBearer(t *testing.T) {
 		t.Fatalf("search request not recorded: %+v", requests)
 	}
 	for key, want := range map[string]string{
-		"shopId": "7", "kind": "CREDIT", "sort": "price_asc", "limit": "10", "offset": "20",
+		"shopId": "7", "category": "AI 权益", "kind": "CREDIT", "sort": "price_asc", "limit": "10", "offset": "20",
 	} {
 		if got := searchReq.query[key]; got != want {
 			t.Fatalf("search query %s = %q, want %q", key, got, want)

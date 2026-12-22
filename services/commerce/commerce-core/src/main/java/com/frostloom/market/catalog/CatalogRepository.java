@@ -28,6 +28,9 @@ public interface CatalogRepository {
     /** Products submitted for platform review, oldest first. */
     List<Product> findByStatus(ProductStatus status);
 
+    /** Every product, oldest first, for the platform operations category view. */
+    List<Product> findAll();
+
     /**
      * The immutable offer Trade may order from, or empty when the product is
      * not published or has no price. Trade copies this snapshot into the order;
