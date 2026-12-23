@@ -84,13 +84,17 @@ ConfigMap 挂载同一组文件。修改主题后同步 ConfigMap 并重启或�
 
 Kind 环境创建主题 ConfigMap：
 
+主题包含两张主图；使用 `apply --server-side` 可以避免客户端 apply 写入超限的
+`last-applied-configuration` 注解。
+
 ```bash
 theme_args=()
 while IFS= read -r theme_file; do
   theme_args+=("--from-file=$(basename "$theme_file")=$theme_file")
 done < <(find deploy/keycloak/themes/my-market/login -type f | sort)
 kubectl -n my-market-smoke create configmap keycloak-theme \
-  "${theme_args[@]}" --dry-run=client -o yaml | kubectl apply -f -
+  "${theme_args[@]}" --dry-run=client -o yaml |
+  kubectl apply --server-side --field-manager=my-market-keycloak-theme --force-conflicts -f -
 ```
 
 ## 为什么会话 cookie 带 `Secure`，而 http 仍然可用

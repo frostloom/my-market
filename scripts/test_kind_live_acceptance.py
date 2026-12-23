@@ -23,6 +23,11 @@ class KindLiveAcceptanceScriptTest(unittest.TestCase):
         ):
             self.assertIn(want, body)
 
+    def test_keycloak_theme_configmap_uses_server_side_apply(self):
+        body = SCRIPT.read_text()
+        block = body[body.index("create configmap keycloak-theme"):body.index("MANIFEST=")]
+        self.assertIn("apply --server-side", block)
+
     def test_shell_syntax_is_valid(self):
         result = subprocess.run(
             ["bash", "-n", str(SCRIPT)], capture_output=True, text=True, check=False

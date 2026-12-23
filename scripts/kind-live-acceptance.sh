@@ -84,7 +84,7 @@ while IFS= read -r theme_file; do
 done < <(find deploy/keycloak/themes/my-market/login -type f | sort)
 "${KUBECTL[@]}" create configmap keycloak-theme \
   "${theme_args[@]}" \
-  --dry-run=client -o yaml | "${KUBECTL[@]}" apply -f - >/dev/null
+  --dry-run=client -o yaml | "${KUBECTL[@]}" apply --server-side --field-manager=my-market-kind-live --force-conflicts -f - >/dev/null
 
 MANIFEST="$(mktemp)"
 CLEANUP_FILES+=("$MANIFEST")
