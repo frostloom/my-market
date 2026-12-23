@@ -265,7 +265,9 @@ what lets one image run in every environment without a rebuild.
 | `VITE_OIDC_ISSUER` | the realm URL **the browser** can reach; must be the same string the services verify |
 | `VITE_OIDC_CLIENT_ID` | `commerce-edge` |
 | `VITE_OIDC_REDIRECT_URI` | must be registered on the client; defaults to the page origin |
-| `VITE_OIDC_REGISTRATION` | `on` shows the gate's "register" button; must match the realm's `registrationAllowed` |
+| `VITE_OIDC_REGISTRATION` | `on` shows the signup entry; set to `off` to hide it and match the realm's `registrationAllowed` |
+| `VITE_CUSTOMER_WEB_URL` | customer-web origin used by the operations-web signup page's buyer link |
+| `VITE_OPERATIONS_WEB_URL` | operations-web origin used by the customer-web signup page's merchant link |
 
 ### Password recovery
 
@@ -421,22 +423,60 @@ holds two rows, and the screen must show the one that is waiting.
 
 ### Self-registration
 
-The gate offers a "注册新账号" button beside the login, and Keycloak creates the
-account: the buyer returns to the same callback with a code, so
-`completeLogin` signs them in without a second path. `defaultRole` is `customer`,
-so a new account can buy and nothing more.
+The sign-in page offers a "注册新账号" entry that opens the signup page. The
+user chooses 买家 or 商家: buyer registration returns to the storefront, while
+merchant registration returns to `/merchant/onboarding` to submit a shop
+application. Both use Keycloak's `/protocol/openid-connect/registrations`
+endpoint with the same PKCE callback, so `completeLogin` signs the new account
+in without a second path.
 
-Two facts decide whether it works, and they are in two different files:
+`defaultRole` is `customer`, so self-registration never grants
+`platform-operator` or `admin`. The signup page offers only 买家 and 商家;
+operator accounts are provisioned in Keycloak by an administrator, and operator
+routes and APIs require `platform-operator` or `admin` with TOTP. Merchant pages
+accept the `customer` identity during onboarding, while service APIs enforce
+shop membership for every merchant action.
 
-- the realm's `registrationAllowed` (in `deploy/keycloak/realm/my-market-realm.json`);
-- the frontends' `VITE_OIDC_REGISTRATION` (compose's `WEB_OIDC_REGISTRATION`,
-  the cluster ConfigMap's `WEB_OIDC_REGISTRATION`).
+Two facts decide whether the entry appears:
 
-`deploy/compose/registration_test.go` fails if the compose default and the realm
-disagree, and `deploy/kustomize/base/registration_test.go` fails if a web
-Deployment does not pass the switch through at all. Turning registration off is
-a one-line change in each: the button disappears rather than leading to a form
-that refuses to register.
+- the realm's `registrationAllowed` in `deploy/keycloak/realm/my-market-realm.json`;
+- the frontends' `VITE_OIDC_REGISTRATION` value (`on` by default, `off` hides the entry).
+
+Both signup pages keep 买家 and 商家 switchable at all times; selecting a role
+changes the highlighted tab without leaving the page. Pressing 立即注册 starts
+the selected registration. When the selected role belongs to the other web app,
+the page hands off with `autostart=1` so that app starts Keycloak registration
+immediately instead of asking for another click. The handoff uses
+`VITE_CUSTOMER_WEB_URL` and `VITE_OPERATIONS_WEB_URL`, which default to the
+local Vite ports `http://127.0.0.1:5273` and `http://127.0.0.1:5274`.
+
+Sign-in stays the default identity entry. The signup pages' 登录 buttons open
+Keycloak's authorization endpoint directly, and both apps show 登录 before 注册
+in the signed-out header. The Keycloak-hosted registration and sign-in pages use
+the repository theme `deploy/keycloak/themes/my-market`
+(`realm.loginTheme = my-market`) with the same flat brand-color hero, product
+photography, white card, and two-column form layout as the signup pages. The theme routes the sign-in page's
+注册 links to the app signup chooser derived from the flow's `redirect_uri`, and
+the registration page offers 切换注册方式 back to that chooser. The realm
+defaults to `zh-CN`; both local compose stacks and the Kind overlays mount the
+theme into `/opt/keycloak/themes/my-market`.
+
+The signup pages and Keycloak registration form change with the selected role:
+
+- **买家** uses the orange shopper palette and storefront lamp photography; the
+  form collects 用户名、邮箱、密码、确认密码、昵称.
+- **商家** uses the pine-green merchant palette and desk-workbench photography;
+  the form collects 用户名、邮箱、密码、确认密码、联系人姓名、联系电话、店铺名称.
+  `shopName` and `contactPhone` are Keycloak user-profile attributes defined in
+  the realm export's `components` (`declarative-user-profile`) and emitted by
+  `commerce-edge` protocol mappers, so `/merchant/onboarding` prefills both
+  fields from the session claims after registration.
+
+Both apps add an `app` marker to their OIDC redirect URI
+(`/auth/callback?app=buyer` and `/auth/callback?app=merchant`) so the theme can
+select the correct buyer or merchant form and assets without hardcoding origins.
+Keep those redirect URIs in the allowed list when deploying to a shared
+Keycloak.
 
 > **Fixed 2026-12-10:** the realm was opened with `passwordPolicy` alongside it.
 > Until then every account came from the admin console, so the realm carried no

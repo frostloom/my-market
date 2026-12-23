@@ -78,6 +78,13 @@ fi
 "${KUBECTL[@]}" create configmap keycloak-realm \
   --from-file=my-market-realm.json=deploy/keycloak/realm/my-market-realm.json \
   --dry-run=client -o yaml | "${KUBECTL[@]}" apply -f - >/dev/null
+theme_args=()
+while IFS= read -r theme_file; do
+  theme_args+=("--from-file=$(basename "$theme_file")=$theme_file")
+done < <(find deploy/keycloak/themes/my-market/login -type f | sort)
+"${KUBECTL[@]}" create configmap keycloak-theme \
+  "${theme_args[@]}" \
+  --dry-run=client -o yaml | "${KUBECTL[@]}" apply --server-side --field-manager=my-market-kind-live --force-conflicts -f - >/dev/null
 
 MANIFEST="$(mktemp)"
 CLEANUP_FILES+=("$MANIFEST")

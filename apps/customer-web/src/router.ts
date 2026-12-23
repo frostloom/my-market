@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { oidc } from './api'
 import App from './App.vue'
 import SigninPage from './pages/SigninPage.vue'
+import SignupPage from './pages/SignupPage.vue'
 import CallbackPage from './pages/CallbackPage.vue'
 import HomePage from './pages/HomePage.vue'
 import ProductPage from './pages/ProductPage.vue'
@@ -26,6 +27,7 @@ export const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/signin', component: SigninPage, meta: { public: true, layout: 'plain' } },
+    { path: '/signup', component: SignupPage, meta: { public: true, layout: 'plain' } },
     { path: '/auth/callback', component: CallbackPage, meta: { public: true, layout: 'plain' } },
     { path: '/forbidden', component: PageHome, props: { kind: 'forbidden' }, meta: { layout: 'plain' } },
     { path: '/not-found', component: PageHome, props: { kind: 'notFound' }, meta: { public: true, layout: 'plain' } },

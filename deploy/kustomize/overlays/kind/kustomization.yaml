@@ -14,7 +14,7 @@
 # realm、RocketMQ 初始化脚本、MySQL/ClickHouse schema 与 Kafka Connect 连接器
 # 配置住在 overlay 目录之外，Kustomize 拒绝加载这些文件（这是它的安全边界）。
 # 冒烟脚本用 `kubectl create configmap --from-file` 从同一份文件创建
-# keycloak-realm、rocketmq-local-init、market-schema、clickhouse-schema 与
+# keycloak-realm、keycloak-theme、rocketmq-local-init、market-schema、clickhouse-schema 与
 # analytics-connectors——冒烟验证的仍然是这些文件在集群里能用。
 #
 # 与 dev 的差别只有一处：镜像 tag 换成 :local——这些是冒烟时本机构建并

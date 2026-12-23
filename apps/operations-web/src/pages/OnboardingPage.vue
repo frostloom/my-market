@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { ErrorNotice, LoadingState, StatusBadge } from '@my-market/web-ui'
-import { api } from '../api'
+import { api, oidc } from '../api'
 
 const application = ref<Record<string, any> | null>(null)
 const loading = ref(true)
 const busy = ref(false)
 const error = ref<unknown>(null)
-const shopName = ref('')
-const contactPhone = ref('')
+const registrationClaims = oidc.session()?.claims ?? {}
+const shopName = ref(typeof registrationClaims.shopName === 'string' ? registrationClaims.shopName : '')
+const contactPhone = ref(typeof registrationClaims.contactPhone === 'string' ? registrationClaims.contactPhone : '')
 
 async function load() {
   loading.value = true

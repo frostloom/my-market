@@ -67,6 +67,26 @@ describe('oidc client', () => {
     expect(String(init?.body)).toContain('code_verifier=')
   })
 
+  it('builds a registration URL at the registrations endpoint and keeps the callback flow', async () => {
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
+      tokenResponse({ access_token: fakeJwt('new-merchant', ['customer']), refresh_token: 'r1', expires_in: 300 }),
+    )
+    const client = createOidcClient(config, { fetchImpl: fetchImpl as typeof fetch, storage })
+    const register = new URL(await client.startRegistration('/merchant/onboarding'))
+    expect(register.origin + register.pathname).toBe(
+      'http://127.0.0.1:8080/realms/my-market/protocol/openid-connect/registrations',
+    )
+    expect(register.searchParams.get('client_id')).toBe('commerce-edge')
+    expect(register.searchParams.get('code_challenge_method')).toBe('S256')
+    expect(register.searchParams.get('state')).toBeTruthy()
+
+    const returnTo = await client.completeLogin(
+      `${config.redirectUri}?code=abc&state=${register.searchParams.get('state')}`,
+    )
+    expect(returnTo).toBe('/merchant/onboarding')
+    expect(client.roles()).toEqual(['customer'])
+  })
+
   it('refreshes expired tokens and clears the session on failure', async () => {
     const fetchImpl = vi
       .fn<(url: RequestInfo | URL, init?: RequestInit) => Promise<Response>>()
@@ -87,6 +107,22 @@ describe('oidc client', () => {
     )
     await expect(client.getAccessToken()).resolves.toBeNull()
     expect(client.session()).toBeNull()
+  })
+
+  it('decodes UTF-8 claims from the OIDC tokens', async () => {
+    const claims = { sub: 'merchant-1', shopName: '山序小店', contactPhone: '13800138000', realm_access: { roles: ['customer'] } }
+    const bytes = new TextEncoder().encode(JSON.stringify(claims))
+    const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join('')
+    const body = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    const token = `${btoa(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))}.${body}.signature`
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
+      tokenResponse({ access_token: token, expires_in: 300 }),
+    )
+    const client = createOidcClient(config, { fetchImpl: fetchImpl as typeof fetch, storage })
+    const authorize = new URL(await client.startLogin('/'))
+    await client.completeLogin(`${config.redirectUri}?code=abc&state=${authorize.searchParams.get('state')}`)
+    expect(client.session()?.claims?.shopName).toBe('山序小店')
+    expect(client.session()?.claims?.contactPhone).toBe('13800138000')
   })
 
   it('rejects state mismatch and builds logout URL', async () => {

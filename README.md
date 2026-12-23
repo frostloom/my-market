@@ -4,6 +4,10 @@
 
 保留 Go 的模型网关、路由、计费、Agent 和高并发秒杀，用 Java 建设规则密集的商城与交易核心。浏览器前端按 `docs/design-v2` 视觉基线重建为 pnpm workspace 下的 `apps/customer-web` 与 `apps/operations-web`，共享认证、API 客户端、遥测、UI 与测试工具包。
 
+## Agent communication
+
+Agents working in `my-market`, including every branch and worktree of this repository, communicate with the user in English by default: replies, progress updates, questions, and summaries. Keep code, commands, paths, identifiers, and quoted text in their original form. This rule applies only to the `my-market` repository and its branches and worktrees; other repositories keep their own instructions.
+
 - [最终成品架构与请求流转图集](docs/architecture/my-market-final-atlas.html)：一个可离线打开的 HTML，内含 12 张交互图。
 - [已批准的整体设计](docs/superpowers/specs/2026-12-01-AI商城平台演进与多语言微服务-design.md)
 - [实施路线图](docs/superpowers/plans/2026-12-01-AI商城平台演进-roadmap.md)

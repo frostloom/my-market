@@ -29,6 +29,8 @@ bash scripts/dev/seed-keycloak.sh down
 | 默认角色 | `customer`——新用户不需要额外授权就能买东西 |
 | client `commerce-edge` | 公开客户端，Authorization Code + PKCE（S256），无隐式流、无密码流 |
 | client `commerce-edge-service` | 机密客户端，仅 Service Account，用于服务间身份 |
+| login theme `my-market` | 按买家/商家区分的淘宝风注册与登录主题，默认中文（`zh-CN`） |
+| user profile | 买家填昵称；商家额外填联系人姓名、联系电话、店铺名称（`shopName`、`contactPhone` 通过 protocol mapper 写入 token，用于入驻页预填） |
 
 **Realm 里没有 secret。** 机密客户端的 secret 在 Keycloak 首次启动时生成，
 之后从管理台或 Admin API 读取；它不进仓库，也不进这份导出。导出文件里如果
@@ -58,12 +60,42 @@ docker exec my-market-mall-bff-1 cat /tmp/svc-secret | docker exec -i my-market-
 
 ## 身份模型
 
+- 自助注册页面让用户选择买家或商家；Keycloak 自助注册只签发默认的
+  `customer` 角色。商家注册后进入入驻申请，实际店铺权限由领域数据中的成员关系
+  决定；平台运营账号只能由管理员用 `scripts/dev/provision-operator.sh` 开通，
+  并要求 TOTP。
 - `subject_id` 是 Keycloak 的 `sub`，realm 内唯一。Commerce 只保存这个引用
   和自己的业务数据，不保存密码、不保存 token。
 - `workspace_id` 只表示 AI 的 Key、余额、套餐与账单隔离单位，不是所有权。
   普通实体商品买家不需要 workspace。
 - 店铺角色（OWNER、STAFF）**不进 token**：它们是 `ShopMembership`，每次请求
   从领域数据解析。把店铺角色写进 JWT 会让"移除成员"要等到 token 过期才生效。
+
+## 登录主题
+
+注册与登录页由 `themes/my-market` 提供，继承 Keycloak 26 的 `keycloak.v2`
+模板，复用应用注册页的纯色品牌色块、商品摄影、白色表单卡片与买家橙色 / 商家松绿色主按钮。主题包含：
+`login/template.ftl`、`login/register.ftl`、`login/field.ftl`、
+`login/user-profile-commons.ftl`、中文消息覆盖、样式与本地静态资源。
+
+两个本地 compose 直接挂载 `./themes/my-market` 到
+`/opt/keycloak/themes/my-market`；Kind overlay 从 `keycloak-theme`
+ConfigMap 挂载同一组文件。修改主题后同步 ConfigMap 并重启或等待主题刷新即可。
+
+Kind 环境创建主题 ConfigMap：
+
+主题包含两张主图；使用 `apply --server-side` 可以避免客户端 apply 写入超限的
+`last-applied-configuration` 注解。
+
+```bash
+theme_args=()
+while IFS= read -r theme_file; do
+  theme_args+=("--from-file=$(basename "$theme_file")=$theme_file")
+done < <(find deploy/keycloak/themes/my-market/login -type f | sort)
+kubectl -n my-market-smoke create configmap keycloak-theme \
+  "${theme_args[@]}" --dry-run=client -o yaml |
+  kubectl apply --server-side --field-manager=my-market-keycloak-theme --force-conflicts -f -
+```
 
 ## 为什么会话 cookie 带 `Secure`，而 http 仍然可用
 
