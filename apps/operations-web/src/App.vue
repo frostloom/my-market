@@ -8,7 +8,7 @@ const layout = computed(() => (route.meta.layout === 'plain' ? 'plain' : 'office
 const allSections = [
   {
     title: '商家中心',
-    roles: ['merchant-user', 'merchant-owner', 'admin'],
+    roles: ['customer', 'merchant-user', 'merchant-owner', 'admin'],
     links: [
       ['/merchant/onboarding', '入驻申请'],
       ['/merchant/shops', '店铺与成员'],

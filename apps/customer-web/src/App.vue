@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { newEventId } from '@my-market/web-telemetry'
-import { oidc, telemetry } from './api'
+import { oidc, registrationEnabled, telemetry } from './api'
 
 const route = useRoute()
 const router = useRouter()
@@ -61,7 +61,8 @@ function active(path: string) {
       <div class="row">
         <button class="btn ghost" type="button" @click="router.push('/assistant')">AI 助手</button>
         <button v-if="signedIn" class="btn ghost" type="button" @click="logout">退出</button>
-        <router-link v-else class="btn" to="/signin">登录</router-link>
+        <router-link v-if="!signedIn" class="btn" to="/signin">登录</router-link>
+        <router-link v-if="!signedIn && registrationEnabled" class="btn ghost" to="/signup">注册</router-link>
       </div>
     </header>
     <div v-if="signedIn && consent === null" class="panel consent" role="region" aria-label="统计偏好">

@@ -167,6 +167,7 @@ services:
       KC_HOSTNAME: ${KC_HOSTNAME:-http://127.0.0.1:8080}
     volumes:
       - ../keycloak/realm:/opt/keycloak/data/import:ro
+      - ../keycloak/themes/my-market:/opt/keycloak/themes/my-market:ro
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:

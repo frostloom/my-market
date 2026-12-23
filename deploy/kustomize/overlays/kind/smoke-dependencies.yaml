@@ -228,10 +228,49 @@ spec:
             - name: realm
               mountPath: /opt/keycloak/data/import
               readOnly: true
+            - name: theme
+              mountPath: /opt/keycloak/themes/my-market
+              readOnly: true
       volumes:
         - name: realm
           configMap:
             name: keycloak-realm
+        - name: theme
+          configMap:
+            name: keycloak-theme
+            items:
+              - key: theme.properties
+                path: login/theme.properties
+              - key: template.ftl
+                path: login/template.ftl
+              - key: register.ftl
+                path: login/register.ftl
+              - key: field.ftl
+                path: login/field.ftl
+              - key: user-profile-commons.ftl
+                path: login/user-profile-commons.ftl
+              - key: password-validation.ftl
+                path: login/password-validation.ftl
+              - key: messages_zh_Hans.properties
+                path: login/messages/messages_zh_Hans.properties
+              - key: messages_zh_CN.properties
+                path: login/messages/messages_zh_CN.properties
+              - key: taobao.css
+                path: login/resources/css/taobao.css
+              - key: passwordVisibility.js
+                path: login/resources/js/passwordVisibility.js
+              - key: authChecker.js
+                path: login/resources/js/authChecker.js
+              - key: password-policy.js
+                path: login/resources/js/password-policy.js
+              - key: userProfile.js
+                path: login/resources/js/userProfile.js
+              - key: hero.jpg
+                path: login/resources/img/hero.jpg
+              - key: merchant-hero.jpg
+                path: login/resources/img/merchant-hero.jpg
+              - key: favicon.ico
+                path: login/resources/img/favicon.ico
 ---
 # RocketMQ 5.5.1：namesrv + broker + proxy，与本地 compose 的 rocketmq profile
 # 同镜像、同集群名、同初始化脚本。proxy 是 Java SDK 连的 8081 gRPC 端点，

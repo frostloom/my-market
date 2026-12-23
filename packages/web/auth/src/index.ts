@@ -13,6 +13,7 @@ export interface OidcSession {
   expiresAt: number
   subject?: string
   roles: string[]
+  claims?: Record<string, unknown>
 }
 
 export interface PendingLogin {
@@ -59,7 +60,9 @@ function decodeJwtPayload(token?: string): Record<string, unknown> {
   if (!part) return {}
   try {
     const padded = part.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((part.length + 3) % 4)
-    return JSON.parse(atob(padded)) as Record<string, unknown>
+    const binary = atob(padded)
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
+    return JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>
   } catch {
     return {}
   }
@@ -67,8 +70,10 @@ function decodeJwtPayload(token?: string): Record<string, unknown> {
 
 function sessionFromTokens(payload: Record<string, unknown>, nowMs: number, previous?: OidcSession): OidcSession {
   const accessToken = String(payload.access_token ?? '')
-  const claims = decodeJwtPayload(accessToken)
-  const realmAccess = claims.realm_access as { roles?: unknown } | undefined
+  const accessClaims = decodeJwtPayload(accessToken)
+  const idToken = typeof payload.id_token === 'string' ? payload.id_token : undefined
+  const claims = { ...decodeJwtPayload(idToken), ...accessClaims }
+  const realmAccess = accessClaims.realm_access as { roles?: unknown } | undefined
   const roles = Array.isArray(realmAccess?.roles)
     ? realmAccess.roles.filter((role): role is string => typeof role === 'string')
     : []
@@ -76,10 +81,11 @@ function sessionFromTokens(payload: Record<string, unknown>, nowMs: number, prev
   return {
     accessToken,
     refreshToken: typeof payload.refresh_token === 'string' ? payload.refresh_token : previous?.refreshToken,
-    idToken: typeof payload.id_token === 'string' ? payload.id_token : previous?.idToken,
+    idToken: idToken ?? previous?.idToken,
     expiresAt: payload.expires_at ? Number(payload.expires_at) * 1000 : nowMs + expiresIn * 1000,
-    subject: typeof claims.sub === 'string' ? claims.sub : undefined,
+    subject: typeof accessClaims.sub === 'string' ? accessClaims.sub : undefined,
     roles,
+    claims,
   }
 }
 
@@ -92,6 +98,23 @@ export function createOidcClient(config: OidcConfig, options: OidcClientOptions 
   const storage = options.storage ?? globalThis.localStorage
   const now = options.now ?? (() => Date.now())
   const issuer = config.issuer.replace(/\/$/, '')
+
+  const startAuthorization = async (action: 'auth' | 'registrations', returnTo: string) => {
+    const verifier = randomString(64)
+    const state = randomString(32)
+    const challenge = await pkceChallenge(verifier)
+    storage.setItem(PENDING_KEY, JSON.stringify({ verifier, state, returnTo } satisfies PendingLogin))
+    const params = new URLSearchParams({
+      client_id: config.clientId,
+      redirect_uri: config.redirectUri,
+      response_type: 'code',
+      scope: config.scopes ?? 'openid profile email',
+      state,
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+    })
+    return `${issuer}/protocol/openid-connect/${action}?${params.toString()}`
+  }
 
   const readPending = (): PendingLogin | null => {
     const raw = storage.getItem(PENDING_KEY)
@@ -142,20 +165,10 @@ export function createOidcClient(config: OidcConfig, options: OidcClientOptions 
       return Boolean(readSession()?.accessToken)
     },
     async startLogin(returnTo = '/'): Promise<string> {
-      const verifier = randomString(64)
-      const state = randomString(32)
-      const challenge = await pkceChallenge(verifier)
-      storage.setItem(PENDING_KEY, JSON.stringify({ verifier, state, returnTo } satisfies PendingLogin))
-      const params = new URLSearchParams({
-        client_id: config.clientId,
-        redirect_uri: config.redirectUri,
-        response_type: 'code',
-        scope: config.scopes ?? 'openid profile email',
-        state,
-        code_challenge: challenge,
-        code_challenge_method: 'S256',
-      })
-      return `${issuer}/protocol/openid-connect/auth?${params.toString()}`
+      return startAuthorization('auth', returnTo)
+    },
+    async startRegistration(returnTo = '/'): Promise<string> {
+      return startAuthorization('registrations', returnTo)
     },
     async completeLogin(callbackUrl = globalThis.location?.href ?? ''): Promise<string> {
       const url = new URL(callbackUrl)

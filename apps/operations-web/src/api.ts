@@ -5,10 +5,12 @@ const issuer = import.meta.env.VITE_OIDC_ISSUER || 'http://127.0.0.1:8080/realms
 const clientId = import.meta.env.VITE_OIDC_CLIENT_ID || 'commerce-edge'
 const baseURL = import.meta.env.VITE_API_BASE_URL || ''
 
+export const registrationEnabled = (import.meta.env.VITE_OIDC_REGISTRATION ?? 'on') !== 'off'
+
 export const oidc = createOidcClient({
   issuer,
   clientId,
-  redirectUri: `${window.location.origin}/auth/callback`,
+  redirectUri: `${window.location.origin}/auth/callback?app=merchant`,
   postLogoutRedirectUri: `${window.location.origin}/`,
 })
 

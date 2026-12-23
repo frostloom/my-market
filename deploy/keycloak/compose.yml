@@ -36,6 +36,7 @@ services:
       - "127.0.0.1:8080:8080"
     volumes:
       - ./realm:/opt/keycloak/data/import:ro
+      - ./themes/my-market:/opt/keycloak/themes/my-market:ro
     healthcheck:
       # Keycloak 26 的健康端点在管理端口 9000，不在 8080。
       test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && cat <&3 | grep -q 'UP'"]

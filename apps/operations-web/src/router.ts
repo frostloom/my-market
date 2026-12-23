@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { oidc } from './api'
 import SigninPage from './pages/SigninPage.vue'
+import SignupPage from './pages/SignupPage.vue'
 import CallbackPage from './pages/CallbackPage.vue'
 import PageHome from './pages/PageHome.vue'
 import OnboardingPage from './pages/OnboardingPage.vue'
@@ -33,12 +34,13 @@ import AdminCustomerServicePage from './pages/AdminCustomerServicePage.vue'
 import AdminVouchersPage from './pages/AdminVouchersPage.vue'
 import AdminPlansPage from './pages/AdminPlansPage.vue'
 
-const MERCHANT_ROLES = ['merchant-user', 'merchant-owner', 'admin']
+const MERCHANT_ROLES = ['customer', 'merchant-user', 'merchant-owner', 'admin']
 const OPS_ROLES = ['platform-operator', 'admin']
 
 function landingFor(roles: string[]): string {
   if (roles.includes('admin') || roles.includes('platform-operator')) return '/ops/applications'
-  if (roles.some((role) => MERCHANT_ROLES.includes(role))) return '/merchant/shops'
+  if (roles.includes('merchant-user') || roles.includes('merchant-owner')) return '/merchant/shops'
+  if (roles.includes('customer')) return '/merchant/onboarding'
   return '/forbidden'
 }
 
@@ -50,6 +52,7 @@ export const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/signin', component: SigninPage, meta: { public: true, layout: 'plain' } },
+    { path: '/signup', component: SignupPage, meta: { public: true, layout: 'plain' } },
     { path: '/auth/callback', component: CallbackPage, meta: { public: true, layout: 'plain' } },
     { path: '/forbidden', component: PageHome, props: { kind: 'forbidden' }, meta: { layout: 'plain' } },
     { path: '/not-found', component: PageHome, props: { kind: 'notFound' }, meta: { public: true, layout: 'plain' } },
