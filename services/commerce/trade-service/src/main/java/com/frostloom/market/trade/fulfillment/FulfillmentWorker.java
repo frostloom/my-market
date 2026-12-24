@@ -51,6 +51,11 @@ public final class FulfillmentWorker {
         List<FulfillmentTask> due = tasks.due(clock.instant(), limit);
         int attempted = 0;
         for (FulfillmentTask task : due) {
+            if (!executor.canExecute(task)) {
+                // Leave physical units unclaimed so a merchant can ship them
+                // while no carrier is wired.
+                continue;
+            }
             Instant now = clock.instant();
             if (!tasks.claim(task.taskId(), workerId, now, now.plus(lease))) {
                 // Another instance got there first, or the unit moved. Not a
