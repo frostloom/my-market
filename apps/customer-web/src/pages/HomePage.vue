@@ -95,7 +95,7 @@ onMounted(() => load(false))
 
 <template>
   <section class="banner">
-    <div class="cap">QUIET HOURS · MY MARKET</div>
+    <div class="cap">HARMONY MALL · 好物商城</div>
     <h1>好物与 AI 权益，<br />在同一张订单里</h1>
     <p>浏览商品、领取优惠券，使用 AI 客服确认加购与售后。</p>
     <router-link class="btn" to="/assistant">打开 AI 客服</router-link>

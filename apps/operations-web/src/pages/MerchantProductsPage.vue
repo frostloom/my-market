@@ -17,6 +17,36 @@ const aiProduct = ref(false)
 const entitlementKind = ref('NONE')
 const entitlementPlanRef = ref('')
 const priceEdits = ref<Record<number, number>>({})
+const variantDrafts = ref<Array<{ name: string; spec: string; priceCents: number }>>([])
+const variantTarget = ref<number | null>(null)
+const newVariant = ref({ name: '', spec: '', priceCents: 0 })
+function addVariantDraft() {
+  variantDrafts.value.push({ name: '', spec: '', priceCents: Number(priceCents.value) || 0 })
+}
+function openVariantPanel(productId: number, basePrice: number) {
+  variantTarget.value = variantTarget.value === productId ? null : productId
+  newVariant.value = { name: '', spec: '', priceCents: Number(basePrice) || 0 }
+}
+async function addVariant(productId: number) {
+  if (!newVariant.value.name.trim()) return
+  busy.value = true
+  error.value = null
+  try {
+    await api.addProductVariant(productId, {
+      name: newVariant.value.name.trim(),
+      spec: newVariant.value.spec.trim(),
+      priceCents: Number(newVariant.value.priceCents),
+    })
+    message.value = `已为商品 #${productId} 添加规格`
+    newVariant.value = { name: '', spec: '', priceCents: 0 }
+    variantTarget.value = null
+    await load()
+  } catch (caught) {
+    error.value = caught
+  } finally {
+    busy.value = false
+  }
+}
 const editingId = ref<number | null>(null)
 const editForm = ref({
   name: '',
@@ -69,9 +99,17 @@ async function create() {
       aiProduct: aiProduct.value,
       entitlementPlanRef: entitlementPlanRef.value.trim() || undefined,
       entitlementKind: entitlementKind.value,
+      variants: variantDrafts.value
+        .filter((variant) => variant.name.trim())
+        .map((variant) => ({
+          name: variant.name.trim(),
+          spec: variant.spec.trim(),
+          priceCents: Number(variant.priceCents),
+        })),
     })
     name.value = ''
     spec.value = ''
+    variantDrafts.value = []
     message.value = '草稿已创建'
     await load()
   } catch (caught) {
@@ -217,6 +255,16 @@ onMounted(async () => {
       <label class="field"><span>套餐引用</span><input v-model="entitlementPlanRef" /></label>
       <label class="row"><input v-model="aiProduct" type="checkbox" /><span>AI 商品</span></label>
       <button class="btn" :disabled="busy || !name.trim()" @click="create">创建草稿</button>
+      <button class="btn ghost" type="button" @click="addVariantDraft">添加规格选项</button>
+    </div>
+    <div v-if="variantDrafts.length" class="mt">
+      <div class="row between"><h4>规格选项（SKU）</h4><small class="muted">名称如「活力橙 · 256GB」，价格以分为单位</small></div>
+      <div v-for="(variant, index) in variantDrafts" :key="index" class="row mt">
+        <input v-model="variant.name" placeholder="规格名称" />
+        <input v-model="variant.spec" placeholder="规格描述" />
+        <input v-model.number="variant.priceCents" type="number" min="0" placeholder="价格（分）" />
+        <button class="btn ghost" type="button" @click="variantDrafts.splice(index, 1)">删除</button>
+      </div>
     </div>
   </section>
   <LoadingState v-if="loading" />
@@ -224,13 +272,21 @@ onMounted(async () => {
   <section v-else class="panel">
     <div class="scroll">
       <table>
-        <thead><tr><th>ID</th><th>名称</th><th>品类</th><th>规格</th><th>现价</th><th>状态</th><th>版本</th><th>操作</th></tr></thead>
+        <thead><tr><th>ID</th><th>名称</th><th>品类</th><th>规格</th><th>SKU 选项</th><th>现价</th><th>状态</th><th>版本</th><th>操作</th></tr></thead>
         <tbody>
           <tr v-for="product in products" :key="product.productId">
             <td>#{{ product.productId }}</td>
             <td>{{ product.name }}</td>
             <td>{{ product.category || '精选' }}</td>
             <td>{{ product.spec }}</td>
+            <td>
+              <div v-if="product.variants?.length" class="variant-tags">
+                <span v-for="variant in product.variants" :key="variant.skuId" class="flag gray">
+                  {{ variant.name }} · {{ formatMoney(Number(variant.priceCents)) }}
+                </span>
+              </div>
+              <small v-else class="muted">默认规格</small>
+            </td>
             <td>{{ formatMoney(Number(product.priceCents)) }}</td>
             <td><StatusBadge :status="product.status" /></td>
             <td>{{ product.version }}</td>
@@ -240,11 +296,22 @@ onMounted(async () => {
                 <button v-if="product.status === 'DRAFT'" class="btn ghost" :disabled="busy" @click="submit(product)">提交审核</button>
                 <input v-model.number="priceEdits[Number(product.productId)]" type="number" min="0" style="width:110px" />
                 <button class="btn ghost" :disabled="busy" @click="publishPrice(product)">更新价格</button>
+                <button class="btn ghost" :disabled="busy" @click="openVariantPanel(Number(product.productId), Number(product.priceCents))">添加规格</button>
               </div>
             </td>
           </tr>
         </tbody>
       </table>
+    </div>
+  </section>
+  <section v-if="variantTarget" class="panel">
+    <h3>为商品 #{{ variantTarget }} 添加规格</h3>
+    <div class="field-row mt">
+      <label class="field"><span>规格名称</span><input v-model="newVariant.name" placeholder="如 活力橙 · 256GB" /></label>
+      <label class="field"><span>规格描述</span><input v-model="newVariant.spec" placeholder="如 活力橙 · 256GB" /></label>
+      <label class="field"><span>价格（分）</span><input v-model.number="newVariant.priceCents" type="number" min="0" /></label>
+      <button class="btn" type="button" :disabled="busy || !newVariant.name.trim()" @click="addVariant(variantTarget)">保存规格</button>
+      <button class="btn ghost" type="button" @click="variantTarget = null">取消</button>
     </div>
   </section>
   <section v-if="editingId" class="panel">
@@ -338,5 +405,12 @@ onMounted(async () => {
   display: grid;
   gap: 4px;
   margin: 0;
+}
+.variant-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 260px;
+  white-space: normal;
 }
 </style>

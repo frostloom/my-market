@@ -56,6 +56,7 @@ class CatalogPersistenceTest {
         apply("db/migration/V5__catalog_entitlement_kind.sql");
         apply("db/migration/V10__product_details.sql");
         apply("db/migration/V16__product_category.sql");
+        apply("db/migration/V17__product_sku.sql");
         catalog = new JdbcCatalogRepository(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
                 MYSQL.getPassword());
         prices = new JdbcPriceRepository(MYSQL.getJdbcUrl(), MYSQL.getUsername(),

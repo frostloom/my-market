@@ -81,6 +81,7 @@ class CheckoutPersistenceTest {
         "db/migration/V5__catalog_entitlement_kind.sql",
         "db/migration/V10__product_details.sql",
         "db/migration/V16__product_category.sql",
+        "db/migration/V17__product_sku.sql",
     };
 
     private static JdbcOfferReader offers;
@@ -108,6 +109,7 @@ class CheckoutPersistenceTest {
         // grant for a table that is already there.
         try (Connection connection = openAsRoot(); Statement statement = connection.createStatement()) {
             statement.execute("GRANT SELECT ON commerce.product TO 'trade'@'%'");
+            statement.execute("GRANT SELECT ON commerce.product_sku TO 'trade'@'%'");
             statement.execute("GRANT SELECT ON commerce.sku_price TO 'trade'@'%'");
         }
         offers = new JdbcOfferReader(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());

@@ -14,7 +14,7 @@ test.describe('self-registration entry', () => {
       }))
 
     await page.goto('/signin')
-    await expect(page.getByRole('heading', { name: '进入 My Market' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '进入 好物商城' })).toBeVisible()
     await expect(page.getByText('平台运营账号仅限授权人员，由管理员开通，不开放自助注册。')).toBeVisible()
     await page.getByRole('link', { name: '注册新账号' }).click()
     await expect(page).toHaveURL(/\/signup$/)

@@ -89,7 +89,9 @@ public class CatalogController {
         int to = limit == null ? matched.size() : Math.min(from + limit, matched.size());
         return ResponseEntity.ok()
                 .header("X-Total-Count", String.valueOf(matched.size()))
-                .body(matched.subList(from, to).stream().map(ProductView::of).toList());
+                .body(matched.subList(from, to).stream()
+                        .map(entry -> ProductView.of(entry, offers.variantsFor(entry.productId())))
+                        .toList());
     }
 
     /** One published offer by product id, for the product detail page. */
@@ -98,7 +100,8 @@ public class CatalogController {
         if (productId <= 0) {
             throw new IllegalArgumentException("productId must be positive");
         }
-        return offers.sellable(productId).map(entry -> ResponseEntity.ok(ProductView.of(entry)))
+        return offers.sellable(productId)
+                .map(entry -> ResponseEntity.ok(ProductView.of(entry, offers.variantsFor(productId))))
                 .orElseThrow(() -> new NoSuchElementException(
                         "product " + productId + " is not available"));
     }
@@ -141,20 +144,43 @@ public class CatalogController {
         return value != null && value.toLowerCase(Locale.ROOT).contains(needle);
     }
 
+    /** One SKU option of a product. */
+    public record VariantView(long skuId, String name, String spec,
+            Map<String, String> attributes, long priceCents, long priceVersion,
+            long availableStock, int sortOrder) {
+        static VariantView of(OfferReader.CatalogueVariant variant) {
+            String name = variant.name() == null || variant.name().isBlank()
+                    ? "默认规格" : variant.name();
+            return new VariantView(variant.skuId(), name, variant.spec(),
+                    variant.attributes(), variant.priceCents(), variant.priceVersion(),
+                    variant.availableStock(), variant.sortOrder());
+        }
+    }
+
     /** One catalogue row, in the shape the customer client renders. */
     public record ProductView(long productId, long skuId, long shopId, long merchantId,
             String shopName, String name,
             String spec, boolean aiProduct, String entitlementKind, String entitlementPlanRef,
             long priceCents, long priceVersion, long availableStock, long productVersion,
-            List<String> images, Map<String, String> attributes, String category) {
+            List<String> images, Map<String, String> attributes, String category,
+            List<VariantView> variants) {
 
-        static ProductView of(OfferReader.CatalogueEntry entry) {
+        static ProductView of(OfferReader.CatalogueEntry entry,
+                List<OfferReader.CatalogueVariant> variantEntries) {
             String planRef = entry.entitlementPlanRef() == null ? "" : entry.entitlementPlanRef();
+            List<VariantView> variants = variantEntries == null ? List.of()
+                    : variantEntries.stream().map(VariantView::of).toList();
+            if (variants.isEmpty()) {
+                variants = List.of(new VariantView(entry.skuId(), "默认规格", entry.spec(),
+                        entry.attributes(), entry.priceCents(), entry.priceVersion(),
+                        entry.availableStock(), 0));
+            }
             return new ProductView(entry.productId(), entry.skuId(), entry.shopId(),
                     entry.merchantId(), entry.shopName(), entry.name(), entry.spec(), entry.aiProduct(),
                     entry.entitlementKind().name(), planRef,
                     entry.priceCents(), entry.priceVersion(), entry.availableStock(),
-                    entry.productVersion(), entry.images(), entry.attributes(), entry.category());
+                    entry.productVersion(), entry.images(), entry.attributes(), entry.category(),
+                    variants);
         }
     }
 }

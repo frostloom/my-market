@@ -60,4 +60,32 @@ public final class JdbcPurchasedLinePort implements PurchasedLinePort {
                 orderId, lineId);
         return rows.stream().findFirst();
     }
+
+    @Override
+    public Optional<PurchasedLine> findDeliveredLineForProduct(String subjectId, long productId) {
+        List<PurchasedLine> rows = jdbc.query(
+                "SELECT c.id AS checkout_id, l.id AS line_id, l.shop_id, l.quantity,"
+                        + " COALESCE(b.refunded_units, 0) AS refunded_units,"
+                        + " l.merchant_order_id, l.product_id,"
+                        + " (SELECT COUNT(*) FROM order_line l2"
+                        + "   WHERE l2.merchant_order_id = l.merchant_order_id"
+                        + "     AND l2.id <= l.id) AS line_no"
+                        + " FROM order_line l"
+                        + " JOIN checkout c ON c.id = l.checkout_id"
+                        + " LEFT JOIN after_sale_budget b ON b.line_id = l.id"
+                        + " WHERE c.subject_id = ? AND l.product_id = ?"
+                        + "   AND (EXISTS (SELECT 1 FROM fulfillment_task t"
+                        + "        WHERE t.order_id = l.checkout_id AND t.line_id = l.id"
+                        + "          AND t.state = 'DELIVERED')"
+                        + "     OR EXISTS (SELECT 1 FROM delivery d"
+                        + "        WHERE d.order_id = l.checkout_id AND d.line_id = l.id))"
+                        + " ORDER BY l.id DESC LIMIT 1",
+                (rs, rowNum) -> new PurchasedLine(rs.getLong("checkout_id"),
+                        rs.getLong("line_id"), subjectId, rs.getLong("shop_id"),
+                        rs.getInt("quantity"), rs.getInt("refunded_units"), true,
+                        rs.getLong("merchant_order_id"), rs.getInt("line_no"),
+                        rs.getLong("product_id")),
+                subjectId, productId);
+        return rows.stream().findFirst();
+    }
 }

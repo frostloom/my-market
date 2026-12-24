@@ -30,7 +30,7 @@ set -eu
 : "${MYSQL_PORT:=3306}"
 : "${MYSQL_DATABASE:=commerce}"
 : "${MIGRATION_DIRS:=core=/migrations/core:trade=/migrations/trade}"
-: "${READ_ONLY_GRANTS:=commerce=merchant_order,checkout,after_sale_request:trade=product,sku_price,shop,shop_membership,ai_workspace_membership,customer_address}"
+: "${READ_ONLY_GRANTS:=commerce=merchant_order,checkout,after_sale_request:trade=product,product_sku,sku_price,shop,shop_membership,ai_workspace_membership,customer_address}"
 : "${WRITE_GRANTS:=trade=analytics_outbox}"
 
 mysql_args="-h${MYSQL_HOST} -P${MYSQL_PORT} -u${MYSQL_USER} --skip-column-names --batch"

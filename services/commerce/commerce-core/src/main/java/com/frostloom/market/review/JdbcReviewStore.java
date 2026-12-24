@@ -119,6 +119,10 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
                     return statement;
                 }, keys);
                 long id = keys.getKey().longValue();
+                if (eligibility != null && eligibility.productId() > 0) {
+                    jdbc.update("INSERT INTO review_product (review_id, product_id) VALUES (?, ?)",
+                            id, eligibility.productId());
+                }
                 if (eligibility != null) {
                     long merchantOrderId = eligibility.merchantOrderId() > 0
                             ? eligibility.merchantOrderId() : review.orderId();
@@ -183,6 +187,28 @@ public final class JdbcReviewStore implements ReviewRepository, AutoCloseable {
                         + " images_json, created_at"
                         + " FROM review WHERE shop_id = ? AND status = 'PUBLISHED' ORDER BY id DESC",
                 (rs, rowNum) -> map(rs), shopId);
+    }
+
+    @Override
+    public List<Review> findPublishedForProduct(long productId) {
+        return jdbc.query(
+                "SELECT r.id, r.subject_id, r.order_id, r.line_id, r.shop_id, r.rating, r.text,"
+                        + " r.verified_purchase, r.status, r.merchant_reply, r.version,"
+                        + " r.command_key, r.images_json, r.created_at"
+                        + " FROM review r JOIN review_product rp ON rp.review_id = r.id"
+                        + " WHERE rp.product_id = ? AND r.status = 'PUBLISHED' ORDER BY r.id DESC",
+                (rs, rowNum) -> map(rs), productId);
+    }
+
+    @Override
+    public Optional<Review> findProductReviewBySubject(long productId, String subjectId) {
+        return jdbc.query(
+                "SELECT r.id, r.subject_id, r.order_id, r.line_id, r.shop_id, r.rating, r.text,"
+                        + " r.verified_purchase, r.status, r.merchant_reply, r.version,"
+                        + " r.command_key, r.images_json, r.created_at"
+                        + " FROM review r JOIN review_product rp ON rp.review_id = r.id"
+                        + " WHERE rp.product_id = ? AND r.subject_id = ? ORDER BY r.id DESC LIMIT 1",
+                (rs, rowNum) -> map(rs), productId, subjectId).stream().findFirst();
     }
 
     @Override

@@ -824,7 +824,7 @@ services:
       MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
       MYSQL_DATABASE: commerce
       MIGRATION_DIRS: core=/migrations/core:trade=/migrations/trade
-      READ_ONLY_GRANTS: commerce=merchant_order,checkout,after_sale_request:trade=product,sku_price,shop,shop_membership,ai_workspace_membership
+      READ_ONLY_GRANTS: commerce=merchant_order,checkout,after_sale_request:trade=product,product_sku,sku_price,shop,shop_membership,ai_workspace_membership,customer_address
       # `analytics_outbox` lives in core's migration (commerce owns it); trade
       # writes its own facts and runs the Kafka relay, so it needs INSERT/UPDATE/SELECT.
       WRITE_GRANTS: trade=analytics_outbox

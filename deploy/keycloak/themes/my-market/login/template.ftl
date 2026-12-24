@@ -24,7 +24,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#ff5000">
     <link rel="icon" href="${url.resourcesPath}/img/favicon.ico" />
-    <title><#if pageId == "register">注册账号 - My Market<#elseif pageId == "login">登录 - My Market<#else>${msg("loginTitle", "My Market")}</#if></title>
+    <title><#if pageId == "register">注册账号 - 好物商城<#elseif pageId == "login">登录 - 好物商城<#else>${msg("loginTitle", "好物商城")}</#if></title>
     <#if pageId == "register" || pageId == "login">
     <script>
       (function () {
@@ -51,9 +51,9 @@
         }
         document.documentElement.dataset.registerRole = role;
         const themeMeta = document.querySelector('meta[name="theme-color"]');
-        if (themeMeta) themeMeta.setAttribute("content", role === "merchant" ? "#125a49" : "#ff5000");
+        if (themeMeta) themeMeta.setAttribute("content", "#ff5000");
         <#if pageId == "register">
-        document.title = role === "merchant" ? "注册商家账号 - My Market" : "注册买家账号 - My Market";
+        document.title = role === "merchant" ? "注册商家账号 - 好物商城" : "注册买家账号 - 好物商城";
         </#if>
       })();
     </script>
@@ -157,9 +157,9 @@
 
 <body id="keycloak-bg" class="mm-body ${bodyClass}" data-page-id="login-${pageId}">
 <header class="mm-topbar">
-  <a class="mm-logo" href="${url.loginUrl}" aria-label="My Market">
-    <span class="mm-logo-mark">M</span>
-    <span>My Market</span>
+  <a class="mm-logo" href="${url.loginUrl}" aria-label="好物商城">
+    <span class="mm-logo-mark">好</span>
+    <span>好物商城</span>
   </a>
   <#if pageId == "register">
     <a class="mm-top-link" href="${url.loginUrl}">${msg("doLogIn")}</a>

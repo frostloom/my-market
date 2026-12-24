@@ -6,7 +6,9 @@
   "loginTheme": "my-market",
   "internationalizationEnabled": true,
   "defaultLocale": "zh-CN",
-  "supportedLocales": ["zh-CN"],
+  "supportedLocales": [
+    "zh-CN"
+  ],
   "registrationAllowed": true,
   "passwordPolicy": "length(10) and notUsername(undefined)",
   "loginWithEmailAllowed": true,
@@ -61,7 +63,9 @@
         "description": "Operations staff; MFA enforced by the browser flow",
         "composite": true,
         "composites": {
-          "realm": ["mfa-required"]
+          "realm": [
+            "mfa-required"
+          ]
         }
       },
       {
@@ -69,7 +73,9 @@
         "description": "Platform administrator; MFA enforced by the browser flow",
         "composite": true,
         "composites": {
-          "realm": ["mfa-required"]
+          "realm": [
+            "mfa-required"
+          ]
         }
       }
     ]
@@ -237,6 +243,41 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "my-market-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "harmony-mall",
+      "name": "Harmony_Mall app",
+      "enabled": true,
+      "publicClient": true,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "harmonymall://callback",
+        "http://127.0.0.1:18096/*",
+        "http://localhost:18096/*"
+      ],
+      "webOrigins": [
+        "+"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "harmonymall://callback##http://127.0.0.1:18096/*##http://localhost:18096/*"
+      },
       "protocolMappers": [
         {
           "name": "audience",

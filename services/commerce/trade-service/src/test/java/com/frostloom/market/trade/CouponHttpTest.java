@@ -146,6 +146,9 @@ class CouponHttpTest {
         for (String sql : MigrationSql.statements("db/migration/V16__product_category.sql")) {
             executeRoot("USE commerce", sql);
         }
+        for (String sql : MigrationSql.statements("db/migration/V17__product_sku.sql")) {
+            executeRoot("USE commerce", sql);
+        }
         for (String sql : MigrationSql.statements("db/migration/V3__coupons_welfare.sql")) {
             executeRoot("USE commerce", sql);
         }
@@ -153,6 +156,7 @@ class CouponHttpTest {
             executeRoot("USE commerce", sql);
         }
         executeRoot("GRANT SELECT ON commerce.product TO 'trade'@'%'");
+        executeRoot("GRANT SELECT ON commerce.product_sku TO 'trade'@'%'");
         executeRoot("GRANT SELECT ON commerce.sku_price TO 'trade'@'%'");
         executeRoot("GRANT SELECT ON commerce.shop TO 'trade'@'%'");
         // The ledger account in the deployment owns the core tables; here the

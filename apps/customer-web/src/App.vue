@@ -52,7 +52,7 @@ function active(path: string) {
 <template>
   <div v-if="layout === 'store'" class="store">
     <header class="storebar">
-      <router-link to="/" class="brand">My Market</router-link>
+      <router-link to="/" class="brand">好物商城</router-link>
       <nav class="storelinks desktop">
         <router-link v-for="link in workspaceLinks" :key="link.to" :to="link.to" :class="{ active: active(link.to) }">
           {{ link.label }}
@@ -76,7 +76,7 @@ function active(path: string) {
       <router-view />
     </main>
     <footer class="foot">
-      <div class="brand">My Market</div>
+      <div class="brand">好物商城</div>
       <small>商城、AI 权益与客服统一入口</small>
     </footer>
   </div>

@@ -85,6 +85,47 @@ public final class ReviewEntitlementService {
         return reviews.insert(review, eligibility);
     }
 
+    /**
+     * Submits a verified-purchase review from a product page and publishes it
+     * immediately. The product page only knows the product, so the line is
+     * resolved from the buyer's newest delivered purchase of that product.
+     * A replay returns the review already written for this buyer and product.
+     */
+    public long submitVerifiedProductReview(String subjectId, long productId, String idemKey,
+            ReviewContent content) {
+        requireSubject(subjectId);
+        if (productId <= 0) {
+            throw new IllegalArgumentException("productId must be positive");
+        }
+        if (idemKey == null || idemKey.isBlank()) {
+            throw new IllegalArgumentException("a review needs the client's operation id");
+        }
+        Optional<Review> existing = reviews.findProductReviewBySubject(productId, subjectId);
+        if (existing.isPresent()) {
+            return existing.get().id();
+        }
+        PurchasedLine line = purchases.findDeliveredLineForProduct(subjectId, productId)
+                .orElseThrow(() -> new IllegalStateException(
+                        "verified purchase required: no delivered order line for product " + productId));
+        if (line.fullyRefunded()) {
+            throw new IllegalStateException("fully refunded purchase cannot be reviewed");
+        }
+        Review review = new Review(0L, subjectId, line.orderId(), line.lineId(), line.shopId(),
+                content.rating(), content.text(), true, Review.PUBLISHED, null, 1L, idemKey, "",
+                content.images());
+        ReviewEligibility eligibility = new ReviewEligibility(line.merchantOrderId(),
+                line.lineNo(), line.productId(), "delivered-line:" + line.orderId() + ":" + line.lineId());
+        return reviews.insert(review, eligibility);
+    }
+
+    /** Published reviews for one product, newest first. */
+    public java.util.List<Review> publishedForProduct(long productId) {
+        if (productId <= 0) {
+            throw new IllegalArgumentException("productId must be positive");
+        }
+        return reviews.findPublishedForProduct(productId);
+    }
+
     /** One review, as its author or a platform operator may read it. */
     public Optional<Review> find(long reviewId) {
         return reviews.find(reviewId);

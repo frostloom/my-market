@@ -17,9 +17,17 @@ const busy = ref(false)
 const message = ref('')
 const favorite = ref(false)
 const selectedImage = ref(0)
+const selectedSkuId = ref<number | null>(null)
 const productId = computed(() => Number(route.params.productId))
 const images = computed(() => (product.value?.images ?? []).filter(Boolean))
-const attributeEntries = computed(() => Object.entries(product.value?.attributes ?? {}))
+const variants = computed(() => product.value?.variants ?? [])
+const selectedVariant = computed(() =>
+  variants.value.find((variant) => variant.skuId === selectedSkuId.value) ?? variants.value[0] ?? null,
+)
+const effectivePrice = computed(() => selectedVariant.value?.priceCents ?? product.value?.priceCents ?? 0)
+const effectiveStock = computed(() => selectedVariant.value?.availableStock ?? product.value?.availableStock ?? 0)
+const effectiveSpec = computed(() => selectedVariant.value?.spec || product.value?.spec || '')
+const attributeEntries = computed(() => Object.entries(selectedVariant.value?.attributes ?? product.value?.attributes ?? {}))
 const artStyle = computed(() => {
   const id = productId.value
   return { backgroundPosition: `${(id % 3) * 50}% ${(Math.floor(id / 3) % 3) * 50}%` }
@@ -31,6 +39,7 @@ async function load() {
   try {
     product.value = await api.catalogDetail(productId.value)
     selectedImage.value = 0
+    selectedSkuId.value = product.value.variants?.[0]?.skuId ?? product.value.skuId ?? null
     try {
       const favoriteIds = await api.favorites()
       favorite.value = favoriteIds.includes(productId.value)
@@ -71,6 +80,7 @@ async function addToCart() {
   try {
     await api.addToCart({
       productId: product.value.productId,
+      skuId: selectedVariant.value?.skuId ?? product.value.skuId,
       quantity: Math.max(1, quantity.value),
       operationId: operationId('cart'),
     })
@@ -108,26 +118,39 @@ onMounted(load)
       </div>
     </div>
     <section class="buy">
-      <div class="cap">{{ product.shopName || 'MY MARKET' }}</div>
+      <div class="cap">{{ product.shopName || '好物商城' }}</div>
       <h1>{{ product.name }}</h1>
-      <p>{{ product.spec }}</p>
+      <p>{{ effectiveSpec }}</p>
       <div class="row">
-        <b class="num">{{ formatMoney(product.priceCents) }}</b>
+        <b class="num">{{ formatMoney(effectivePrice) }}</b>
         <StatusBadge :status="product.entitlementKind" :label="product.entitlementKind === 'NONE' ? '实物商品' : product.entitlementKind" />
+      </div>
+      <div v-if="variants.length > 1" class="variant-list">
+        <button
+          v-for="variant in variants"
+          :key="variant.skuId"
+          class="variant-chip"
+          :class="{ active: (selectedVariant?.skuId ?? product.skuId) === variant.skuId }"
+          type="button"
+          @click="selectedSkuId = variant.skuId"
+        >
+          <span>{{ variant.name }}</span>
+          <small>{{ formatMoney(variant.priceCents) }}</small>
+        </button>
       </div>
       <div class="field-row">
         <label class="field">
           <span>数量</span>
-          <input v-model.number="quantity" type="number" min="1" :max="Math.max(1, product.availableStock)" />
+          <input v-model.number="quantity" type="number" min="1" :max="Math.max(1, effectiveStock)" />
         </label>
-        <button class="btn" type="button" :disabled="busy || product.availableStock <= 0" @click="addToCart">
-          {{ product.availableStock > 0 ? '加入购物车' : '暂时缺货' }}
+        <button class="btn" type="button" :disabled="busy || effectiveStock <= 0" @click="addToCart">
+          {{ effectiveStock > 0 ? '加入购物车' : '暂时缺货' }}
         </button>
         <button class="btn ghost" type="button" @click="toggleFavorite">
           {{ favorite ? '已收藏' : '收藏' }}
         </button>
       </div>
-      <p class="note">当前库存 {{ product.availableStock }}，价格版本 {{ product.priceVersion }}。</p>
+      <p class="note">当前库存 {{ effectiveStock }}，价格版本 {{ selectedVariant?.priceVersion ?? product.priceVersion }}。</p>
       <dl v-if="attributeEntries.length" class="panel attributes">
         <div v-for="[key, value] in attributeEntries" :key="key" class="attribute">
           <dt>{{ key }}</dt>
@@ -161,6 +184,31 @@ onMounted(load)
 </template>
 
 <style scoped>
+.variant-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 18px;
+}
+.variant-chip {
+  display: grid;
+  gap: 2px;
+  padding: 9px 13px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+  text-align: left;
+}
+.variant-chip small {
+  color: var(--muted);
+}
+.variant-chip.active {
+  border-color: var(--pine);
+  background: #fff4eb;
+  color: #c2410c;
+  box-shadow: 0 0 0 2px rgba(255, 80, 0, .12);
+}
 .gallery-main {
   display: block;
   width: 100%;

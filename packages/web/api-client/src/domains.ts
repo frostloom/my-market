@@ -21,6 +21,18 @@ function uploadMedia(client: ApiClient, file: File | Blob): Promise<MediaView> {
   return client.post('/api/media', form) as Promise<MediaView>
 }
 
+export interface ProductVariantView {
+  skuId: number
+  variantKey?: string
+  name: string
+  spec: string
+  attributes?: Record<string, string>
+  priceCents: number
+  priceVersion: number
+  availableStock?: number
+  sortOrder?: number
+}
+
 export interface ProductView {
   productId: number
   skuId: number
@@ -39,6 +51,7 @@ export interface ProductView {
   productVersion: number
   images?: string[]
   attributes?: Record<string, string>
+  variants?: ProductVariantView[]
 }
 
 export interface ManagedProductView {
@@ -56,6 +69,7 @@ export interface ManagedProductView {
   priceVersion: number
   images?: string[]
   attributes?: Record<string, string>
+  variants?: ProductVariantView[]
 }
 
 export interface ProductCategorySummary {
@@ -141,7 +155,7 @@ export interface CustomerApi {
   catalog(query?: { q?: string; shopId?: number; category?: string; kind?: string; sort?: string; limit?: number; offset?: number }): Promise<ProductView[]>
   catalogDetail(productId: number): Promise<ProductView>
   cart(): Promise<CartView>
-  addToCart(body: { productId: number; quantity: number; operationId: string }): Promise<CartView>
+  addToCart(body: { productId: number; skuId?: number; quantity: number; operationId: string }): Promise<CartView>
   updateCartLine(skuId: number, quantity: number): Promise<CartView>
   removeCartLine(skuId: number): Promise<CartView>
   checkoutPreview(body: { cartVersion: number; couponIds?: number[]; beneficiaryWorkspaceId?: number; addressId?: number }): Promise<Json>
@@ -313,6 +327,7 @@ export interface OperationsApi {
   productOperations(query?: { category?: string; status?: string; q?: string }): Promise<ProductOperationsView>
   pendingProducts(): Promise<Json[]>
   createProduct(body: Json): Promise<Json>
+  addProductVariant(productId: number, body: Json): Promise<Json>
   updateProduct(productId: number, body: Json): Promise<Json>
   submitProduct(productId: number, expectedVersion: number): Promise<Json>
   reviewProduct(productId: number, body: { decision: string; expectedVersion: number }): Promise<Json>
@@ -386,6 +401,7 @@ export function createOperationsApi(client: ApiClient): OperationsApi {
     productOperations: (query) => client.get('/api/products/operations', { query }),
     pendingProducts: () => client.get('/api/products/review-queue'),
     createProduct: (body) => client.post('/api/products', body),
+    addProductVariant: (productId, body) => client.post(`/api/products/${productId}/variants`, body),
     updateProduct: (productId, body) => client.put(`/api/products/${productId}`, body),
     submitProduct: (productId, expectedVersion) => client.post(`/api/products/${productId}/submit`, { expectedVersion }),
     reviewProduct: (productId, body) => client.post(`/api/products/${productId}/review`, body),
