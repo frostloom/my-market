@@ -85,7 +85,9 @@ class ReviewHttpTest {
                 "buyer-token", List.of(BUYER, "customer"),
                 "other-token", List.of(OTHER, "customer"),
                 "owner-token", List.of(OWNER, "customer", "merchant-user"),
-                "operator-token", List.of(OPERATOR, "platform-operator"));
+                "operator-token", List.of(OPERATOR, "platform-operator"),
+                "product-buyer-token", List.of("product-buyer-1", "customer"),
+                "product-other-token", List.of("product-other-1", "customer"));
 
         @Bean
         JwtDecoder jwtDecoder() {
@@ -129,12 +131,22 @@ class ReviewHttpTest {
         for (String migration : new String[] {
             "db/migration/V1__account_merchant.sql",
             "db/migration/V4__review_messaging_governance.sql",
-            "db/migration/V12__review_images.sql"}) {
+            "db/migration/V12__review_images.sql",
+            "db/migration/V18__review_social_and_customer_activity.sql"}) {
             for (String sql : MigrationSql.statements(migration)) {
                 executeRoot("USE commerce", sql);
             }
         }
         executeRoot("GRANT SELECT, INSERT, UPDATE ON commerce.review TO 'trade'@'%'");
+        for (String table : new String[] {"review_product", "comment_vote", "review_reply",
+                "customer_follow", "customer_footprint"}) {
+            executeRoot("GRANT SELECT, INSERT, UPDATE, DELETE ON commerce." + table
+                    + " TO 'trade'@'%'");
+        }
+        executeRoot("CREATE TABLE commerce.customer_profile (subject_id VARCHAR(64) PRIMARY KEY,"
+                + " display_name VARCHAR(128) NOT NULL DEFAULT '',"
+                + " avatar_url VARCHAR(512) NOT NULL DEFAULT '')");
+        executeRoot("GRANT SELECT ON commerce.customer_profile TO 'trade'@'%'");
         for (String sql : MigrationSql.statements("db/migration/V7__analytics_outbox.sql")) {
             executeRoot("USE commerce", sql);
         }
@@ -400,6 +412,125 @@ class ReviewHttpTest {
                 .andExpect(jsonPath("$.error.code").value("BAD_REQUEST"));
     }
 
+    /**
+     * A verified buyer reviews a product from its detail page; the review is
+     * published, visible to other shoppers, and supports votes and threaded
+     * replies. Follows and footprints are scoped to the verified subject.
+     */
+    @Test
+    void aProductReviewSupportsVotesRepliesFollowsAndFootprints() throws Exception {
+        long orderId = paidOrderFor("product-buyer-1", "product-review-flow", "DELIVERED");
+        line(orderId, 1);
+
+        mvc.perform(post("/api/catalog/products/1/reviews")
+                        .with(token("product-other-token"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"rating\":5,\"text\":\"没买过\",\"operationId\":\"pr-other\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("ILLEGAL_STATE"));
+
+        String created = mvc.perform(post("/api/catalog/products/1/reviews")
+                        .with(token("product-buyer-token"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"rating\":5,\"text\":\"很好用\",\"operationId\":\"pr-1\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.productId").value(1))
+                .andExpect(jsonPath("$.verifiedPurchase").value(true))
+                .andExpect(jsonPath("$.status").value("PUBLISHED"))
+                .andExpect(jsonPath("$.authorName").isString())
+                .andReturn().getResponse().getContentAsString();
+        long reviewId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(created)
+                .get("id").asLong();
+
+        // Replay returns the same product review rather than writing a second.
+        String replay = mvc.perform(post("/api/catalog/products/1/reviews")
+                        .with(token("product-buyer-token"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"rating\":4,\"text\":\"重复\",\"operationId\":\"pr-2\"}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertEquals(reviewId,
+                new com.fasterxml.jackson.databind.ObjectMapper().readTree(replay).get("id").asLong());
+
+        mvc.perform(get("/api/catalog/products/1/reviews").with(token("product-other-token")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.list[?(@.id == " + reviewId + ")].content")
+                        .value("很好用"))
+                .andExpect(jsonPath("$.list[?(@.id == " + reviewId + ")].authorId")
+                        .value("product-buyer-1"));
+
+        mvc.perform(post("/api/reviews/" + reviewId + "/like").with(token("product-other-token")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.likeCount").value(1))
+                .andExpect(jsonPath("$.userVote").value("like"));
+        mvc.perform(post("/api/reviews/" + reviewId + "/dislike")
+                        .with(token("product-other-token")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.likeCount").value(0))
+                .andExpect(jsonPath("$.dislikeCount").value(1));
+
+        String replyBody = mvc.perform(post("/api/reviews/" + reviewId + "/replies")
+                        .with(token("product-other-token"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"请问耐用吗\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.content").value("请问耐用吗"))
+                .andReturn().getResponse().getContentAsString();
+        long replyId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(replyBody)
+                .get("id").asLong();
+
+        mvc.perform(post("/api/reviews/" + reviewId + "/replies")
+                        .with(token("product-buyer-token"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"很耐用\",\"parentReplyId\":" + replyId + "}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.replyToId").value("product-other-1"));
+
+        mvc.perform(get("/api/catalog/products/1/reviews").with(token("product-buyer-token")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.list[?(@.id == " + reviewId + ")].replies.length()")
+                        .value(2));
+
+        mvc.perform(delete("/api/reviews/replies/" + replyId)
+                        .with(token("product-buyer-token")))
+                .andExpect(status().isForbidden());
+        mvc.perform(delete("/api/reviews/replies/" + replyId)
+                        .with(token("product-other-token")))
+                .andExpect(status().isNoContent());
+
+        mvc.perform(post("/api/me/follows/product-buyer-1")
+                        .with(token("product-other-token"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"displayName\":\"买家\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.subjectId").value("product-buyer-1"));
+        mvc.perform(get("/api/me/follows/product-buyer-1/status")
+                        .with(token("product-other-token")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.following").value(true));
+        mvc.perform(get("/api/me/follows").with(token("product-other-token")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.subjectId == 'product-buyer-1')].displayName")
+                        .value("买家"));
+        mvc.perform(get("/api/me/follow-stats").with(token("product-buyer-token")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.followers").value(1));
+
+        mvc.perform(post("/api/me/footprints/1").with(token("product-other-token")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.viewCount").value(1));
+        mvc.perform(post("/api/me/footprints/1").with(token("product-other-token")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.viewCount").value(2));
+        mvc.perform(get("/api/me/footprints").with(token("product-other-token")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.productId == 1)].viewCount").value(2));
+        mvc.perform(delete("/api/me/footprints").with(token("product-other-token")))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/me/footprints").with(token("product-other-token")))
+                .andExpect(jsonPath("$").isEmpty());
+    }
+
     // ---- helpers ----
 
     /** Submits a review for a fresh delivered line and returns its id. */
@@ -424,10 +555,15 @@ class ReviewHttpTest {
 
     /** A paid checkout with one fulfilment task already in the given state. */
     private static long paidOrder(String tag, String taskState) throws SQLException {
+        return paidOrderFor(BUYER, tag, taskState);
+    }
+
+    private static long paidOrderFor(String subject, String tag, String taskState)
+            throws SQLException {
         try (Connection connection = openTrade(); Statement statement = connection.createStatement()) {
             statement.execute("INSERT INTO checkout (subject_id, idem_key, payable_cents,"
                     + " shipping_method, shipping_fee_cents, status, quote_version)"
-                    + " VALUES ('" + BUYER + "', 'idem-" + tag + "', 2500, 'flat', 0, 'PAID', 1)",
+                    + " VALUES ('" + subject + "', 'idem-" + tag + "', 2500, 'flat', 0, 'PAID', 1)",
                     Statement.RETURN_GENERATED_KEYS);
             try (var keys = statement.getGeneratedKeys()) {
                 keys.next();

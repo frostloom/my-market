@@ -36,6 +36,11 @@ public final class FulfillmentExecutor {
         this.shipments = shipments;
     }
 
+    /** Whether this deployment can execute the task's kind right now. */
+    public boolean canExecute(FulfillmentTask task) {
+        return !"PHYSICAL".equals(task.kind()) || shipments.configured();
+    }
+
     /** Executes (or resumes) the task. */
     public void execute(FulfillmentTask task) {
         FulfillmentTask current = tasks.find(task.taskId()).orElse(task);

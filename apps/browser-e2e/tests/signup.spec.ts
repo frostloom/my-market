@@ -14,7 +14,7 @@ test.describe('self-registration entry', () => {
       }))
 
     await page.goto('/signin')
-    await expect(page.getByRole('heading', { name: '进入 My Market' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '进入 好物商城' })).toBeVisible()
     await expect(page.getByText('平台运营账号仅限授权人员，由管理员开通，不开放自助注册。')).toBeVisible()
     await page.getByRole('link', { name: '注册新账号' }).click()
     await expect(page).toHaveURL(/\/signup$/)
@@ -45,7 +45,7 @@ test.describe('self-registration entry', () => {
     expect(registration.searchParams.get('redirect_uri')).toBe('http://localhost:5273/auth/callback?app=buyer')
     expect(registration.searchParams.get('code_challenge_method')).toBe('S256')
     expect(registration.searchParams.get('state')).toBeTruthy()
-    expectNoErrors(page, errors)
+    await expectNoErrors(page, errors)
   })
 
   test('operations signup offers merchant registration and links buyers to the storefront', async ({ page }) => {
@@ -84,7 +84,7 @@ test.describe('self-registration entry', () => {
     expect(registration.searchParams.get('redirect_uri')).toBe('http://localhost:5274/auth/callback?app=merchant')
     expect(registration.searchParams.get('client_id')).toBe('commerce-edge')
     expect(registration.searchParams.get('code_challenge_method')).toBe('S256')
-    expectNoErrors(page, errors)
+    await expectNoErrors(page, errors)
   })
 
   test('role choices stay switchable and submit starts registration without another click', async ({ page }) => {
@@ -152,6 +152,6 @@ test.describe('self-registration entry', () => {
     await page.goto(`${OPS}/ops/products`)
     await expect(page).toHaveURL(/\/forbidden\?redirect=/)
     await expect(page.getByRole('heading', { name: '无权访问' })).toBeVisible()
-    expectNoErrors(page, errors)
+    await expectNoErrors(page, errors)
   })
 })

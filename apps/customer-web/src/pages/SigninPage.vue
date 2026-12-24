@@ -18,8 +18,8 @@ if (oidc.isAuthenticated()) void router.replace(redirect.value)
   <div class="signup-page signin-page role-buyer">
     <header class="signup-topbar">
       <router-link class="signup-logo" to="/">
-        <span class="signup-logo-mark">M</span>
-        <span>My Market</span>
+        <span class="signup-logo-mark">好</span>
+        <span>好物商城</span>
       </router-link>
     </header>
     <main class="signup-stage">
@@ -33,7 +33,7 @@ if (oidc.isAuthenticated()) void router.replace(redirect.value)
         </div>
       </section>
       <section class="signup-panel signin-panel">
-        <h1>进入 My Market</h1>
+        <h1>进入 好物商城</h1>
         <p v-if="reason" class="note warn">{{ reason }}</p>
         <p class="signin-lede">使用统一账号继续访问商城与 AI 服务。</p>
         <div class="signin-actions">

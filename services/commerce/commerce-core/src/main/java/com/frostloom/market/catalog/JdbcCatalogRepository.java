@@ -7,6 +7,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -125,7 +126,13 @@ public final class JdbcCatalogRepository implements CatalogRepository, AutoClose
         if (id == null) {
             throw new IllegalStateException("the insert assigned no product id");
         }
-        return new Product(id.longValue(), product.shopId(), product.name(), product.spec(),
+        long productId = id.longValue();
+        // The default SKU reuses the product id so price and inventory rows keyed
+        // by sku_id keep addressing the base offer.
+        jdbc.update("INSERT INTO product_sku (sku_id, product_id, variant_key, name, spec,"
+                        + " attributes_json, sort_order) VALUES (?, ?, 'default', '默认规格', ?, '{}', 0)",
+                productId, productId, product.spec());
+        return new Product(productId, product.shopId(), product.name(), product.spec(),
                 product.aiProduct(), product.entitlementPlanRef(), product.entitlementKind(),
                 product.status(), product.version(), product.images(), product.attributes(),
                 product.category());
@@ -196,27 +203,79 @@ public final class JdbcCatalogRepository implements CatalogRepository, AutoClose
     /**
      * The offer Trade may order from.
      *
-     * <p>This release sells one product as one SKU, so the SKU argument must
-     * name the product; a SKU that does not is not sellable here. The price is
+     * <p>The SKU must belong to the product. Legacy rows without a product_sku
+     * record still fall back to sku_id = product_id, so the migration backfill
+     * and test fixtures that predate variants both remain sellable. The price is
      * the newest version, and a product with no price row is not an offer.
      */
     @Override
     public Optional<SellableOfferSnapshot> sellableOffer(long productId, long skuId) {
-        if (skuId != productId) {
+        if (productId <= 0 || skuId <= 0) {
             return Optional.empty();
         }
         List<SellableOfferSnapshot> rows = jdbc.query(
-                "SELECT p.id, p.entitlement_plan_ref, p.entitlement_kind, sp.price_cents"
+                "SELECT p.id, ps.sku_id, sp.price_cents, p.entitlement_plan_ref,"
+                        + " p.entitlement_kind"
+                        + " FROM product p"
+                        + " JOIN product_sku ps ON ps.product_id = p.id AND ps.sku_id = ?"
+                        + " JOIN sku_price sp ON sp.sku_id = ps.sku_id"
+                        + " JOIN (SELECT sku_id, MAX(version) AS latest FROM sku_price"
+                        + "       GROUP BY sku_id) newest"
+                        + "   ON newest.sku_id = sp.sku_id AND newest.latest = sp.version"
+                        + " WHERE p.id = ? AND p.status = 'PUBLISHED'"
+                        + " UNION ALL"
+                        + " SELECT p.id, p.id, sp.price_cents, p.entitlement_plan_ref,"
+                        + " p.entitlement_kind"
                         + " FROM product p"
                         + " JOIN sku_price sp ON sp.sku_id = p.id"
                         + " JOIN (SELECT sku_id, MAX(version) AS latest FROM sku_price"
                         + "       GROUP BY sku_id) newest"
                         + "   ON newest.sku_id = sp.sku_id AND newest.latest = sp.version"
-                        + " WHERE p.id = ? AND p.status = 'PUBLISHED'",
-                (rs, rowNum) -> new SellableOfferSnapshot(rs.getLong("id"), rs.getLong("id"),
+                        + " WHERE p.id = ? AND p.status = 'PUBLISHED' AND ? = p.id"
+                        + "   AND NOT EXISTS (SELECT 1 FROM product_sku x WHERE x.product_id = p.id)",
+                (rs, rowNum) -> new SellableOfferSnapshot(rs.getLong("id"), rs.getLong("sku_id"),
                         rs.getLong("price_cents"), rs.getString("entitlement_plan_ref"),
                         EntitlementKind.valueOf(rs.getString("entitlement_kind"))),
-                productId);
+                skuId, productId, productId, skuId);
         return rows.stream().findFirst();
+    }
+
+    @Override
+    public List<ProductVariant> variantsFor(long productId) {
+        return jdbc.query(
+                "SELECT sku_id, product_id, variant_key, name, spec, attributes_json, sort_order"
+                        + " FROM product_sku WHERE product_id = ? ORDER BY sort_order, sku_id",
+                (rs, rowNum) -> new ProductVariant(rs.getLong("sku_id"),
+                        rs.getLong("product_id"), rs.getString("variant_key"),
+                        rs.getString("name"), rs.getString("spec"),
+                        ProductDetailsJson.decodeAttributes(rs.getString("attributes_json")),
+                        rs.getInt("sort_order")),
+                productId);
+    }
+
+    @Override
+    public ProductVariant saveVariant(long productId, ProductVariantCommand command) {
+        String key = command.variantKey() == null
+                ? "v-" + UUID.randomUUID() : command.variantKey();
+        KeyHolder keys = new GeneratedKeyHolder();
+        jdbc.update(connection -> {
+            PreparedStatement statement = connection.prepareStatement(
+                    "INSERT INTO product_sku (product_id, variant_key, name, spec,"
+                            + " attributes_json, sort_order) VALUES (?, ?, ?, ?, ?, ?)",
+                    Statement.RETURN_GENERATED_KEYS);
+            statement.setLong(1, productId);
+            statement.setString(2, key);
+            statement.setString(3, command.name());
+            statement.setString(4, command.spec());
+            statement.setString(5, ProductDetailsJson.encodeAttributes(command.attributes()));
+            statement.setInt(6, command.sortOrder());
+            return statement;
+        }, keys);
+        Number skuId = keys.getKey();
+        if (skuId == null) {
+            throw new IllegalStateException("the variant insert assigned no SKU id");
+        }
+        return new ProductVariant(skuId.longValue(), productId, key, command.name(),
+                command.spec(), command.attributes(), command.sortOrder());
     }
 }

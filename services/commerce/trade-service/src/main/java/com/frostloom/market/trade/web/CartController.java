@@ -75,12 +75,13 @@ public class CartController {
         if (skuId <= 0 || productId <= 0) {
             throw new IllegalArgumentException("skuId and productId must be positive");
         }
-        if (skuId != productId) {
-            throw new IllegalArgumentException("skuId must match productId");
-        }
-        SellableOfferSnapshot offer = offers.offerFor(productId)
+        SellableOfferSnapshot offer = offers.offerFor(skuId)
                 .orElseThrow(() -> new IllegalArgumentException(
-                        "product " + productId + " is not sellable"));
+                        "sku " + skuId + " is not sellable"));
+        if (offer.productId() != productId) {
+            throw new IllegalArgumentException(
+                    "sku " + skuId + " does not belong to product " + productId);
+        }
         java.util.Optional<OfferReader.CatalogueEntry> entry = offers.sellable(productId);
         long shopId;
         if (entry.isPresent()) {

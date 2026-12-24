@@ -37,4 +37,14 @@ public interface CatalogRepository {
      * it must never re-read the live price.
      */
     Optional<SellableOfferSnapshot> sellableOffer(long productId, long skuId);
+
+    /** The product's SKUs, default first. Empty for readers that do not model variants. */
+    default List<ProductVariant> variantsFor(long productId) {
+        return List.of();
+    }
+
+    /** Adds one SKU to an existing product and returns it with its assigned SKU id. */
+    default ProductVariant saveVariant(long productId, ProductVariantCommand command) {
+        throw new UnsupportedOperationException("this catalog repository does not support variants");
+    }
 }

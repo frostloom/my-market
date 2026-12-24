@@ -20,6 +20,11 @@ public interface OfferReader {
 
     Optional<SellableOfferSnapshot> offerFor(long skuId);
 
+    /** The SKUs offered by one product, default first; empty for fakes that predate variants. */
+    default List<CatalogueVariant> variantsFor(long productId) {
+        return List.of();
+    }
+
     /** The product's display name, when the reader can supply one. */
     default Optional<String> nameFor(long skuId) {
         return Optional.empty();
@@ -45,6 +50,15 @@ public interface OfferReader {
      */
     default Optional<CatalogueEntry> sellable(long productId) {
         return sellable().stream().filter(entry -> entry.productId() == productId).findFirst();
+    }
+
+    /** One sellable SKU of a product: its display label, latest price and stock. */
+    record CatalogueVariant(long skuId, String name, String spec, Map<String, String> attributes,
+            long priceCents, long priceVersion, long availableStock, int sortOrder) {
+        public CatalogueVariant {
+            attributes = attributes == null ? Map.of()
+                    : Collections.unmodifiableMap(new LinkedHashMap<>(attributes));
+        }
     }
 
     /**

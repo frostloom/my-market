@@ -4,6 +4,7 @@ import com.frostloom.market.governance.JdbcReportStore;
 import com.frostloom.market.merchant.ShopMembershipService;
 import com.frostloom.market.review.JdbcReviewStore;
 import com.frostloom.market.review.ReviewEntitlementService;
+import com.frostloom.market.social.JdbcCustomerSocialStore;
 import com.frostloom.market.trade.review.JdbcDeliveryStore;
 import com.frostloom.market.trade.review.JdbcPurchasedLinePort;
 import javax.sql.DataSource;
@@ -67,6 +68,20 @@ public class ReviewConfiguration {
         ledger.setDriverClassName("com.mysql.cj.jdbc.Driver");
         return new JdbcReviewStore(ledger,
                 new com.frostloom.market.analytics.JdbcAnalyticsFactOutbox(ledger));
+    }
+
+    /** Votes, replies, follows and footprints over the core schema's connection. */
+    @Bean
+    @org.springframework.context.annotation.Conditional(CouponLedgerConfigured.class)
+    public JdbcCustomerSocialStore customerSocialStore(
+            @org.springframework.beans.factory.annotation.Value("${commerce.coupons.ledger-url:}") String url,
+            @org.springframework.beans.factory.annotation.Value("${commerce.coupons.ledger-username:commerce}") String username,
+            @org.springframework.beans.factory.annotation.Value("${commerce.coupons.ledger-password:}") String password) {
+        org.springframework.jdbc.datasource.DriverManagerDataSource ledger =
+                new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                        url, username, password);
+        ledger.setDriverClassName("com.mysql.cj.jdbc.Driver");
+        return new JdbcCustomerSocialStore(ledger);
     }
 
     /**

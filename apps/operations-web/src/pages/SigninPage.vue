@@ -17,8 +17,8 @@ if (oidc.isAuthenticated()) void router.replace(redirect.value)
   <div class="signup-page signin-page role-merchant">
     <header class="signup-topbar">
       <router-link class="signup-logo" to="/">
-        <span class="signup-logo-mark">M</span>
-        <span>My Market</span>
+        <span class="signup-logo-mark">好</span>
+        <span>好物商城</span>
       </router-link>
     </header>
     <main class="signup-stage">

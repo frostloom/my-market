@@ -125,7 +125,7 @@ class FulfillmentWorkerTest {
                 new FulfillmentExecutor(tasks, billing, PhysicalShipPort.unconfigured()),
                 "worker-a", Duration.ofSeconds(30), Duration.ofSeconds(30), 8, clock);
 
-        noCarrier.runOnce(10);
+        assertEquals(0, noCarrier.runOnce(10), "a unit with no carrier is not claimed");
 
         assertEquals("READY", tasks.state(taskId), "an unshippable unit is not shipped");
         assertTrue(tasks.leaseOwner(taskId) == null, "the lease is released");

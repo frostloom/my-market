@@ -95,6 +95,44 @@ public final class ProductApplicationService {
     }
 
     /**
+     * Adds one sellable variant to a product the subject's shop owns and
+     * publishes its first price. A variant is a distinct SKU: it gets its own
+     * price version and its own inventory row, while the product remains the
+     * single catalogue entry buyers browse.
+     */
+    public ProductVariant addVariant(String subjectId, long productId,
+            ProductVariantCommand command) {
+        Product product = catalog.findById(productId)
+                .orElseThrow(() -> new NoSuchElementException("unknown product " + productId));
+        if (!catalog.isMember(subjectId, product.shopId())) {
+            throw new ForbiddenException(subjectId + " is not a member of shop " + product.shopId());
+        }
+        return addVariantFor(product, command);
+    }
+
+    /** Adds a variant on behalf of a verified platform operator. */
+    public ProductVariant addVariantOnBehalf(long productId, ProductVariantCommand command) {
+        Product product = catalog.findById(productId)
+                .orElseThrow(() -> new NoSuchElementException("unknown product " + productId));
+        return addVariantFor(product, command);
+    }
+
+    private ProductVariant addVariantFor(Product product, ProductVariantCommand command) {
+        if (product.status() == ProductStatus.DELISTED) {
+            throw new IllegalStateException("product " + product.id()
+                    + " is DELISTED; add variants to a draft or published product");
+        }
+        ProductVariant saved = catalog.saveVariant(product.id(), command);
+        prices.publish(saved.skuId(), command.priceCents(), 0L);
+        return saved;
+    }
+
+    /** The SKUs a product offers, default first. */
+    public List<ProductVariant> variants(long productId) {
+        return catalog.variantsFor(productId);
+    }
+
+    /**
      * Reads a product back.
      *
      * <p>Exposed so a controller can answer with the state its command left

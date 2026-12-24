@@ -175,14 +175,19 @@ class TradeHttpFlowTest {
                 statement.execute(sql);
             }
         }
-        for (String sql : MigrationSql.statements("db/migration/V16__product_category.sql")) {
-            try (Connection connection = openAsRoot(); Statement statement = connection.createStatement()) {
-                statement.execute("USE commerce");
-                statement.execute(sql);
+        for (String migration : new String[] {
+                "db/migration/V16__product_category.sql",
+                "db/migration/V17__product_sku.sql"}) {
+            for (String sql : MigrationSql.statements(migration)) {
+                try (Connection connection = openAsRoot(); Statement statement = connection.createStatement()) {
+                    statement.execute("USE commerce");
+                    statement.execute(sql);
+                }
             }
         }
         try (Connection connection = openAsRoot(); Statement statement = connection.createStatement()) {
             statement.execute("GRANT SELECT ON commerce.product TO 'trade'@'%'");
+            statement.execute("GRANT SELECT ON commerce.product_sku TO 'trade'@'%'");
             statement.execute("GRANT SELECT ON commerce.sku_price TO 'trade'@'%'");
             statement.execute("GRANT SELECT ON commerce.shop TO 'trade'@'%'");
             // Stock the SKU through the trade account's own ledger, so the

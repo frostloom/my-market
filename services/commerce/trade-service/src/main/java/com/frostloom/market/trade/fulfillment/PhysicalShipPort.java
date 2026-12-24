@@ -12,6 +12,11 @@ public interface PhysicalShipPort {
      */
     String ship(long orderId, long lineId, long quantity, FulfillmentRef ref);
 
+    /** Whether a real carrier is wired to accept physical shipments. */
+    default boolean configured() {
+        return true;
+    }
+
     /**
      * The port for a deployment with no carrier integration.
      *
@@ -20,9 +25,17 @@ public interface PhysicalShipPort {
      * order that visibly waits for a carrier.
      */
     static PhysicalShipPort unconfigured() {
-        return (orderId, lineId, quantity, ref) -> {
-            throw new ShipmentUnavailableException(
-                    "no carrier is configured; shipment " + ref.encode() + " was not submitted");
+        return new PhysicalShipPort() {
+            @Override
+            public String ship(long orderId, long lineId, long quantity, FulfillmentRef ref) {
+                throw new ShipmentUnavailableException(
+                        "no carrier is configured; shipment " + ref.encode() + " was not submitted");
+            }
+
+            @Override
+            public boolean configured() {
+                return false;
+            }
         };
     }
 }

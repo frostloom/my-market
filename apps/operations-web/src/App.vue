@@ -76,7 +76,7 @@ function logout() {
 <template>
   <div v-if="layout === 'office'" class="office">
     <aside>
-      <div class="brand">My Market</div>
+      <div class="brand">好物商城</div>
       <template v-for="section in sections" :key="section.title">
         <div class="cap">{{ section.title }}</div>
         <router-link

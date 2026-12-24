@@ -63,8 +63,8 @@ onMounted(() => {
   <div class="signup-page" :class="`role-${role}`">
     <header class="signup-topbar">
       <router-link class="signup-logo" to="/">
-        <span class="signup-logo-mark">M</span>
-        <span>My Market</span>
+        <span class="signup-logo-mark">好</span>
+        <span>好物商城</span>
       </router-link>
       <button class="signup-top-login" type="button" @click="login">登录</button>
     </header>

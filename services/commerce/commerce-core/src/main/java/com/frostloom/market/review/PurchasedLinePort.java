@@ -10,4 +10,9 @@ import java.util.Optional;
 public interface PurchasedLinePort {
 
     Optional<PurchasedLine> findLine(long orderId, long lineId);
+
+    /** The buyer's newest delivered line for a product, for product-page reviews. */
+    default Optional<PurchasedLine> findDeliveredLineForProduct(String subjectId, long productId) {
+        return Optional.empty();
+    }
 }

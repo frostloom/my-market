@@ -36,6 +36,16 @@ public interface ReviewRepository {
     /** A shop's published reviews, newest first — what a buyer browsing reads. */
     List<Review> findPublishedForShop(long shopId);
 
+    /** Published reviews for one product, newest first. */
+    default List<Review> findPublishedForProduct(long productId) {
+        return List.of();
+    }
+
+    /** One subject's review of a product, in any status. */
+    default Optional<Review> findProductReviewBySubject(long productId, String subjectId) {
+        return Optional.empty();
+    }
+
     /** A shop's reviews in every status — what its merchant moderates against. */
     List<Review> findAllForShop(long shopId);
 

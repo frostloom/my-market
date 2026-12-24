@@ -6,6 +6,8 @@ import com.frostloom.market.catalog.Product;
 import com.frostloom.market.catalog.ProductApplicationService;
 import com.frostloom.market.catalog.ProductDraftCommand;
 import com.frostloom.market.catalog.ProductStatus;
+import com.frostloom.market.catalog.ProductVariant;
+import com.frostloom.market.catalog.ProductVariantCommand;
 import com.frostloom.market.catalog.ReviewDecision;
 import com.frostloom.market.merchant.ForbiddenException;
 import com.frostloom.market.pricing.PriceBook;
@@ -72,11 +74,41 @@ public class ProductController {
                 request.spec() == null ? "" : request.spec(), request.aiProduct(),
                 request.entitlementPlanRef(), kind, request.images(), request.attributes(),
                 request.category());
-        long productId = request.shopId() > 0 && isOperator(principal)
+        boolean onBehalf = request.shopId() > 0 && isOperator(principal);
+        long productId = onBehalf
                 ? products.createDraftOnBehalf(request.shopId(), command)
                 : products.createDraft(principal.subjectId(), request.shopId(), command);
         prices.publish(productId, new Money(request.priceCents()), 0L);
+        if (request.variants() != null) {
+            for (VariantRequest variant : request.variants()) {
+                ProductVariantCommand variantCommand = variantCommand(variant);
+                if (onBehalf) {
+                    products.addVariantOnBehalf(productId, variantCommand);
+                } else {
+                    products.addVariant(principal.subjectId(), productId, variantCommand);
+                }
+            }
+        }
         return ResponseEntity.status(HttpStatus.CREATED).body(view(productId));
+    }
+
+    /** Adds one variant to an existing product and publishes its first price. */
+    @PostMapping("/{productId}/variants")
+    public ResponseEntity<VariantView> addVariant(PrincipalContext principal,
+            @PathVariable long productId, @RequestBody VariantRequest request) {
+        ProductVariantCommand command = variantCommand(request);
+        ProductVariant saved = isOperator(principal)
+                ? products.addVariantOnBehalf(productId, command)
+                : products.addVariant(principal.subjectId(), productId, command);
+        return ResponseEntity.status(HttpStatus.CREATED).body(variantView(saved));
+    }
+
+    private static ProductVariantCommand variantCommand(VariantRequest request) {
+        if (request == null) {
+            throw new IllegalArgumentException("variant is required");
+        }
+        return new ProductVariantCommand(request.variantKey(), request.name(), request.spec(),
+                request.attributes(), request.priceCents(), request.sortOrder());
     }
 
     /** Edits a draft the caller's shop owns, at the version the editor read. */
@@ -255,10 +287,20 @@ public class ProductController {
      */
     private ProductView view(Product product) {
         var price = prices.current(product.id()).orElse(PriceBook.PricePoint.UNPRICED);
+        List<VariantView> variants = products.variants(product.id()).stream()
+                .map(this::variantView)
+                .toList();
         return new ProductView(product.id(), product.shopId(), product.name(), product.spec(),
                 product.aiProduct(), product.entitlementPlanRef(), product.entitlementKind().name(),
                 price.cents(), product.status().name(), product.version(), price.version(),
-                product.images(), product.attributes(), product.category());
+                product.images(), product.attributes(), product.category(), variants);
+    }
+
+    private VariantView variantView(ProductVariant variant) {
+        var price = prices.current(variant.skuId()).orElse(PriceBook.PricePoint.UNPRICED);
+        return new VariantView(variant.skuId(), variant.variantKey(), variant.name(),
+                variant.spec(), variant.attributes(), price.cents(), price.version(),
+                variant.sortOrder());
     }
 
     /**
@@ -280,23 +322,43 @@ public class ProductController {
     /** A draft command. {@code subjectId} is accepted and ignored. */
     public record CreateProductRequest(long shopId, String name, String spec, long priceCents,
             boolean aiProduct, String entitlementPlanRef, String entitlementKind, String subjectId,
-            List<String> images, Map<String, String> attributes, String category) {
+            List<String> images, Map<String, String> attributes, String category,
+            List<VariantRequest> variants) {
 
-        /** A draft command with no detail media, attributes or category. */
+        /** A draft command with no detail media, attributes, category or variants. */
         public CreateProductRequest(long shopId, String name, String spec, long priceCents,
                 boolean aiProduct, String entitlementPlanRef, String entitlementKind,
                 String subjectId) {
             this(shopId, name, spec, priceCents, aiProduct, entitlementPlanRef, entitlementKind,
-                    subjectId, List.of(), Map.of(), null);
+                    subjectId, List.of(), Map.of(), null, List.of());
         }
 
-        /** A draft command with detail media and attributes, before categories were added. */
+        /** A draft command with detail media and attributes, before categories and variants. */
         public CreateProductRequest(long shopId, String name, String spec, long priceCents,
                 boolean aiProduct, String entitlementPlanRef, String entitlementKind,
                 String subjectId, List<String> images, Map<String, String> attributes) {
             this(shopId, name, spec, priceCents, aiProduct, entitlementPlanRef, entitlementKind,
-                    subjectId, images, attributes, null);
+                    subjectId, images, attributes, null, List.of());
         }
+
+        /** A draft command with detail media, attributes and category, before variants. */
+        public CreateProductRequest(long shopId, String name, String spec, long priceCents,
+                boolean aiProduct, String entitlementPlanRef, String entitlementKind,
+                String subjectId, List<String> images, Map<String, String> attributes,
+                String category) {
+            this(shopId, name, spec, priceCents, aiProduct, entitlementPlanRef, entitlementKind,
+                    subjectId, images, attributes, category, List.of());
+        }
+    }
+
+    /** One additional SKU variant supplied when creating a product. */
+    public record VariantRequest(String variantKey, String name, String spec,
+            Map<String, String> attributes, long priceCents, int sortOrder) {
+    }
+
+    /** One SKU variant as the merchant console reads it. */
+    public record VariantView(long skuId, String variantKey, String name, String spec,
+            Map<String, String> attributes, long priceCents, long priceVersion, int sortOrder) {
     }
 
     /** A draft edit at the version the editor read. */
@@ -339,7 +401,7 @@ public class ProductController {
     public record ProductView(long productId, long shopId, String name, String spec,
             boolean aiProduct, String entitlementPlanRef, String entitlementKind, long priceCents,
             String status, long version, long priceVersion, List<String> images,
-            Map<String, String> attributes, String category) {
+            Map<String, String> attributes, String category, List<VariantView> variants) {
     }
 
     /** One category's product counts for the platform operations view. */
