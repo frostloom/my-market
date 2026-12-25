@@ -747,6 +747,7 @@ services:
       # issuer + 服务账号的 client id/secret。缺任一项时 BFF 拒绝启动——静默退化成
       # 不带 token 的调用会让"看起来健康、每次调用都失败"。
       MARKET_OIDC_ISSUER: ${MARKET_OIDC_ISSUER:-http://127.0.0.1:8080/realms/my-market}
+      MARKET_OIDC_AUDIENCE: ${MARKET_OIDC_AUDIENCE:-my-market-api}
       MARKET_OIDC_JWKS_URI: ${MARKET_OIDC_JWKS_URI:-http://keycloak:8080/realms/my-market/protocol/openid-connect/certs}
       MARKET_OIDC_TOKEN_URL: ${MARKET_OIDC_TOKEN_URL:-http://keycloak:8080/realms/my-market/protocol/openid-connect/token}
       MARKET_SERVICE_CLIENT_ID: ${MARKET_SERVICE_CLIENT_ID:?MARKET_SERVICE_CLIENT_ID is required - see deploy/compose/.env.example}

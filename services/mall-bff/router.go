@@ -252,6 +252,7 @@ func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingCl
 
 	// 秒杀（§6）：独立租户令牌桶仅作用于 buy。
 	authed.GET("/seckill/activities", a.handleSeckillActivities())
+	authed.GET("/seckill/catalog", a.handleSeckillCatalog())
 	authed.POST("/seckill/:id/buy", a.handleSeckillBuy())
 	authed.GET("/seckill/:id/reservation", a.handleSeckillBuyerReservation())
 	authed.GET("/seckill/orders/:voucher", a.handleSeckillVoucher())
