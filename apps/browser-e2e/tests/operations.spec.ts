@@ -339,23 +339,22 @@ test.describe('operations web browser flow', () => {
     await expectNoErrors(page, errors)
   })
 
-  test('merchant role lands on merchant navigation and is refused platform routes', async ({ page }) => {
-    await signIn(page, ['merchant-user'], 'merchant-guard')
+  test('pages open without sign-in and sidebar shows the full workspace navigation', async ({ page }) => {
     const errors = trackPageErrors(page)
     await mockApi(page, {
       'GET /api/me/shops': (route) => json(route, [{ shopId: 7, name: '山序器物' }]),
       'GET /api/shops/7/members': (route) => json(route, []),
     })
 
-    await page.goto(`${OPS}/ops/columns`)
-    await expect(page).toHaveURL(/\/forbidden\?redirect=/)
-    await expect(page.getByRole('heading', { name: '无权访问' })).toBeVisible()
+    await page.goto(`${OPS}/signin`)
+    await expect(page).toHaveURL(`${OPS}/ops/applications`)
 
     await page.goto(`${OPS}/merchant/shops`)
     await expect(page.getByRole('heading', { name: '店铺与成员' })).toBeVisible()
     await expect(page.getByRole('link', { name: '买家消息' })).toBeVisible()
-    await expect(page.getByRole('link', { name: '栏目编排' })).toHaveCount(0)
-    await expect(page.getByRole('link', { name: '运营助手' })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: '栏目编排' })).toBeVisible()
+    await expect(page.getByRole('link', { name: '运营助手' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '退出登录' })).toHaveCount(0)
     await expectNoErrors(page, errors)
   })
 

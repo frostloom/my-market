@@ -154,12 +154,12 @@ class MerchantApplicationHttpTest {
                 .andExpect(status().isCreated());
     }
 
-    /** Fails if the fence opens for a caller with no token. */
+    /** No token applies as the local user. */
     @Test
-    void noTokenIsUnauthorized() throws Exception {
+    void noTokenAppliesAsLocalUser() throws Exception {
         mvc.perform(post("/api/merchants/applications")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"shopName\":\"x\",\"contactPhone\":\"1\"}"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isCreated());
     }
 }

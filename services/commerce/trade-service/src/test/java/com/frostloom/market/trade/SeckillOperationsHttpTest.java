@@ -151,10 +151,10 @@ class SeckillOperationsHttpTest {
                 .andExpect(status().isForbidden());
     }
 
-    /** Fails if a caller with no token reaches the campaign view. */
+    /** No token carries the platform-operator role and reads campaigns. */
     @Test
-    void noTokenIsUnauthorized() throws Exception {
-        mvc.perform(get("/api/seckill/campaigns")).andExpect(status().isUnauthorized());
+    void noTokenActsAsLocalOperator() throws Exception {
+        mvc.perform(get("/api/seckill/campaigns")).andExpect(status().isOk());
     }
 
     /**

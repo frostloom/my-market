@@ -108,7 +108,8 @@ func run() error {
 
 	mux := http.NewServeMux()
 	mux.Handle("/v1/events:batch", behaviorcollector.HTTPHandler(collector, behaviorcollector.HTTPConfig{
-		Verifier: collectorVerifier(),
+		Verifier:      collectorVerifier(),
+		OpenSubjectID: authcontext.LocalSubjectID,
 	}))
 	mux.Handle("/healthz", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

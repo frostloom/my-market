@@ -1,9 +1,4 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { oidc } from './api'
-import App from './App.vue'
-import SigninPage from './pages/SigninPage.vue'
-import SignupPage from './pages/SignupPage.vue'
-import CallbackPage from './pages/CallbackPage.vue'
 import HomePage from './pages/HomePage.vue'
 import ProductPage from './pages/ProductPage.vue'
 import CartPage from './pages/CartPage.vue'
@@ -26,9 +21,9 @@ import PageHome from './pages/PageHome.vue'
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/signin', component: SigninPage, meta: { public: true, layout: 'plain' } },
-    { path: '/signup', component: SignupPage, meta: { public: true, layout: 'plain' } },
-    { path: '/auth/callback', component: CallbackPage, meta: { public: true, layout: 'plain' } },
+    { path: '/signin', redirect: '/' },
+    { path: '/signup', redirect: '/' },
+    { path: '/auth/callback', redirect: '/' },
     { path: '/forbidden', component: PageHome, props: { kind: 'forbidden' }, meta: { layout: 'plain' } },
     { path: '/not-found', component: PageHome, props: { kind: 'notFound' }, meta: { public: true, layout: 'plain' } },
     { path: '/', component: HomePage },
@@ -50,12 +45,4 @@ export const router = createRouter({
     { path: '/account', component: AccountPage },
     { path: '/:pathMatch(.*)*', redirect: '/not-found' },
   ],
-})
-
-router.beforeEach((to) => {
-  if (to.meta.public) return true
-  if (!oidc.isAuthenticated()) {
-    return { path: '/signin', query: { redirect: to.fullPath } }
-  }
-  return true
 })

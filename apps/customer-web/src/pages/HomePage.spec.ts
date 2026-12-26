@@ -50,7 +50,6 @@ vi.mock('../api', () => ({
     ]),
   },
   telemetry: { record: vi.fn(), setConsent: vi.fn(), hasConsent: () => true },
-  oidc: { isAuthenticated: () => true, logout: () => '/', getAccessToken: () => 'tok' },
 }))
 
 describe('customer home page', () => {

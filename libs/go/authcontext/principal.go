@@ -78,6 +78,22 @@ type Principal struct {
 // IsServiceAccount reports whether the principal is a service identity.
 func (p Principal) IsServiceAccount() bool { return p.ServiceAccount }
 
+// LocalSubjectID is the stable subject used when no credential is presented.
+const LocalSubjectID = "local-user"
+
+// LocalPrincipal is the open local identity used when a request carries no
+// credential. It holds every platform role so buyer, merchant and operations
+// surfaces all work locally without signing in.
+func LocalPrincipal() Principal {
+	return Principal{
+		SubjectID:     LocalSubjectID,
+		Issuer:        "local",
+		Audience:      "my-market-api",
+		PlatformRoles: []string{"customer", "merchant-user", "platform-operator", "admin"},
+		ExpiresAt:     time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC),
+	}
+}
+
 // Verifier checks tokens from one issuer for one audience.
 type Verifier struct {
 	issuer   string

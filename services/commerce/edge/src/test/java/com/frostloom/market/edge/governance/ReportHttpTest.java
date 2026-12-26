@@ -346,10 +346,10 @@ class ReportHttpTest {
                 .andExpect(jsonPath("$.error.code").value("ILLEGAL_STATE"));
     }
 
-    /** Fails if the fence opens for a caller with no token. */
+    /** No token reads the local user's (empty) report list. */
     @Test
-    void noTokenIsUnauthorized() throws Exception {
-        mvc.perform(get("/api/reports/me")).andExpect(status().isUnauthorized());
+    void noTokenReadsLocalReports() throws Exception {
+        mvc.perform(get("/api/reports/me")).andExpect(status().isOk());
     }
 
     private long file(String token, String targetType, long targetId, String reason,

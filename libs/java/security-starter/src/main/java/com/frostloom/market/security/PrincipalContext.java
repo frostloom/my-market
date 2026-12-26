@@ -34,8 +34,13 @@ public record PrincipalContext(
      * roles belong to domain data resolved per request — none of them are
      * platform roles, and none of them survive this filter.
      */
-    private static final Set<String> PLATFORM_ROLES =
-            Set.of("customer", "merchant-user", "platform-operator", "admin");
+    private static final List<String> PLATFORM_ROLE_LIST =
+            List.of("customer", "merchant-user", "platform-operator", "admin");
+
+    private static final Set<String> PLATFORM_ROLES = Set.copyOf(PLATFORM_ROLE_LIST);
+
+    /** The stable subject used when no access token is present. */
+    public static final String LOCAL_SUBJECT = "local-user";
 
     private static final String SERVICE_ACCOUNT_PREFIX = "service-account-";
 
@@ -90,6 +95,17 @@ public record PrincipalContext(
     private static boolean isServiceAccount(Jwt jwt) {
         String username = jwt.getClaimAsString("preferred_username");
         return username != null && username.startsWith(SERVICE_ACCOUNT_PREFIX);
+    }
+
+    /**
+     * The open local identity used when a request carries no verified token.
+     *
+     * <p>It holds every platform role so the local UI can exercise buyer,
+     * merchant and operations surfaces without signing in.
+     */
+    public static PrincipalContext local() {
+        return new PrincipalContext(LOCAL_SUBJECT, "local", PLATFORM_ROLE_LIST,
+                Instant.parse("9999-12-31T23:59:59Z"), false);
     }
 
     /** The roles as a set, for authorization checks. */

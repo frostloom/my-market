@@ -25,9 +25,6 @@ importers:
       '@my-market/web-api-client':
         specifier: workspace:*
         version: link:../../packages/web/api-client
-      '@my-market/web-auth':
-        specifier: workspace:*
-        version: link:../../packages/web/auth
       '@my-market/web-telemetry':
         specifier: workspace:*
         version: link:../../packages/web/telemetry
@@ -71,9 +68,6 @@ importers:
       '@my-market/web-api-client':
         specifier: workspace:*
         version: link:../../packages/web/api-client
-      '@my-market/web-auth':
-        specifier: workspace:*
-        version: link:../../packages/web/auth
       '@my-market/web-telemetry':
         specifier: workspace:*
         version: link:../../packages/web/telemetry

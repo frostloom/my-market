@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { oidc } from './api'
 
 const route = useRoute()
 const layout = computed(() => (route.meta.layout === 'plain' ? 'plain' : 'office'))
 const allSections = [
   {
     title: '商家中心',
-    roles: ['customer', 'merchant-user', 'merchant-owner', 'admin'],
     links: [
       ['/merchant/onboarding', '入驻申请'],
       ['/merchant/shops', '店铺与成员'],
@@ -23,7 +21,6 @@ const allSections = [
   },
   {
     title: '平台运营',
-    roles: ['platform-operator', 'admin'],
     links: [
       ['/ops/applications', '商家审核'],
       ['/ops/products', '商品与品类'],
@@ -39,7 +36,6 @@ const allSections = [
   },
   {
     title: 'AI 管理',
-    roles: ['platform-operator', 'admin'],
     links: [
       ['/ai-admin/overview', '网关总览'],
       ['/ai-admin/sales', '销售统计'],
@@ -64,20 +60,13 @@ const allSections = [
     ],
   },
 ]
-const roles = computed(() => oidc.roles())
-const sections = computed(() =>
-  allSections.filter((section) => section.roles.some((role) => roles.value.includes(role))),
-)
-function logout() {
-  window.location.assign(oidc.logout())
-}
 </script>
 
 <template>
   <div v-if="layout === 'office'" class="office">
     <aside>
       <div class="brand">好物商城</div>
-      <template v-for="section in sections" :key="section.title">
+      <template v-for="section in allSections" :key="section.title">
         <div class="cap">{{ section.title }}</div>
         <router-link
           v-for="entry in section.links"
@@ -88,16 +77,10 @@ function logout() {
           {{ entry[1] }}
         </router-link>
       </template>
-      <div class="cap">账号</div>
-      <button class="nav-link" type="button" @click="logout">退出登录</button>
     </aside>
     <div>
       <header class="barTop">
         <div class="cap" style="margin:0">运营与商家工作台</div>
-        <div class="row">
-          <small>{{ oidc.session()?.subject ?? '' }}</small>
-          <small>{{ oidc.roles().join(' · ') || 'customer' }}</small>
-        </div>
       </header>
       <main class="content">
         <router-view />

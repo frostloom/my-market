@@ -117,6 +117,7 @@ func main() {
 	}
 	llm := agent.NewLLMClient(llmBase, llmKey, llmModel)
 	h := agent.NewHandler(bc, tb, llm, st, rdb, log)
+	h.SetOpenAuth(true)
 	stopSubagents, err := configureSubagents(h, log, os.Getenv, controlToken)
 	if err != nil {
 		log.Error("invalid subagent configuration", "err", err)

@@ -179,10 +179,10 @@ class MerchantApprovalHttpTest {
                 .andExpect(status().isForbidden());
     }
 
-    /** Fails if the fence opens for a caller with no token. */
+    /** No token is the local operator identity, so the queue is readable. */
     @Test
-    void noTokenIsUnauthorized() throws Exception {
-        mvc.perform(get("/api/merchants/applications")).andExpect(status().isUnauthorized());
+    void noTokenActsAsLocalOperator() throws Exception {
+        mvc.perform(get("/api/merchants/applications")).andExpect(status().isOk());
     }
 
     /**
@@ -312,10 +312,10 @@ class MerchantApprovalHttpTest {
                 .andExpect(jsonPath("$.version").value(2));
     }
 
-    /** Fails if the read opens for a caller with no token. */
+    /** With no token the local applicant has no application yet. */
     @Test
-    void theApplicantReadNeedsAToken() throws Exception {
-        mvc.perform(get("/api/merchants/applications/mine")).andExpect(status().isUnauthorized());
+    void theLocalApplicantHasNoApplication() throws Exception {
+        mvc.perform(get("/api/merchants/applications/mine")).andExpect(status().isNoContent());
     }
 
     private long apply(String shopName, String phone) throws Exception {

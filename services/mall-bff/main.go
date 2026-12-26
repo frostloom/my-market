@@ -69,6 +69,7 @@ func main() {
 		// 普通商城入口：默认 Java；只有显式 go 才启用旧实现作为回滚。
 		// 切换是部署决定，不是运行时探测。
 		CommerceEntry: commerceEntry,
+		OpenAuth:      true,
 		OIDCIssuer:    strings.TrimSpace(os.Getenv("MARKET_OIDC_ISSUER")),
 		OIDCAudience:  strings.TrimSpace(os.Getenv("MARKET_OIDC_AUDIENCE")),
 		OIDCJWKSURI:   strings.TrimSpace(os.Getenv("MARKET_OIDC_JWKS_URI")),

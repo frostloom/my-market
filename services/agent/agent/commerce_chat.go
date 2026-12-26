@@ -226,6 +226,9 @@ func (h *Handler) commercePrompt(ctx context.Context) string {
 // verifies the token on every call; this only reads the sub claim to bind the
 // confirmation token to the same subject.
 func buyerSubjectFromToken(token string) (string, error) {
+	if token == authcontext.LocalSubjectID {
+		return token, nil
+	}
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return "", commerceUserErrorf("买家令牌格式无效，请重新登录后再试")

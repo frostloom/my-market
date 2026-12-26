@@ -1,7 +1,6 @@
 package com.frostloom.market.security;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
@@ -66,30 +65,25 @@ class PrincipalArgumentResolverTest {
     }
 
     /**
-     * Fails if a request with no principal is allowed through as anonymous. An
-     * unauthenticated caller has no subject, and a handler must not run with
-     * one that was made up.
+     * An open request with no authentication acts as the local user rather than
+     * making the UI sign in first.
      */
     @Test
-    void refusesWhenThereIsNoVerifiedPrincipal() throws Exception {
+    void usesTheLocalPrincipalWhenThereIsNoAuthentication() throws Exception {
         SecurityContextHolder.clearContext();
 
-        assertThrows(IllegalStateException.class,
-                () -> resolver.resolveArgument(parameter(), null, null, null));
+        assertEquals(PrincipalContext.local(),
+                resolver.resolveArgument(parameter(), null, null, null));
     }
 
-    /**
-     * Fails if an anonymous token is accepted. Spring represents an unauthenticated
-     * request as an anonymous authentication; it carries no subject and must be
-     * refused exactly like an empty context.
-     */
+    /** Spring's anonymous authentication is treated like an absent identity. */
     @Test
-    void refusesAnAnonymousCaller() throws Exception {
+    void usesTheLocalPrincipalForAnAnonymousCaller() throws Exception {
         SecurityContextHolder.getContext().setAuthentication(new AnonymousAuthenticationToken(
                 "key", "anonymousUser", List.of(new SimpleGrantedAuthority("ROLE_ANONYMOUS"))));
         try {
-            assertThrows(IllegalStateException.class,
-                    () -> resolver.resolveArgument(parameter(), null, null, null));
+            assertEquals(PrincipalContext.local(),
+                    resolver.resolveArgument(parameter(), null, null, null));
         } finally {
             SecurityContextHolder.clearContext();
         }

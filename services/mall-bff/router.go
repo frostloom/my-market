@@ -50,6 +50,9 @@ type Config struct {
 	// S 凭证订单查询/支付/取消/退款与回调继续由 BFF 转发到 Java，其余普通商城
 	// 路径在 COMMERCE_ENTRY=java 时仍返回 503。
 	SeckillOrderAuthority bool
+	// OpenAuth opens the browser buyer and admin routes with a local all-roles
+	// identity, so the UI needs no sign-in. main.go enables it by default.
+	OpenAuth bool
 	// OIDC 浏览器 JWT 校验：三项任一缺失时不启用 JWT 路径，旧会话保持可用。
 	OIDCIssuer   string
 	OIDCAudience string
@@ -204,9 +207,13 @@ func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingCl
 		handlePaymentCallback(orders, cfg.PayCallbackSecret)(c)
 	})
 
-	// —— 鉴权路由组（§0.1：除上三端点外全部需要会话）——
+	// —— 路由组：OpenAuth 时用本地身份，否则沿用会话鉴权 ——
 	authed := api.Group("")
-	authed.Use(authMiddleware(log, gw, a.sessions, verifier))
+	if cfg.OpenAuth {
+		authed.Use(openAuthMiddleware())
+	} else {
+		authed.Use(authMiddleware(log, gw, a.sessions, verifier))
+	}
 	authed.Use(authedRateLimitMiddleware(rdb, cfg.RateLimitPerMin, log))
 
 	// logout 在鉴权组内（撤销当前会话；同时逐出本地会话缓存使登出即时生效）。
@@ -259,7 +266,11 @@ func NewApp(cfg Config, goods GoodsClient, orders OrderClient, billing BillingCl
 
 	// 管理端（Task8，api-contract §9）：独立中间件组，每次请求重验 billing admin 会话。
 	adminGroup := api.Group("/admin")
-	adminGroup.Use(adminAuthMiddleware(a.admin, log))
+	if cfg.OpenAuth {
+		adminGroup.Use(openAdminAuthMiddleware())
+	} else {
+		adminGroup.Use(adminAuthMiddleware(a.admin, log))
+	}
 	adminGroup.GET("/csrf", a.handleAdminCSRF())
 	adminGroup.GET("/seckill/activities", a.handleAdminListPromotions())
 	adminGroup.POST("/seckill/activities", a.handleAdminConfigurePromotion())

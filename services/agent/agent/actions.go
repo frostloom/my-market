@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/frostloom/my-market/libs/go/authcontext"
 	"github.com/frostloom/my-market/pkg/a2a"
 	"github.com/frostloom/my-market/services/billing/store"
 )
@@ -994,6 +995,9 @@ func (h *Handler) attachCommerceRuntime(ctx context.Context, r *http.Request, id
 		} else {
 			buyerToken, hasBuyer = "", false
 		}
+	}
+	if identity.Local {
+		buyerToken, hasBuyer = authcontext.LocalSubjectID, true
 	}
 	if !hasBuyer {
 		return ctx

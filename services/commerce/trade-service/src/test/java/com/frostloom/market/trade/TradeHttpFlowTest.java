@@ -519,13 +519,10 @@ class TradeHttpFlowTest {
                 .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
     }
 
-    /**
-     * Fails if a request without a verified caller reaches a handler. The
-     * filter chain is what stops it; the controllers assume a principal.
-     */
+    /** No token acts as the local buyer and reads an empty cart. */
     @Test
-    void noTokenIsUnauthorized() throws Exception {
-        mvc.perform(get("/api/cart")).andExpect(status().isUnauthorized());
+    void noTokenReadsLocalCart() throws Exception {
+        mvc.perform(get("/api/cart")).andExpect(status().isOk());
     }
 
     /** The buyer's own token, as the stub decoder mints it. */

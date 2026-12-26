@@ -148,10 +148,10 @@ class FulfillmentHttpTest {
                 .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
     }
 
-    /** Fails if a caller with no token reaches the queue. */
+    /** No token carries the platform-operator role and reads the queue. */
     @Test
-    void noTokenIsUnauthorized() throws Exception {
-        mvc.perform(get("/api/fulfillment/queue")).andExpect(status().isUnauthorized());
+    void noTokenActsAsLocalOperator() throws Exception {
+        mvc.perform(get("/api/fulfillment/queue")).andExpect(status().isOk());
     }
 
     /**
