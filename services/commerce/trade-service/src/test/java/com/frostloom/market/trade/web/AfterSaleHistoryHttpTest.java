@@ -147,13 +147,13 @@ class AfterSaleHistoryHttpTest {
                 .andExpect(jsonPath("$.error.code").value("NOT_FOUND"));
     }
 
-    /** The history path stays behind the token fence. */
+    /** The local buyer has an empty history; shop reads still check membership. */
     @Test
-    void withoutATokenTheHistoryIsRefused() throws Exception {
+    void theLocalBuyerReadsTheirOwnEmptyHistory() throws Exception {
         mvc.perform(get("/api/me/after-sales"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isOk());
         mvc.perform(get("/api/shops/" + SHOP + "/after-sales"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isForbidden());
     }
 
     /** Two shops and two buyers over a small in-memory history. */

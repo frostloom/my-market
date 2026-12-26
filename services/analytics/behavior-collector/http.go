@@ -34,7 +34,10 @@ type HTTPConfig struct {
 	// Verifier is required. A handler built without one fails closed: there is
 	// no verified subject, so there is nobody to attribute an event to.
 	Verifier Verifier
-	Now      func() time.Time
+	// OpenSubjectID, when non-empty, attributes every batch to that subject
+	// without requiring a bearer token. main sets the local user in open mode.
+	OpenSubjectID string
+	Now           func() time.Time
 }
 
 // maxBodyBytes bounds the request body. A batch of MaxEvents with declared
@@ -80,6 +83,9 @@ func HTTPHandler(collector *Collector, cfg HTTPConfig) http.Handler {
 			return
 		}
 		principal, ok := verifyRequest(r, cfg.Verifier)
+		if cfg.OpenSubjectID != "" {
+			principal, ok = Principal{SubjectID: cfg.OpenSubjectID}, true
+		}
 		if !ok {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return

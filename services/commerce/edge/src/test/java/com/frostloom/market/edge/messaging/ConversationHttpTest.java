@@ -391,10 +391,10 @@ class ConversationHttpTest {
                 .andExpect(jsonPath("$.error.code").value("BAD_REQUEST"));
     }
 
-    /** Fails if the fence opens for a caller with no token. */
+    /** No token reads the local user's (empty) conversation list. */
     @Test
-    void noTokenIsUnauthorized() throws Exception {
-        mvc.perform(get("/api/conversations")).andExpect(status().isUnauthorized());
+    void noTokenReadsLocalConversations() throws Exception {
+        mvc.perform(get("/api/conversations")).andExpect(status().isOk());
     }
 
     // ---- helpers ----

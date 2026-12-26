@@ -326,13 +326,11 @@ class ProductHttpTest {
                 .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
     }
 
-    /** Fails if a caller with no token reaches a product handler. */
+    /** No token carries every platform role, including operator views. */
     @Test
-    void noTokenIsUnauthorized() throws Exception {
-        mvc.perform(post("/api/products/prices")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"skuId\":1,\"priceCents\":1,\"expectedVersion\":1}"))
-                .andExpect(status().isUnauthorized());
+    void noTokenActsAsLocalOperator() throws Exception {
+        mvc.perform(get("/api/products/operations"))
+                .andExpect(status().isOk());
     }
 
     private long draftBy(String token, long shopId, long priceCents) throws Exception {

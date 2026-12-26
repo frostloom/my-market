@@ -12,7 +12,6 @@
   },
   "dependencies": {
     "@my-market/web-api-client": "workspace:*",
-    "@my-market/web-auth": "workspace:*",
     "@my-market/web-telemetry": "workspace:*",
     "@my-market/web-ui": "workspace:*",
     "vue": "3.5.13",

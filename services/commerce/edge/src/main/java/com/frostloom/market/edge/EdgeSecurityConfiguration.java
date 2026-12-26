@@ -19,10 +19,10 @@ import org.springframework.security.web.SecurityFilterChain;
  * call them with no credential, and a probe that 401s restarts the pod
  * forever.
  *
- * <p>Everything else is fail-closed. With an identity provider configured
- * (a {@link JwtDecoder} bean exists), a request needs a verified token. Without
- * one, every non-probe request is denied rather than allowed — a service that
- * cannot verify identity must not pretend that it can.
+ * <p>Business paths are open in local mode. With an identity provider
+ * configured (a {@link JwtDecoder} bean exists), a valid bearer token is still
+ * turned into a {@code PrincipalContext}; a request without one acts as the
+ * local user through {@code PrincipalArgumentResolver}.
  */
 @Configuration(proxyBeanMethods = false)
 class EdgeSecurityConfiguration {
@@ -43,11 +43,7 @@ class EdgeSecurityConfiguration {
                     // ticket in SubjectHandshakeInterceptor; the HTTP fence
                     // cannot see a browser WebSocket Authorization header.
                     requests.requestMatchers("/api/messaging/socket").permitAll();
-                    if (canVerifyTokens) {
-                        requests.anyRequest().authenticated();
-                    } else {
-                        requests.anyRequest().denyAll();
-                    }
+                    requests.anyRequest().permitAll();
                 });
 
         if (canVerifyTokens) {

@@ -1,8 +1,6 @@
 package com.frostloom.market.edge;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.Test;
@@ -48,11 +46,11 @@ class EdgeSecurityTest {
     }
 
     @Test
-    void aBusinessPathWithoutADecoderIsDenied() throws Exception {
-        mvc.perform(get("/api/v1/anything")).andExpect(status().isForbidden());
+    void aBusinessPathWithoutADecoderIsReachable() throws Exception {
+        mvc.perform(get("/api/v1/anything")).andExpect(status().isNotFound());
     }
 
-    /** With a decoder active, a missing token returns the Java error envelope. */
+    /** With a decoder active, a request without a token still reaches routing. */
     @org.junit.jupiter.api.Nested
     @SpringBootTest(properties = {
         "management.prometheus.metrics.export.enabled=true",
@@ -75,12 +73,9 @@ class EdgeSecurityTest {
         private MockMvc authenticated;
 
         @Test
-        void aMissingTokenCarriesTheJavaErrorEnvelope() throws Exception {
+        void aMissingTokenStillReachesRouting() throws Exception {
             authenticated.perform(get("/api/products"))
-                    .andExpect(status().isUnauthorized())
-                    .andExpect(header().string("Cache-Control", "no-store"))
-                    .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"))
-                    .andExpect(jsonPath("$.error.message").value("unauthorized"));
+                    .andExpect(status().isNotFound());
         }
     }
 }

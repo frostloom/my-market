@@ -9,12 +9,10 @@ import (
 	"context"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/frostloom/my-market/libs/go/authcontext"
 	"github.com/frostloom/my-market/pkg/config"
 	"github.com/frostloom/my-market/pkg/controlplane"
 	"github.com/frostloom/my-market/pkg/gatewayclient"
@@ -49,20 +47,6 @@ func main() {
 	adminToken := config.Getenv("ADMIN_TOKEN", "")
 	controlToken := controlplane.Require(log)
 	handler.SetControlToken(controlToken)
-	issuer := strings.TrimSpace(config.Getenv("MARKET_OIDC_ISSUER", ""))
-	audience := strings.TrimSpace(config.Getenv("MARKET_OIDC_AUDIENCE", "my-market-api"))
-	var verifier middleware.JWTParser
-	if issuer != "" {
-		jwksURL := strings.TrimSpace(config.Getenv("MARKET_OIDC_JWKS_URI", ""))
-		if jwksURL == "" {
-			jwksURL = strings.TrimSuffix(issuer, "/") + "/protocol/openid-connect/certs"
-		}
-		verifier = authcontext.NewVerifier(issuer, audience, authcontext.NewJWKS(jwksURL))
-		log.Info("gateway JWT verification enabled", "issuer", issuer, "audience", audience, "jwks", jwksURL)
-	} else {
-		verifier = unavailableVerifier{}
-		log.Warn("MARKET_OIDC_ISSUER 未配置：/api/ai/* 将拒绝所有 JWT")
-	}
 	log.Info("gateway billing safety mode", "hold_unknown", holdUnknown)
 
 	rdb := redisx.New(redisAddr, redisPwd)
@@ -145,29 +129,26 @@ func main() {
 	rootAPI.GET("/models", handler.OpenAIModels(billingAdminAddr, controlToken))
 	rootAPI.GET("/anthropic/v1/models", handler.OpenAIModels(billingAdminAddr, controlToken))
 
-	// Keycloak-backed browser AI surface. Legacy /portal and /admin remain
+	// Browser AI surface. OpenAuth gives every request the local all-roles
+	// identity so the UI needs no sign-in. Legacy /portal and /admin remain
 	// separate contracts for existing API-key and admin-session clients.
 	ai := r.Group("/api/ai")
-	ai.Use(middleware.JWTAuth(verifier))
-	ai.Use(middleware.RequireUserPrincipal())
+	ai.Use(middleware.OpenAuth())
 	handler.RegisterAI(ai, billingAdminAddr, agentAddr, log)
 	aiAdmin := ai.Group("/admin")
-	aiAdmin.Use(middleware.RequirePlatformRole("platform-operator", "admin"))
 	handler.RegisterAdmin(aiAdmin, billingAdminAddr, routerAddr, reconcilerAddr, agentAddr, log)
 	handler.RegisterAdminChat(aiAdmin, agentAddr,
 		config.Getenv("AGENT_INTERNAL_TOKEN", ""),
 		uint64(config.GetenvInt64("ADMIN_DEFAULT_TENANT", 1)), log)
 	handler.RegisterKnowledgeAdmin(aiAdmin, subagentsAddr, log)
 
-	// Read-only analytics metrics for platform operators. query-api exposes
-	// global catalogue projections, so the route requires a platform role.
+	// Read-only analytics metrics. OpenAuth supplies the local platform role so
+	// the operations UI can read the global catalogue projections.
 	analytics := r.Group("/api/analytics")
-	analytics.Use(middleware.JWTAuth(verifier))
-	analytics.Use(middleware.RequireUserPrincipal())
-	analytics.Use(middleware.RequirePlatformRole("platform-operator", "admin"))
+	analytics.Use(middleware.OpenAuth())
 	handler.RegisterAnalytics(analytics, queryAPIAddr, log)
 
-	// Browser behavior events keep their own bearer verification in the collector.
+	// Browser behavior events are attributed to the collector's open local user.
 	handler.RegisterEvents(r, collectorAddr, log)
 
 	// Legacy portal APIs stay reachable for existing API-key and session clients.
@@ -202,10 +183,4 @@ func main() {
 		log.Error("serve", "err", err)
 		os.Exit(1)
 	}
-}
-
-type unavailableVerifier struct{}
-
-func (unavailableVerifier) Verify(context.Context, string) (authcontext.Principal, error) {
-	return authcontext.Principal{}, authcontext.ErrInvalidToken
 }

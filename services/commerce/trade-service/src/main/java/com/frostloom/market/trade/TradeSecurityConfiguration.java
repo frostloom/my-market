@@ -27,11 +27,10 @@ import org.springframework.security.web.SecurityFilterChain;
  * <p>Probes and the scrape endpoint are anonymous: Kubernetes and Prometheus
  * call them with no credential, and a probe that 401s restarts the pod forever.
  *
- * <p>Everything else is fail-closed. With an identity provider configured (a
- * {@link JwtDecoder} bean exists), a request needs a verified token; without
- * one, every non-probe request is denied rather than allowed. This is the same
- * shape as the edge's chain — the shopping endpoints are the ones where an
- * unverified caller would act as somebody's buyer.
+ * <p>Business paths are open in local mode. With an identity provider
+ * configured (a {@link JwtDecoder} bean exists), a valid bearer token is still
+ * turned into a {@code PrincipalContext}; a request without one acts as the
+ * local user through {@code PrincipalArgumentResolver}.
  */
 @Configuration(proxyBeanMethods = false)
 class TradeSecurityConfiguration {
@@ -45,15 +44,7 @@ class TradeSecurityConfiguration {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> {
                     requests.requestMatchers("/health/**", "/metrics").permitAll();
-                    if (canVerifyTokens) {
-                        // The provider's callback carries no user token: the
-                        // provider is not a platform user, and the service
-                        // re-derives every fact from the stored attempt.
-                        requests.requestMatchers("/api/payments/callback").permitAll();
-                        requests.anyRequest().authenticated();
-                    } else {
-                        requests.anyRequest().denyAll();
-                    }
+                    requests.anyRequest().permitAll();
                 });
 
         if (canVerifyTokens) {

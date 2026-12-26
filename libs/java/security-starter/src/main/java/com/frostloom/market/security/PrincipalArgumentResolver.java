@@ -18,11 +18,9 @@ import org.springframework.web.method.support.ModelAndViewContainer;
  * may act as.
  *
  * <p>It reads the principal the JWT converter stored in the authentication's
- * details, and nothing else — not a request header, not a body field. A request
- * with no verified principal, or with Spring's anonymous authentication, is
- * refused rather than given a made-up subject: the whole point of verifying a
- * token is that the caller is identified, and a handler that runs without one
- * would act as nobody in particular.
+ * details when a verified token is present. A request with no token (or with
+ * Spring's anonymous authentication) acts as {@link PrincipalContext#local()}
+ * so the local UI works without signing in.
  */
 public final class PrincipalArgumentResolver implements HandlerMethodArgumentResolver {
 
@@ -39,13 +37,11 @@ public final class PrincipalArgumentResolver implements HandlerMethodArgumentRes
             NativeWebRequest webRequest, WebDataBinderFactory binderFactory) {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || authentication instanceof AnonymousAuthenticationToken) {
-            throw new IllegalStateException(
-                    "no verified principal on this request; a handler cannot act as nobody");
+            return PrincipalContext.local();
         }
         if (!(authentication.getDetails() instanceof Map<?, ?> details)
                 || !(details.get(DETAIL_KEY) instanceof PrincipalContext principal)) {
-            throw new IllegalStateException(
-                    "the authentication carries no PrincipalContext; the JWT converter must set it");
+            return PrincipalContext.local();
         }
         return principal;
     }

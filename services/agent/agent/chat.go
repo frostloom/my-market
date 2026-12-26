@@ -96,6 +96,7 @@ type requestIdentity struct {
 	ActorSubjectID  string
 	Source          string
 	JWT             bool
+	Local           bool
 	WorkspaceAccess *store.WorkspaceAccess
 	BearerToken     string
 }
@@ -146,6 +147,7 @@ type Handler struct {
 	commerceConfirmationSecret []byte
 
 	jwtVerifier JWTVerifier
+	openAuth    bool
 
 	// subagentsEnabled mounts remote a2a subagent skills into the main loop.
 	subagentsEnabled bool
@@ -154,6 +156,10 @@ type Handler struct {
 
 // SetJWTAuth installs the Keycloak verifier used for browser chat requests.
 func (h *Handler) SetJWTAuth(verifier JWTVerifier) { h.jwtVerifier = verifier }
+
+// SetOpenAuth makes browser chat requests without a credential act as the
+// local user, so the assistant works without signing in.
+func (h *Handler) SetOpenAuth(open bool) { h.openAuth = open }
 
 // SetObserver installs an independent optional telemetry sink before serving requests.
 func (h *Handler) SetObserver(observer *observability.Observer) { h.observer = observer }
@@ -436,7 +442,14 @@ func (h *Handler) resolveIdentity(w http.ResponseWriter, r *http.Request, wantTe
 		return requestIdentity{TenantID: tid, Source: "agent_admin", ActorSubjectID: strings.TrimSpace(r.Header.Get("X-Agent-Subject"))}, true
 	}
 
-	// ---- 2) Keycloak 浏览器 JWT ----
+	// ---- 2) Keycloak 浏览器 JWT（或开放本地模式） ----
+	if h.openAuth && !apiKeyCredential(r) {
+		return h.browserIdentity(w, r, requestIdentity{
+			ActorSubjectID: authcontext.LocalSubjectID,
+			Source:         "browser",
+			Local:          true,
+		})
+	}
 	if token, ok := jwtBearer(r); ok {
 		if h.jwtVerifier == nil {
 			h.writeErrForRequest(w, r, http.StatusUnauthorized, "jwt authentication unavailable")
@@ -447,34 +460,12 @@ func (h *Handler) resolveIdentity(w http.ResponseWriter, r *http.Request, wantTe
 			h.writeErrForRequest(w, r, http.StatusUnauthorized, "invalid token")
 			return requestIdentity{}, false
 		}
-		identity := requestIdentity{ActorSubjectID: principal.SubjectID, Source: "browser", JWT: true, BearerToken: token}
-		if ws := strings.TrimSpace(r.Header.Get("X-Agent-Workspace-ID")); ws != "" {
-			workspaceID, err := strconv.ParseUint(ws, 10, 64)
-			if err != nil || workspaceID == 0 {
-				h.writeErrForRequest(w, r, http.StatusBadRequest, "invalid workspace id")
-				return requestIdentity{}, false
-			}
-			if h.tb == nil || h.tb.admin == nil {
-				h.writeErrForRequest(w, r, http.StatusServiceUnavailable, "workspace authorization unavailable")
-				return requestIdentity{}, false
-			}
-			access, err := h.tb.admin.WorkspaceAccess(r.Context(), workspaceID, principal.SubjectID)
-			if err != nil {
-				if errors.Is(err, errWorkspaceAuthorizationUnavailable) {
-					h.writeErrForRequest(w, r, http.StatusServiceUnavailable, "workspace authorization unavailable")
-				} else {
-					h.writeErrForRequest(w, r, http.StatusForbidden, "工作空间不可用或无权访问")
-				}
-				return requestIdentity{}, false
-			}
-			if !access.CanUseAI {
-				h.writeErrForRequest(w, r, http.StatusForbidden, "当前工作空间角色不能使用 AI")
-				return requestIdentity{}, false
-			}
-			identity.TenantID = workspaceID
-			identity.WorkspaceAccess = access
-		}
-		return identity, true
+		return h.browserIdentity(w, r, requestIdentity{
+			ActorSubjectID: principal.SubjectID,
+			Source:         "browser",
+			JWT:            true,
+			BearerToken:    token,
+		})
 	}
 
 	// ---- 3) 租户 key 路径 ----
@@ -502,6 +493,48 @@ func (h *Handler) resolveIdentity(w http.ResponseWriter, r *http.Request, wantTe
 		ActorSubjectID: resp.CreatedBySubjectId,
 		Source:         "api_key",
 	}, true
+}
+
+// apiKeyCredential reports whether the request carries a non-JWT API key,
+// which keeps the tenant API-key path working even when browser auth is open.
+func apiKeyCredential(r *http.Request) bool {
+	if extractKey(r) == "" {
+		return false
+	}
+	_, isJWT := jwtBearer(r)
+	return !isJWT
+}
+
+// browserIdentity validates the optional workspace header and returns the
+// browser request identity unmodified when no workspace was selected.
+func (h *Handler) browserIdentity(w http.ResponseWriter, r *http.Request, identity requestIdentity) (requestIdentity, bool) {
+	if ws := strings.TrimSpace(r.Header.Get("X-Agent-Workspace-ID")); ws != "" {
+		workspaceID, err := strconv.ParseUint(ws, 10, 64)
+		if err != nil || workspaceID == 0 {
+			h.writeErrForRequest(w, r, http.StatusBadRequest, "invalid workspace id")
+			return requestIdentity{}, false
+		}
+		if h.tb == nil || h.tb.admin == nil {
+			h.writeErrForRequest(w, r, http.StatusServiceUnavailable, "workspace authorization unavailable")
+			return requestIdentity{}, false
+		}
+		access, err := h.tb.admin.WorkspaceAccess(r.Context(), workspaceID, identity.ActorSubjectID)
+		if err != nil {
+			if errors.Is(err, errWorkspaceAuthorizationUnavailable) {
+				h.writeErrForRequest(w, r, http.StatusServiceUnavailable, "workspace authorization unavailable")
+			} else {
+				h.writeErrForRequest(w, r, http.StatusForbidden, "工作空间不可用或无权访问")
+			}
+			return requestIdentity{}, false
+		}
+		if !access.CanUseAI {
+			h.writeErrForRequest(w, r, http.StatusForbidden, "当前工作空间角色不能使用 AI")
+			return requestIdentity{}, false
+		}
+		identity.TenantID = workspaceID
+		identity.WorkspaceAccess = access
+	}
+	return identity, true
 }
 
 // jwtBearer extracts a Bearer JWT shape from Authorization. API keys fall
